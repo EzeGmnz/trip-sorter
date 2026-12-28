@@ -1,0 +1,27 @@
+.person {
+  flex-wrap: wrap;
+  padding: 12px 0;
+}
+
+.invite {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.qr {
+  width: min(220px, 60vw);
+  border-radius: 8px;
+}
+
+.code {
+  font: 600 36px/1.2 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: 0.06em;
+}
+
+.link {
+  max-width: 100%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

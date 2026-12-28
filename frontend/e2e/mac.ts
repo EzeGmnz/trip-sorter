@@ -1,0 +1,167 @@
+import { test as base, type Page, type Route } from "@playwright/test";
+import type { Choice, Item, Job, Person, Source, Space } from "../lib/api";
+
+const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
+
+const picture = (id: number, name: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="${COLORS[id % COLORS.length]}"/><text x="40" y="220" font-size="90" fill="#fff">${id} ${name}</text></svg>`;
+
+const OWNER: Person = { id: 1, name: "Sam", role: "owner" };
+const VOTER: Person = { id: 2, name: "Alex", role: "voter" };
+
+/** Stands in for the backend: same addresses, same shapes, everything in memory. */
+export class Mac {
+  signedIn = true;
+  offline = false;
+  me = OWNER;
+  code = "ABCD2345";
+  trip = { id: 1, name: "Test trip", finished: false, album_url: "" };
+  sources: Source[] = [{ id: 1, kind: "card", label: "Card", managed: true, count: 6, problems: [] }];
+  items: Item[] = [];
+  groups: Record<string, boolean> = {};
+  jobs: Job[] = [];
+  space: Space = { originals: 9e9, rejects: 1.5e9, album: 2e8, share: 1e7, previews: 5e7, linked: 0, free: 1e11, disk: 5e11, rejected_count: 2, removable: 3, album_verified: false };
+  /** Every change asked for, in order. */
+  requests: { path: string; body: Record<string, unknown> }[] = [];
+
+  constructor(count = 6) {
+    for (let id = 1; id <= count; id++) this.items.push(this.item(id));
+  }
+
+  item(id: number, changes: Partial<Item> = {}): Item {
+    return {
+      id, kind: "photo", file: `P${id}.jpg`, taken: `2026-05-01T10:00:${String(id).padStart(2, "0")}`, w: 6000, h: 4000, v: 1, group: null, soft: false, sharp: 0.1,
+      faces: 0, face: [0.4, 0.4, 0.1, 0.1], unsure: false, seconds: null, error: "", state: "active", place: false, source: 1, votes: {}, ...changes,
+    };
+  }
+
+  change(id: number, changes: Partial<Item>) {
+    Object.assign(this.items.find((m) => m.id === id)!, changes);
+  }
+
+  vote(id: number) {
+    return this.items.find((m) => m.id === id)?.votes[this.me.id] ?? null;
+  }
+
+  sent(path: string) {
+    return this.requests.filter((r) => r.path === path).map((r) => r.body);
+  }
+
+  private job(kind: Job["kind"], result: Job["result"]) {
+    const job: Job = { id: this.jobs.length + 1, kind, state: "running", done: 1, total: 2, message: "", error: "", result: {} };
+    this.jobs.unshift(job);
+    // Done by the second time the page asks.
+    let asked = 0;
+    Object.defineProperty(job, "state", { enumerable: true, get: () => (asked++ > 0 ? "done" : "running") });
+    Object.defineProperty(job, "result", { enumerable: true, get: () => (asked > 1 ? result : {}) });
+    return job.id;
+  }
+
+  private answer(path: string, method: string, body: Record<string, unknown>): object | string {
+    const [, id, action, gid] = path.split("/");
+    if (path === "pair") {
+      if (body.code !== this.code) return "That code is wrong or has expired. Ask for a new one.";
+      this.signedIn = true;
+      return this.me;
+    }
+    if (path === "me") return this.me;
+    if (path === "people") return method === "GET" ? { people: [{ ...OWNER, devices: 1 }], address: "http://192.168.1.5:3000" } : { person: VOTER, code: this.code, address: "http://192.168.1.5:3000" };
+    if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, cover: 1, cover_v: 0, finished: this.trip.finished }] };
+    if (path === "trips/1") return { ...this.trip, jobs: this.jobs, people: [OWNER, VOTER], sources: this.sources };
+    if (path === "trips/1/media") {
+      const media = this.items.map((m) => ({ ...m, votes: this.me.role === "owner" || m.votes[this.me.id] ? m.votes : {} }));
+      return { media, groups: this.groups, me: this.me.id };
+    }
+    if (path === "choose") return { path: "/Pictures/Spring" };
+    if (path === "connected") return { devices: [{ kind: "camera", id: "cam-1", name: "Test camera" }] };
+    if (path === "trips/1/import") return { job: this.job("import", { added: 4, duplicates: 1, problems: [] }) };
+    if (path === "trips/1/space") return this.space;
+    if (path.startsWith("media/") && action === "vote") {
+      const item = this.items.find((m) => m.id === Number(id))!;
+      item.votes = { ...item.votes, [this.me.id]: body.choice as Choice };
+      if (!body.choice) delete item.votes[this.me.id];
+      return { votes: item.votes };
+    }
+    if (path.startsWith("media/") && action === "rotate") {
+      if (body.following) return { changed: 2 };
+      const item = this.items.find((m) => m.id === Number(id))!;
+      this.change(item.id, { w: item.h, h: item.w, v: item.v + 1, unsure: false });
+      return { changed: 1 };
+    }
+    if (action === "groups") {
+      for (const m of this.items.filter((i) => i.group === Number(gid)))
+        m.votes = { ...m.votes, [this.me.id]: (body.keep as number[]).includes(m.id) ? (body.choice as Choice) : "reject" };
+      this.groups[gid] = true;
+      return { ok: true };
+    }
+    if (action === "finish") {
+      this.trip.finished = true;
+      return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
+    }
+    if (action === "undo") {
+      this.trip.finished = false;
+      return { kept_edited: ["/Trips/Test trip/Album/P1.jpg"] };
+    }
+    if (action === "trash") {
+      this.space = { ...this.space, rejects: 0, rejected_count: 0 };
+      return { trashed: 2, problems: [] };
+    }
+    if (action === "cleanup") {
+      if (!this.space.album_verified) return "Confirm the Google Photos album first";
+      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0" }) };
+      const step = Number(String(body.token).slice(1)) + 1;
+      if (body.answer !== (step === 3 ? this.trip.name : "yes")) return "Not confirmed";
+      return step === 3 ? { step, job: this.job("erase", { deleted: 3, problems: [] }) } : { step, token: `t${step}` };
+    }
+    return "Not found";
+  }
+
+  private handle = async (route: Route) => {
+    if (this.offline) return route.abort();
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/files/")) {
+      const [, , id, name] = url.pathname.split("/");
+      if (!url.searchParams.has("v")) throw new Error(`No version in ${url}`);
+      if (name === "play") return route.fulfill({ status: 404 });
+      return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(id), name) });
+    }
+    const path = url.pathname.replace("/api/", "");
+    if (!this.signedIn && path !== "pair") return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
+    if (request.method() !== "GET") {
+      if (request.headers()["content-type"] !== "application/json") return route.fulfill({ status: 415, json: { error: "JSON only" } });
+      this.requests.push({ path, body: request.postDataJSON() });
+    }
+    const answer = this.answer(path, request.method(), request.postDataJSON() ?? {});
+    return typeof answer === "string" ? route.fulfill({ status: 400, json: { error: answer } }) : route.fulfill({ json: answer });
+  };
+
+  async connect(page: Page) {
+    await page.route(/\/(api|files)\//, this.handle);
+  }
+}
+
+export const test = base.extend<{ mac: Mac }>({
+  mac: [
+    async ({ page }, use) => {
+      const mac = new Mac();
+      await mac.connect(page);
+      await use(mac);
+    },
+    { auto: true },
+  ],
+});
+
+export { expect } from "@playwright/test";
+
+export const card = (page: Page) => page.getByTestId("card");
+
+export async function drag(page: Page, dx: number, dy: number) {
+  const box = (await card(page).boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
+  await page.mouse.move(x + dx, y + dy, { steps: 4 });
+  await page.mouse.up();
+}

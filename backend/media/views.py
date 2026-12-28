@@ -90,8 +90,8 @@ def trips(request):
             raise UserError("A trip with that name already exists")
         return {"id": Trip.objects.create(name=name).id}
     rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED))).order_by("-id")
-    covers = {t: i for t, i in Media.objects.filter(analyzed=True, error="").order_by("-id").values_list("trip_id", "id")}
-    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "cover": covers.get(t.id), "finished": bool(t.finished_at)} for t in rows]}
+    covers = {t: (i, v) for t, i, v in Media.objects.filter(analyzed=True, error="").exclude(state=Media.TRASHED).order_by("-id").values_list("trip_id", "id", "version")}
+    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "cover": covers.get(t.id, [None])[0], "cover_v": covers.get(t.id, [0, 0])[1], "finished": bool(t.finished_at)} for t in rows]}
 
 
 @api("GET")
@@ -149,24 +149,30 @@ def vote(request, media_id):
         Vote.objects.update_or_create(person=request.person, media=m, defaults={"choice": choice})
     else:
         raise UserError("Unknown choice")
-    return {"votes": dict(m.votes.values_list("person_id", "choice"))}
+    visible = choice is not None or request.person.role == Person.OWNER
+    return {"votes": dict(m.votes.values_list("person_id", "choice")) if visible else {}}
 
 
 @api("POST")
 def rotate(request, media_id):
-    """Turn a photo a quarter turn. With following, also fix later photos that were only guessed the same way."""
+    """Turn a photo a quarter turn. Or, after turning it, give the same turns to later photos guessed the same way."""
     m = get_media(media_id)
     if m.kind != Media.PHOTO:
         raise UserError("Rotate videos in Resolve")
-    old, new = m.orientation, {1: 6, 6: 3, 3: 8, 8: 1}.get(m.orientation, 1)
-    if request.data.get("left"):
-        new = {6: 1, 3: 6, 8: 3, 1: 8}.get(m.orientation, 1)
-    changed = [m]
-    if request.data.get("following"):
+    right, left = {1: 6, 6: 3, 3: 8, 8: 1}, {6: 1, 3: 6, 8: 3, 1: 8}
+    turns, changed = request.data.get("following"), []
+    if turns is None:
+        changed, new = [m], (left if request.data.get("left") else right).get(m.orientation, 1)
+    elif turns in (1, 2, 3):
+        old = new = m.orientation
+        for _ in range(turns):
+            old = left.get(old, 1)
         for other in m.trip.media.filter(state=Media.ACTIVE, kind=Media.PHOTO, taken_at__gt=m.taken_at).order_by("taken_at", "filename"):
             if other.orientation_source != "guessed" or other.orientation != old:
                 break
             changed.append(other)
+    else:
+        raise UserError("Unknown turn")
     for x in changed:
         analysis.rotate(x, new)
     return {"changed": len(changed)}

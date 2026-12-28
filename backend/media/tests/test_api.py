@@ -60,6 +60,7 @@ class ApiTest(SorterTest):
         self.post(f"/api/media/{a}/vote", {"choice": "album"})
         self.assertEqual(self.media()[a]["votes"], {str(self.owner.id): "share", str(self.friend.id): "album"})
         self.assertEqual(self.media()[b]["votes"], {})
+        self.assertEqual(self.post(f"/api/media/{a}/vote", {"choice": None}).json()["votes"], {})
 
     def test_changing_and_clearing_a_vote(self):
         self.sign_in()
@@ -89,8 +90,12 @@ class ApiTest(SorterTest):
     def test_rotating_following_guesses(self):
         Media.objects.filter(id__in=self.ids[:2]).update(orientation=8, orientation_source="guessed")
         self.sign_in()
-        self.assertEqual(self.post(f"/api/media/{self.ids[0]}/rotate", {"following": True}).json(), {"changed": 2})
+        url = f"/api/media/{self.ids[0]}/rotate"
+        self.assertEqual(self.post(url).json(), {"changed": 1})
+        self.assertEqual(list(Media.objects.values_list("orientation", flat=True)), [1, 8, 1])
+        self.assertEqual(self.post(url, {"following": 1}).json(), {"changed": 1})
         self.assertEqual(list(Media.objects.values_list("orientation", flat=True)), [1, 1, 1])
+        self.assertEqual(self.post(url, {"following": 4}).status_code, 400)
 
     def test_byte_ranges(self):
         self.sign_in()

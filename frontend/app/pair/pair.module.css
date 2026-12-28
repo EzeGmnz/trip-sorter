@@ -1,0 +1,41 @@
+.pair {
+  min-height: 100dvh;
+  max-width: 400px;
+  margin: 0 auto;
+  padding: calc(15dvh + var(--safe-top)) 20px 40px;
+}
+
+.pair h1 {
+  margin-bottom: 8px;
+}
+
+.pair form {
+  display: grid;
+  gap: 10px;
+  margin-top: 32px;
+}
+
+.code {
+  width: 100%;
+  height: 72px;
+  padding: 0 0 0 0.2em;
+  border: 1px solid #757575;
+  border-radius: 12px;
+  background: var(--stage);
+  font: 600 32px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: 0.2em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.code::placeholder {
+  color: #4d4d4d;
+}
+
+.error {
+  color: var(--danger);
+}
+
+.pair button {
+  margin-top: 10px;
+}

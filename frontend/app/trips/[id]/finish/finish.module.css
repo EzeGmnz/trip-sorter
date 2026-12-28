@@ -1,0 +1,62 @@
+.first {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  padding-bottom: 28px;
+}
+
+.plan {
+  width: 100%;
+}
+
+.plan dt {
+  display: grid;
+  gap: 2px;
+}
+
+.plan dd {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.note {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}
+
+.path {
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.space {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 18px;
+}
+
+.space > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+}
+
+.space dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.space span {
+  grid-column: 1 / -1;
+  height: 4px;
+  min-width: 1px;
+  border-radius: 2px;
+  background: #8a8a8a;
+}

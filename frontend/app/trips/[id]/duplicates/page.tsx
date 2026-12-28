@@ -1,0 +1,263 @@
+"use client";
+
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useLayoutEffect, useRef, useState } from "react";
+import { SaveStatus, useSession } from "@/components/App";
+import { release } from "@/components/ChoiceBar";
+import { BackIcon, CheckIcon, NextIcon, ZoomIcon } from "@/components/Icons";
+import { Shot } from "@/components/Photo";
+import { Empty, ErrorNote, Loading } from "@/components/States";
+import { api, fileUrl, type Item } from "@/lib/api";
+import { clock, number } from "@/lib/format";
+import { hasModifier, useAction, useKeys, useMedia, useSize, useTripId } from "@/lib/hooks";
+import { groupsOf, ownVote, sharpest } from "@/lib/media";
+import styles from "./duplicates.module.css";
+
+const STILL = { x: 0, y: 0 };
+const TILE_FOOTER = 48;
+
+/** The number of columns that shows the photos largest. */
+function bestColumns(items: Item[], room: { w: number; h: number }) {
+  const shape = Math.max(...items.map((i) => i.w / i.h || 1));
+  let best = { columns: 1, width: 0 };
+  for (let columns = 1; columns <= items.length; columns++) {
+    const width = Math.min(room.w / columns, (room.h / Math.ceil(items.length / columns) - TILE_FOOTER) * shape);
+    if (width > best.width) best = { columns, width };
+  }
+  return best.columns;
+}
+
+export default function DuplicatesPage() {
+  const id = useTripId();
+  const { me, owner, queue, notify } = useSession();
+  const { items, groups: settled, error, reload } = useMedia(id);
+  const wanted = Number(useSearchParams().get("group")) || null;
+
+  const [all, setAll] = useState(false);
+  const [list, setList] = useState<number[]>();
+  const [at, setAt] = useState(0);
+  const [handled, setHandled] = useState<number | null>(null);
+  const [kept, setKept] = useState<Record<number, number[]>>({});
+  const [shown, setShown] = useState<number>();
+  const [choice, setChoice] = useState<"album" | "share">("album");
+  const [zoomed, setZoomed] = useState(false);
+  const [pan, setPan] = useState(STILL);
+  const { busy, run } = useAction();
+  const stage = useRef<HTMLDivElement>(null);
+  const room = useSize(stage);
+
+  useLayoutEffect(() => () => setList(undefined), []);
+
+  const groups = items && settled ? groupsOf(items, settled, me.id, owner) : [];
+  const idsFor = (everything: boolean) => groups.filter((g) => everything || !g.resolved).map((g) => g.id);
+  if (items && !list) {
+    setList(idsFor(all));
+    setAt(0);
+    setHandled(null);
+  } else if (list && wanted !== handled) {
+    setHandled(wanted);
+    if (wanted && groups.some((g) => g.id === wanted)) {
+      const everything = !list.includes(wanted);
+      const next = everything ? idsFor(true) : list;
+      setAll(all || everything);
+      setList(next);
+      setAt(next.indexOf(wanted));
+    }
+  }
+
+  const group = groups.find((g) => g.id === list?.[at]);
+  const keep = group ? (kept[group.id] ?? group.items.filter((m) => ["share", "album"].includes(ownVote(m, me.id) ?? "")).map((m) => m.id)) : [];
+  const best = group && sharpest(group.items);
+  const active = group && (group.items.find((m) => m.id === shown) ?? group.items[0]);
+  const single = room.w < 700 || room.h < 400;
+
+  function go(to: number) {
+    if (!list) return;
+    if (wanted) window.history.replaceState(null, "", window.location.pathname);
+    setAt(Math.min(Math.max(0, to), list.length));
+    setZoomed(false);
+    setPan(STILL);
+    setShown(undefined);
+  }
+
+  function filter(everything: boolean) {
+    if (wanted) window.history.replaceState(null, "", window.location.pathname);
+    setAll(everything);
+    setList(idsFor(everything));
+    setAt(0);
+    setZoomed(false);
+  }
+
+  function toggle(itemId: number) {
+    if (!group) return;
+    setKept({ ...kept, [group.id]: keep.includes(itemId) ? keep.filter((k) => k !== itemId) : [...keep, itemId] });
+  }
+
+  function confirm(ids: number[]) {
+    if (!group || busy) return;
+    void run(async () => {
+      // A vote still waiting to be saved would otherwise land after this and change it back.
+      if (!(await queue.flush())) return notify("Some earlier choices aren't saved yet. Try again in a moment.");
+      await api(`trips/${id}/groups/${group.id}`, { keep: ids, choice });
+      setKept((k) => ({ ...k, [group.id]: ids }));
+      go(at + 1);
+      await reload();
+    });
+  }
+
+  const zoom = () => {
+    setPan(STILL);
+    setZoomed(!zoomed);
+  };
+
+  useKeys((e) => {
+    if (hasModifier(e) || !group || e.repeat) return;
+    const position = Number(e.key);
+    if (position >= 1 && position <= group.items.length) {
+      toggle(group.items[position - 1].id);
+      setShown(group.items[position - 1].id);
+    } else if (e.key === "Enter" && keep.length) confirm(keep);
+    else if (e.key === "ArrowRight") go(at + 1);
+    else if (e.key === "ArrowLeft") go(at - 1);
+    else if (e.key === " ") zoom();
+    else if (e.key === "Escape") setZoomed(false);
+    else return;
+    e.preventDefault();
+  });
+
+  const rejected = group ? group.items.length - keep.length : 0;
+  const action = !keep.length ? "Choose what to keep" : rejected ? `Keep ${keep.length}, reject ${rejected}` : `Keep all ${keep.length}`;
+
+  const keepButton = (item: Item) => (
+    <button
+      className={styles.keep}
+      aria-pressed={keep.includes(item.id)}
+      aria-label={`Keep ${item.file}`}
+      onClick={(e) => {
+        release(e);
+        toggle(item.id);
+      }}
+    >
+      <span className={styles.box}>{keep.includes(item.id) && <CheckIcon />}</span>
+      Keep
+    </button>
+  );
+
+  return (
+    <main className={styles.screen}>
+      <header className={styles.top}>
+        <Link className="icon" href={`/trips/${id}`} aria-label="Back to trip">
+          <BackIcon />
+        </Link>
+        <h1>Duplicates</h1>
+        <SaveStatus />
+        {!!list?.length && at < list.length && (
+          <span className={styles.progress}>
+            {number(at + 1)} of {number(list.length)}
+          </span>
+        )}
+        <div className={styles.switch} role="group" aria-label="Show">
+          <button aria-pressed={!all} onClick={() => filter(false)}>
+            To do
+          </button>
+          <button aria-pressed={all} onClick={() => filter(true)}>
+            All
+          </button>
+        </div>
+      </header>
+
+      <div ref={stage} className={styles.stage}>
+        {!items && (error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading photos" />)}
+        {items && list && !group && (
+          <Empty title={groups.length ? "Nothing left to choose" : "No similar shots found"}>
+            <p className="muted">{groups.length ? "You've been through every set of similar shots here." : "When several shots of the same moment turn up, you can pick the best one here."}</p>
+            <Link className="button primary" href={`/trips/${id}`}>
+              Back to trip
+            </Link>
+          </Empty>
+        )}
+        {group && active && room.w > 0 && single && (
+          <div className={styles.single}>
+            <div className={styles.photo}>
+              <Shot item={active} like={group.items[0]} zoomed={zoomed} pan={pan} onPan={setPan} onTap={zoom} />
+            </div>
+            <div className={styles.caption}>
+              {keepButton(active)}
+              {active.id === best && <span>Sharpest</span>}
+              <span className="muted">{clock(active.taken)}</span>
+            </div>
+            <ul className={styles.strip}>
+              {group.items.map((item, i) => (
+                <li key={item.id}>
+                  <button aria-current={item === active || undefined} aria-label={`Show shot ${i + 1}${keep.includes(item.id) ? ", kept" : ""}${item.id === best ? ", sharpest" : ""}`} onClick={() => setShown(item.id)}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={fileUrl(item, "thumb")} alt="" draggable={false} />
+                    {keep.includes(item.id) && (
+                      <span className={styles.mark}>
+                        <CheckIcon />
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {group && room.w > 0 && !single && (
+          <ul className={styles.tiles} style={{ gridTemplateColumns: `repeat(${bestColumns(group.items, room)}, minmax(0, 1fr))` }}>
+            {group.items.map((item, i) => (
+              <li key={item.id} className={keep.includes(item.id) ? styles.kept : undefined}>
+                <div className={styles.photo}>
+                  <Shot item={item} like={group.items[0]} zoomed={zoomed} pan={pan} onPan={setPan} onTap={() => toggle(item.id)} />
+                </div>
+                <div className={styles.caption}>
+                  {keepButton(item)}
+                  {item.id === best && <span>Sharpest</span>}
+                  {i < 9 && <kbd className="muted">{i + 1}</kbd>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {group && (
+        <footer className={styles.bottom}>
+          <div className={styles.tools}>
+            <button className="icon" aria-label="Previous set" disabled={at === 0} onClick={() => go(at - 1)}>
+              <BackIcon />
+            </button>
+            <button
+              className="icon"
+              aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}
+              aria-pressed={zoomed}
+              onClick={(e) => {
+                release(e);
+                zoom();
+              }}
+            >
+              <ZoomIcon />
+            </button>
+            <div className={styles.switch} role="group" aria-label="Put kept shots in">
+              {(["album", "share"] as const).map((c) => (
+                <button key={c} aria-pressed={choice === c} onClick={() => setChoice(c)}>
+                  {c === "album" ? "Album" : "Share"}
+                </button>
+              ))}
+            </div>
+            <button className="text-button" disabled={busy} onClick={() => confirm([])}>
+              Reject all
+            </button>
+            <button className="icon" aria-label={group.resolved ? "Next set" : "Skip this set"} onClick={() => go(at + 1)}>
+              <NextIcon />
+            </button>
+          </div>
+          <button className={`button primary ${styles.confirm}`} disabled={!keep.length || busy} onClick={() => confirm(keep)}>
+            {action}
+          </button>
+        </footer>
+      )}
+    </main>
+  );
+}
