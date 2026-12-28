@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
+from unittest import mock
 
-from media import auth
+from media import auth, files
 from media.models import Device, Group, Media, PairCode, Vote
 
 from .base import SorterTest
@@ -109,3 +110,47 @@ class ApiTest(SorterTest):
         self.sign_in(self.friend)
         Device.objects.filter(person=self.friend).delete()
         self.assertEqual(self.client.get("/api/me").status_code, 401)
+
+    def test_many_votes_at_once(self):
+        a, b, c = self.ids
+        self.vote(["album", "album"])
+        self.sign_in(self.friend)
+        url = "/api/votes"
+        r = self.post(url, {"votes": [{"id": a, "choice": "share"}, {"id": b, "choice": None}, {"id": 999, "choice": "album"}]}).json()["votes"]
+        self.assertEqual(r, {str(a): {str(self.owner.id): "album", str(self.friend.id): "share"}, str(b): {}})
+        self.post(url, {"votes": [{"id": a, "choice": "reject"}, {"id": c, "choice": "maybe"}]})
+        self.assertEqual(dict(Vote.objects.filter(person=self.friend).values_list("media_id", "choice")), {a: "reject", c: "maybe"})
+        for bad in ({"votes": [{"id": a, "choice": "x"}]}, {"votes": "x"}, {}, {"votes": [{"id": "a", "choice": None}]}):
+            self.assertEqual(self.post(url, bad).status_code, 400, bad)
+
+    def test_moving_files_waits_for_running_tasks(self):
+        self.sign_in()
+        with files.exclusive(), mock.patch("media.finish.undo_last") as undo, mock.patch("media.space.trash_rejects") as trash:
+            for path in ("undo", "trash"):
+                self.assertContains(self.post(f"/api/trips/{self.trip.id}/{path}", {"confirm": True}), "Wait", status_code=400)
+        self.assertFalse(undo.called or trash.called)
+
+    def test_one_task_at_a_time(self):
+        self.sign_in()
+        self.assertEqual(self.post(f"/api/trips/{self.trip.id}/finish").status_code, 200)
+        self.assertEqual(self.post(f"/api/trips/{self.trip.id}/finish").status_code, 400)
+
+    def test_old_devices_must_pair_again(self):
+        self.sign_in()
+        Device.objects.update(created_at=datetime.now() - timedelta(days=181))
+        self.assertEqual(self.client.get("/api/me").status_code, 401)
+
+    def test_folders_on_the_mac_stay_private(self):
+        self.trip.sources.update(skipped=[{"file": "a", "problem": "/Users/someone/secret"}])
+        Media.objects.filter(id=self.ids[0]).update(error="/Users/someone/secret")
+        self.trip.jobs.create(kind="import", state="failed", error="/Users/someone/secret", message="/Users/someone/secret")
+        for person, shown in ((self.friend, False), (self.owner, True)):
+            self.sign_in(person)
+            text = self.client.get(f"/api/trips/{self.trip.id}").content.decode() + self.client.get(f"/api/trips/{self.trip.id}/media").content.decode()
+            self.assertEqual("secret" in text, shown)
+
+    def test_headers(self):
+        self.sign_in()
+        r = self.client.get("/api/me")
+        self.assertEqual((r["X-Content-Type-Options"], r["Cache-Control"]), ("nosniff", "no-store"))
+        self.assertIn("immutable", self.client.get(f"/files/{self.ids[0]}/thumb")["Cache-Control"])

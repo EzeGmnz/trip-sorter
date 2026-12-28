@@ -67,7 +67,8 @@ test("freeing the camera takes a check and three separate confirmations", async 
   await page.getByRole("button", { name: "Delete from camera or card" }).click();
   await expect(dialog.getByRole("heading")).toHaveText("Delete 3 files (2.5 GB) from the camera or card?");
   await dialog.getByRole("button", { name: "Continue" }).dblclick();
-  await expect(dialog.getByRole("heading")).toHaveText("These files can't be recovered from the camera. The originals stay on this Mac.");
+  await expect(dialog.getByRole("heading")).toHaveText("These files can't be recovered from the camera");
+  await expect(dialog.getByText("The originals stay on this Mac.")).toBeVisible();
   await expect(cancel).toBeFocused();
   expect(answers()).toHaveLength(1);
 
@@ -94,4 +95,64 @@ test("only the owner can finish", async ({ page, mac }) => {
   await page.goto("/trips/1");
   await expect(page.getByRole("link", { name: /Grid/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Finish|Add photos/ })).toHaveCount(0);
+});
+
+test("the camera steps say plainly when rejects are only in the Trash", async ({ page, mac }) => {
+  mac.space.album_verified = true;
+  mac.trashed = 2;
+  await page.goto("/trips/1/finish");
+  await page.getByRole("button", { name: "Check the camera or card" }).click();
+  await page.getByRole("button", { name: "Delete from camera or card" }).click();
+  const dialog = page.getByRole("dialog");
+  const warning = dialog.getByText("2 of these are rejects you moved to the Trash. After this they can only be recovered from there, and not at all once the Trash is emptied.");
+  await expect(warning).toBeVisible();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByText("Step 2 of 3")).toBeVisible();
+  await expect(warning).toBeVisible();
+  await expect(dialog.getByText("The other 1 original stays on this Mac.")).toBeVisible();
+  await expect(dialog.getByText("The originals stay on this Mac.")).toBeHidden();
+});
+
+test("Google Photos: set up once, sign in, upload and confirm", async ({ page, mac }) => {
+  await page.goto("/trips/1/finish");
+  await expect(page.getByRole("button", { name: "Finish trip" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Google Photos" })).toBeHidden();
+  mac.trip.finished = true;
+  await page.reload();
+  await expect(page.getByText("Trip Sorter can only see albums it made itself")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Photos Library API" })).toHaveAttribute("href", "https://console.cloud.google.com/apis/library/photoslibrary.googleapis.com");
+  await page.getByRole("button", { name: "Choose the downloaded file" }).click();
+  await page.getByRole("button", { name: "Sign in to Google" }).click();
+  await expect(page.getByRole("button", { name: "Waiting for Google" })).toBeDisabled();
+  mac.google = { configured: true, connected: true, account: "sam@example.com" };
+  await expect(page.getByText("Signed in as sam@example.com")).toBeVisible();
+  await expect(page.getByText("143 files, 200 MB.")).toBeVisible();
+  await page.getByRole("button", { name: "Upload album" }).click();
+  await expect(page.getByText("You can leave this page")).toBeVisible();
+  await expect(page.getByText("Album confirmed in Google Photos: 143 of 143 files")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open the album" })).toHaveAttribute("href", "https://photos.google.com/album/1");
+  await expect(page.getByRole("button", { name: "Upload again" })).toBeHidden();
+  // Confirming the album is what unlocks the camera.
+  await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeEnabled();
+  expect(mac.sent("google")).toEqual([{ action: "setup" }, { action: "connect" }]);
+
+  await page.getByRole("button", { name: "Finish again" }).click();
+  await expect(page.getByText("The album folder changed since the last upload")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upload again" })).toBeEnabled();
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.getByRole("button", { name: "Sign in to Google" })).toBeVisible();
+});
+
+test("Google Photos: an upload with problems isn't confirmed", async ({ page, mac }) => {
+  mac.trip.finished = true;
+  mac.google = { configured: true, connected: true, account: "" };
+  mac.uploadResult = { ...mac.uploadResult, uploaded: 141, already: 0, removed: 2, problems: [{ file: "P1.jpg", problem: "Google refused it" }] };
+  await page.goto("/trips/1/finish");
+  await page.getByRole("button", { name: "Upload album" }).click();
+  await expect(page.getByText("141 of 143 files are in Google Photos.")).toBeVisible();
+  await expect(page.getByText("2 files no longer in the album were taken out of it.")).toBeVisible();
+  await page.getByText("1 file had a problem").click();
+  await expect(page.getByText("Google refused it")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upload again" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeDisabled();
 });

@@ -8,6 +8,7 @@ const DOING: Record<Job["kind"], string> = {
   import: "Adding photos and videos",
   analyze: "Getting previews ready",
   finish: "Finishing the trip",
+  upload: "Uploading the album",
   check: "Comparing the camera with this Mac",
   erase: "Deleting from the camera or card",
 };
@@ -16,6 +17,7 @@ const FAILED: Record<Job["kind"], string> = {
   import: "Adding photos stopped",
   analyze: "Previews stopped",
   finish: "Finishing stopped",
+  upload: "The upload stopped",
   check: "The check stopped",
   erase: "Deleting stopped",
 };
@@ -25,9 +27,9 @@ export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][
   const shown = jobs.filter((j) => (!kinds || kinds.includes(j.kind)) && (isActive(j) || (j.state === "failed" && jobs.find((k) => k.kind === j.kind) === j)));
   if (!shown.length) return null;
   return (
-    <ul className="stack" style={{ justifyItems: "stretch", marginBottom: 20 }}>
+    <ul className="stack" style={{ justifyItems: "stretch", marginBottom: 24 }}>
       {shown.map((job) => (
-        <li key={job.id} className="stack" style={{ justifyItems: "stretch", gap: 6 }}>
+        <li key={job.id} className="stack" style={{ justifyItems: "stretch", gap: 8 }}>
           {job.state === "failed" ? (
             <p role="alert">
               {FAILED[job.kind]}. {job.error}

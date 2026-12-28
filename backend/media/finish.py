@@ -153,22 +153,26 @@ def finish(trip, progress):
                         row[key] = make(folder / f"{name}.jpg", lambda p, box=box, size=size: save_jpeg(
                             image.resize(size, Image.Resampling.LANCZOS, box=box), m, p, place=False))
                     row["note"] = ", ".join(notes)
-            except (OSError, ValueError, UserError) as e:
-                problems.append({"file": m.filename, "problem": str(e)})
+            except Exception as e:
+                problems.append({"file": m.filename, "problem": str(e) or type(e).__name__})
                 continue
             rows.append(row)
         for n, m in enumerate(rejected):
             progress(len(chosen) + n, total, m.filename)
             folder = files.rejects_dir(trip, m.kind)
+            folder.mkdir(parents=True, exist_ok=True)
             entry = {"media": m.id, "files": []}
             moves.append(entry)
             for p in [m.path, *m.companions]:
                 if Path(p).exists():
-                    entry["files"].append([p, str(files.move(p, folder))])
+                    # Written down before it happens, so an interruption at any point can be undone.
+                    target = str(files.free_path(folder, Path(p).name))
+                    entry["files"].append([p, target])
+                    action.save()
+                    os.rename(p, target)
             moved = dict(entry["files"])
             m.path, m.companions, m.state = moved.get(m.path, m.path), [moved.get(c, c) for c in m.companions], Media.REJECTED
             m.save()
-            action.save()
         write_lists(trip, review, rows, in_google, created, record)
     finally:
         action.save()
@@ -202,7 +206,7 @@ def undo_last(trip):
         return None
     kept = []
     for entry in action.details["moves"]:
-        m = Media.objects.filter(id=entry["media"], state=Media.REJECTED).first()
+        m = Media.objects.filter(id=entry["media"]).exclude(state=Media.TRASHED).first()
         if not m:
             continue
         back = {}

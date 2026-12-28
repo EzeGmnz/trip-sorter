@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import secrets
 from datetime import datetime, timedelta
 from functools import wraps
@@ -8,7 +9,9 @@ from django.http import JsonResponse
 
 from .models import Device, PairCode, Person
 
+logger = logging.getLogger(__name__)
 COOKIE = "trip_sorter"
+MAX_AGE = timedelta(days=180)
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 
@@ -40,12 +43,20 @@ class DeviceMiddleware:
 
     def __call__(self, request):
         token = request.COOKIES.get(COOKIE)
-        device = token and Device.objects.filter(token_hash=digest(token)).select_related("person").first()
+        device = token and Device.objects.filter(token_hash=digest(token), created_at__gt=datetime.now() - MAX_AGE).select_related("person").first()
         request.person = device.person if device else None
         # Other sites can't send this content type without a CORS check, which we never pass.
         if request.method not in ("GET", "HEAD") and request.content_type != "application/json":
             return JsonResponse({"error": "JSON only"}, status=415)
-        return self.get_response(request)
+        response = self.get_response(request)
+        # Next.js doesn't add its own headers to responses it passes along.
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Referrer-Policy"] = "no-referrer"
+        response["X-Frame-Options"] = "DENY"
+        response["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+        response["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.setdefault("Cache-Control", "no-store")
+        return response
 
 
 def api(*methods, owner=False, public=False):
@@ -62,11 +73,16 @@ def api(*methods, owner=False, public=False):
                 try:
                     request.data = json.loads(request.body or b"{}")
                 except ValueError:
+                    request.data = None
+                if not isinstance(request.data, dict):
                     return JsonResponse({"error": "Invalid JSON"}, status=400)
             try:
                 result = view(request, *args, **kwargs)
             except UserError as e:
                 return JsonResponse({"error": str(e)}, status=400)
+            except (TypeError, ValueError, AttributeError, KeyError):
+                logger.exception("Bad request to %s", request.path)
+                return JsonResponse({"error": "That request didn't make sense"}, status=400)
             return JsonResponse(result) if isinstance(result, dict) else result
         return inner
     return wrap

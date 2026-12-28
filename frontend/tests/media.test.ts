@@ -1,31 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { byDay, byTime, countChoices, finishPlan, groupsOf, matches, sharpest, withVote, type Filter } from "@/lib/media";
+import { byDay, byTime, countChoices, finishPlan, groupsOf, highlights, reuseItems, sharpest, swipesSaved, withVote } from "@/lib/media";
 import { make } from "./make";
 
 const ME = 1;
 
-describe("filters", () => {
+it("counts each choice, and unreadable files apart", () => {
+  const items = [make(1), make(2, { votes: { 1: "maybe" } }), make(3, { votes: { 1: "album" } }), make(4, { votes: { 2: "share" } }), make(5, { error: "Damaged" })];
+  expect(countChoices(items, ME)).toEqual({ todo: 2, share: 0, album: 1, maybe: 1, reject: 0, unreadable: 1, total: 4 });
+});
+
+describe("a refreshed list", () => {
+  const before = [make(1, { face: [0, 0, 1, 1] }), make(2)];
+
+  it("is the same list when nothing changed", () => {
+    expect(reuseItems(before, [make(1, { face: [0, 0, 1, 1] }), make(2)])).toBe(before);
+  });
+
+  it("keeps every item that didn't change", () => {
+    const after = reuseItems(before, [make(1, { face: [0, 0, 1, 1] }), make(2, { votes: { 1: "album" } }), make(3)]);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+    expect(after.map((m) => m.id)).toEqual([1, 2, 3]);
+  });
+});
+
+it("picks photos that stand for the trip", () => {
   const items = [
-    make(1),
-    make(2, { votes: { 1: "maybe", 2: "album" } }),
-    make(3, { soft: true, votes: { 1: "album", 2: "album" } }),
-    make(4, { kind: "video", votes: { 2: "share" } }),
-    make(5, { error: "Damaged" }),
+    make(1, { votes: { 1: "reject" } }),
+    make(2, { group: 5, votes: { 1: "album" } }),
+    make(3, { group: 5, votes: { 1: "share" } }),
+    make(4, { votes: { 1: "share" } }),
+    make(5, { kind: "video", votes: { 1: "share" } }),
+    make(6),
+    make(7, { error: "Damaged" }),
   ];
-  const ids = (filter: Filter) => items.filter((m) => matches(m, filter, ME)).map((m) => m.id);
-
-  it("picks the right items and never the unreadable ones", () => {
-    expect(ids("todo")).toEqual([1, 4]);
-    expect(ids("all")).toEqual([1, 2, 3, 4]);
-    expect(ids("soft")).toEqual([3]);
-    expect(ids("video")).toEqual([4]);
-    expect(ids("maybe")).toEqual([2]);
-    expect(ids("disagree")).toEqual([2]);
-  });
-
-  it("counts each choice", () => {
-    expect(countChoices(items, ME)).toEqual({ todo: 2, share: 0, album: 1, maybe: 1, reject: 0, unreadable: 1, total: 4 });
-  });
+  expect(highlights(items, ME, 6).map((m) => m.id)).toEqual([2, 4, 6]);
+  expect(highlights(items, ME, 1).map((m) => m.id)).toEqual([4]);
 });
 
 it("hides others' votes again when someone other than the owner takes theirs back", () => {
@@ -52,6 +62,11 @@ describe("similar shots", () => {
     expect(groupsOf(voted, { 9: false }, 2, false)[0].resolved).toBe(true);
     expect(groupsOf(items.map((m) => withVote(m, 2, "maybe", false)), { 9: true }, 2, false)[0].resolved).toBe(false);
     expect(groupsOf(items, { 9: true }, ME, true)[0].resolved).toBe(true);
+  });
+
+  it("knows how many swipes settling them saves", () => {
+    expect(swipesSaved(groupsOf(items, {}, ME, true), ME)).toBe(1);
+    expect(swipesSaved(groupsOf(items, { 9: true }, ME, true), ME)).toBe(0);
   });
 
   it("marks the sharpest only when one clearly leads", () => {

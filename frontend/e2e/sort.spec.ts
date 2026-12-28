@@ -1,9 +1,14 @@
-import { card, drag, expect, test } from "./mac";
+import { card, drag, expect, test, touches } from "./mac";
 
 const at = (id: number) => ({ "data-id": String(id) });
 
 async function expectCard(page: Parameters<typeof card>[0], id: number) {
   await expect(card(page)).toHaveAttribute("data-id", at(id)["data-id"]);
+}
+
+async function middle(page: Parameters<typeof card>[0]) {
+  const box = (await card(page).boundingBox())!;
+  return [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
 }
 
 test("dragging in each direction makes a choice", async ({ page, mac }) => {
@@ -43,21 +48,291 @@ test("a drag shows where it leads, and a small one springs back", async ({ page,
 test.describe("by touch", () => {
   test.use({ hasTouch: true });
 
-  test("a flick is enough", async ({ page, mac, browserName }) => {
-    test.skip(browserName !== "chromium", "Only Chrome can send real touch movement from a test");
+  test.beforeEach(async ({ page }) => {
     await page.goto("/trips/1/sort");
     await expectCard(page, 1);
-    const touch = await page.context().newCDPSession(page);
-    const box = (await card(page).boundingBox())!;
-    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-    const send = (type: "touchStart" | "touchMove" | "touchEnd", dy: number) =>
-      touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: y + dy }] });
-    await send("touchStart", 0);
-    for (const dy of [-20, -40, -60]) await send("touchMove", dy);
-    await send("touchEnd", 0);
+  });
+
+  test("a flick is enough", async ({ page, mac }) => {
+    const touch = await touches(page);
+    const [x, y] = await middle(page);
+    await touch("touchStart", [[x, y]]);
+    for (const dy of [-20, -40, -60]) await touch("touchMove", [[x, y + dy]]);
+    await touch("touchEnd", []);
     await expectCard(page, 2);
     await expect.poll(() => mac.vote(1)).toBe("share");
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test("a pinch zooms and never swipes", async ({ page, mac }) => {
+    const touch = await touches(page);
+    const [x, y] = await middle(page);
+    // The first finger already moved enough to look like a swipe.
+    await touch("touchStart", [[x, y]]);
+    await touch("touchMove", [[x + 40, y]]);
+    await touch("touchStart", [[x + 40, y], [x - 40, y]]);
+    await touch("touchMove", [[x + 90, y], [x - 90, y]]);
+    await touch("touchMove", [[x + 130, y], [x - 130, y]]);
+    await expect(page.getByTestId("zoomed")).toBeVisible();
+    await expect(page.getByTestId("hint")).toBeHidden();
+    // One finger lifts and the other flies off to the side.
+    await touch("touchEnd", [[x + 130, y]]);
+    await touch("touchMove", [[x - 60, y]]);
+    await touch("touchEnd", []);
+    await expectCard(page, 1);
+    await expect(page.getByTestId("zoomed")).toBeVisible();
+
+    // Pinched back to the whole photo.
+    await touch("touchStart", [[x + 140, y], [x - 140, y]]);
+    await touch("touchMove", [[x + 20, y], [x - 20, y]]);
+    await touch("touchEnd", [[x + 20, y]]);
+    await touch("touchMove", [[x + 160, y]]);
+    await touch("touchEnd", []);
+    await expect(page.getByTestId("zoomed")).toBeHidden();
+    await expectCard(page, 1);
+    expect(mac.requests).toEqual([]);
+  });
+
+  test("a double tap zooms and one finger then pans", async ({ page, mac }) => {
+    const touch = await touches(page);
+    const [x, y] = await middle(page);
+    const tap = async () => {
+      await touch("touchStart", [[x, y]]);
+      await touch("touchEnd", []);
+    };
+    await tap();
+    await tap();
+    const photo = page.getByTestId("zoomed").locator("img").first();
+    await expect(photo).toBeVisible();
+    // A single tap would have zoomed out again by now.
+    await page.waitForTimeout(400);
+    const before = (await photo.boundingBox())!;
+    await touch("touchStart", [[x, y]]);
+    await touch("touchMove", [[x + 30, y]]);
+    await touch("touchMove", [[x + 60, y]]);
+    await touch("touchEnd", []);
+    await expect.poll(async () => Math.round((await photo.boundingBox())!.x - before.x)).toBe(60);
+    await expectCard(page, 1);
+    await tap();
+    await tap();
+    await expect(page.getByTestId("zoomed")).toBeHidden();
+    expect(mac.requests).toEqual([]);
+  });
+
+  test("the left edge is left to Safari's swipe back", async ({ page, mac }) => {
+    const touch = await touches(page);
+    const [, y] = await middle(page);
+    await touch("touchStart", [[6, y]]);
+    for (const x of [80, 160, 240]) await touch("touchMove", [[x, y]]);
+    await touch("touchEnd", []);
+    await page.waitForTimeout(300);
+    await expectCard(page, 1);
+    expect(mac.requests).toEqual([]);
+  });
+
+  test("turning the phone mid-drag puts the photo back", async ({ page, mac }) => {
+    const touch = await touches(page);
+    const [x, y] = await middle(page);
+    await touch("touchStart", [[x, y]]);
+    await touch("touchMove", [[x + 60, y]]);
+    await touch("touchMove", [[x + 150, y]]);
+    await expect(page.getByTestId("hint")).toHaveText("Album");
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(page.getByTestId("hint")).toBeHidden();
+    await touch("touchEnd", []);
+    await page.waitForTimeout(300);
+    await expectCard(page, 1);
+    await expect(card(page)).toHaveCSS("transform", "none");
+    expect(mac.requests).toEqual([]);
+  });
+});
+
+for (const [what, event] of [["switching apps", "blur"], ["locking the phone", "visibilitychange"]]) {
+  test(`${what} mid-drag puts the photo back`, async ({ page, mac }) => {
+    await page.goto("/trips/1/sort");
+    await expectCard(page, 1);
+    const [x, y] = await middle(page);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 180, y, { steps: 4 });
+    await expect(page.getByTestId("hint")).toHaveText("Album");
+    await page.evaluate((name) => {
+      if (name === "blur") return window.dispatchEvent(new Event("blur"));
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, event);
+    await expect(page.getByTestId("hint")).toBeHidden();
+    await page.mouse.move(x + 220, y);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    await expectCard(page, 1);
+    await expect(card(page)).toHaveCSS("transform", "none");
+    expect(mac.requests).toEqual([]);
+  });
+}
+
+test("a video stops when its card or the page is left", async ({ page, mac }) => {
+  for (const id of [1, 2]) mac.change(id, { kind: "video", seconds: 9 });
+  await page.addInitScript(() => {
+    const playing = new Set<string>();
+    Object.assign(window, { playing });
+    HTMLMediaElement.prototype.play = function () {
+      playing.add(this.getAttribute("aria-label")!);
+      return Promise.resolve();
+    };
+    HTMLMediaElement.prototype.pause = function () {
+      playing.delete(this.getAttribute("aria-label")!);
+    };
+  });
+  const playing = () => page.evaluate(() => [...(window as unknown as { playing: Set<string> }).playing]);
+  await page.goto("/trips/1/sort");
+  await expect.poll(playing).toEqual(["Video P1.jpg"]);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(playing).toEqual(["Video P2.jpg"]);
+  await page.getByRole("link", { name: "Back to trip" }).click();
+  await expect(page.getByRole("link", { name: "Keep sorting" })).toBeVisible();
+  expect(await playing()).toEqual([]);
+  await page.goBack();
+  await expect.poll(playing).toEqual(["Video P2.jpg"]);
+});
+
+test("choosing while a photo is still turning keeps both", async ({ page, mac }) => {
+  await page.goto("/trips/1/sort");
+  await expectCard(page, 1);
+  await page.keyboard.press("r");
+  await page.keyboard.press("ArrowRight");
+  await expectCard(page, 2);
+  await expect.poll(() => [mac.vote(1), mac.items[0].v]).toEqual(["album", 2]);
+  await expect(page.getByText("Turning")).toBeHidden();
+  await expectCard(page, 2);
+  await expect(page.getByText("1 of 6 sorted")).toBeVisible();
+});
+
+test("fast repeated keys each count once", async ({ page, mac }) => {
+  await page.goto("/trips/1/sort");
+  await expectCard(page, 1);
+  for (const key of ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft"]) await page.keyboard.press(key);
+  await expect(page.getByRole("heading", { name: "All sorted" })).toBeVisible();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("z");
+  await expectCard(page, 1);
+  await expect.poll(() => mac.items.filter((m) => mac.vote(m.id)).length).toBe(0);
+});
+
+test("undo comes back to the whole photo, not the zoom it was left in", async ({ page }) => {
+  await page.goto("/trips/1/sort");
+  await expectCard(page, 1);
+  await page.keyboard.press("Space");
+  await expect(page.getByTestId("zoomed")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expectCard(page, 2);
+  await page.keyboard.press("z");
+  await expectCard(page, 1);
+  await expect(page.getByTestId("zoomed")).toBeHidden();
+});
+
+test("a photo that fails to load offers a retry, and sorting goes on", async ({ page, mac }) => {
+  mac.broken.add(1);
+  await page.goto("/trips/1/sort");
+  await expect(card(page).getByText("This one didn't load")).toBeVisible();
+  mac.broken.clear();
+  await card(page).getByRole("button", { name: "Try again" }).click();
+  await expect(card(page).getByText("This one didn't load")).toBeHidden();
+  await expect(card(page).getByRole("img")).toHaveJSProperty("complete", true);
+  await expectCard(page, 1);
+});
+
+test("a choice made in another tab or on another device shows up", async ({ page, mac, context }) => {
+  await page.goto("/trips/1/sort");
+  await expectCard(page, 1);
+  const other = await context.newPage();
+  await mac.connect(other);
+  await other.goto("/trips/1/sort");
+  await expectCard(other, 1);
+  await other.keyboard.press("ArrowRight");
+  await expectCard(page, 2);
+  mac.change(2, { votes: { 1: "album" } });
+  // Coming back to the page asks the Mac again, once.
+  await page.waitForTimeout(2100);
+  const asked: string[] = [];
+  page.on("request", (r) => r.url().includes("/api/") && asked.push(new URL(r.url()).pathname));
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expectCard(page, 3);
+  expect(asked.sort()).toEqual(["/api/trips/1", "/api/trips/1/media"]);
+});
+
+test("comparing similar shots comes back to the same place", async ({ page, mac }) => {
+  for (const id of [3, 4]) mac.change(id, { group: 6 });
+  mac.groups = { 6: false };
+  await page.goto("/trips/1");
+  await page.getByRole("link", { name: "Start sorting" }).click();
+  await expectCard(page, 1);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expectCard(page, 3);
+  await page.getByRole("link", { name: "2 similar" }).click();
+  await expect(page.getByRole("heading", { name: "Duplicates" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to sorting" }).click();
+  await expectCard(page, 3);
+  await page.getByRole("link", { name: "2 similar" }).click();
+  await expect(page.getByRole("button", { name: "Choose what to keep" })).toBeVisible();
+  await page.keyboard.press("1");
+  await page.getByRole("button", { name: "Keep 1, reject 1" }).click();
+  await expectCard(page, 5);
+  await expect(page.getByText("4 of 6 sorted")).toBeVisible();
+  // Undo still reaches the choices made before the detour.
+  await page.keyboard.press("z");
+  await expectCard(page, 2);
+  await page.goBack();
+  await expect(page.getByRole("link", { name: "Keep sorting" })).toBeVisible();
+});
+
+test.describe("the first time on a device", () => {
+  test.use({ learned: false });
+
+  test("the lesson goes away for good after one key, which still counts", async ({ page, mac }) => {
+    await page.goto("/trips/1/sort");
+    await expect(page.getByRole("note", { name: "How to sort" })).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("note", { name: "How to sort" })).toBeHidden();
+    await expectCard(page, 2);
+    await expect.poll(() => mac.vote(1)).toBe("album");
+    await page.reload();
+    await expectCard(page, 2);
+    await expect(page.getByRole("note", { name: "How to sort" })).toBeHidden();
+  });
+
+  test("a tap or opening filters ends the lesson without zooming", async ({ page }) => {
+    const lesson = page.getByRole("note", { name: "How to sort" });
+    await page.goto("/trips/1/sort");
+    await expect(lesson).toBeVisible();
+    await page.getByRole("button", { name: /^Filter/ }).click();
+    await expect(lesson).toBeHidden();
+    await page.keyboard.press("Escape");
+    const [x, y] = await middle(page);
+    await page.mouse.click(x, y - 90);
+    await expect(lesson).toBeHidden();
+    await expect(page.locator("img[src*='/full']")).toHaveCount(0);
+    await expectCard(page, 1);
+  });
+
+  test("the lesson lets swipes through and can be dismissed", async ({ page }) => {
+    await page.goto("/trips/1/sort");
+    await page.getByRole("button", { name: "Got it" }).click();
+    await expect(page.getByRole("note", { name: "How to sort" })).toBeHidden();
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await expect(page.getByRole("note", { name: "How to sort" })).toBeVisible();
+    const [x, y] = await middle(page);
+    await page.mouse.move(x, y - 90);
+    await page.mouse.down();
+    await page.mouse.move(x - 220, y - 90, { steps: 6 });
+    await page.mouse.up();
+    await expectCard(page, 2);
+    await expect(page.getByRole("note", { name: "How to sort" })).toBeHidden();
   });
 });
 
@@ -74,21 +349,6 @@ test("arrow keys choose and Z takes it back", async ({ page, mac }) => {
   await expectCard(page, 1);
   await expect.poll(() => [mac.vote(1), mac.vote(2)]).toEqual([null, null]);
   await expect(page.getByText("0 of 6 sorted")).toBeVisible();
-});
-
-test("the buttons do the same, and undo restores an earlier choice", async ({ page, mac }) => {
-  mac.change(1, { votes: { 1: "maybe" } });
-  await page.goto("/trips/1/sort");
-  await expectCard(page, 2);
-  await page.getByRole("button", { name: /Filter/ }).click();
-  await page.getByRole("dialog").getByRole("button", { name: /^Not sure/ }).click();
-  await expectCard(page, 1);
-  await page.getByRole("button", { name: "Share" }).click();
-  await expect(page.getByText("That's everything in Not sure")).toBeVisible();
-  await expect.poll(() => mac.vote(1)).toBe("share");
-  await page.getByRole("button", { name: "Undo" }).click();
-  await expectCard(page, 1);
-  await expect.poll(() => mac.vote(1)).toBe("maybe");
 });
 
 test("Space zooms to the subject and loads the full photo only then", async ({ page }) => {
@@ -134,7 +394,7 @@ test("turning a guessed photo offers to fix the next ones", async ({ page, mac }
   await expectCard(page, 1);
   await page.keyboard.press("r");
   await page.getByRole("button", { name: "Also fix the next photos" }).click();
-  await expect(page.getByText("Turned 2 more photos.")).toBeVisible();
+  await expect(page.getByText("Turned 2 more photos")).toBeVisible();
   expect(mac.sent("media/1/rotate")).toEqual([{}, { following: 1 }]);
 });
 
@@ -146,8 +406,9 @@ test("another person's choice shows only after making your own", async ({ page, 
   await expect(page.getByText("Sam: No")).toBeHidden();
   await page.keyboard.press("ArrowRight");
   await expectCard(page, 2);
-  await page.getByRole("button", { name: /Filter/ }).click();
-  await expect(page.getByRole("button", { name: /We disagree/ })).toBeHidden();
+  await page.getByRole("button", { name: "Filters" }).click();
+  await expect(page.getByLabel("Videos")).toBeVisible();
+  await expect(page.getByLabel("We disagree")).toBeHidden();
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Back to trip" }).click();
   await page.getByRole("link", { name: /Grid/ }).click();
@@ -161,18 +422,4 @@ test("the end says what to do next", async ({ page, mac }) => {
   await expect(page.getByRole("heading", { name: "All sorted" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Compare the ones you weren't sure about (1)" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Finish the trip" })).toBeVisible();
-});
-
-test("the grid opens a photo where the choice can change", async ({ page, mac, isMobile }) => {
-  await page.goto("/trips/1/grid");
-  await page.getByRole("button", { name: "Photo P2.jpg, not sorted" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Album" }).click();
-  await expect.poll(() => mac.vote(2)).toBe("album");
-  await page.keyboard.press("ArrowRight");
-  await expect(dialog.getByText("P3.jpg").last()).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  // Safari doesn't focus a button that's tapped, so there's nothing to return to there.
-  if (!isMobile) await expect(page.getByRole("button", { name: "Photo P2.jpg, Album" })).toBeFocused();
 });

@@ -1,0 +1,24 @@
+.sheet {
+  display: grid;
+  gap: 4px;
+}
+
+.sheet > div {
+  display: flex;
+  gap: 4px;
+}
+
+.sheet span {
+  position: relative;
+  flex-basis: 0;
+  min-width: 0;
+  background: var(--raised);
+}
+
+.sheet img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

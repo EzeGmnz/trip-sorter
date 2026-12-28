@@ -22,4 +22,7 @@ export const duration = (seconds: number) => `${Math.floor(Math.round(seconds) /
 export const dayName = (day: string) =>
   day ? new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "No date";
 
+export const shortDay = (day: string, weekday = false) =>
+  day ? new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(weekday && { weekday: "short" }) }).replace(",", "") : "No date";
+
 export const clock = (taken: string | null) => taken?.slice(11, 16) ?? "";

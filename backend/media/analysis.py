@@ -13,7 +13,6 @@ from django.conf import settings
 from PIL import Image
 
 from . import files, helper
-from .auth import UserError
 from .models import Group, Media
 
 TILES = 24
@@ -200,7 +199,8 @@ def analyze(trip, progress):
     def attempt(m):
         try:
             return m, (prepare(m) if m.kind == Media.PHOTO else prepare_video(m)), ""
-        except (OSError, ValueError, SyntaxError, UserError, cv2.error) as e:
+        except Exception as e:
+            # One unreadable file must never stop the rest.
             return m, None, str(e) or type(e).__name__
 
     with ThreadPoolExecutor(5) as pool:

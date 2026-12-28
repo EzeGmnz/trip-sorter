@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fileUrl, type Choice, type Item } from "@/lib/api";
-import { decide, EXIT, speedOf, type Vector } from "@/lib/swipe";
+import { decide, EXIT, type Vector } from "@/lib/swipe";
+import { isZoomed, type View } from "@/lib/zoom";
 import { PlayIcon } from "./Icons";
-import { Picture, Zoomed } from "./Photo";
+import { Picture, poster, useGestures, ZoomLayers } from "./Photo";
 import styles from "./SwipeCard.module.css";
 
-export const EXIT_TIME = 260;
+export const EXIT_TIME = 200;
 const STILL = { x: 0, y: 0 };
 
 type Props = {
@@ -15,33 +16,37 @@ type Props = {
   role: "current" | "next" | "leaving";
   /** Where the card is going, or where it comes back from after an undo. */
   toward?: Choice;
-  zoomed: boolean;
+  view: View;
+  onView: (view: View) => void;
   sound: boolean;
-  onSoundBlocked: () => void;
+  onSound: (on: boolean) => void;
   onChoose: (choice: Choice) => void;
   onHint: (choice: Choice | null) => void;
-  onTap: () => void;
+  onZoom: () => void;
 };
 
-type Drag = { id: number; x: number; y: number; t: number; w: number; h: number; hint: Choice | null; samples: { x: number; y: number; t: number }[] };
-
 function move(card: HTMLElement, { x, y }: Vector, animated: boolean) {
-  card.style.transition = animated ? `transform ${EXIT_TIME}ms cubic-bezier(0.2, 0.7, 0.3, 1)` : "none";
+  card.style.transition = animated ? `transform ${EXIT_TIME}ms var(--ease)` : "none";
   card.style.transform = x || y ? `translate3d(${x}px, ${y}px, 0) rotate(${(x / card.offsetWidth) * 9}deg)` : "";
   // The next photo shows through as this one moves away.
   const away = Math.min(1, Math.hypot(x, y) / 260);
   card.parentElement?.style.setProperty("--away", String(away));
 }
 
+const sizeOf = (card: HTMLElement) => ({ w: card.offsetWidth, h: card.offsetHeight });
 const offscreen = (card: HTMLElement, choice: Choice) => ({ x: EXIT[choice].x * card.offsetWidth * 1.15, y: EXIT[choice].y * card.offsetHeight * 1.15 });
 
-export function SwipeCard({ item, role, toward, zoomed, sound, onSoundBlocked, onChoose, onHint, onTap }: Props) {
+export function togglePlay(player: HTMLVideoElement | null | undefined) {
+  if (player?.paused) player.play().catch(() => {});
+  else player?.pause();
+}
+
+export function SwipeCard({ item, role, toward, view, onView, sound, onSound, onChoose, onHint, onZoom }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef<Drag>(undefined);
   const video = useRef<HTMLVideoElement>(null);
-  const [pan, setPan] = useState<Vector>(STILL);
   const [paused, setPaused] = useState(false);
   const mounted = useRef(false);
+  const hint = useRef<Choice | null>(null);
 
   useLayoutEffect(() => {
     const card = ref.current!;
@@ -64,74 +69,40 @@ export function SwipeCard({ item, role, toward, zoomed, sound, onSoundBlocked, o
     if (!playing || !player) return;
     player.muted = !sound;
     player.play().catch(() => {
-      if (sound) onSoundBlocked();
+      if (sound) onSound(false);
       else setPaused(true);
     });
     return () => player.pause();
-  }, [playing, sound, onSoundBlocked]);
+  }, [playing, sound, onSound]);
 
-  function down(e: PointerEvent<HTMLDivElement>) {
-    if (role !== "current" || zoomed) return;
-    if (drag.current) {
-      // A second finger means it isn't a swipe.
-      cancel();
-      return;
-    }
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const t = performance.now();
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t, w: e.currentTarget.offsetWidth, h: e.currentTarget.offsetHeight, hint: null, samples: [{ x: e.clientX, y: e.clientY, t }] };
+  function show(next: Choice | null) {
+    if (hint.current === next) return;
+    hint.current = next;
+    onHint(next);
   }
 
-  function drags(e: PointerEvent<HTMLDivElement>) {
-    const d = drag.current;
-    if (d?.id !== e.pointerId) return;
-    const by = { x: e.clientX - d.x, y: e.clientY - d.y };
-    d.samples.push({ x: e.clientX, y: e.clientY, t: performance.now() });
-    if (d.samples.length > 12) d.samples.shift();
-    move(ref.current!, by, false);
-    const hint = decide(by, STILL, d);
-    if (hint !== d.hint) {
-      d.hint = hint;
-      onHint(hint);
-    }
-  }
-
-  function up(e: PointerEvent<HTMLDivElement>) {
-    const d = drag.current;
-    if (d?.id !== e.pointerId) return;
-    drag.current = undefined;
-    onHint(null);
-    const now = performance.now();
-    const by = { x: e.clientX - d.x, y: e.clientY - d.y };
-    if (Math.hypot(by.x, by.y) < 8) {
-      move(ref.current!, STILL, false);
-      if (now - d.t < 400) tap();
-      return;
-    }
-    const choice = decide(by, speedOf(d.samples, now), d);
-    if (choice) onChoose(choice);
-    else move(ref.current!, STILL, true);
-  }
-
-  function cancel() {
-    if (!drag.current) return;
-    drag.current = undefined;
-    onHint(null);
-    move(ref.current!, STILL, true);
-  }
-
-  function tap() {
-    if (item.kind === "photo") {
-      setPan(STILL);
-      onTap();
-      return;
-    }
-    const player = video.current;
-    if (!player) return;
-    if (player.paused) player.play().catch(() => {});
-    else player.pause();
-  }
+  const gestures = useGestures(ref, {
+    item,
+    view,
+    onView,
+    onTap: () => (item.kind === "photo" ? onZoom() : togglePlay(video.current)),
+    swipe: {
+      move: (by) => {
+        move(ref.current!, by, false);
+        show(decide(by, STILL, sizeOf(ref.current!)));
+      },
+      end: (by, speed) => {
+        show(null);
+        const choice = decide(by, speed, sizeOf(ref.current!));
+        if (choice) onChoose(choice);
+        else move(ref.current!, STILL, true);
+      },
+      cancel: () => {
+        show(null);
+        move(ref.current!, STILL, true);
+      },
+    },
+  });
 
   const name = item.kind === "video" ? `Video ${item.file}` : `Photo ${item.file}`;
   return (
@@ -141,20 +112,16 @@ export function SwipeCard({ item, role, toward, zoomed, sound, onSoundBlocked, o
       aria-hidden={role !== "current"}
       data-testid={role === "current" ? "card" : undefined}
       data-id={item.id}
-      onPointerDown={down}
-      onPointerMove={drags}
-      onPointerUp={up}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
+      {...(role === "current" && gestures)}
     >
-      <Picture src={fileUrl(item, item.kind === "video" ? "frame2" : "view")} alt={name} className={styles.photo} />
+      <Picture src={poster(item)} alt={name} className={styles.photo} />
       {playing && (
         <>
           <video
             ref={video}
             className={styles.photo}
             src={fileUrl(item, "play")}
-            poster={fileUrl(item, "frame2")}
+            poster={poster(item)}
             aria-label={name}
             muted
             playsInline
@@ -170,7 +137,7 @@ export function SwipeCard({ item, role, toward, zoomed, sound, onSoundBlocked, o
           )}
         </>
       )}
-      {role === "current" && zoomed && <Zoomed item={item} pan={pan} onPan={setPan} onTap={onTap} />}
+      {role === "current" && item.kind === "photo" && isZoomed(view) && <ZoomLayers item={item} view={view} />}
     </div>
   );
 }

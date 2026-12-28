@@ -1,7 +1,7 @@
 import type { Choice } from "@/lib/api";
 
 const Icon = ({ d, fill }: { d: string; fill?: boolean }) => (
-  <svg viewBox="0 0 24 24" width="24" height="24" fill={fill ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg viewBox="0 0 24 24" width="20" height="20" fill={fill ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d={d} />
   </svg>
 );

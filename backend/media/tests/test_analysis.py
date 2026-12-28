@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 from django.conf import settings
@@ -79,3 +80,12 @@ class AnalysisTest(SorterTest):
         self.bring_in(Source.FOLDER, p.parent)
         m = Media.objects.get()
         self.assertEqual((m.orientation, m.width > 0, m.taken_at.year), (1, True, 2026))
+
+    def test_one_bad_file_does_not_stop_the_rest(self):
+        self.photos(2)
+        (self.card / "DCIM/bad.NEF").write_bytes(b"not a photo")
+        self.bring_in(analyze=False)
+        with mock.patch("media.helper.stream", return_value=iter([])):
+            result = analysis.analyze(self.trip, lambda *a: None)
+        self.assertEqual(result, {"analyzed": 2, "unreadable": 1})
+        self.assertTrue(Media.objects.get(filename="bad.NEF").error)

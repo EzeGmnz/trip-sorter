@@ -1,6 +1,8 @@
 """Runs the small Swift helper, compiling it when its source changes."""
 import json
+import os
 import subprocess
+import threading
 
 from django.conf import settings
 
@@ -12,7 +14,12 @@ BINARY = settings.DATA_DIR / "helper"
 
 def build():
     if not BINARY.exists() or BINARY.stat().st_mtime < SOURCE.stat().st_mtime:
-        subprocess.run(["swiftc", "-O", "-swift-version", "5", str(SOURCE), "-o", str(BINARY)], check=True, capture_output=True)
+        # Built aside and swapped in, because the server and the worker may both need it.
+        temp = BINARY.with_name(f"helper-{os.getpid()}-{threading.get_ident()}")
+        r = subprocess.run(["swiftc", "-O", "-swift-version", "5", str(SOURCE), "-o", str(temp)], capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(f"The Mac helper didn't compile: {r.stderr[-2000:]}")
+        os.replace(temp, BINARY)
 
 
 def stream(*args, lines=()):

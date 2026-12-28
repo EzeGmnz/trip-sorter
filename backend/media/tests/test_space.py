@@ -19,6 +19,13 @@ def fake_trash(command, *args, lines=()):
 class SpaceTest(SorterTest):
     def setUp(self):
         super().setUp()
+        # Google's side has its own tests, so here it only answers yes once the album is confirmed.
+        def verify(trip, client=None):
+            if not trip.album_verified_at:
+                raise UserError("Upload the album to Google Photos first")
+        p = mock.patch("media.google.verify", verify)
+        p.start()
+        self.addCleanup(p.stop)
         self.originals = self.photos(3)
         self.bring_in()
 
@@ -104,11 +111,12 @@ class SpaceTest(SorterTest):
                 yield {"key": m.origin, "name": m.filename, "path": str(p)}
 
         def run(command, device, lines=()):
+            lines = list(lines)
             deleted.extend(lines)
-            return [{"deleted": list(lines), "problem": ""}]
+            return [{"deleted": [l.split("\t")[1] for l in lines], "problem": ""}]
         with mock.patch("media.helper.stream", stream), mock.patch("media.helper.run", run):
             self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 2)
-        self.assertEqual(deleted, [m.origin for m in items[1:]])
+        self.assertEqual(deleted, [f"{m.size}\t{m.origin}" for m in items[1:]])
 
     def test_through_the_api(self):
         self.sign_in()

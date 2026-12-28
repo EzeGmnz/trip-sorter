@@ -8,17 +8,10 @@ export const CHOICES: Record<Choice, { label: string; hint: string }> = {
 };
 export const CHOICE_ORDER: Choice[] = ["reject", "maybe", "share", "album"];
 
-export type Filter = "todo" | "all" | "soft" | "video" | "maybe" | "disagree";
-export const FILTERS: Record<Filter, string> = {
-  todo: "To sort",
-  all: "All",
-  soft: "Blurry",
-  video: "Videos",
-  maybe: "Not sure",
-  disagree: "We disagree",
-};
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+export const byTime = (a: Item, b: Item) => compare(a.taken ?? "", b.taken ?? "") || compare(a.file, b.file) || a.id - b.id;
 
-export const byTime = (a: Item, b: Item) => (a.taken ?? "").localeCompare(b.taken ?? "") || a.file.localeCompare(b.file) || a.id - b.id;
+export const dayOf = (item: Item) => (item.error || !item.taken ? "" : item.taken.slice(0, 10));
 
 export const ownVote = (item: Item, me: number): Choice | null => item.votes[me] ?? null;
 
@@ -27,24 +20,6 @@ export const otherVotes = (item: Item, me: number) => Object.entries(item.votes)
 export function disagree(item: Item, me: number) {
   const mine = ownVote(item, me);
   return mine !== null && otherVotes(item, me).some(([, choice]) => choice !== mine);
-}
-
-export function matches(item: Item, filter: Filter, me: number) {
-  if (item.error) return false;
-  switch (filter) {
-    case "todo":
-      return ownVote(item, me) === null;
-    case "all":
-      return true;
-    case "soft":
-      return item.soft;
-    case "video":
-      return item.kind === "video";
-    case "maybe":
-      return ownVote(item, me) === "maybe";
-    case "disagree":
-      return disagree(item, me);
-  }
 }
 
 export type Counts = Record<Choice | "todo" | "unreadable" | "total", number>;
@@ -81,6 +56,42 @@ export function groupsOf(items: Item[], settled: Record<string, boolean>, me: nu
     .map(([id, members]) => ({ id, items: members, resolved: owner ? !!settled[id] : members.every((m) => ![null, "maybe"].includes(ownVote(m, me))) }));
 }
 
+/** Settling a set of similar shots takes one step instead of a swipe for each. */
+export const swipesSaved = (groups: Group[], me: number) =>
+  groups.filter((g) => !g.resolved).reduce((sum, g) => sum + Math.max(0, g.items.filter((m) => ownVote(m, me) === null).length - 1), 0);
+
+const sameValue = (a: unknown, b: unknown) => a === b || (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b));
+const sameItem = (a: Item, b: Item) => (Object.keys(b) as (keyof Item)[]).every((key) => sameValue(a[key], b[key]));
+
+/** Keeps the items that didn't change, so a refresh only redraws what did. */
+export function reuseItems(before: Item[], after: Item[]): Item[] {
+  const known = new Map(before.map((m) => [m.id, m]));
+  const merged = after.map((m) => {
+    const old = known.get(m.id);
+    return old && sameItem(old, m) ? old : m;
+  });
+  return merged.length === before.length && merged.every((m, i) => m === before[i]) ? before : merged;
+}
+
+/** A few photos that stand for the trip: chosen ones first, spread over the days, one from each set of similar shots. */
+export function highlights(items: Item[], me: number, wanted: number): Item[] {
+  const seen = new Set<number>();
+  const usable = items.filter((m) => {
+    if (m.kind !== "photo" || m.error || !m.w || !m.h || ownVote(m, me) === "reject") return false;
+    if (m.group === null) return true;
+    if (seen.has(m.group)) return false;
+    seen.add(m.group);
+    return true;
+  });
+  const chosen: Item[] = [];
+  for (const choice of ["share", "album", null, "maybe"] as const) {
+    const pool = usable.filter((m) => ownVote(m, me) === choice);
+    const take = Math.min(wanted - chosen.length, pool.length);
+    for (let i = 0; i < take; i++) chosen.push(pool[Math.floor(((i + 0.5) * pool.length) / take)]);
+  }
+  return chosen.sort(byTime);
+}
+
 export function sharpest(items: Item[]): number | null {
   const rated = items.filter((i) => i.sharp !== null).sort((a, b) => b.sharp! - a.sharp!);
   return rated.length > 1 && rated[0].sharp! > rated[1].sharp! ? rated[0].id : null;
@@ -89,7 +100,7 @@ export function sharpest(items: Item[]): number | null {
 export function byDay(items: Item[]): { day: string; items: Item[] }[] {
   const days: { day: string; items: Item[] }[] = [];
   for (const item of items) {
-    const day = item.error || !item.taken ? "" : item.taken.slice(0, 10);
+    const day = dayOf(item);
     const last = days.at(-1);
     if (last?.day === day) last.items.push(item);
     else days.push({ day, items: [item] });

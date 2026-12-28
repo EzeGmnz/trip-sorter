@@ -114,18 +114,36 @@ class FinishTest(SorterTest):
         self.photos(4)
         self.bring_in()
         self.vote(["album", "reject", "reject", "reject"])
-        real, n = files.move, []
+        real = finish.os.rename
+        for after in (False, True):
+            n = []
 
-        def fails(*a):
-            n.append(1)
-            if len(n) == 2:
-                raise OSError("disk problem")
-            return real(*a)
-        with mock.patch("media.files.move", fails), self.assertRaises(OSError):
-            finish.finish(self.trip, quiet)
-        self.assertEqual(len(self.names("Rejects")), 1)
-        finish.undo_last(self.trip)
-        self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (4, []))
+            def dies(a, b):
+                if "Rejects" in str(b):
+                    n.append(1)
+                    if len(n) == 2:
+                        if after:
+                            real(a, b)
+                        raise KeyboardInterrupt
+                real(a, b)
+            with self.subTest(after=after):
+                with mock.patch("media.finish.os.rename", dies), mock.patch.object(finish.Action, "save", self.save_until_dead(n)), self.assertRaises(KeyboardInterrupt):
+                    finish.finish(self.trip, quiet)
+                self.assertEqual(len(self.names("Rejects")), 2 if after else 1)
+                finish.undo_last(self.trip)
+                self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (4, []))
+                self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
+
+    def save_until_dead(self, n):
+        """A killed process never reaches its cleanup, so nothing is saved after the interruption."""
+        real, before = finish.Action.save, []
+
+        def save(action, *a, **k):
+            if len(n) == 2 and before:
+                return
+            before.append(1)
+            real(action, *a, **k)
+        return save
 
     def test_google_photos_are_listed_not_duplicated(self):
         folder = self.root / "takeout"

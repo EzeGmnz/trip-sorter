@@ -28,7 +28,7 @@ export default function TripsPage() {
   );
 
   return (
-    <main className="page">
+    <main className="page wide">
       <header className="page-header">
         <h1>Trips</h1>
         <SaveStatus />
@@ -51,7 +51,7 @@ export default function TripsPage() {
         {data?.trips.map((trip) => (
           <li key={trip.id}>
             <Link href={`/trips/${trip.id}`}>
-              <span className={styles.cover}>{trip.cover !== null && <Picture src={`/files/${trip.cover}/thumb?v=${trip.cover_v}`} alt="" lazy />}</span>
+              <span className={styles.cover}>{trip.cover !== null && <Picture src={`/files/${trip.cover}/view?v=${trip.cover_v}`} alt="" lazy />}</span>
               <span className={styles.name}>
                 <strong>{trip.name}</strong>
                 <span className="muted small">

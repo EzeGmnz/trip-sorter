@@ -1,55 +1,65 @@
-.tabs {
+.page {
+  padding-right: var(--panel);
+  padding-bottom: var(--sheet);
+}
+
+.page[data-bar] {
+  padding-bottom: 144px;
+}
+
+.summary {
   position: sticky;
   z-index: 3;
   top: 0;
   display: flex;
-  gap: 4px;
-  margin: 0 -20px 12px;
-  padding: max(6px, var(--safe-top)) 20px 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  align-items: center;
+  gap: 0 16px;
+  min-height: 48px;
+  margin: 0 -20px 8px;
+  padding: var(--safe-top) 20px 0;
   background: var(--background);
 }
 
-.tabs button {
+.summary p {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary button {
   flex: none;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  font-size: 15px;
-  cursor: pointer;
 }
 
-.tabs button[aria-pressed="true"] {
-  background: var(--raised);
-  font-weight: 600;
-}
-
-.tabs span {
-  font-size: 13px;
-  font-weight: 400;
+.sort {
+  flex: none;
+  margin-left: auto;
+  padding: 12px 0;
+  text-underline-offset: 4px;
 }
 
 .day {
-  margin-bottom: 28px;
+  margin-bottom: 32px;
 }
 
-.day h2 {
-  margin-bottom: 8px;
-  font-size: 16px;
+.day header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  gap: 3px;
+  gap: 4px;
 }
 
 .tile {
   aspect-ratio: 1;
   content-visibility: auto;
+  scroll-margin: 64px 0 160px;
 }
 
 .tile button {
@@ -65,7 +75,7 @@
 }
 
 .tile button:focus-visible {
-  outline-offset: -3px;
+  outline-offset: -2px;
 }
 
 .tile img {
@@ -79,57 +89,74 @@
   opacity: 0.35;
 }
 
-.badge {
+.tile button[aria-pressed="true"] {
+  outline: 4px solid var(--accent);
+  outline-offset: -4px;
+}
+
+.badge,
+.selected {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
+  right: 8px;
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: 4px;
+}
+
+.badge {
+  bottom: 8px;
   background: var(--stage);
   color: var(--choice);
 }
 
-.badge svg {
-  width: 16px;
-  height: 16px;
-  stroke-width: 2.5;
-}
-
-.reject {
-  --choice: var(--reject);
-}
-.maybe {
-  --choice: var(--maybe);
-}
-.share {
-  --choice: var(--share);
-}
-.album {
-  --choice: var(--album);
+.selected {
+  top: 8px;
+  background: var(--accent);
+  color: var(--on-light);
 }
 
 .time {
   position: absolute;
-  left: 4px;
-  bottom: 4px;
-  padding: 2px 6px;
-  border-radius: 5px;
+  left: 8px;
+  bottom: 8px;
+  padding: 0 4px;
+  border-radius: 4px;
   background: var(--stage);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  line-height: 24px;
 }
 
 .broken {
   display: grid;
   place-items: center;
   height: 100%;
-  padding: 6px;
+  padding: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 20px;
   overflow-wrap: anywhere;
+}
+
+.bar {
+  position: fixed;
+  z-index: 5;
+  inset: auto var(--panel) 0 0;
+  padding: 0 calc(8px + var(--safe-right)) calc(4px + var(--safe-bottom)) calc(8px + var(--safe-left));
+  border-top: 1px solid var(--line);
+  background: var(--background);
+}
+
+.bar > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 0 8px;
 }
 
 .detail {
@@ -142,7 +169,7 @@
 .detail header {
   display: flex;
   align-items: center;
-  padding: 2px 6px;
+  padding: 0 4px;
 }
 
 .detail header button:focus-visible {
@@ -155,7 +182,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .large {
@@ -181,13 +208,30 @@
 }
 
 .help {
-  min-height: 24px;
+  min-height: 20px;
   text-align: center;
+}
+
+@media (max-width: 600px) {
+  .summary[data-filtered] {
+    flex-wrap: wrap;
+    padding-top: calc(8px + var(--safe-top));
+  }
+
+  .summary[data-filtered] p {
+    flex: 1 0 100%;
+  }
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  .page[data-panel] .bar {
+    display: none;
+  }
 }
 
 @media (min-width: 900px) {
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-    gap: 6px;
+    gap: 8px;
   }
 }

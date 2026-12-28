@@ -1,12 +1,13 @@
 .screen {
   position: fixed;
   inset: 0;
-  height: 100dvh;
   display: grid;
-  grid-template: "top" auto "stage" minmax(0, 1fr) "info" auto "bottom" auto / minmax(0, 1fr);
-  padding: var(--safe-top) var(--safe-right) calc(6px + var(--safe-bottom)) var(--safe-left);
+  grid-template: "top" auto "strip" auto "stage" minmax(0, 1fr) "info" auto "bottom" auto / minmax(0, 1fr);
+  height: 100dvh;
+  padding: var(--safe-top) calc(var(--safe-right) + var(--panel)) calc(var(--safe-bottom) + 4px) var(--safe-left);
   overflow: hidden;
   overscroll-behavior: none;
+  touch-action: none;
   background: var(--stage);
 }
 
@@ -14,20 +15,38 @@
   grid-area: top;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 2px 6px;
+  min-height: 48px;
+  padding: 0 4px;
 }
 
 .progress {
+  flex: 1;
+  min-width: 0;
   color: var(--muted);
-  font-size: 14px;
-  line-height: 1.25;
+  font-size: 13px;
+  line-height: 20px;
   text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 .progress > span {
   display: block;
+}
+
+.progress > span:empty {
+  display: none;
+}
+
+.summary {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip {
+  grid-area: strip;
+  height: 12px;
+  margin: 4px 16px 12px;
 }
 
 .stage {
@@ -42,6 +61,7 @@
   min-height: 0;
   overflow-y: auto;
   justify-content: safe center;
+  touch-action: pan-y;
 }
 
 .hint {
@@ -56,23 +76,9 @@
   border-radius: 8px;
   background: var(--stage);
   color: var(--choice);
-  font-size: 18px;
   font-weight: 600;
   transform: translateX(-50%);
   pointer-events: none;
-}
-
-.reject {
-  --choice: var(--reject);
-}
-.maybe {
-  --choice: var(--maybe);
-}
-.share {
-  --choice: var(--share);
-}
-.album {
-  --choice: var(--album);
 }
 
 .info {
@@ -84,9 +90,10 @@
   max-width: 720px;
   min-height: 48px;
   margin: 0 auto;
-  padding: 2px 6px 2px 16px;
+  padding: 0 4px 0 16px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 20px;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -101,11 +108,7 @@
   align-items: center;
   min-height: 44px;
   color: var(--text);
-  text-underline-offset: 3px;
-}
-
-.info > :global(.text-button) {
-  font-size: 14px;
+  text-underline-offset: 4px;
 }
 
 .bottom {
@@ -113,42 +116,25 @@
   padding: 0 8px;
 }
 
-.progress > span:empty {
-  display: none;
-}
+/* The filters cover these, and the photo gets the room above. */
+@media (max-width: 760px) and (orientation: portrait) {
+  .screen[data-panel] {
+    padding-bottom: var(--sheet);
+  }
 
-.filters li {
-  border-top: 1px solid var(--line);
-}
-
-.filters li:first-child {
-  border-top: 0;
-}
-
-.filters button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 52px;
-  padding: 0 4px;
-  border: 0;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-}
-
-.filters button[aria-pressed="true"] span:first-child {
-  font-weight: 650;
-}
-
-.filters button[aria-pressed="true"] span:first-child::after {
-  content: " ✓";
+  .screen[data-panel] .info,
+  .screen[data-panel] .bottom {
+    display: none;
+  }
 }
 
 @media (orientation: landscape) and (max-height: 560px) {
   .screen {
-    grid-template: "stage top" auto "stage info" minmax(0, 1fr) "stage bottom" auto / minmax(0, 1fr) 210px;
+    grid-template: "stage top" auto "stage strip" auto "stage info" minmax(0, 1fr) "stage bottom" auto / minmax(0, 1fr) 208px;
+  }
+
+  .strip {
+    margin: 4px 12px;
   }
 
   .info {
@@ -156,7 +142,7 @@
     align-items: flex-start;
     align-content: flex-start;
     gap: 0 12px;
-    padding-right: 8px;
+    padding: 0 8px 0 16px;
   }
 
   .info > * {
@@ -164,7 +150,7 @@
   }
 
   .info > :global(.icon) {
-    margin: 0 0 0 -10px;
+    margin: 0 0 0 -12px;
   }
 
   .bottom > div {
@@ -178,6 +164,6 @@
   }
 
   .bottom button {
-    min-height: 52px;
+    min-height: 48px;
   }
 }

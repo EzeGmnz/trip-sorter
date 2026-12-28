@@ -1,69 +1,16 @@
-.top {
+.home {
   display: grid;
-  gap: 14px;
+  gap: 24px;
 }
 
-.left {
-  color: var(--muted);
+.home > * {
+  min-width: 0;
 }
 
-.left strong {
-  margin-right: 2px;
-  color: var(--text);
-  font-size: 32px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-}
-
-.counts {
+.start {
   display: grid;
-  grid-template-columns: repeat(4, auto);
-  justify-content: space-between;
-  margin: 24px 0;
-}
-
-.counts > div {
-  display: grid;
-  gap: 2px;
-}
-
-.counts dt {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 14px;
-  white-space: nowrap;
-}
-
-.counts svg {
-  width: 18px;
-  height: 18px;
-  color: var(--choice);
-}
-
-.counts dd {
-  font-size: 20px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.share {
-  --choice: var(--share);
-}
-.album {
-  --choice: var(--album);
-}
-.maybe {
-  --choice: var(--maybe);
-}
-.reject {
-  --choice: var(--reject);
-}
-
-.links {
-  margin-bottom: 20px;
-  border-bottom: 1px solid var(--line);
+  align-content: start;
+  gap: 12px;
 }
 
 .links a {
@@ -71,20 +18,114 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 56px;
+  min-height: 48px;
   border-top: 1px solid var(--line);
   font-weight: 500;
   text-decoration: none;
 }
 
 .links span {
-  font-size: 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
   font-weight: 400;
 }
 
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.choices a {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  font-size: 13px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.choices svg {
+  color: var(--choice);
+}
+
+.choices span {
+  color: var(--muted);
+}
+
+.days ul:last-child a {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  border-top: 1px solid var(--line);
+  text-decoration: none;
+}
+
+.day,
+.left {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.left {
+  color: var(--muted);
+  text-align: right;
+}
+
+.ticks > span {
+  display: block;
+  min-width: 2px;
+}
+
+.ticks > span > * {
+  height: 24px;
+}
+
 @media (hover: hover) {
-  .links a:hover {
+  .links a:hover,
+  .days ul:last-child a:hover .day,
+  .choices a:hover {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: 4px;
+  }
+}
+
+@media (min-width: 760px) {
+  .home {
+    grid-template: "sheet start" auto "sheet links" 1fr "days days" auto / minmax(0, 3fr) minmax(0, 2fr);
+    gap: 24px 32px;
+  }
+
+  .sheet {
+    grid-area: sheet;
+  }
+
+  .start {
+    grid-area: start;
+  }
+
+  .links {
+    grid-area: links;
+  }
+
+  .days {
+    grid-area: days;
+  }
+
+  .choices {
+    justify-content: flex-start;
+    gap: 0 24px;
+  }
+}
+
+@media (max-width: 420px) {
+  .choices {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
   }
 }

@@ -6,17 +6,17 @@
 .invite {
   display: grid;
   justify-items: center;
-  gap: 10px;
+  gap: 12px;
   text-align: center;
 }
 
 .qr {
   width: min(220px, 60vw);
-  border-radius: 8px;
+  border-radius: 4px;
 }
 
 .code {
-  font: 600 36px/1.2 ui-monospace, "SF Mono", Menlo, monospace;
+  font: 600 32px/40px ui-monospace, "SF Mono", Menlo, monospace;
   letter-spacing: 0.06em;
 }
 

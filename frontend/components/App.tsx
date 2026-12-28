@@ -2,13 +2,18 @@
 
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { api, ApiError, messageOf, type Person, type Votes } from "@/lib/api";
+import { api, ApiError, messageOf, type Item, type Person, type Votes } from "@/lib/api";
+import { number } from "@/lib/format";
 import { eachList } from "@/lib/hooks";
+import { ownVote, withVote } from "@/lib/media";
 import { deviceStorage, VoteQueue } from "@/lib/votes";
 import { CloseIcon } from "./Icons";
 import { ErrorNote, Loading } from "./States";
 
 export type Session = { me: Person; owner: boolean; queue: VoteQueue; notify: (message: unknown) => void };
+
+/** Fewer than this save faster than anyone could read about it. */
+const MANY = 20;
 
 const Context = createContext<Session | null>(null);
 
@@ -18,19 +23,30 @@ export function useSession() {
   return session;
 }
 
+const sameVotes = (a: Votes, b: Votes) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((person) => a[person] === b[person]);
+
 function startQueue(me: Person) {
   const queue = new VoteQueue({
     person: me.id,
     storage: deviceStorage(),
     send: async (id, choice) => (await api<{ votes: Votes }>(`media/${id}/vote`, { choice }, { timeout: 10000 })).votes,
+    sendMany: async (votes) => (await api<{ votes: Record<string, Votes> }>("votes", { votes }, { timeout: 20000 })).votes,
   });
-  queue.onSaved = (id, votes) =>
+  const owner = me.role === "owner";
+  const change = (id: number, next: (item: Item) => Item) =>
     eachList((store) =>
-      store.update((list) => ({
-        ...list,
-        media: list.media.map((m) => (m.id === id ? { ...m, votes: me.role === "owner" || votes[me.id] ? votes : {} } : m)),
-      })),
+      store.update((list) => {
+        const at = list.media.findIndex((m) => m.id === id);
+        if (at < 0) return list;
+        const item = next(list.media[at]);
+        return item === list.media[at] ? list : { ...list, media: list.media.with(at, item) };
+      }),
     );
+  queue.onSaved = (id, votes) => {
+    const seen = owner || votes[me.id] ? votes : {};
+    change(id, (m) => (sameVotes(m.votes, seen) ? m : { ...m, votes: seen }));
+  };
+  queue.onOther = (id, choice) => change(id, (m) => (ownVote(m, me.id) === choice ? m : withVote(m, me.id, choice, owner)));
   return queue;
 }
 
@@ -58,6 +74,7 @@ export function App({ children }: { children: ReactNode }) {
     const kick = () => {
       if (!document.hidden) queue?.kick();
     };
+    const otherTab = (e: StorageEvent) => queue?.otherTab(e.key, e.newValue);
     api<Person>("me").then(
       (me) => {
         if (!current) return;
@@ -73,11 +90,13 @@ export function App({ children }: { children: ReactNode }) {
       (e) => current && setError(e),
     );
     window.addEventListener("online", kick);
+    window.addEventListener("storage", otherTab);
     document.addEventListener("visibilitychange", kick);
     return () => {
       current = false;
       queue?.stop();
       window.removeEventListener("online", kick);
+      window.removeEventListener("storage", otherTab);
       document.removeEventListener("visibilitychange", kick);
     };
   }, [pairing, attempt, notify]);
@@ -108,10 +127,10 @@ export function App({ children }: { children: ReactNode }) {
 
 export function SaveStatus() {
   const { queue } = useSession();
-  const { failing } = useSyncExternalStore(queue.subscribe, queue.state, queue.state);
+  const { failing, pending } = useSyncExternalStore(queue.subscribe, queue.state, queue.state);
   return (
     <span className="save-status" role="status">
-      {failing && "Not saved yet, retrying"}
+      {failing ? "Not saved yet, retrying" : pending > MANY && `Saving ${number(pending)}`}
     </span>
   );
 }

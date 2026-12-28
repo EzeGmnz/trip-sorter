@@ -98,6 +98,21 @@ class ImportTest(SorterTest):
         self.assertEqual(Media.objects.get().origin, "DCIM/0.NEF")
 
 
+    def test_interrupted_before_recording_leaves_no_second_copy(self):
+        self.photos(1)
+        with mock.patch("media.importer.Media.objects.create", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.bring_in()
+        self.assertEqual(self.bring_in()["added"], 1)
+        self.assertEqual([p.name for p in files.originals_dir(self.trip, "photo").iterdir()], ["DSC_0000.NEF"])
+
+    def test_new_photo_with_an_old_name_is_imported(self):
+        p = self.photos(1)[0]
+        self.bring_in()
+        write_nef(p, 7, size=(1200, 800))
+        self.assertEqual(self.bring_in()["added"], 1)
+        self.assertEqual(Media.objects.count(), 2)
+
+
 class TakeoutTest(SorterTest):
     def details(self, title, stamp=1777630000, lat=0.0):
         return json.dumps({"title": title, "photoTakenTime": {"timestamp": str(stamp)}, "geoData": {"latitude": lat, "longitude": lat}})

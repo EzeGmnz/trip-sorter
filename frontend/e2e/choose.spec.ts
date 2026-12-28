@@ -34,9 +34,30 @@ test("duplicates: the link from a photo opens its set, and zoom is shared", asyn
   mac.change(2, { votes: { 1: "album" } });
   await page.goto("/trips/1/sort");
   await page.getByRole("link", { name: "3 similar" }).click();
-  await expect(page.getByText("2 of 2")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back to sorting" })).toBeVisible();
   await page.keyboard.press("Space");
   await expect(page.getByTestId("zoomed")).toHaveCount(isMobile ? 1 : 3);
+  if (isMobile) return;
+
+  // A trackpad pinch over one of them zooms them all, and dragging moves them all.
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("zoomed")).toHaveCount(0);
+  await page.getByAltText("P4.jpg").first().hover();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  const photos = page.getByTestId("zoomed").locator("img:first-child");
+  await expect(photos).toHaveCount(3);
+  const left = async () => Promise.all([0, 1, 2].map(async (i) => Math.round((await photos.nth(i).boundingBox())!.x)));
+  const before = await left();
+  const box = (await page.getByTestId("zoomed").nth(1).boundingBox())!;
+  await page.mouse.move(box.x + 100, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 100, { steps: 4 });
+  await page.mouse.up();
+  const after = await left();
+  expect(after.map((x, i) => x - before[i])).toEqual([-40, -40, -40]);
+  expect(mac.requests).toEqual([]);
 });
 
 test("compare: winners, an odd one out and undo", async ({ page, mac }) => {

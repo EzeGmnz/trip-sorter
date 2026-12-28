@@ -3,21 +3,35 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.html import escape
 
-from . import analysis, auth, files, helper, importer
+from . import analysis, auth, files, google, helper, importer
 from . import finish as finishing
 from . import space as storage
 from .auth import UserError, api
 from .models import Job, Media, Person, Source, Trip, Vote
 
 
+BUSY = "Wait for the current task to finish"
+
+
 def queue(trip, kind, **params):
-    if trip.jobs.filter(state__in=[Job.QUEUED, Job.RUNNING]).exclude(kind="import").exists():
-        raise UserError("Wait for the current task to finish")
-    return {"job": Job.objects.create(trip=trip, kind=kind, params=params).id}
+    with transaction.atomic():
+        if trip.jobs.filter(state__in=[Job.QUEUED, Job.RUNNING]).exists():
+            raise UserError(BUSY)
+        return {"job": Job.objects.create(trip=trip, kind=kind, params=params).id}
+
+
+def alone(action, trip):
+    """Run something that moves files, unless a task is already doing so."""
+    with files.exclusive() as free:
+        if not free:
+            raise UserError(BUSY)
+        return action(trip)
 
 
 def person_json(p):
@@ -36,7 +50,7 @@ def pair(request):
         raise UserError("That code is wrong or has expired. Ask for a new one.")
     person, token = found
     response = JsonResponse(person_json(person))
-    response.set_cookie(auth.COOKIE, token, max_age=180 * 86400, httponly=True, samesite="Strict")
+    response.set_cookie(auth.COOKIE, token, max_age=int(auth.MAX_AGE.total_seconds()), httponly=True, samesite="Strict")
     return response
 
 
@@ -74,10 +88,51 @@ def connected(request):
 
 @api("POST", owner=True)
 def choose(request):
-    """Open the Mac's own file picker."""
-    what = "choose file of type {\"zip\"} with prompt \"Choose a Google Takeout zip\"" if request.data.get("zip") else "choose folder with prompt \"Choose a folder of photos\""
-    r = subprocess.run(["osascript", "-e", f"POSIX path of ({what})"], capture_output=True, text=True)
-    return {"path": r.stdout.strip().rstrip("/")}
+    return {"path": pick('file of type {"zip"} with prompt "Choose a Google Takeout zip"' if request.data.get("zip") else 'folder with prompt "Choose a folder of photos"')}
+
+
+def pick(what):
+    """Open the Mac's own file picker. Returns an empty string if it's cancelled."""
+    r = subprocess.run(["osascript", "-e", "activate", "-e", f"POSIX path of (choose {what})"], capture_output=True, text=True)
+    return r.stdout.strip().rstrip("/")
+
+
+@api("GET", "POST", owner=True)
+def google_account(request):
+    if request.method == "POST":
+        action = request.data.get("action")
+        if action == "setup":
+            path = pick('file of type {"json"} with prompt "Choose the file you downloaded from Google"')
+            if path:
+                google.configure(path)
+        elif action == "connect":
+            google.start_login()
+            return {"opened": True}
+        elif action == "disconnect":
+            google.disconnect()
+        else:
+            raise UserError("Unknown action")
+    return google.status()
+
+
+def google_callback(request):
+    """Google sends the Mac's browser here after signing in."""
+    try:
+        google.finish_login(request.GET)
+        message = "Signed in. You can close this tab and go back to Trip Sorter."
+    except UserError as e:
+        message = str(e)
+    return HttpResponse(f"<!doctype html><meta charset=utf-8><title>Trip Sorter</title><p>{escape(message)}</p>")
+
+
+@api("POST", owner=True)
+def upload(request, trip_id):
+    t = get_object_or_404(Trip, id=trip_id)
+    if not t.finished_at:
+        raise UserError("Finish the trip first")
+    if not google.status()["connected"]:
+        raise UserError("Sign in to Google first")
+    return queue(t, "upload")
 
 
 @api("GET", "POST")
@@ -97,11 +152,14 @@ def trips(request):
 @api("GET")
 def trip(request, trip_id):
     t = get_object_or_404(Trip, id=trip_id)
-    jobs = [{"id": j.id, "kind": j.kind, "state": j.state, "done": j.done, "total": j.total, "message": j.message, "error": j.error,
-             "result": j.result if request.person.role == Person.OWNER else {}} for j in t.jobs.order_by("-id")[:6]]
-    return {"id": t.id, "name": t.name, "finished": bool(t.finished_at), "album_url": t.google_album_url, "jobs": jobs,
+    owner = request.person.role == Person.OWNER
+    # Errors and problems can name folders on the Mac, so only the owner sees them.
+    jobs = [{"id": j.id, "kind": j.kind, "state": j.state, "done": j.done, "total": j.total, "message": j.message if owner else "",
+             "error": j.error if owner or not j.error else "Something went wrong on the Mac", "result": j.result if owner else {}} for j in t.jobs.order_by("-id")[:12]]
+    return {"id": t.id, "name": t.name, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
             "people": [person_json(p) for p in Person.objects.all()],
-            "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.media.count(), "problems": s.skipped} for s in t.sources.all()]}
+            "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else []}
+                        for s in t.sources.annotate(count=Count("media")).order_by("id")]}
 
 
 @api("POST", owner=True)
@@ -131,7 +189,7 @@ def media_list(request, trip_id):
         # Votes stay hidden from the other person until they've made their own choice.
         items.append({"id": m.id, "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(), "w": m.width if m.orientation in (1, 3) else m.height,
                       "h": m.height if m.orientation in (1, 3) else m.width, "v": m.version, "group": m.group_id, "soft": m.soft, "sharp": m.sharpness, "faces": len(m.faces),
-                      "face": m.faces[0] if m.faces else m.focus or None, "unsure": m.orientation_source == "guessed", "seconds": m.duration, "error": m.error, "state": m.state,
+                      "face": m.faces[0] if m.faces else m.focus or None, "unsure": m.orientation_source == "guessed", "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
                       "place": m.latitude is not None, "source": m.source_id, "votes": v if owner or mine in v else {}})
     return {"media": items, "groups": {g.id: g.resolved for g in t.groups.all()}, "me": mine}
 
@@ -151,6 +209,24 @@ def vote(request, media_id):
         raise UserError("Unknown choice")
     visible = choice is not None or request.person.role == Person.OWNER
     return {"votes": dict(m.votes.values_list("person_id", "choice")) if visible else {}}
+
+
+@api("POST")
+def votes(request):
+    """Save many votes at once. Photos that are gone are skipped, so one can't hold up the rest."""
+    wanted = {int(v["id"]): v["choice"] for v in request.data["votes"][:500]}
+    if not set(wanted.values()) <= {None, *Vote.CHOICES}:
+        raise UserError("Unknown choice")
+    known = set(Media.objects.exclude(state=Media.TRASHED).filter(id__in=wanted).values_list("id", flat=True))
+    with transaction.atomic():
+        Vote.objects.filter(person=request.person, media__in=[i for i in known if wanted[i] is None]).delete()
+        Vote.objects.bulk_create([Vote(person=request.person, media_id=i, choice=wanted[i], updated_at=datetime.now()) for i in known if wanted[i]],
+                                 update_conflicts=True, unique_fields=["person", "media"], update_fields=["choice", "updated_at"])
+    found = {i: {} for i in known}
+    for media_id, person_id, choice in Vote.objects.filter(media__in=known).values_list("media_id", "person_id", "choice"):
+        found[media_id][person_id] = choice
+    owner = request.person.role == Person.OWNER
+    return {"votes": {i: v if owner or wanted[i] else {} for i, v in found.items()}}
 
 
 @api("POST")
@@ -204,7 +280,7 @@ def finish(request, trip_id):
 
 @api("POST", owner=True)
 def undo(request, trip_id):
-    result = finishing.undo_last(get_object_or_404(Trip, id=trip_id))
+    result = alone(finishing.undo_last, get_object_or_404(Trip, id=trip_id))
     if result is None:
         raise UserError("There's nothing to undo")
     return result
@@ -219,7 +295,7 @@ def space(request, trip_id):
 def trash(request, trip_id):
     if request.data.get("confirm") is not True:
         raise UserError("Not confirmed")
-    return storage.trash_rejects(get_object_or_404(Trip, id=trip_id))
+    return alone(storage.trash_rejects, get_object_or_404(Trip, id=trip_id))
 
 
 @api("POST", owner=True)

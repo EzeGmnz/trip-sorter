@@ -6,25 +6,24 @@ import { useSession } from "@/components/App";
 import { release } from "@/components/ChoiceBar";
 import { CheckIcon, UndoIcon, ZoomIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
-import { Shot } from "@/components/Photo";
+import { nextZoom, Shot } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { makePairs, settle, type Outcome } from "@/lib/compare";
 import { clock, number } from "@/lib/format";
 import { hasModifier, isUndo, useKeys, useMedia, useTripId } from "@/lib/hooks";
 import { ownVote } from "@/lib/media";
+import { isZoomed, WHOLE } from "@/lib/zoom";
 import styles from "./compare.module.css";
 
-const STILL = { x: 0, y: 0 };
 const KEYS: Record<string, Outcome> = { ArrowLeft: "first", ArrowRight: "second", ArrowUp: "both", ArrowDown: "neither" };
 
 export default function ComparePage() {
   const id = useTripId();
   const { me } = useSession();
-  const { items, byId, error, reload, vote } = useMedia(id);
+  const { items, byId, error, reload, voteAll } = useMedia(id);
   const [pairs, setPairs] = useState<number[][]>();
   const [at, setAt] = useState(0);
-  const [zoomed, setZoomed] = useState(false);
-  const [pan, setPan] = useState(STILL);
+  const [view, setView] = useState(WHOLE);
 
   const start = () => {
     setPairs(makePairs((items ?? []).filter((m) => !m.error && ownVote(m, me.id) === "maybe").map((m) => m.id)));
@@ -39,36 +38,35 @@ export default function ComparePage() {
 
   function go(to: number) {
     setAt(to);
-    setZoomed(false);
-    setPan(STILL);
+    setView(WHOLE);
   }
 
   function decide(outcome: Outcome) {
     if (!pair) return;
-    settle(
-      pair.map((m) => m.id),
-      outcome,
-    ).forEach((v) => vote(v.id, v.choice));
+    voteAll(
+      settle(
+        pair.map((m) => m.id),
+        outcome,
+      ),
+    );
     go(at + 1);
   }
 
   function undo() {
     if (!pairs || at === 0) return;
-    pairs[at - 1].forEach((mediaId) => vote(mediaId, "maybe"));
+    voteAll(pairs[at - 1].map((mediaId) => ({ id: mediaId, choice: "maybe" })));
     go(at - 1);
   }
 
-  const zoom = () => {
-    setPan(STILL);
-    setZoomed(!zoomed);
-  };
+  const zoomed = isZoomed(view);
+  const zoom = () => setView(nextZoom(view));
 
   useKeys((e) => {
     if (isUndo(e)) undo();
     else if (hasModifier(e) || e.repeat) return;
     else if (KEYS[e.key]) decide(alone ? (e.key === "ArrowRight" || e.key === "ArrowUp" ? "first" : "neither") : KEYS[e.key]);
     else if (e.key === " ") zoom();
-    else if (e.key === "Escape") setZoomed(false);
+    else if (e.key === "Escape") setView(WHOLE);
     else return;
     e.preventDefault();
   });
@@ -115,7 +113,7 @@ export default function ComparePage() {
             {pair.map((item, i) => (
               <figure key={item.id}>
                 <div className={styles.photo}>
-                  <Shot item={item} zoomed={zoomed && item.kind === "photo"} like={pair[0]} pan={pan} onPan={setPan} onTap={zoom} />
+                  <Shot item={item} like={pair[0]} view={view} onView={setView} onTap={zoom} />
                 </div>
                 <figcaption>
                   <button

@@ -101,6 +101,17 @@ class Vote(models.Model):
         constraints = [models.UniqueConstraint(fields=["person", "media"], name="one_vote_each")]
 
 
+class Upload(models.Model):
+    """A file from the Album folder that Google Photos confirmed receiving."""
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="uploads")
+    name = models.CharField(max_length=255)
+    sha256 = models.CharField(max_length=64)
+    google_id = models.CharField(max_length=300)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["trip", "name"], name="one_upload_per_file")]
+
+
 class Job(models.Model):
     QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
     trip = models.ForeignKey(Trip, models.CASCADE, null=True, related_name="jobs")

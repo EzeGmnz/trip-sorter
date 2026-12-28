@@ -1,17 +1,23 @@
 "use client";
 
 import Link from "next/link";
+import { useMemo } from "react";
 import { useSession } from "@/components/App";
+import { ContactStrip } from "@/components/ContactStrip";
 import { ChoiceIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
+import { PhotoSheet } from "@/components/PhotoSheet";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { count, number } from "@/lib/format";
+import type { Item } from "@/lib/api";
+import { count, number, shortDay } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useTrip, useTripId } from "@/lib/hooks";
-import { CHOICES, countChoices, groupsOf } from "@/lib/media";
+import { byDay, CHOICES, countChoices, groupsOf, highlights, swipesSaved } from "@/lib/media";
 import styles from "./home.module.css";
 
 const SHOWN = ["share", "album", "maybe", "reject"] as const;
+const NOTHING: Item[] = [];
+const back = { href: "/", label: "trips" };
 
 export default function TripPage() {
   const id = useTripId();
@@ -20,28 +26,35 @@ export default function TripPage() {
   const { items, groups, error: mediaError, reload: reloadMedia } = useMedia(id);
   useReloadAfterJobs(trip, reloadMedia);
 
+  const readable = useMemo(() => (items ?? NOTHING).filter((m) => !m.error), [items]);
+  const days = useMemo(() => byDay(readable), [readable]);
+  const photos = useMemo(() => highlights(readable, me.id, 6), [readable, me.id]);
+
   const failed = (!trip && error) || (!items && mediaError);
   if (failed)
     return (
-      <Page title="Trip" back={{ href: "/", label: "trips" }}>
+      <Page title="Trip" back={back}>
         <ErrorNote error={failed} retry={() => void Promise.all([reload(), reloadMedia()])} />
       </Page>
     );
   if (!trip || !items || !groups)
     return (
-      <Page title={trip?.name ?? ""} back={{ href: "/", label: "trips" }}>
+      <Page title={trip?.name ?? ""} back={back}>
         <Loading label="Loading trip" />
       </Page>
     );
 
   const counts = countChoices(items, me.id);
-  const open = groupsOf(items, groups, me.id, owner).filter((g) => !g.resolved).length;
+  const sets = groupsOf(items, groups, me.id, owner);
+  const open = sets.filter((g) => !g.resolved).length;
+  const saved = swipesSaved(sets, me.id);
   const base = `/trips/${id}`;
+  const longest = Math.max(...days.map((d) => d.items.length), 1);
 
-  return (
-    <Page title={trip.name} back={{ href: "/", label: "trips" }}>
-      <JobProgress jobs={trip.jobs} />
-      {counts.total === 0 ? (
+  if (!counts.total)
+    return (
+      <Page title={trip.name} back={back}>
+        <JobProgress jobs={trip.jobs} />
         <Empty title={busy ? "Getting your photos ready" : "No photos yet"}>
           <p className="muted">
             {busy ? "You can start sorting as soon as the previews are done." : owner ? "Bring in photos from a camera, card, folder or Google Takeout." : "Photos show up here once the owner adds them."}
@@ -52,56 +65,93 @@ export default function TripPage() {
             </Link>
           )}
         </Empty>
-      ) : (
-        <>
-          <section className={styles.top}>
-            <p className={styles.left}>
-              <strong>{number(counts.todo)}</strong> {counts.todo ? "left to sort" : "left. All sorted."}
-            </p>
-            <progress max={counts.total} value={counts.total - counts.todo} aria-label="Sorted so far" />
-            <Link className="button primary big" href={`${base}/sort`}>
-              {counts.todo === counts.total ? "Start sorting" : counts.todo ? "Keep sorting" : "Look through your choices"}
-            </Link>
-          </section>
-          <dl className={styles.counts}>
-            {SHOWN.map((choice) => (
-              <div key={choice} className={styles[choice]}>
-                <dt>
-                  <ChoiceIcon choice={choice} />
-                  {CHOICES[choice].label}
-                </dt>
-                <dd>{number(counts[choice])}</dd>
-              </div>
-            ))}
-          </dl>
-          <nav className={styles.links} aria-label="Trip">
-            <Link href={`${base}/duplicates`}>
-              Duplicates <span className="muted">{open ? `${count(open, "set")} to choose from` : "Nothing left to choose"}</span>
-            </Link>
-            <Link href={`${base}/compare`}>
-              Compare <span className="muted">{counts.maybe ? `${number(counts.maybe)} not sure` : "Nothing marked not sure"}</span>
-            </Link>
-            <Link href={`${base}/grid`}>
-              Grid <span className="muted">{count(items.length, "item")}</span>
-            </Link>
-            {owner && (
-              <Link href={`${base}/add`}>
-                Add photos <span className="muted">{count(trip.sources.length, "source")}</span>
-              </Link>
-            )}
-            {owner && (
-              <Link href={`${base}/finish`}>
-                Finish <span className="muted">{trip.finished ? "Finished" : "Make the folders"}</span>
-              </Link>
-            )}
-          </nav>
-          {counts.unreadable > 0 && (
-            <p className="muted small">
-              {count(counts.unreadable, "file")} couldn&apos;t be opened. {counts.unreadable === 1 ? "It's" : "They're"} listed in the grid.
+      </Page>
+    );
+
+  return (
+    <Page title={trip.name} back={back} wide="medium">
+      <JobProgress jobs={trip.jobs} />
+      <div className={styles.home}>
+        <Link className={styles.sheet} href={`${base}/grid`} aria-label="See all photos">
+          <PhotoSheet photos={photos} />
+        </Link>
+
+        <section className={styles.start}>
+          <p>{counts.todo ? `${number(counts.todo)} of ${number(counts.total)} left to sort` : `All ${number(counts.total)} sorted`}</p>
+          <Link className="button primary big" href={`${base}/sort${counts.todo ? "" : "?choice=all"}`}>
+            {counts.todo === counts.total ? "Start sorting" : counts.todo ? "Keep sorting" : "Look through your choices"}
+          </Link>
+          {saved > 1 && counts.todo > counts.total / 2 && (
+            <p className="muted">
+              <Link href={`${base}/duplicates`}>Choose between similar shots first</Link>, it saves about {number(saved)} swipes
             </p>
           )}
-        </>
-      )}
+        </section>
+
+        <section className={styles.days} aria-labelledby="days">
+          <h2 id="days" className="visually-hidden">
+            Days
+          </h2>
+          <ul className={styles.choices}>
+            {SHOWN.map((choice) => (
+              <li key={choice} data-choice={choice}>
+                <Link href={`${base}/grid?choice=${choice}`}>
+                  <ChoiceIcon choice={choice} />
+                  {CHOICES[choice].label} <span>{number(counts[choice])}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <ul>
+            {days.map(({ day, items: shots }, i) => {
+              const left = countChoices(shots, me.id).todo;
+              return (
+                <li key={`${day}-${i}`}>
+                  <Link href={day ? `${base}/${left ? "sort" : "grid"}?day=${day}` : `${base}/grid`}>
+                    <span className={styles.day}>{shortDay(day, true)}</span>
+                    <span className={styles.ticks}>
+                      <span style={{ width: `${(shots.length / longest) * 100}%` }}>
+                        <ContactStrip items={shots} me={me.id} />
+                      </span>
+                    </span>
+                    <span className={styles.left}>
+                      {left ? `${number(left)} left` : "Sorted"}
+                      <span className="visually-hidden">, {count(shots.length, "item")}</span>
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        <nav className={styles.links} aria-label="Trip">
+          <Link href={`${base}/duplicates`}>
+            Duplicates <span>{open ? `${count(open, "set")} to choose from` : "Nothing left to choose"}</span>
+          </Link>
+          <Link href={`${base}/compare`}>
+            Compare <span>{counts.maybe ? `${number(counts.maybe)} not sure` : "Nothing marked not sure"}</span>
+          </Link>
+          <Link href={`${base}/grid`}>
+            Grid <span>{count(items.length, "item")}</span>
+          </Link>
+          {owner && (
+            <Link href={`${base}/add`}>
+              Add photos <span>{count(trip.sources.length, "source")}</span>
+            </Link>
+          )}
+          {owner && (
+            <Link href={`${base}/finish`}>
+              Finish <span>{trip.finished ? "Finished" : "Make the folders"}</span>
+            </Link>
+          )}
+        </nav>
+        {counts.unreadable > 0 && (
+          <p className="muted small">
+            {count(counts.unreadable, "file")} couldn&apos;t be opened. {counts.unreadable === 1 ? "It's" : "They're"} listed in the grid.
+          </p>
+        )}
+      </div>
     </Page>
   );
 }

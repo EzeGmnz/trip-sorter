@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Choice, Item, Job, Person, Source, Space } from "../lib/api";
+import type { Choice, Google, Item, Job, Person, Source, Space } from "../lib/api";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -15,12 +15,17 @@ export class Mac {
   offline = false;
   me = OWNER;
   code = "ABCD2345";
-  trip = { id: 1, name: "Test trip", finished: false, album_url: "" };
+  trip = { id: 1, name: "Test trip", finished: false, album_url: "", album_verified: false };
   sources: Source[] = [{ id: 1, kind: "card", label: "Card", managed: true, count: 6, problems: [] }];
   items: Item[] = [];
   groups: Record<string, boolean> = {};
   jobs: Job[] = [];
-  space: Space = { originals: 9e9, rejects: 1.5e9, album: 2e8, share: 1e7, previews: 5e7, linked: 0, free: 1e11, disk: 5e11, rejected_count: 2, removable: 3, album_verified: false };
+  space: Space = { originals: 9e9, rejects: 1.5e9, album: 2e8, album_files: 143, share: 1e7, previews: 5e7, linked: 0, free: 1e11, disk: 5e11, rejected_count: 2, removable: 3, album_verified: false };
+  google: Google = { configured: false, connected: false, account: "" };
+  uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
+  trashed = 0;
+  /** Images that fail to load, by id. */
+  broken = new Set<number>();
   /** Every change asked for, in order. */
   requests: { path: string; body: Record<string, unknown> }[] = [];
 
@@ -76,6 +81,27 @@ export class Mac {
     if (path === "connected") return { devices: [{ kind: "camera", id: "cam-1", name: "Test camera" }] };
     if (path === "trips/1/import") return { job: this.job("import", { added: 4, duplicates: 1, problems: [] }) };
     if (path === "trips/1/space") return this.space;
+    if (path === "google") {
+      if (body.action === "setup") this.google = { ...this.google, configured: true };
+      if (body.action === "disconnect") this.google = { ...this.google, connected: false, account: "" };
+      return body.action === "connect" ? { opened: true } : this.google;
+    }
+    if (action === "upload") {
+      if (!this.trip.finished) return "Finish the trip first";
+      this.trip.album_url = this.uploadResult.album_url!;
+      this.trip.album_verified = this.space.album_verified = !this.uploadResult.problems!.length;
+      return { job: this.job("upload", this.uploadResult) };
+    }
+    if (path === "votes") {
+      const saved: Record<string, Item["votes"]> = {};
+      for (const { id: itemId, choice } of body.votes as { id: number; choice: Choice | null }[]) {
+        const item = this.items.find((m) => m.id === itemId)!;
+        item.votes = { ...item.votes, [this.me.id]: choice as Choice };
+        if (!choice) delete item.votes[this.me.id];
+        saved[itemId] = item.votes;
+      }
+      return { votes: saved };
+    }
     if (path.startsWith("media/") && action === "vote") {
       const item = this.items.find((m) => m.id === Number(id))!;
       item.votes = { ...item.votes, [this.me.id]: body.choice as Choice };
@@ -95,7 +121,7 @@ export class Mac {
       return { ok: true };
     }
     if (action === "finish") {
-      this.trip.finished = true;
+      Object.assign(this.trip, { finished: true, album_verified: false });
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
     if (action === "undo") {
@@ -108,7 +134,7 @@ export class Mac {
     }
     if (action === "cleanup") {
       if (!this.space.album_verified) return "Confirm the Google Photos album first";
-      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0" }) };
+      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0", trashed: this.trashed }) };
       const step = Number(String(body.token).slice(1)) + 1;
       if (body.answer !== (step === 3 ? this.trip.name : "yes")) return "Not confirmed";
       return step === 3 ? { step, job: this.job("erase", { deleted: 3, problems: [] }) } : { step, token: `t${step}` };
@@ -123,7 +149,7 @@ export class Mac {
     if (url.pathname.startsWith("/files/")) {
       const [, , id, name] = url.pathname.split("/");
       if (!url.searchParams.has("v")) throw new Error(`No version in ${url}`);
-      if (name === "play") return route.fulfill({ status: 404 });
+      if (name === "play" || this.broken.has(Number(id))) return route.fulfill({ status: 404 });
       return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(id), name) });
     }
     const path = url.pathname.replace("/api/", "");
@@ -141,9 +167,12 @@ export class Mac {
   }
 }
 
-export const test = base.extend<{ mac: Mac }>({
+export const test = base.extend<{ mac: Mac; learned: boolean }>({
+  /** Whether this device has seen the swiping lesson. */
+  learned: [true, { option: true }],
   mac: [
-    async ({ page }, use) => {
+    async ({ page, learned }, use) => {
+      if (learned) await page.addInitScript(() => localStorage.setItem("trip-sorter:learned", "1"));
       const mac = new Mac();
       await mac.connect(page);
       await use(mac);
@@ -155,6 +184,38 @@ export const test = base.extend<{ mac: Mac }>({
 export { expect } from "@playwright/test";
 
 export const card = (page: Page) => page.getByTestId("card");
+
+type Touch = (type: "touchStart" | "touchMove" | "touchEnd", points: [number, number][]) => Promise<unknown>;
+
+/**
+ * Fingers on the screen. Chrome gets real touches. Playwright can't send those to WebKit,
+ * so there the page gets the pointer events that touches would cause.
+ */
+export async function touches(page: Page): Promise<Touch> {
+  if (page.context().browser()?.browserType().name() === "chromium") {
+    const session = await page.context().newCDPSession(page);
+    return (type, points) => session.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  }
+  await page.evaluate(() => {
+    Element.prototype.setPointerCapture = () => {};
+  });
+  let before: [number, number][] = [];
+  return async (type, points) => {
+    await page.evaluate(
+      ({ before, points }) => {
+        const target = document.querySelector("[data-testid=card]") ?? document.body;
+        const send = (name: string, [x, y]: number[], id: number) =>
+          (document.elementFromPoint(x, y)?.closest("[data-testid=card]") ?? target).dispatchEvent(
+            new PointerEvent(name, { bubbles: true, cancelable: true, pointerId: id + 10, pointerType: "touch", isPrimary: id === 0, button: name === "pointermove" ? -1 : 0, clientX: x, clientY: y }),
+          );
+        points.forEach((p, id) => send(before[id] ? "pointermove" : "pointerdown", p, id));
+        before.forEach((p, id) => points[id] || send("pointerup", p, id));
+      },
+      { before, points },
+    );
+    before = points;
+  };
+}
 
 export async function drag(page: Page, dx: number, dy: number) {
   const box = (await card(page).boundingBox())!;

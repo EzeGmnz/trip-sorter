@@ -7,8 +7,9 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core import signing
+from django.db.models import Count, Q, Sum
 
-from . import files, helper
+from . import files, google, helper
 from .auth import UserError
 from .models import Media, Source
 
@@ -16,20 +17,32 @@ STEPS = 3
 
 
 def folder_size(path):
-    return sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file() and not p.is_symlink()) if Path(path).exists() else 0
+    """Total size of the files in a folder. Returns (bytes, count)."""
+    size = count = 0
+    try:
+        with os.scandir(path) as entries:
+            for e in entries:
+                if e.is_dir(follow_symlinks=False):
+                    s, c = folder_size(e.path)
+                    size, count = size + s, count + c
+                elif e.is_file(follow_symlinks=False):
+                    size, count = size + e.stat(follow_symlinks=False).st_size, count + (not e.name.startswith("."))
+    except FileNotFoundError:
+        pass
+    return size, count
 
 
 def usage(trip):
     photo, video = files.photo_dir(trip), files.video_dir(trip)
     disk = shutil.disk_usage(settings.WORKSPACE)
+    media = trip.media.aggregate(linked=Sum("size", filter=Q(managed=False)), rejected=Count("id", filter=Q(state=Media.REJECTED, managed=True)))
+    album, album_files = folder_size(photo / "Album")
     return {
-        "originals": folder_size(photo / "Originals") + folder_size(video / "Video" / "Media"),
-        "rejects": folder_size(photo / "Rejects") + folder_size(video / "Rejects"),
-        "album": folder_size(photo / "Album"), "share": folder_size(photo / "Share"),
-        "previews": sum(folder_size(settings.CACHE_DIR / str(i)) for i in trip.media.values_list("id", flat=True)),
-        "linked": sum(trip.media.filter(managed=False).values_list("size", flat=True)),
-        "free": disk.free, "disk": disk.total,
-        "rejected_count": trip.media.filter(state=Media.REJECTED, managed=True).count(),
+        "originals": folder_size(photo / "Originals")[0] + folder_size(video / "Video" / "Media")[0],
+        "rejects": folder_size(photo / "Rejects")[0] + folder_size(video / "Rejects")[0],
+        "album": album, "album_files": album_files, "share": folder_size(photo / "Share")[0],
+        "previews": sum(folder_size(settings.CACHE_DIR / str(i))[0] for i in trip.media.values_list("id", flat=True)),
+        "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": media["rejected"],
         "removable": removable(trip).count(), "album_verified": bool(trip.album_verified_at),
     }
 
@@ -54,8 +67,12 @@ def removable(trip):
     return trip.media.filter(source__kind__in=[Source.CARD, Source.CAMERA], managed=True, source_deleted_at=None)
 
 
+def camera_line(m):
+    return f"{m.size}\t{m.origin}"
+
+
 def on_mac(m):
-    """A kept photo must still have its exact original on this Mac."""
+    """A kept photo must still have its exact original on this Mac. Rejects already in the Trash don't."""
     if m.state == Media.TRASHED:
         return True
     return Path(m.path).exists() and files.hash_file(m.path) == m.sha256
@@ -80,7 +97,7 @@ def matches(source, items, tick):
     shutil.rmtree(temp, ignore_errors=True)
     temp.mkdir(parents=True)
     try:
-        for out in helper.stream("camera-check", source.location, temp, lines=by_key):
+        for out in helper.stream("camera-check", source.location, temp, lines=map(camera_line, items)):
             m = by_key.get(out.get("key"))
             if not m:
                 continue
@@ -113,13 +130,12 @@ def ticker(progress, total):
 
 def check(trip, progress):
     """Compare every camera file with the Mac's copy, byte for byte. Deletes nothing."""
-    if not trip.album_verified_at:
-        raise UserError("Confirm the Google Photos album first")
+    google.verify(trip)
     items = list(removable(trip).select_related("source"))
     tick = ticker(progress, len(items))
     good = [m for source, mine in by_source(items) for m in matches(source, mine, tick)]
     ids = [m.id for m in good]
-    return {"ids": ids, "skipped": len(items) - len(ids), "bytes": sum(m.size for m in good), "token": sign(trip, ids, 0)}
+    return {"ids": ids, "skipped": len(items) - len(ids), "trashed": sum(m.state == Media.TRASHED for m in good), "bytes": sum(m.size for m in good), "token": sign(trip, ids, 0)}
 
 
 def sign(trip, ids, step):
@@ -144,8 +160,7 @@ def confirm(trip, ids, token, answer):
 
 def erase(trip, ids, progress):
     """Delete checked files from the card or camera, comparing each with the Mac's copy once more first."""
-    if not trip.album_verified_at:
-        raise UserError("Confirm the Google Photos album first")
+    google.verify(trip)
     items, gone, problems = list(removable(trip).filter(id__in=ids).select_related("source")), 0, []
     tick = ticker(progress, len(items))
 
@@ -167,7 +182,7 @@ def erase(trip, ids, progress):
                     gone += 1
         elif good:
             by_key = {m.origin: m for m in good}
-            out = helper.run("camera-delete", source.location, lines=by_key)[-1]
+            out = helper.run("camera-delete", source.location, lines=map(camera_line, good))[-1]
             for key in out["deleted"]:
                 mark(by_key[key])
                 gone += 1

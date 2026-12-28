@@ -158,12 +158,13 @@ func cameraList() {
     emit(["cameras": (camera.browser.devices ?? []).map { ["id": Camera.id($0), "name": $0.name ?? "Camera"] }])
 }
 
-// stdin: camera paths to skip (fetch) or to use (check, delete)
 func lines() -> Set<String> { var s = Set<String>(); while let l = readLine() { s.insert(l) }; return s }
+// Camera files are matched by size and path, so a new photo with an old name is never taken for the old one.
+func sized(_ f: ICCameraFile) -> String { "\(f.fileSize)\t\(Camera.key(f))" }
 
 func cameraFetch(_ id: String, _ folder: String, only: Set<String>?, skip: Set<String>) -> Never {
     open(id) { camera in
-        let files = Camera.files(camera).filter { only?.contains(Camera.key($0)) ?? !skip.contains(Camera.key($0)) }
+        let files = Camera.files(camera).filter { only?.contains(sized($0)) ?? !skip.contains(sized($0)) }
         emit(["total": files.count])
         func next(_ i: Int) {
             guard i < files.count else { emit(["finished": true]); exit(0) }
@@ -184,7 +185,7 @@ func cameraFetch(_ id: String, _ folder: String, only: Set<String>?, skip: Set<S
 func cameraDelete(_ id: String, _ keys: Set<String>) -> Never {
     open(id) { camera in
         guard camera.capabilities.contains(ICDeviceCapability.cameraDeviceCanDeleteOneFile.rawValue) else { fail("This camera doesn't allow deleting over USB. Use its card instead.") }
-        let files = Camera.files(camera).filter { keys.contains(Camera.key($0)) }
+        let files = Camera.files(camera).filter { keys.contains(sized($0)) }
         _ = camera.requestDeleteFiles(files, deleteFailed: { _ in }) { result, error in
             let gone = (result[.successful] ?? []).compactMap { $0 as? ICCameraFile }.map(Camera.key)
             emit(["deleted": gone, "problem": error?.localizedDescription ?? ""])

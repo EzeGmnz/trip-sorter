@@ -1,4 +1,5 @@
 """File operations. Every write goes to a new file and is checked before it counts."""
+import fcntl
 import hashlib
 import io
 import mmap
@@ -6,6 +7,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -21,6 +24,18 @@ PHOTO = RAW | {".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff", ".web
 VIDEO = {".mov", ".mp4", ".m4v"}
 CHUNK = 4 << 20
 ROTATE = {3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_270, 8: Image.Transpose.ROTATE_90}
+
+
+@contextmanager
+def exclusive(wait=False):
+    """Only one task may change trip files at a time, across the worker and the server. Yields False if busy."""
+    with open(settings.DATA_DIR / "files.lock", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
 
 
 def kind_of(name):
@@ -86,11 +101,25 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False):
             raise OSError(f"{name} didn't copy correctly")
         if mtime:
             os.utime(part, (mtime, mtime))
+        final = folder / name
+        if final.is_file() and final.stat().st_size == size and hash_file(final) == sha:
+            # Left by an import that was interrupted before it was recorded.
+            return final, sha, size
         final = free_path(folder, name)
         os.rename(part, final)
+        sync_folder(folder)
         return final, sha, size
     finally:
         part.unlink(missing_ok=True)
+
+
+def sync_folder(folder):
+    """Make a rename survive a power cut."""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def clone(src, dst):
@@ -100,13 +129,6 @@ def clone(src, dst):
         raise FileExistsError(dst)
     if subprocess.run(["cp", "-cp", str(src), str(dst)], capture_output=True).returncode:
         shutil.copy2(src, dst)
-
-
-def move(src, dst_folder):
-    dst_folder.mkdir(parents=True, exist_ok=True)
-    dst = free_path(dst_folder, Path(src).name)
-    os.rename(src, dst)
-    return dst
 
 
 def jpeg_size(b, i):
@@ -146,8 +168,9 @@ def open_photo(path, min_width=0):
         data = embedded_jpeg(path, min_width)
         if data:
             return Image.open(io.BytesIO(data))
-        out = settings.CACHE_DIR / f"sips-{os.getpid()}.jpg"
-        subprocess.run(["sips", "-s", "format", "jpeg", str(path), "--out", str(out)], capture_output=True, check=True)
+        out = settings.CACHE_DIR / f"sips-{os.getpid()}-{threading.get_ident()}.jpg"
+        if subprocess.run(["sips", "-s", "format", "jpeg", str(path), "--out", str(out)], capture_output=True).returncode:
+            raise ValueError("This RAW file has no preview this Mac can read")
         im = Image.open(io.BytesIO(out.read_bytes()))
         out.unlink()
         return im

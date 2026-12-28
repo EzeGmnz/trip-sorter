@@ -40,7 +40,8 @@ export function ChoiceBar({ value, onChoose, onUndo, canUndo, disabled, keys }: 
       {CHOICE_ORDER.map((choice) => (
         <button
           key={choice}
-          className={`${styles.choice} ${styles[choice]}`}
+          className={styles.choice}
+          data-choice={choice}
           disabled={disabled}
           aria-pressed={value === undefined ? undefined : value === choice}
           aria-keyshortcuts={keys ? KEY_NAMES[choice][0] : undefined}

@@ -3,20 +3,60 @@
   --stage: #0e0e0e;
   --background: #141414;
   --raised: #242424;
-  --line: #363636;
+  --line: rgb(237 237 237 / 0.1);
+  --edge: rgb(237 237 237 / 0.24);
   --text: #ededed;
   --muted: #a6a6a6;
-  --accent: #b9cfea;
-  --on-accent: #141414;
+  --accent: #a9c8f0;
+  --on-light: #141414;
   --danger: #ef8f82;
   --reject: #ef8f82;
   --maybe: #c4c4c4;
   --share: #eac05c;
   --album: #8ccb95;
+  --unsorted: #4a4a4a;
+  --quick: 160ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --panel: 0px;
+  --sheet: 0px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+}
+
+/* Room for the filters, beside the photos or below them. */
+[data-panel] {
+  --panel: 320px;
+}
+
+@media (max-height: 560px) {
+  [data-panel] {
+    --panel: 280px;
+  }
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  [data-panel] {
+    --panel: 0px;
+    --sheet: 56dvh;
+  }
+}
+
+[data-choice="reject"] {
+  --choice: var(--reject);
+}
+
+[data-choice="maybe"] {
+  --choice: var(--maybe);
+}
+
+[data-choice="share"] {
+  --choice: var(--share);
+}
+
+[data-choice="album"] {
+  --choice: var(--album);
 }
 
 *,
@@ -36,7 +76,8 @@ body {
   min-height: 100dvh;
   color: var(--text);
   background: var(--background);
-  font: 16px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font: 16px/24px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -61,14 +102,18 @@ ol {
 
 h1 {
   font-size: 24px;
-  line-height: 1.2;
-  font-weight: 650;
+  line-height: 32px;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 h2 {
-  font-size: 18px;
-  line-height: 1.3;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+strong {
   font-weight: 600;
 }
 
@@ -87,7 +132,7 @@ button {
 }
 
 :focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -97,8 +142,12 @@ button {
   padding: calc(12px + var(--safe-top)) calc(20px + var(--safe-right)) calc(40px + var(--safe-bottom)) calc(20px + var(--safe-left));
 }
 
+.page.medium {
+  max-width: 1040px;
+}
+
 .page.wide {
-  max-width: 1400px;
+  max-width: 1440px;
 }
 
 .page-header {
@@ -127,7 +176,7 @@ button {
   height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: none;
   color: var(--text);
   cursor: pointer;
@@ -144,9 +193,9 @@ button {
   justify-content: center;
   gap: 8px;
   min-height: 44px;
-  padding: 10px 18px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding: 8px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
   background: none;
   color: var(--text);
   font-weight: 500;
@@ -156,9 +205,9 @@ button {
 }
 
 .button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--on-light);
   font-weight: 600;
 }
 
@@ -174,8 +223,7 @@ button {
 
 .button.big {
   width: 100%;
-  min-height: 54px;
-  font-size: 17px;
+  min-height: 52px;
 }
 
 @media (hover: hover) {
@@ -187,12 +235,12 @@ button {
 
 .text-button {
   min-height: 44px;
-  padding: 0 4px;
+  padding: 0;
   border: 0;
   background: none;
   color: var(--text);
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: 4px;
   cursor: pointer;
 }
 
@@ -201,13 +249,18 @@ button {
 }
 
 .small {
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .stack {
   display: grid;
   justify-items: start;
   gap: 12px;
+}
+
+.stack > :empty {
+  display: none;
 }
 
 .section {
@@ -222,7 +275,7 @@ button {
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 .rows > * {
@@ -240,22 +293,20 @@ button {
 }
 
 .rows dd {
-  font-variant-numeric: tabular-nums;
 }
 
 .input {
   width: 100%;
   min-height: 48px;
-  padding: 10px 14px;
+  padding: 8px 12px;
   border: 1px solid #757575;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--stage);
-  font-size: 17px;
 }
 
 .field {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
 }
 
@@ -276,7 +327,7 @@ button {
 
 .loading {
   color: var(--muted);
-  animation: appear 0.2s 0.35s backwards;
+  animation: appear var(--quick) var(--ease) 350ms backwards;
 }
 
 @keyframes appear {
@@ -288,6 +339,7 @@ button {
 .save-status {
   color: var(--share);
   font-size: 13px;
+  line-height: 20px;
 }
 
 .save-status:empty {
@@ -311,8 +363,8 @@ button {
   gap: 8px;
   max-width: 560px;
   padding: 4px 4px 4px 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
   background: var(--raised);
   pointer-events: auto;
 }
@@ -322,7 +374,7 @@ dialog {
   max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 12px;
   background: #1c1c1c;
   color: var(--text);
   overscroll-behavior: contain;
@@ -334,16 +386,16 @@ dialog::backdrop {
 
 .dialog-body {
   display: grid;
-  gap: 14px;
-  padding: 22px;
+  gap: 16px;
+  padding: 24px;
 }
 
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 10px;
-  margin-top: 6px;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 dialog.full {
@@ -369,11 +421,11 @@ dialog.full .dialog-body {
     max-width: none;
     margin: auto 0 0;
     border-width: 1px 0 0;
-    border-radius: 14px 14px 0 0;
+    border-radius: 12px 12px 0 0;
   }
 
   dialog:not(.full) .dialog-body {
-    padding-bottom: calc(22px + var(--safe-bottom));
+    padding-bottom: calc(24px + var(--safe-bottom));
   }
 
   .dialog-actions .button {
@@ -384,9 +436,9 @@ dialog.full .dialog-body {
 progress {
   display: block;
   width: 100%;
-  height: 6px;
+  height: 4px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 2px;
   overflow: hidden;
   background: var(--line);
   appearance: none;
@@ -402,7 +454,8 @@ progress::-webkit-progress-value {
 
 .problems {
   width: 100%;
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .problems summary {

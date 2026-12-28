@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 import { useSession } from "@/components/App";
 import { CameraCleanup } from "@/components/CameraCleanup";
 import { Confirm } from "@/components/Dialog";
+import { GooglePhotos } from "@/components/GooglePhotos";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
 import { Problems } from "@/components/Problems";
@@ -91,7 +92,7 @@ export default function FinishPage() {
 
   return (
     <Page title="Finish" back={back}>
-      <JobProgress jobs={trip.jobs} />
+      <JobProgress jobs={trip.jobs} kinds={["import", "analyze", "finish", "check", "erase"]} />
       {keptEdited.length > 0 && (
         <div role="status" className={styles.note}>
           <p>The finish was undone. {count(keptEdited.length, "file")} you had edited stayed in place:</p>
@@ -107,11 +108,6 @@ export default function FinishPage() {
         <section className={styles.first}>
           <h2>The trip is finished</h2>
           {result && <Result result={result} />}
-          {trip.album_url && (
-            <a className="button" href={trip.album_url} target="_blank" rel="noreferrer">
-              Open the Google Photos album
-            </a>
-          )}
           <p className="muted">Changed some choices? Finish again to update the folders, or undo to put everything back.</p>
           <div className="actions">
             <button className="button" onClick={() => void finish()} disabled={busy || !!active || nothing}>
@@ -167,6 +163,8 @@ export default function FinishPage() {
           <p className="muted small">{nothing ? "Mark at least one photo as Album or Share first." : "Only your choices count. You can undo this."}</p>
         </section>
       )}
+
+      {trip.finished && space.data && <GooglePhotos trip={trip} space={space.data} reload={reload} />}
 
       <section className="section">
         <h2>Space</h2>

@@ -1,0 +1,64 @@
+.lesson {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: grid;
+  grid-template: "up up up" auto "left middle right" minmax(0, 1fr) "down down down" auto / 1fr minmax(0, 2fr) 1fr;
+  align-items: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 12px;
+  background: rgb(14 14 14 / 0.8);
+  text-align: center;
+  pointer-events: none;
+}
+
+.lesson > p {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.lesson > p strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.lesson > p svg {
+  color: var(--choice);
+}
+
+.share {
+  grid-area: up;
+}
+
+.maybe {
+  grid-area: down;
+}
+
+.reject {
+  grid-area: left;
+}
+
+.album {
+  grid-area: right;
+}
+
+.middle {
+  grid-area: middle;
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+}
+
+.middle button {
+  pointer-events: auto;
+}
+
+@media not (hover: hover) {
+  .keys {
+    display: none;
+  }
+}

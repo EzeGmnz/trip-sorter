@@ -47,11 +47,17 @@ export type JobResult = {
   bytes?: number;
   token?: string;
   deleted?: number;
+  trashed?: number;
+  album_url?: string;
+  uploaded?: number;
+  already?: number;
+  removed?: number;
+  count?: number;
 };
 
 export type Job = {
   id: number;
-  kind: "import" | "analyze" | "finish" | "check" | "erase";
+  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase";
   state: "queued" | "running" | "done" | "failed";
   done: number;
   total: number;
@@ -63,13 +69,14 @@ export type Job = {
 export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google";
 export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[] };
 export type TripRow = { id: number; name: string; total: number; cover: number | null; cover_v: number; finished: boolean };
-export type Trip = { id: number; name: string; finished: boolean; album_url: string; jobs: Job[]; people: Person[]; sources: Source[] };
+export type Trip = { id: number; name: string; finished: boolean; album_url: string; album_verified: boolean; jobs: Job[]; people: Person[]; sources: Source[] };
 export type Device = { kind: "card" | "camera"; id: string; name: string };
 
 export type Space = {
   originals: number;
   rejects: number;
   album: number;
+  album_files: number;
   share: number;
   previews: number;
   linked: number;
@@ -79,6 +86,8 @@ export type Space = {
   removable: number;
   album_verified: boolean;
 };
+
+export type Google = { configured: boolean; connected: boolean; account: string };
 
 export const UNREACHABLE = "Can't reach your Mac. Check that it's awake and on the same Wi-Fi.";
 export const NOT_RUNNING = "Something went wrong on your Mac. Check that Trip Sorter is running there, then try again.";

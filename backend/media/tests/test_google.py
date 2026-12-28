@@ -1,0 +1,230 @@
+import json
+import re
+import time
+import urllib.parse
+from unittest import mock
+
+from django.conf import settings
+
+from media import files, finish, google, space
+from media.auth import UserError
+from media.models import Media, Upload
+
+from .base import SorterTest, quiet
+
+
+class FakeGoogle:
+    """Stands in for Google's servers at the level of single requests."""
+    def __init__(self):
+        self.items, self.albums, self.bytes, self.calls, self.fail = {}, {}, {}, [], []
+
+    def __call__(self, request, timeout=0):
+        url, body, h = request.full_url, request.data, {k.lower(): v for k, v in request.header_items()}
+        self.calls.append((request.get_method(), url))
+        if self.fail and self.fail[0][0] in url:
+            raise google.GoogleError("Google Photos said: no", self.fail.pop(0)[1])
+        if url == google.TOKEN:
+            return {}, b'{"access_token": "a", "expires_in": 3600}'
+        assert h["authorization"] == "Bearer a"
+        path = url.removeprefix(google.API)
+        if path == "uploads":
+            key = f"u{len(self.bytes)}"
+            self.bytes[key] = b""
+            return {"X-Goog-Upload-URL": f"https://photoslibrary.googleapis.com/up?{key}", "X-Goog-Upload-Chunk-Granularity": "4"}, b""
+        if "/up?" in url:
+            key = url.split("?")[1]
+            assert int(h["x-goog-upload-offset"]) == len(self.bytes[key])
+            self.bytes[key] += body
+            return {}, key.encode() if "finalize" in h["x-goog-upload-command"] else b""
+        data = json.loads(body or b"{}")
+        return {}, json.dumps(self.answer(request.get_method(), path, data)).encode()
+
+    def answer(self, method, path, data):
+        if path == "albums":
+            self.albums["A1"] = []
+            return {"id": "A1", "productUrl": "https://photos.google.com/a"}
+        if path == "mediaItems:search":
+            ids = self.albums.get(data["albumId"], [])
+            start = int(data.get("pageToken") or 0)
+            page = [{"id": i} for i in ids[start:start + 2]]
+            return {"mediaItems": page, **({"nextPageToken": str(start + 2)} if start + 2 < len(ids) else {})}
+        if path == "mediaItems:batchCreate":
+            out = []
+            for new in data["newMediaItems"]:
+                item = new["simpleMediaItem"]
+                if "broken" in item["fileName"]:
+                    out.append({"status": {"code": 3, "message": "Not a photo"}})
+                    continue
+                content = self.bytes[item["uploadToken"]]
+                found = next((i for i, c in self.items.items() if c == content), None) or f"m{len(self.items)}"
+                self.items[found] = content
+                if found not in self.albums["A1"]:
+                    self.albums["A1"].append(found)
+                out.append({"status": {"message": "Success"}, "mediaItem": {"id": found}})
+            return {"newMediaItemResults": out}
+        if path.endswith(":batchRemoveMediaItems"):
+            self.albums["A1"] = [i for i in self.albums["A1"] if i not in data["mediaItemIds"]]
+            return {}
+        if re.fullmatch(r"albums/\w+", path):
+            if path.split("/")[1] not in self.albums:
+                raise google.GoogleError("Google Photos said: not found", 404)
+            return {"id": path.split("/")[1]}
+        raise AssertionError(path)
+
+
+class GoogleTest(SorterTest):
+    def setUp(self):
+        super().setUp()
+        self.google = FakeGoogle()
+        for p in (mock.patch("media.google.send", self.google), mock.patch("media.google.time.sleep")):
+            p.start()
+            self.addCleanup(p.stop)
+        google.store("google-app.json", {"client_id": "id", "client_secret": "s"})
+        google.store("google-login.json", {"refresh_token": "r"})
+
+    def finished(self, votes=("share", "album", "album", "reject")):
+        self.photos(len(votes))
+        self.bring_in()
+        self.vote(votes)
+        finish.finish(self.trip, quiet)
+        self.album = files.photo_dir(self.trip) / "Album"
+
+    def upload(self):
+        self.trip.refresh_from_db()
+        return google.upload(self.trip, quiet)
+
+    def verified(self):
+        self.trip.refresh_from_db()
+        return bool(self.trip.album_verified_at)
+
+    def test_upload_and_confirm(self):
+        self.finished()
+        r = self.upload()
+        self.assertEqual((r["uploaded"], r["already"], r["count"], r["problems"]), (3, 0, 3, []))
+        self.assertTrue(self.verified())
+        self.assertEqual(sorted(self.google.items.values()), sorted(p.read_bytes() for p in self.album.iterdir()))
+
+    def test_large_files_go_in_parts(self):
+        self.finished(["album"])
+        with mock.patch("media.google.Client.upload", autospec=True, side_effect=google.Client.upload):
+            p = next(self.album.iterdir())
+            p.write_bytes(b"x" * (33 << 20))
+            token = google.Client().upload(p)
+        self.assertEqual(self.google.bytes[token], p.read_bytes())
+        self.assertEqual(sum("/up?" in u for _, u in self.google.calls), 2)
+
+    def test_uploading_again_sends_only_changes(self):
+        self.finished()
+        self.upload()
+        p = sorted(self.album.iterdir())[0]
+        old = Upload.objects.get(name=p.name).google_id
+        p.write_bytes(b"edited by Claude")
+        r = self.upload()
+        self.assertEqual((r["uploaded"], r["already"], r["removed"]), (1, 2, 1))
+        self.assertNotIn(old, self.google.albums["A1"])
+        self.assertTrue(self.verified())
+
+    def test_interrupted_upload_continues(self):
+        self.finished()
+        with mock.patch("media.google.BATCH", 1), mock.patch.object(google.Client, "upload", autospec=True, side_effect=[self.google_token(), KeyboardInterrupt]):
+            with self.assertRaises(KeyboardInterrupt):
+                self.upload()
+        self.assertFalse(self.verified())
+        r = self.upload()
+        self.assertEqual((r["already"], r["uploaded"]), (1, 2))
+
+    def google_token(self):
+        self.google.bytes["first"] = sorted((files.photo_dir(self.trip) / "Album").iterdir())[0].read_bytes()
+        return "first"
+
+    def test_one_refused_file_keeps_the_camera_locked(self):
+        self.finished()
+        (self.album / "broken.jpg").write_bytes(b"?")
+        r = self.upload()
+        self.assertEqual([p["file"] for p in r["problems"]], ["broken.jpg"])
+        self.assertEqual(r["uploaded"], 3)
+        self.assertFalse(self.verified())
+
+    def test_retries_then_gives_up(self):
+        self.finished(["album"])
+        self.google.fail = [("albums", 503), ("albums", 429), ("albums", 0)]
+        self.assertEqual(self.upload()["problems"], [])
+        self.google.fail = [("albums", 403)]
+        with self.assertRaisesMessage(UserError, "no"):
+            self.upload()
+
+    def test_photo_deleted_in_google_is_noticed_before_erasing(self):
+        self.finished()
+        self.upload()
+        ids = space.check(self.trip, quiet)["ids"]
+        self.assertEqual(len(ids), 4)
+        self.google.albums["A1"].pop()
+        with self.assertRaisesMessage(UserError, "missing from the Google Photos album"):
+            space.erase(self.trip, ids, quiet)
+        self.assertFalse(self.verified())
+        self.assertEqual(len(list((self.card / "DCIM").iterdir())), 4)
+
+    def test_edits_after_upload_lock_it_again(self):
+        self.finished()
+        self.upload()
+        sorted(self.album.iterdir())[0].write_bytes(b"new edit")
+        with self.assertRaisesMessage(UserError, "changed since the upload"):
+            space.check(self.trip, quiet)
+
+    def test_album_deleted_in_google_starts_over(self):
+        self.finished()
+        self.upload()
+        self.google.albums.clear()
+        self.assertEqual(self.upload()["uploaded"], 3)
+        self.assertTrue(self.verified())
+
+    def test_expired_sign_in(self):
+        self.finished(["album"])
+        self.google.fail = [(google.TOKEN, 400)]
+        with self.assertRaisesMessage(UserError, "expired"):
+            self.upload()
+        self.assertFalse(google.status()["connected"])
+
+    def test_sign_in(self):
+        google.store("google-login.json", None)
+        with mock.patch("media.google.subprocess.run") as opened:
+            google.start_login()
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(opened.call_args[0][0][1]).query))
+        self.assertEqual((q["code_challenge_method"], q["redirect_uri"]), ("S256", google.REDIRECT))
+        good = {"refresh_token": "new", "scope": " ".join(google.SCOPES)}
+        with mock.patch("media.google.post_form", return_value=good):
+            self.assertIn("expired", self.client.get("/google/callback", {"state": "guess", "code": "c"}).content.decode())
+            self.assertFalse(google.status()["connected"])
+            self.assertIn("Signed in", self.client.get("/google/callback", {"state": q["state"], "code": "c"}).content.decode())
+            self.assertIn("expired", self.client.get("/google/callback", {"state": q["state"], "code": "c"}).content.decode())
+        self.assertTrue(google.status()["connected"])
+        self.assertEqual((settings.DATA_DIR / "google-login.json").stat().st_mode & 0o777, 0o600)
+
+    def test_sign_in_without_every_permission(self):
+        google.store("google-pending.json", {"state": "s", "verifier": "v", "until": time.time() + 60})
+        with mock.patch("media.google.post_form", return_value={"refresh_token": "n", "scope": google.SCOPES[0]}), self.assertRaisesMessage(UserError, "every box"):
+            google.finish_login({"state": "s", "code": "c"})
+
+    def test_setup_file(self):
+        p = self.root / "client.json"
+        for bad in ("nope", "[]", '{"web": {}}'):
+            p.write_text(bad)
+            with self.assertRaisesMessage(UserError, "right file"):
+                google.configure(p)
+        p.write_text('{"installed": {"client_id": "x", "client_secret": "y"}}')
+        google.configure(p)
+        self.assertEqual(google.status(), {"configured": True, "connected": False, "account": ""})
+
+    def test_owner_only_and_no_secrets_shown(self):
+        self.sign_in(self.friend)
+        self.assertEqual(self.client.get("/api/google").status_code, 403)
+        self.assertEqual(self.post(f"/api/trips/{self.trip.id}/upload").status_code, 403)
+        self.sign_in()
+        self.assertEqual(self.post(f"/api/trips/{self.trip.id}/upload").status_code, 400)
+        self.assertEqual(set(self.client.get("/api/google").json()), {"configured", "connected", "account"})
+
+    def test_trashed_rejects_are_counted(self):
+        self.finished()
+        self.upload()
+        Media.objects.filter(state="rejected").update(state="trashed")
+        self.assertEqual(space.check(self.trip, quiet)["trashed"], 1)

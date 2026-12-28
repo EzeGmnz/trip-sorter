@@ -17,11 +17,11 @@
   justify-content: center;
   gap: 4px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: none;
   color: var(--choice, var(--text));
   font-size: 13px;
-  line-height: 1.2;
+  line-height: 20px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -52,25 +52,9 @@
   color: var(--muted);
 }
 
-.reject {
-  --choice: var(--reject);
-}
-
-.maybe {
-  --choice: var(--maybe);
-}
-
-.share {
-  --choice: var(--share);
-}
-
-.album {
-  --choice: var(--album);
-}
-
 .key {
   display: none;
-  margin-left: 6px;
+  margin-left: 4px;
   color: var(--muted);
   font: inherit;
 }

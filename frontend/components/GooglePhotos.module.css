@@ -1,0 +1,39 @@
+.steps {
+  display: grid;
+  gap: 16px;
+  counter-reset: step;
+}
+
+.steps li {
+  position: relative;
+  display: block;
+  padding-left: 32px;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  color: var(--muted);
+}
+
+.steps button {
+  display: flex;
+  margin: 12px 0 8px;
+}
+
+.progress {
+  width: 100%;
+}
+
+.progress:empty {
+  display: none;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}

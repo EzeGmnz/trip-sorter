@@ -9,8 +9,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
-  font-size: 15px;
+  margin-bottom: 12px;
 }
 
 .pair {
@@ -44,9 +43,10 @@
 .pair figcaption {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   padding: 8px 0;
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .pair figcaption svg {
@@ -56,8 +56,8 @@
 .bottom {
   display: flex;
   justify-content: center;
-  gap: 10px;
-  padding-top: 6px;
+  gap: 8px;
+  padding-top: 8px;
 }
 
 .bottom > :first-child {
@@ -82,6 +82,6 @@
 @media (orientation: landscape) and (max-height: 560px) {
   .compare {
     height: calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom));
-    min-height: 250px;
+    min-height: 248px;
   }
 }

@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import { applyFilter, describeFilter, EVERYTHING, facetCounts, filterQuery, isNarrowed, parseFilter, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
+import { make } from "./make";
+
+const items = [
+  make(1, { source: 1 }),
+  make(2, { source: 1, votes: { 1: "maybe", 2: "album" }, group: 4 }),
+  make(3, { source: 2, votes: { 1: "album", 2: "album" }, group: 4, soft: true, faces: 2 }),
+  make(12, { source: 2, kind: "video", votes: { 1: "maybe" } }),
+  make(13, { source: 1, kind: "video" }),
+  make(14, { source: 1, faces: 1, group: 9 }),
+  make(15, { error: "Damaged" }),
+];
+const viewer = { me: 1, similar: similarGroups(items) };
+const find = (changes: Partial<Filter>) => applyFilter(items, { ...EVERYTHING, ...changes }, viewer).map((m) => m.id);
+
+describe("filter", () => {
+  it("lets everything through when nothing is chosen, unreadable files too", () => {
+    expect(find({})).toEqual([1, 2, 3, 12, 13, 14, 15]);
+    expect(find({ type: ["photo"] })).not.toContain(15);
+  });
+
+  it("widens within a facet and narrows between them", () => {
+    expect(find({ choice: ["todo"] })).toEqual([1, 13, 14]);
+    expect(find({ choice: ["todo", "maybe"] })).toEqual([1, 2, 12, 13, 14]);
+    expect(find({ choice: ["todo", "maybe"], type: ["video"] })).toEqual([12, 13]);
+    expect(find({ choice: ["todo", "maybe"], type: ["video"], source: [2] })).toEqual([12]);
+    expect(find({ day: ["2026-05-01"], choice: ["album"] })).toEqual([3]);
+    expect(find({ day: ["2026-05-01", "2026-05-02"], choice: ["todo"] })).toEqual([1, 13, 14]);
+  });
+
+  it("knows blurry, similar, people and disagreement", () => {
+    expect(find({ blurry: true })).toEqual([3]);
+    expect(find({ people: true })).toEqual([3, 14]);
+    expect(find({ disagree: true })).toEqual([2]);
+    // Photo 14 is alone in its group, so there's nothing to compare it with.
+    expect(find({ similar: true })).toEqual([2, 3]);
+  });
+
+  it("can put the newest first", () => {
+    expect(find({ choice: ["todo"], newest: true })).toEqual([14, 13, 1]);
+  });
+});
+
+describe("counts beside the options", () => {
+  it("go by the other facets, not their own", () => {
+    const counts = facetCounts(items, { ...EVERYTHING, choice: ["todo"], type: ["video"] }, viewer);
+    expect(counts.total).toBe(1);
+    expect(Object.fromEntries(counts.choice)).toEqual({ todo: 1, maybe: 1, album: 0 });
+    expect(Object.fromEntries(counts.type)).toEqual({ photo: 2, video: 1 });
+    expect(Object.fromEntries(counts.day)).toEqual({ "2026-05-01": 0, "2026-05-02": 1 });
+    expect(Object.fromEntries(counts.source)).toEqual({ 1: 1, 2: 0 });
+    expect(counts.flags).toEqual({ blurry: 0, similar: 0, people: 0, disagree: 0 });
+  });
+
+  it("match what choosing the option gives", () => {
+    const filter = { ...EVERYTHING, choice: ["maybe" as const], day: ["2026-05-01"] };
+    const counts = facetCounts(items, filter, viewer);
+    expect(counts.day.get("2026-05-02")).toBe(applyFilter(items, { ...filter, day: ["2026-05-02"] }, viewer).length);
+    expect(counts.flags.similar).toBe(applyFilter(items, { ...filter, similar: true }, viewer).length);
+  });
+});
+
+describe("address", () => {
+  it("is readable and comes back the same", () => {
+    const filter: Filter = { ...EVERYTHING, choice: ["todo", "maybe"], type: ["video"], day: ["2026-05-05"], source: [2], people: true, newest: true };
+    const query = filterQuery(filter, EVERYTHING);
+    expect(query).toBe("choice=todo,maybe&type=video&people=1&day=2026-05-05&source=2&order=newest");
+    expect(parseFilter(query, EVERYTHING)).toEqual(filter);
+  });
+
+  it("ignores what it doesn't know", () => {
+    expect(parseFilter("choice=maybe,loved&type=gif&day=yesterday,2026-05-05&source=x&order=random&blurry=yes&foo=1", EVERYTHING)).toEqual({ ...EVERYTHING, choice: ["maybe"], day: ["2026-05-05"] });
+    expect(parseFilter("choice=loved", TO_SORT)).toEqual(TO_SORT);
+  });
+
+  it("is empty for the usual filter and says so when sorting shows everything", () => {
+    expect(filterQuery(TO_SORT, TO_SORT)).toBe("");
+    expect(parseFilter("", TO_SORT)).toEqual(TO_SORT);
+    expect(filterQuery(EVERYTHING, TO_SORT)).toBe("choice=all");
+    expect(parseFilter("choice=all", TO_SORT)).toEqual(EVERYTHING);
+  });
+
+  it("treats every option of a facet as none", () => {
+    expect(parseFilter("choice=todo,album,share,maybe,reject&type=photo,video", TO_SORT)).toEqual(EVERYTHING);
+  });
+});
+
+it("reads as plain words", () => {
+  const sources = [{ id: 2, kind: "folder" as const, label: "iPhone", managed: false, count: 1, problems: [] }];
+  expect(describeFilter({ ...EVERYTHING, type: ["video"], choice: ["maybe"], day: ["2026-05-05"] })).toBe("Videos, not sure, 5 May");
+  expect(describeFilter({ ...EVERYTHING, blurry: true, day: ["2026-05-05", "2026-05-06", "2026-05-07"], source: [2] }, sources)).toBe("May be blurry, 3 days, iPhone");
+  expect(describeFilter(EVERYTHING)).toBe("");
+  expect(isNarrowed({ ...EVERYTHING, newest: true })).toBe(false);
+});

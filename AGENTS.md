@@ -11,6 +11,7 @@ It runs on one Mac. There is no cloud server.
   - `media/importer.py` - folders, cards, USB cameras and Takeout.
   - `media/analysis.py` - previews, orientation, sharpness and similar-shot groups.
   - `media/finish.py` - turns votes into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
+  - `media/google.py` - signs in to Google, uploads `Album` and confirms every file arrived.
   - `media/space.py` - the only code that removes a user's files.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
   - `helper/helper.swift` - Apple Vision, AVFoundation and camera access. Compiled to `data/helper` when it changes.
@@ -27,12 +28,23 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 1. Never edit or overwrite an original. Copy to a temporary file, re-read it from disk, compare hashes, then rename.
 2. Linked sources (`managed=False`) are read in place. Never move, rename or delete their files.
 3. Only `space.py` removes a user's files. On the Mac it can only move rejected imports to the Trash.
-4. A camera or card file can be deleted only after all of these: the Google album is confirmed, the Mac's copy
-   matches byte for byte, and the owner has confirmed three separate times. Check the hash again just before deleting.
+4. A camera or card file can be deleted only after all of these: Google confirms every file in the album, the Mac's
+   copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
+   deleting. Camera files are matched by path and size, because cameras reuse names.
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
 7. Undo must keep any file that was edited after the app made it.
 8. The owner's vote decides. Other people's votes are advice, hidden from each other until they've voted.
+
+9. Log a file move before making it, so an interruption at any point can be undone.
+10. Anything that moves or removes trip files runs in the worker or inside `files.exclusive()`, never alongside a task.
+11. Google and device tokens stay in private files in `data/`. Never log them or send them to the browser.
+
+## Design
+
+The photos carry the color, so the interface stays neutral gray. One accent marks selection and focus. Spacing is on
+a 4 px grid. The contact strip is the one signature detail. No gradients, glows, badges or decorative icons.
+Text is short, plain and in sentence case. Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
 
 ## Develop
 
@@ -57,6 +69,8 @@ Use throwaway data while developing, never the real library:
 - A Nikon D5600 with auto rotation off marks every NEF as horizontal. `settle_orientation` works out the
   rotation from faces, scenes and neighboring shots. It is sometimes wrong, so rotating by hand must stay easy.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data.
+- Google only shows an app what that app uploaded. Its Library API can take photos out of an album but not delete them.
+- One filter model (`frontend/lib/filter.ts`) drives both Sort and Grid, and lives in the page address.
 - Image URLs are cached forever. Change `Media.version` whenever a preview changes.
 - Similarity and blur limits at the top of `analysis.py` were tuned on real trips. Check them on real photos after
   changing them, not only against tests.

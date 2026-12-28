@@ -3,7 +3,7 @@ import traceback
 
 from django.core.management.base import BaseCommand
 
-from media import analysis, finish, helper, importer, space
+from media import analysis, files, finish, google, helper, importer, space
 from media.auth import UserError
 from media.models import Job, Source
 
@@ -28,7 +28,7 @@ def run(job):
         return result
     if job.kind == "erase":
         return space.erase(job.trip, job.params["ids"], progress)
-    return {"analyze": analysis.analyze, "finish": finish.finish, "check": space.check}[job.kind](job.trip, progress)
+    return {"analyze": analysis.analyze, "finish": finish.finish, "upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
 
 
 class Command(BaseCommand):
@@ -49,7 +49,8 @@ class Command(BaseCommand):
                 continue
             Job.objects.filter(id=job.id).update(state=Job.RUNNING)
             try:
-                result = run(job)
+                with files.exclusive(wait=True):
+                    result = run(job)
                 Job.objects.filter(id=job.id).update(state=Job.DONE, result=result, message="")
             except UserError as e:
                 Job.objects.filter(id=job.id).update(state=Job.FAILED, error=str(e))

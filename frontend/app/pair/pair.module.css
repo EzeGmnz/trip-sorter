@@ -11,7 +11,7 @@
 
 .pair form {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   margin-top: 32px;
 }
 
@@ -20,7 +20,7 @@
   height: 72px;
   padding: 0 0 0 0.2em;
   border: 1px solid #757575;
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--stage);
   font: 600 32px/1 ui-monospace, "SF Mono", Menlo, monospace;
   letter-spacing: 0.2em;
@@ -37,5 +37,5 @@
 }
 
 .pair button {
-  margin-top: 10px;
+  margin-top: 12px;
 }

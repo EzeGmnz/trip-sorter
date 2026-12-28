@@ -158,7 +158,8 @@ class Importer:
     def __init__(self, source, progress):
         self.source, self.trip, self.progress = source, source.trip, progress
         self.known = set(self.trip.media.values_list("sha256", flat=True))
-        self.origins = set(self.trip.media.filter(source__location=source.location).values_list("origin", flat=True))
+        # Cameras can reuse a name after a card is formatted, so the size has to match too.
+        self.origins = set(self.trip.media.filter(source__location=source.location).values_list("origin", "size"))
         self.added, self.duplicates, self.problems = 0, 0, []
 
     def save(self, item):
@@ -188,7 +189,7 @@ class Importer:
         self.added += 1
 
     def run(self, items):
-        items = [i for i in items if i.origin not in self.origins]
+        items = [i for i in items if (i.origin, i.size) not in self.origins]
         if self.source.managed:
             check_space(sum(i.size or 0 for i in items))
         for n, item in enumerate(items):
@@ -199,8 +200,8 @@ class Importer:
     def attempt(self, item):
         try:
             self.save(item)
-        except (OSError, zipfile.BadZipFile) as e:
-            self.problems.append({"file": item.name, "problem": str(e)})
+        except Exception as e:
+            self.problems.append({"file": item.name, "problem": str(e) or type(e).__name__})
 
     def from_camera(self):
         """Download over USB one file at a time, then store each like any other import."""
@@ -209,7 +210,7 @@ class Importer:
         temp.mkdir(parents=True)
         total = n = 0
         try:
-            for out in helper.stream("camera-fetch", self.source.location, temp, lines=self.origins):
+            for out in helper.stream("camera-fetch", self.source.location, temp, lines=[f"{size}\t{key}" for key, size in self.origins]):
                 if "total" in out:
                     total = out["total"]
                 if "key" not in out:
