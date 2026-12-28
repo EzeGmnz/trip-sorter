@@ -2,7 +2,6 @@
 import fcntl
 import hashlib
 import io
-import mmap
 import os
 import re
 import shutil
@@ -149,20 +148,21 @@ def jpeg_size(b, i):
 
 def embedded_jpeg(path, min_width=0):
     """The largest JPEG inside a RAW file, or the smallest one at least min_width wide."""
-    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as b:
-        found, i = [], b.find(b"\xff\xd8\xff")
-        while i >= 0:
-            size = jpeg_size(b, i)
-            if size:
-                found.append((size[0], i))
-                if min_width and size[0] >= min_width:
-                    break
-            i = b.find(b"\xff\xd8\xff", i + 3)
-        if not found:
-            return None
-        start = next((i for w, i in sorted(found) if min_width and w >= min_width), max(found)[1])
-        later = sorted(i for _, i in found if i > start)
-        return b[start:later[0] if later else len(b)]
+    # Read in one go. Mapping it into memory instead fetches small pieces, which is 5 times slower for a trip that isn't cached.
+    b = Path(path).read_bytes()
+    found, i = [], b.find(b"\xff\xd8\xff")
+    while i >= 0:
+        size = jpeg_size(b, i)
+        if size:
+            found.append((size[0], i))
+            if min_width and size[0] >= min_width:
+                break
+        i = b.find(b"\xff\xd8\xff", i + 3)
+    if not found:
+        return None
+    start = next((i for w, i in sorted(found) if min_width and w >= min_width), max(found)[1])
+    later = sorted(i for _, i in found if i > start)
+    return b[start:later[0] if later else len(b)]
 
 
 def open_photo(path, min_width=0):

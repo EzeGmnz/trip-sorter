@@ -60,7 +60,7 @@ export default function TripPage() {
         <JobProgress jobs={trip.jobs} />
         <Empty title={busy ? "Getting your photos ready" : "No photos yet"}>
           <p className="muted">
-            {busy ? "You can start sorting as soon as the previews are done." : owner ? "Bring in photos from a camera, card, folder or Google Takeout." : "Photos show up here once the owner adds them."}
+            {busy ? "You can start sorting in a moment, while the rest are made." : owner ? "Bring in photos from a camera, card, folder or Google Takeout." : "Photos show up here once the owner adds them."}
           </p>
           {owner && !busy && (
             <Link className="button primary" href={`${base}/add`}>

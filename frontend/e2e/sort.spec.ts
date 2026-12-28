@@ -489,3 +489,19 @@ test("photos that arrive while sorting don't take the place of the one on screen
     await expectCard(page, id);
   }
 });
+
+test("sorting starts on the first photos while the rest are made", async ({ page, mac }) => {
+  const all = mac.items;
+  mac.items = [];
+  mac.jobs = [{ id: 1, kind: "analyze", state: "running", done: 0, total: 6, message: "", error: "", result: {} }];
+  await page.goto("/trips/1");
+  await expect(page.getByText("You can start sorting in a moment")).toBeVisible();
+  mac.items = all.slice(0, 2);
+  mac.jobs[0].done = 3;
+  await page.getByRole("link", { name: "Start sorting" }).click();
+  await expectCard(page, 1);
+  await expect(page.getByText("0 of 2 sorted")).toBeVisible();
+  mac.items = all;
+  await expect(page.getByText("0 of 6 sorted")).toBeVisible();
+  await expectCard(page, 1);
+});

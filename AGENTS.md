@@ -90,6 +90,10 @@ Use throwaway data while developing, never the real library:
   front would get the swipe meant for another.
 - Save only the fields you changed (`update_fields`). A task can move a file while someone turns or votes on it.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data.
+- Previews are made in batches, in time order, and each batch shows as soon as it's done. Speed matters here: someone is
+  waiting. Read RAW files whole and open JPEGs at a reduced size (`draft`). On 1,107 real files the first photos took
+  3 s and all of them 62 s. Measure on files that aren't cached, because reading them is easily the slowest part.
+- Don't run `next build` while the app is open. It replaces the build that's being served.
 - Google only shows an app what that app uploaded. Its Library API can take photos out of an album but not delete them.
 - One filter model (`frontend/lib/filter.ts`) drives both Sort and Grid, and lives in the page address. A photo that
   was just turned is held in "Rotation to check" until the filter changes, so it can be turned again.

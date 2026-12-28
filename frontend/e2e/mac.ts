@@ -80,7 +80,7 @@ export class Mac {
     if (path === "me") return this.me;
     if (path === "people") return method === "GET" ? { people: [{ ...OWNER, devices: 1 }], address: "http://192.168.1.5:3000" } : { person: VOTER, code: this.code, address: "http://192.168.1.5:3000" };
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, cover: 1, cover_v: 0, finished: this.trip.finished }] };
-    if (path === "trips/1") return { ...this.trip, jobs: this.jobs, people: [OWNER, VOTER], sources: this.sources };
+    if (path === "trips/1") return { ...this.trip, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], sources: this.sources };
     if (path === "trips/1/media") {
       const media = this.items.map((m) => ({ ...m, votes: this.me.role === "owner" || m.votes[this.me.id] ? m.votes : {} }));
       return { media, groups: this.groups, me: this.me.id };

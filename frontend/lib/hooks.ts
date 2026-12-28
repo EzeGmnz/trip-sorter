@@ -236,9 +236,9 @@ export function useFilter(path: string, usual: Filter, owner: boolean) {
   return { filter, change, query, write };
 }
 
-/** Loads the media again each time a task finishes. */
+/** Loads the media again each time a task finishes, or more photos are ready to sort. */
 export function useReloadAfterJobs(trip: Trip | undefined, reload: () => void) {
-  const finished = trip?.jobs.filter((j) => !isActive(j)).map((j) => j.id).join();
+  const finished = trip && [trip.ready, ...trip.jobs.filter((j) => !isActive(j)).map((j) => j.id)].join();
   const seen = useRef<string>(undefined);
   const reloadNow = useEffectEvent(reload);
   useEffect(() => {

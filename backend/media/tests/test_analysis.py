@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -213,3 +214,54 @@ class AnalysisTest(SorterTest):
         Media.objects.filter(filename="b").update(state=Media.REJECTED)
         analysis.regroup(self.trip)
         self.assertEqual((Group.objects.get().media.count(), Group.objects.get().resolved), (2, True))
+
+    def seen(self, asked=None):
+        """Stands in for Apple Vision, and notes which photos were already showing at each request."""
+        def stream(command, lines=()):
+            if asked is not None:
+                asked.append(Media.objects.filter(analyzed=True).count())
+            for line in lines:
+                yield {"path": line.split("\t")[1], "faces": {}, "scene": {}, "print": base64.b64encode(np.zeros(8, np.float32).tobytes()).decode()}
+        return mock.patch("media.helper.stream", stream)
+
+    def test_the_first_photos_show_while_the_rest_are_made(self):
+        self.photos(7)
+        self.bring_in(analyze=False)
+        asked, told = [], []
+        with mock.patch("media.analysis.FIRST", 2), mock.patch("media.analysis.BATCH", 3), self.seen(asked):
+            result = analysis.analyze(self.trip, lambda done, total, name: told.append((done, total)))
+        self.assertEqual((result["analyzed"], asked), (7, [0, 2, 5]))
+        # In the order they were taken, and counted as photos.
+        self.assertEqual(told[-1], (7, 7))
+        self.assertEqual(told, sorted(told))
+
+    def test_an_interruption_keeps_the_photos_that_were_ready(self):
+        self.photos(5)
+        self.bring_in(analyze=False)
+
+        def dies(done, total, name):
+            if Media.objects.filter(analyzed=True).exists():
+                raise KeyboardInterrupt
+        with mock.patch("media.analysis.FIRST", 2), self.seen(), self.assertRaises(KeyboardInterrupt):
+            analysis.analyze(self.trip, dies)
+        self.assertEqual(list(Media.objects.filter(analyzed=True).values_list("filename", flat=True)), ["DSC_0000.NEF", "DSC_0001.NEF"])
+        with self.seen():
+            self.assertEqual(analysis.analyze(self.trip, lambda *a: None)["analyzed"], 3)
+
+    def test_a_batch_ends_where_there_was_a_pause(self):
+        """Shots close in time help each other with rotation and belong in the same sets."""
+        start = datetime(2026, 5, 1, 10)
+        ms = [SimpleNamespace(taken_at=start + timedelta(minutes=m)) for m in (0, 1, 2, 60, 61, 62, 63, 64, 65)]
+        with mock.patch("media.analysis.FIRST", 4), mock.patch("media.analysis.BATCH", 4):
+            self.assertEqual([len(b) for b in analysis.batches(ms)], [3, 4, 2])
+            self.assertEqual([len(b) for b in analysis.batches([])], [])
+
+    def test_a_large_photo_is_opened_small(self):
+        """Opening every pixel only to shrink it took most of the wait."""
+        write_nef(self.card / "a.NEF", size=(6000, 4000))
+        self.bring_in(analyze=False)
+        m, sizes = Media.objects.get(), []
+        real = files.to_srgb
+        with mock.patch("media.files.to_srgb", lambda im: sizes.append(im.size) or real(im)):
+            analysis.prepare(m)
+        self.assertEqual((sizes[0], m.width, m.height), ((3000, 2000), 6000, 4000))

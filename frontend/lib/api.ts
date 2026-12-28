@@ -89,7 +89,7 @@ export type Job = {
 export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google";
 export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[] };
 export type TripRow = { id: number; name: string; total: number; cover: number | null; cover_v: number; finished: boolean };
-export type Trip = { id: number; name: string; finished: boolean; album_url: string; album_verified: boolean; jobs: Job[]; people: Person[]; sources: Source[] };
+export type Trip = { id: number; name: string; finished: boolean; album_url: string; album_verified: boolean; /** Photos and videos that can be sorted by now. */ ready: number; jobs: Job[]; people: Person[]; sources: Source[] };
 export type Device = { kind: "card" | "camera"; id: string; name: string };
 
 export type Space = {

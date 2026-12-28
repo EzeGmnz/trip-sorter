@@ -8,10 +8,12 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 from django.conf import settings
+from django.db import transaction
 from PIL import Image, UnidentifiedImageError
 
 from . import files, helper
@@ -26,6 +28,10 @@ SOFT, DARK = 0.006, 40
 HOLDS, COMMON, STAY = (1, 8, 6), np.array([.3, .66, .04]), .8
 # Seconds until one shot says little about the next, and how sure a guess must be to go without a check.
 HOLD_TIME, SURE = 1800, .9
+# How many photos to get ready before showing them. The first are few, so sorting can start in seconds.
+FIRST, BATCH = 24, 96
+# Leaves room on the Mac for whoever is sorting meanwhile.
+WORKERS = max(4, (os.cpu_count() or 4) - 2)
 # One turn at a time, so two people turning the same photo can't undo each other.
 TURNING = threading.Lock()
 # A Live Photo is about 3 seconds long, so this many frames are a tenth of a second apart.
@@ -132,7 +138,9 @@ def prepare(m):
     m.orientation, m.orientation_source = (side, "sidecar") if side else (tag, "camera" if tag != 1 or not raw else "")
     with files.open_photo(m.path, 3000) as im:
         m.width, m.height = im.size
-        im.draft("RGB", (2900, 2900))
+        # A JPEG can be opened at a half or a quarter of its size, which is far quicker than shrinking it afterwards.
+        part = next((n for n in (8, 4, 2) if max(im.size) >= 2900 * n), 1)
+        im.draft("RGB", (im.width // part, im.height // part))
         im = files.to_srgb(im)
     im.thumbnail((3000, 3000), Image.Resampling.BOX)
     np.save(d / "tiles.npy", tile_sharpness(im))
@@ -288,11 +296,44 @@ def describe(m, out):
     m.focus = turn_box(out["salient"], m.orientation) if "salient" in out else []
 
 
+def batches(items):
+    """Split photos in time order. Each batch ends at the longest pause near its end, because neighbors help each other."""
+    out = []
+    while items:
+        size = BATCH if out else FIRST
+        end = len(items)
+        if end > size:
+            end = max(range(size // 2 + 1, size + 1), key=lambda i: (items[i].taken_at - items[i - 1].taken_at, i))
+        out.append(items[:end])
+        items = items[end:]
+    return out
+
+
+def first_look(m):
+    """When a photo was taken, to start with the earliest. Reading the file properly comes later."""
+    if m.kind == Media.PHOTO:
+        try:
+            m.taken_at = files.read_exif(m.path).get("taken_at") or m.taken_at
+        except Exception:
+            pass  # It gets its proper error when it's opened.
+    try:
+        m.taken_at = m.taken_at or datetime.fromtimestamp(Path(m.path).stat().st_mtime)
+    except OSError:
+        m.taken_at = datetime.fromtimestamp(0)
+    return m
+
+
 def analyze(trip, progress):
+    """Get photos ready a batch at a time, so sorting can start on the first ones while the rest are made."""
     # Files that couldn't be opened are tried again, because a drive may have been unplugged.
     todo = list(trip.media.filter(state=Media.ACTIVE).exclude(analyzed=True, error=""))
-    total, done = len(todo), 0
-    photos, unsure = [], set()
+    total, steps, ready, live, run = len(todo), 0, 0, 0, []
+
+    def step(m):
+        # Each photo takes two steps, but people count photos.
+        nonlocal steps
+        steps += 1
+        progress(steps // 2, total, m.filename)
 
     def attempt(m):
         try:
@@ -301,56 +342,75 @@ def analyze(trip, progress):
             # One unreadable file must never stop the rest.
             return m, None, problem(e)
 
-    with ThreadPoolExecutor(5) as pool:
-        for m, needs, error in pool.map(attempt, todo):
-            done += 1
-            progress(done, total * 2, m.filename)
-            m.error = error
-            if error:
-                m.analyzed = True
-                m.taken_at = m.taken_at or datetime.fromtimestamp(0)
-                m.save()
-                continue
-            photos.append(m)
-            if needs:
-                unsure.add(m.id)
+    with ThreadPoolExecutor(WORKERS) as pool:
+        todo = sorted(pool.map(first_look, todo), key=lambda m: (m.taken_at, m.filename))
+        # Videos take far longer each, so the photos go first.
+        parts = batches([m for m in todo if m.kind == Media.PHOTO]) + batches([m for m in todo if m.kind == Media.VIDEO])
+        # Files keep being opened here while Vision looks at the batch before them.
+        waiting = [[pool.submit(attempt, m) for m in part] for part in parts]
+        try:
+            for part in waiting:
+                photos, unsure = [], set()
+                for m, needs, error in (f.result() for f in part):
+                    step(m)
+                    m.error = error
+                    if error:
+                        m.analyzed = True
+                        m.save()
+                        step(m)
+                        continue
+                    photos.append(m)
+                    if needs:
+                        unsure.add(m.id)
+                live += show(trip, photos, unsure, run, step)
+                ready += len(photos)
+        finally:
+            for f in (f for part in waiting for f in part):
+                f.cancel()
+    progress(total, total, "")
+    return {"analyzed": ready, "unreadable": total - ready, "live": live}
 
+
+def show(trip, photos, unsure, run, step):
+    """Finish one batch and let it be sorted. `run` holds the evidence of earlier batches, which helps with rotation."""
     by_path, seen = {str(folder(m.id) / "base.jpg"): m for m in photos}, {}
     # With a known rotation there's only one way to look for faces. 0 tries each way a camera is held.
     for out in helper.stream("vision", lines=[f"{0 if m.id in unsure else m.orientation}\t{path}" for path, m in by_path.items()]):
-        done += 1
         m = by_path[out["path"]]
         seen[m.id] = out
         if "print" in out:
             m.fingerprint = base64.b64decode(out["print"])
-        progress(done, total * 2, m.filename)
-    photos.sort(key=lambda m: (m.taken_at, m.filename))
+        step(m)
     empty = {"faces": {}, "scene": {}}
-    stills = [m for m in photos if m.kind == Media.PHOTO]
-    settle_orientation([(m, seen.get(m.id, empty)["faces"], seen.get(m.id, empty)["scene"], None if m.id in unsure else m.orientation,
-                         m.orientation if m.orientation_source == "sidecar" else None) for m in stills])
-
+    photos.sort(key=lambda m: (m.taken_at, m.filename))
+    fresh = [(m, seen.get(m.id, empty)["faces"], seen.get(m.id, empty)["scene"], None if m.id in unsure else m.orientation,
+              m.orientation if m.orientation_source == "sidecar" else None) for m in photos if m.kind == Media.PHOTO]
+    # The earlier ones only lend their evidence. They're already on screen, so they get copies to be settled on.
+    before = [(SimpleNamespace(taken_at=m.taken_at, orientation=1, orientation_source=""), *rest) for m, *rest in run[-BATCH:]]
+    settle_orientation(before + fresh)
+    run += fresh
     # Before anything shows, so nobody is asked about a clip that belongs to a photo.
     for m in photos:
         Media.objects.filter(id=m.id).update(live_id=m.live_id)
     pairs = pair_live(trip)
-    for m in photos:
-        m.still_id = pairs.get(m.id, m.still_id)
 
     def finish(m):
-        out = seen.get(m.id, empty)
-        describe(m, out)
+        m.still_id = pairs.get(m.id, m.still_id)
+        describe(m, seen.get(m.id, empty))
         score(m)
         write_views(m)
         m.analyzed = True
         m.version += 1
         return m
 
-    with ThreadPoolExecutor(5) as pool:
-        for m in pool.map(finish, photos):
+    with ThreadPoolExecutor(WORKERS) as pool:
+        done = list(pool.map(finish, photos))
+    # All together, so the list doesn't grow under someone one photo at a time.
+    with transaction.atomic():
+        for m in done:
             m.save()
-    regroup(trip)
-    return {"analyzed": len(photos), "unreadable": total - len(photos), "live": len(pairs)}
+        regroup(trip)
+    return len(pairs)
 
 
 def turned(orientation, turns):

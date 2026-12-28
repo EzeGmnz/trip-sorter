@@ -163,6 +163,7 @@ def trip(request, trip_id):
     jobs = [{"id": j.id, "kind": j.kind, "state": j.state, "done": j.done, "total": j.total, "message": j.message if owner else "",
              "error": j.error if owner or not j.error else "Something went wrong on the Mac", "result": j.result if owner else {}} for j in t.jobs.order_by("-id")[:12]]
     return {"id": t.id, "name": t.name, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
+            "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
             "people": [person_json(p) for p in Person.objects.all()],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else []}
                         for s in t.sources.annotate(count=Count("media", filter=Q(media__still=None))).order_by("id")]}
@@ -318,19 +319,19 @@ def settle_group(request, trip_id, group_id):
     if not g:
         raise UserError("These shots were just put in different sets, because the trip changed. Take another look.")
     keep, choice = set(request.data.get("keep", [])), request.data.get("choice", Vote.ALBUM)
-    members = list(g.media.all())
-    if not keep <= {m.id for m in members} or choice not in (Vote.ALBUM, Vote.SHARE):
-        raise UserError("Those photos aren't in this group")
     undo = {"votes": {}, "resolved": g.resolved}
     with transaction.atomic():
+        members = list(g.media.all())
+        if not keep <= {m.id for m in members} or choice not in (Vote.ALBUM, Vote.SHARE):
+            raise UserError("Those photos aren't in this group")
         for m in members:
             current = Vote.objects.filter(person=request.person, media=m).values_list("choice", flat=True).first()
             new = (current if current == Vote.SHARE else choice) if m.id in keep else Vote.REJECT
             Vote.objects.update_or_create(person=request.person, media=m, defaults={"choice": new})
             undo["votes"][m.id] = [new, current]
         if request.person.role == Person.OWNER:
-            g.resolved = True
-            g.save()
+            # Not save(), which would bring back a set that was replaced meanwhile.
+            t.groups.filter(id=g.id).update(resolved=True)
     return {"undo": undo}
 
 
@@ -350,8 +351,7 @@ def unsettle(person, trip, group, undo):
             else:
                 v.delete()
         if group and person.role == Person.OWNER:
-            group.resolved = bool(undo["resolved"])
-            group.save()
+            trip.groups.filter(id=group.id).update(resolved=bool(undo["resolved"]))
     return {"ok": True}
 
 

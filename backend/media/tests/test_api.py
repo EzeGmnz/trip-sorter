@@ -226,3 +226,21 @@ class ApiTest(SorterTest):
         # The set may have been put together again since.
         g.delete()
         self.assertEqual(self.post(url, {"keep": [a.id]}).status_code, 400)
+
+    def test_settling_a_set_that_was_just_replaced_brings_nothing_back(self):
+        """Sets are put together again while photos come in, which can happen in the middle of settling one."""
+        g = Group.objects.create(trip=self.trip)
+        Media.objects.update(group=g)
+        self.sign_in()
+        real = Vote.objects.update_or_create
+
+        def replaced(**k):
+            Group.objects.filter(id=g.id).delete()
+            return real(**k)
+        with mock.patch("media.views.Vote.objects.update_or_create", replaced):
+            self.post(f"/api/trips/{self.trip.id}/groups/{g.id}", {"keep": [self.ids[0]]})
+        self.assertFalse(Group.objects.exists())
+
+    def test_the_trip_says_how_many_photos_are_ready(self):
+        self.sign_in()
+        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}").json()["ready"], 3)

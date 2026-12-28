@@ -404,7 +404,7 @@ function End({ base, summary, passed, total, todo, busy, owner, maybe, groups, f
   if (!total)
     return (
       <Empty title={busy ? "Getting your photos ready" : "No photos yet"}>
-        <p className="muted">{busy ? "They show up here as soon as the previews are done." : "Photos show up here once they're added to the trip."}</p>
+        <p className="muted">{busy ? "The first ones show up here in a moment." : "Photos show up here once they're added to the trip."}</p>
         {owner && !busy && (
           <Link className="button primary" href={`${base}/add`}>
             Add photos
