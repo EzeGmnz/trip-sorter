@@ -1,5 +1,6 @@
 """Previews, orientation, sharpness and similar-shot groups."""
 import base64
+import json
 import math
 import os
 import re
@@ -14,6 +15,7 @@ from django.conf import settings
 from PIL import Image, UnidentifiedImageError
 
 from . import files, helper
+from .auth import UserError
 from .models import Group, Media
 
 TILES = 24
@@ -26,6 +28,9 @@ HOLDS, COMMON, STAY = (1, 8, 6), np.array([.3, .66, .04]), .8
 HOLD_TIME, SURE = 1800, .9
 # One turn at a time, so two people turning the same photo can't undo each other.
 TURNING = threading.Lock()
+# A Live Photo is about 3 seconds long, so this many frames are a tenth of a second apart.
+MOMENTS = 30
+LISTING = threading.Lock()
 
 
 def folder(media_id):
@@ -75,10 +80,36 @@ def save_whole(im, path, quality):
         part.unlink(missing_ok=True)
 
 
+def frame_path(m):
+    """The picked frame at full size, stored the way the photo's own file is, so turning works the same for both."""
+    out = folder(m.id) / f"frame-{round(m.frame * 1000)}.png"
+    if not out.exists():
+        part = out.with_name(f".{out.stem}-{threading.get_ident()}.png")
+        try:
+            helper.run("moment", m.clip.path, part, m.frame)
+            with Image.open(part) as im:
+                stored = files.unrotated(im, files.read_exif(m.path)["orientation"])
+                stored.save(part, icc_profile=im.info.get("icc_profile"))
+            os.replace(part, out)
+        finally:
+            part.unlink(missing_ok=True)
+    return out
+
+
+def base_path(m):
+    return folder(m.id) / "base.jpg" if m.frame is None else frame_path(m)
+
+
+def open_full(m):
+    """What this photo stands for at full size, not turned yet: its file, or the frame picked from its clip."""
+    return files.open_photo(m.path) if m.frame is None else Image.open(frame_path(m))
+
+
 def write_views(m):
     """Make the rotated thumbnail and screen-size view from the stored base image."""
-    with Image.open(folder(m.id) / "base.jpg") as base:
-        view = files.rotated(base.convert("RGB"), m.orientation)
+    with Image.open(base_path(m)) as base:
+        base.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+        view = files.rotated(files.to_srgb(base), m.orientation)
     save_whole(view, folder(m.id) / "view.jpg", 88)
     view.thumbnail((520, 520), Image.Resampling.LANCZOS)
     save_whole(view, folder(m.id) / "thumb.jpg", 82)
@@ -96,12 +127,10 @@ def prepare(m):
         m.latitude, m.longitude = exif["latitude"], exif["longitude"]
     xmp = next((c for c in m.companions if c.lower().endswith(".xmp") and Path(c).exists()), None)
     side = files.sidecar_orientation(xmp) if xmp and raw else None
-    tag = exif.get("orientation")
-    tag = tag if tag in files.ROTATE else 1
+    tag = exif.get("orientation", 1)
+    m.live_id = exif.get("live_id", "")
     m.orientation, m.orientation_source = (side, "sidecar") if side else (tag, "camera" if tag != 1 or not raw else "")
     with files.open_photo(m.path, 3000) as im:
-        if im.format == "HEIF":
-            m.orientation = 1  # Already turned upright when opened
         m.width, m.height = im.size
         im.draft("RGB", (2900, 2900))
         im = files.to_srgb(im)
@@ -117,6 +146,7 @@ def prepare_video(m):
     d.mkdir(parents=True, exist_ok=True)
     info = helper.run("video", m.path, d, 6)[-1]
     m.duration, m.width, m.height, m.camera = info["duration"], info["width"], info["height"], info.get("camera", "")
+    m.live_id = info.get("live_id", "")
     created = re.match(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(Z|[+-]\d\d:?\d\d)?", info.get("created", ""))
     if created:
         when = datetime.fromisoformat(f"{created[1]}T{created[2]}")
@@ -220,6 +250,18 @@ def regroup(trip):
     trip.groups.exclude(id__in=kept).delete()
 
 
+def pair_live(trip):
+    """Join each Live Photo's clip to its photo. A clip someone already chose for itself is left alone. Returns {clip: photo}."""
+    active = trip.media.filter(state=Media.ACTIVE).exclude(live_id="")
+    stills = dict(active.filter(kind=Media.PHOTO, clip=None).order_by("-id").values_list("live_id", "id"))
+    pairs = {}
+    for clip, live_id in active.filter(kind=Media.VIDEO, still=None, votes=None).values_list("id", "live_id"):
+        if live_id in stills:
+            pairs[clip] = stills.pop(live_id)
+            Media.objects.filter(id=clip).update(still=pairs[clip])
+    return pairs
+
+
 def subject_boxes(m):
     return [unturn_box(f, m.orientation) for f in m.faces] or ([unturn_box(m.focus, m.orientation)] if m.focus else [])
 
@@ -238,6 +280,12 @@ def problem(e):
     if isinstance(e, UnidentifiedImageError):
         return "It's damaged, or it isn't really a photo."
     return str(e) or type(e).__name__
+
+
+def describe(m, out):
+    """Keep where the faces and the subject are, for the way the photo is shown."""
+    m.faces = [f[:4] for f in out["faces"].get(str(m.orientation), []) if f[2] * f[3] > 0.0004]
+    m.focus = turn_box(out["salient"], m.orientation) if "salient" in out else []
 
 
 def analyze(trip, progress):
@@ -282,10 +330,16 @@ def analyze(trip, progress):
     settle_orientation([(m, seen.get(m.id, empty)["faces"], seen.get(m.id, empty)["scene"], None if m.id in unsure else m.orientation,
                          m.orientation if m.orientation_source == "sidecar" else None) for m in stills])
 
+    # Before anything shows, so nobody is asked about a clip that belongs to a photo.
+    for m in photos:
+        Media.objects.filter(id=m.id).update(live_id=m.live_id)
+    pairs = pair_live(trip)
+    for m in photos:
+        m.still_id = pairs.get(m.id, m.still_id)
+
     def finish(m):
         out = seen.get(m.id, empty)
-        m.faces = [f[:4] for f in out["faces"].get(str(m.orientation), []) if f[2] * f[3] > 0.0004]
-        m.focus = turn_box(out["salient"], m.orientation) if "salient" in out else []
+        describe(m, out)
         score(m)
         write_views(m)
         m.analyzed = True
@@ -296,7 +350,7 @@ def analyze(trip, progress):
         for m in pool.map(finish, photos):
             m.save()
     regroup(trip)
-    return {"analyzed": len(photos), "unreadable": total - len(photos)}
+    return {"analyzed": len(photos), "unreadable": total - len(photos), "live": len(pairs)}
 
 
 def turned(orientation, turns):
@@ -322,11 +376,56 @@ def rotate(photos, turns):
             m.save(update_fields=["orientation", "orientation_source", "faces", "focus", "version"])
 
 
+def moments(m):
+    """Frames across a Live Photo's clip to pick one from, and the photo itself, all turned the way it stands now.
+
+    Returns {"at": seconds of each, "size": a picked frame's size, "main": the photo's size, "o": rotation}.
+    """
+    home = folder(m.id)
+    with LISTING:
+        listed = home / "moments.json"
+        out = json.loads(listed.read_text()) if listed.exists() else {}
+        if out.get("o") != m.orientation:
+            found, tag = helper.run("moments", m.clip.path, home, MOMENTS)[-1], files.read_exif(m.path)["orientation"]
+            if not found["at"]:
+                raise UserError("No frames could be read from this Live Photo")
+            if m.orientation != tag:
+                for i in range(len(found["at"])):
+                    p = home / f"moment-{i}.jpg"
+                    with Image.open(p) as im:
+                        turned_frame = files.rotated(files.unrotated(files.to_srgb(im), tag), m.orientation)
+                    save_whole(turned_frame, p, 85)
+            with Image.open(home / "base.jpg") as im:
+                save_whole(files.rotated(im.convert("RGB"), m.orientation), home / "still.jpg", 88)
+            with files.open_photo(m.path) as im:
+                main = im.size
+            size, flip = (found["width"], found["height"]), files.sideways(m.orientation)
+            out = {"at": found["at"], "size": size[::-1] if flip != files.sideways(tag) else size, "main": main[::-1] if flip else main, "o": m.orientation}
+            listed.write_text(json.dumps(out))
+            for old in sorted(settings.CACHE_DIR.glob("*/moments.json"), key=lambda p: p.stat().st_mtime)[:-40]:
+                for p in [old, *old.parent.glob("moment-*.jpg")]:
+                    p.unlink(missing_ok=True)
+        return out
+
+
+def pick_frame(m, seconds):
+    """Let a frame of its clip stand for a Live Photo, or the photo itself again with None. No original changes."""
+    old, m.frame = m.frame, seconds
+    with open_full(m) as im:
+        m.width, m.height = im.size
+    describe(m, helper.run("vision", lines=[f"{m.orientation}\t{base_path(m)}"])[0])
+    write_views(m)
+    m.version += 1
+    m.save(update_fields=["frame", "width", "height", "faces", "focus", "version"])
+    if old is not None and old != seconds:
+        (folder(m.id) / f"frame-{round(old * 1000)}.png").unlink(missing_ok=True)
+
+
 def full_image(m):
     """Full-size upright JPEG for zooming, made when first needed."""
-    out = folder(m.id) / f"full-{m.orientation}.jpg"
+    out = folder(m.id) / f"full-{m.orientation}{'' if m.frame is None else f'-{round(m.frame * 1000)}'}.jpg"
     if not out.exists():
-        with files.open_photo(m.path) as im:
+        with open_full(m) as im:
             im = files.rotated(files.to_srgb(im), m.orientation)
         save_whole(im, out, 90)
         old = sorted(settings.CACHE_DIR.glob("*/full-*.jpg"), key=lambda p: p.stat().st_mtime)[:-150]

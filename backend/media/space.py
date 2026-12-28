@@ -35,14 +35,14 @@ def folder_size(path):
 def rejects(trip):
     """Rejected imports the owner still says no to. One they changed their mind about must not go to the Trash."""
     no = Vote.objects.filter(person__role=Person.OWNER, choice=Vote.REJECT).values("media")
-    return trip.media.filter(state=Media.REJECTED, managed=True, id__in=no)
+    return trip.media.filter(Q(id__in=no) | Q(still__in=no), state=Media.REJECTED, managed=True)
 
 
 def usage(trip):
     photo, video = files.photo_dir(trip), files.video_dir(trip)
     disk = shutil.disk_usage(settings.WORKSPACE)
     media = trip.media.aggregate(linked=Sum("size", filter=Q(managed=False)))
-    gone = rejects(trip).aggregate(count=Count("id"), size=Sum("size"))
+    gone = rejects(trip).aggregate(count=Count("id", filter=Q(still=None)), size=Sum("size"))
     album, album_files = folder_size(photo / "Album")
     return {
         "originals": folder_size(photo / "Originals")[0] + folder_size(video / "Video" / "Media")[0],
@@ -66,7 +66,7 @@ def trash_rejects(trip):
             m = owners[out["trashed"]]
             m.state = Media.TRASHED
             m.save(update_fields=["state"])
-            gone += 1
+            gone += not m.still_id
     return {"trashed": gone, "problems": problems}
 
 

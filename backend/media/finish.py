@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import files, helper
+from . import analysis, files, helper
 from .auth import UserError
 from .models import Action, Media, Person, Source, Vote
 
@@ -28,7 +28,7 @@ def outcome(m, choice):
 
 
 def made_from(trip):
-    """The choice and rotation each photo had when the folders were made, or None when that isn't known."""
+    """The choice, rotation and picked frame each photo had when the folders were made, or None when that isn't known."""
     action = trip.finished_at and trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
     return action.details.get("used") if action else None
 
@@ -78,7 +78,7 @@ def share_video(m, out):
 
 
 def upright(m):
-    with files.open_photo(m.path) as im:
+    with analysis.open_full(m) as im:
         return files.rotated(files.to_srgb(im), m.orientation)
 
 
@@ -99,7 +99,7 @@ def crop_box(width, height, target, boxes):
 
 
 def output_names(trip, chosen):
-    stems = Counter(Path(m.filename).stem.lower() for m in trip.media.all())
+    stems = Counter(Path(m.filename).stem.lower() for m in trip.media.filter(still=None))
     return {m.id: Path(m.filename).stem + (f"-{m.id}" if stems[Path(m.filename).stem.lower()] > 1 else "") for m in chosen}
 
 
@@ -108,12 +108,12 @@ def finish(trip, progress):
 
     def load():
         live = list(trip.media.select_related("source").exclude(state=Media.TRASHED))
-        return live, [m for m in live if votes.get(m.id) in (Vote.SHARE, Vote.ALBUM) and not m.error]
+        return live, [m for m in live if not m.still_id and votes.get(m.id) in (Vote.SHARE, Vote.ALBUM) and not m.error]
 
     live, chosen = load()
     if not chosen:
         raise UserError("Nothing is marked for the album yet")
-    missing = [m.filename for m in chosen if not Path(m.path).exists()]
+    missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists()]
     if missing:
         raise UserError(f"{len(missing)} originals aren't available, starting with {missing[0]}. Reconnect the drive and try again.")
     # Start clean, so changed votes bring photos back from Rejects.
@@ -122,7 +122,7 @@ def finish(trip, progress):
     names, base = output_names(trip, chosen), files.photo_dir(trip)
     album, feed, stories, review = base / "Album", base / "Share" / "Feed", base / "Share" / "Stories", base / "Review"
     action = Action.objects.create(trip=trip, kind="finish", details={
-        "moves": [], "created": [], "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation] for m in live}})
+        "moves": [], "created": [], "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame] for m in live}})
     moves, created, rows, in_google, problems = action.details["moves"], action.details["created"], [], [], []
 
     def record(path):
@@ -137,17 +137,18 @@ def finish(trip, progress):
             record(path)
         return str(path)
 
-    rejected = [m for m in live if votes.get(m.id) == Vote.REJECT and m.managed]
+    # A Live Photo's clip goes wherever its photo goes.
+    rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed]
     total = len(chosen) + len(rejected)
     try:
         for n, m in enumerate(chosen):
             progress(n, total, m.filename)
             share, name, ext = votes[m.id] == Vote.SHARE, names[m.id], Path(m.path).suffix.lower()
-            google = m.source.kind in (Source.TAKEOUT, Source.GOOGLE)
+            google = m.source.kind in (Source.TAKEOUT, Source.GOOGLE) and m.frame is None
             row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation,
                    "share": share, "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
-                same = m.kind == Media.VIDEO or (ext in (".jpg", ".jpeg", ".heic") and m.orientation_source != "manual")
+                same = m.kind == Media.VIDEO or (ext in (".jpg", ".jpeg", ".heic") and m.orientation_source != "manual" and m.frame is None)
                 image = None if m.kind == Media.VIDEO or (same and not share) else upright(m)
                 if google and not share:
                     in_google.append(m.filename)
@@ -195,7 +196,7 @@ def finish(trip, progress):
     trip.finished_at, trip.album_verified_at = datetime.now(), None
     trip.save()
     progress(total, total, "")
-    return {"album": sum(bool(r["album_file"]) for r in rows), "share": sum(r["share"] for r in rows), "rejected": len(rejected),
+    return {"album": sum(bool(r["album_file"]) for r in rows), "share": sum(r["share"] for r in rows), "rejected": sum(not m.still_id for m in rejected),
             "check_crop": sum("crop" in r["note"] and "check" in r["note"] for r in rows), "in_google": in_google,
             "problems": problems, "folder": str(base), "edit_list": str(review / "To edit.json")}
 

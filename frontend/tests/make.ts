@@ -21,6 +21,8 @@ export const make = (id: number, changes: Partial<Item> = {}): Item => ({
   place: false,
   o: 1,
   made: null,
+  live: false,
+  frame: null,
   source: 1,
   votes: {},
   ...changes,

@@ -171,6 +171,19 @@ export function useTurn(id: number, checking: string | null) {
   return { turn, turnNeighbors, turning: waiting > 0, held: checking !== null && held.filter === checking ? held.ids : NONE };
 }
 
+/** Lets a frame of a Live Photo stand for it, or the photo itself again with null. Says whether it worked. */
+export function useFrame(id: number) {
+  const store = mediaStore(id, useSession());
+  const { busy, run } = useAction();
+  const pick = async (mediaId: number, seconds: number | null) =>
+    !!(await run(async () => {
+      const { media } = await api<{ media: Turned[] }>(`media/${mediaId}/frame`, { seconds }, { timeout: 30000 });
+      store.update((list) => ({ ...list, media: list.media.map((m) => (m.id === mediaId ? { ...m, ...media[0] } : m)) }));
+      return true;
+    }));
+  return { pick, busy };
+}
+
 type Query = { shown: string; seen: string; written: string[]; here: boolean };
 
 const readAddress = () => decodeURIComponent(new URLSearchParams(window.location.search).toString());

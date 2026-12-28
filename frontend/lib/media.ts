@@ -74,7 +74,8 @@ const sameValue = (a: unknown, b: unknown) => a === b || (typeof a === "object" 
 const sameItem = (a: Item, b: Item) => (Object.keys(b) as (keyof Item)[]).every((key) => sameValue(a[key], b[key]));
 
 /** A list asked for before a photo was turned can arrive after it, and must not turn it back. */
-const newest = (old: Item, m: Item): Item => (old.v > m.v ? { ...m, v: old.v, w: old.w, h: old.h, o: old.o, face: old.face, guessed: old.guessed, unsure: old.unsure } : m);
+const newest = (old: Item, m: Item): Item =>
+  old.v > m.v ? { ...m, v: old.v, w: old.w, h: old.h, o: old.o, face: old.face, faces: old.faces, soft: old.soft, guessed: old.guessed, unsure: old.unsure, frame: old.frame } : m;
 
 /** Keeps the items that didn't change, so a refresh only redraws what did. */
 export function reuseItems(before: Item[], after: Item[]): Item[] {
@@ -131,7 +132,7 @@ export function changedSince(items: Item[], sources: Trip["sources"], me: number
     const vote = ownVote(item, me);
     const kept = vote === "share" || vote === "album";
     const now = kept || (vote === "reject" && managed.has(item.source)) ? vote : "";
-    return now !== item.made[0] || (kept && item.o !== item.made[1]);
+    return now !== item.made[0] || (kept && (item.o !== item.made[1] || item.frame !== item.made[2]));
   });
 }
 
@@ -146,7 +147,7 @@ export function finishPlan(items: Item[], sources: Trip["sources"], me: number):
     const source = byId.get(item.source);
     if (vote === "reject") plan[source?.managed ? "rejectsMoved" : "rejectsLeft"] += 1;
     if (item.error || (vote !== "share" && vote !== "album")) continue;
-    if (vote === "album" && (source?.kind === "takeout" || source?.kind === "google")) plan.inGoogle += 1;
+    if (vote === "album" && item.frame === null && (source?.kind === "takeout" || source?.kind === "google")) plan.inGoogle += 1;
     else plan.album += 1;
     if (vote === "share") plan[item.kind === "video" ? "shareVideos" : "feedAndStories"] += 1;
   }

@@ -115,24 +115,25 @@ describe("folders that are out of date", () => {
   it("counts choices and rotations that differ from what the folders were made from", () => {
     expect(
       changed(
-        make(1, { votes: { 1: "album" }, made: ["album", 1] }),
-        make(2, { votes: { 1: "reject" }, made: ["album", 1] }),
-        make(3, { votes: { 1: "album" }, made: ["", 1] }),
-        make(4, { votes: { 1: "share" }, made: ["share", 1], o: 6 }),
-        make(5, { made: ["reject", 1] }),
+        make(1, { votes: { 1: "album" }, made: ["album", 1, null] }),
+        make(2, { votes: { 1: "reject" }, made: ["album", 1, null] }),
+        make(3, { votes: { 1: "album" }, made: ["", 1, null] }),
+        make(4, { votes: { 1: "share" }, made: ["share", 1, null], o: 6 }),
+        make(5, { made: ["reject", 1, null] }),
+        make(6, { votes: { 1: "album" }, made: ["album", 1, null], live: true, frame: 1.2 }),
       ),
-    ).toEqual([2, 3, 4, 5]);
+    ).toEqual([2, 3, 4, 5, 6]);
   });
 
   it("leaves out changes that make no difference to them", () => {
     expect(
       changed(
-        make(1, { votes: { 1: "maybe" }, made: ["", 1] }),
-        make(2, { votes: { 1: "reject" }, made: ["reject", 1], o: 6 }),
-        make(3, { votes: { 1: "reject" }, made: ["", 1], source: 2 }),
+        make(1, { votes: { 1: "maybe" }, made: ["", 1, null] }),
+        make(2, { votes: { 1: "reject" }, made: ["reject", 1, null], o: 6 }),
+        make(3, { votes: { 1: "reject" }, made: ["", 1, null], source: 2 }),
         make(4, { votes: { 1: "album" }, made: null }),
-        make(5, { made: ["", 1], o: 8 }),
-        make(6, { made: ["", 1], error: "Damaged" }),
+        make(5, { made: ["", 1, null], o: 8 }),
+        make(6, { made: ["", 1, null], error: "Damaged" }),
       ),
     ).toEqual([]);
   });

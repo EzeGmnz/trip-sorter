@@ -123,7 +123,7 @@ class AnalysisTest(SorterTest):
         self.bring_in(analyze=False)
         with mock.patch("media.helper.stream", return_value=iter([])):
             result = analysis.analyze(self.trip, lambda *a: None)
-        self.assertEqual(result, {"analyzed": 2, "unreadable": 1})
+        self.assertEqual(result, {"analyzed": 2, "unreadable": 1, "live": 0})
         self.assertTrue(Media.objects.get(filename="bad.NEF").error)
 
     def test_every_way_a_camera_can_tag_a_photo_shows_upright(self):
@@ -179,7 +179,7 @@ class AnalysisTest(SorterTest):
             m.refresh_from_db()
             self.assertIn("isn't where it was", m.error)
             (self.root / "away").rename(m.path)
-            self.assertEqual(analysis.analyze(self.trip, lambda *a: None), {"analyzed": 1, "unreadable": 0})
+            self.assertEqual(analysis.analyze(self.trip, lambda *a: None), {"analyzed": 1, "unreadable": 0, "live": 0})
         m.refresh_from_db()
         self.assertEqual((m.error, m.width), ("", 900))
 

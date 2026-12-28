@@ -6,6 +6,7 @@ import mmap
 import os
 import re
 import shutil
+import struct
 import subprocess
 import threading
 from contextlib import contextmanager
@@ -183,6 +184,11 @@ def rotated(im, orientation):
     return im.transpose(ROTATE[orientation]) if orientation in ROTATE else im
 
 
+def unrotated(im, orientation):
+    """Undo rotated."""
+    return rotated(im, {6: 8, 8: 6}.get(orientation, orientation))
+
+
 def sideways(orientation):
     """Whether width and height swap when shown."""
     return orientation in (5, 6, 7, 8)
@@ -224,7 +230,10 @@ def read_exif(path):
             return {}
         exif = im.getexif()
         detail, gps = exif.get_ifd(34665), exif.get_ifd(34853)
-    out = {"orientation": exif.get(274, 1), "camera": str(exif.get(272, "")).strip("\x00 ")}
+    tag = exif.get(274)
+    # HEIC files are already turned upright when opened.
+    upright = Path(path).suffix.lower() in (".heic", ".heif")
+    out = {"orientation": tag if tag in ROTATE and not upright else 1, "live_id": live_id(detail.get(37500)), "camera": str(exif.get(272, "")).strip("\x00 ")}
     stamp = detail.get(36867) or exif.get(36867) or exif.get(306)
     try:
         out["taken_at"] = datetime.strptime(str(stamp)[:19], "%Y:%m:%d %H:%M:%S")
@@ -243,6 +252,20 @@ def read_exif(path):
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         out.pop("latitude", None)
     return out
+
+
+def live_id(note):
+    """The ID an iPhone gives both halves of a Live Photo, from its private notes in the photo."""
+    try:
+        if not note.startswith(b"Apple iOS\0"):
+            return ""
+        for i in range(struct.unpack_from(">H", note, 14)[0]):
+            tag, _, length, at = struct.unpack_from(">HHII", note, 16 + 12 * i)
+            if tag == 17:
+                return note[at:at + length].decode("ascii").strip("\0 ")
+    except (AttributeError, struct.error, UnicodeDecodeError):
+        pass
+    return ""
 
 
 def sidecar_orientation(xmp):

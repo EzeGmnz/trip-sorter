@@ -61,6 +61,11 @@ class Media(models.Model):
     # Where it came from: a card path, a camera file or a Takeout member.
     origin = models.TextField(blank=True)
     companions = models.JSONField(default=list)
+    # A Live Photo is a photo and a clip that share an ID. The clip follows its photo and is never chosen on its own.
+    live_id = models.CharField(max_length=64, blank=True)
+    still = models.OneToOneField("self", models.SET_NULL, null=True, blank=True, related_name="clip")
+    # Seconds into the clip, when one of its frames was picked over the photo itself.
+    frame = models.FloatField(null=True, blank=True)
     size = models.BigIntegerField(default=0)
     sha256 = models.CharField(max_length=64, db_index=True)
     taken_at = models.DateTimeField(null=True, blank=True, db_index=True)

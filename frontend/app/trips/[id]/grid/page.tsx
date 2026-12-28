@@ -7,6 +7,7 @@ import { ChoiceBar, numberChoice, pressed, release } from "@/components/ChoiceBa
 import { Dialog } from "@/components/Dialog";
 import { ChoiceTabs, FilterParts } from "@/components/FilterBar";
 import { FilterPanel } from "@/components/FilterPanel";
+import { FramePicker } from "@/components/FramePicker";
 import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, RotateIcon, RotateLeftIcon, SmallerIcon, UndoIcon, WholeIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
 import { nextZoom, Picture, poster, Shot } from "@/components/Photo";
@@ -430,6 +431,8 @@ export default function GridPage() {
 
       {shown && (
         <Detail
+          trip={id}
+          owner={owner}
           item={shown}
           choice={ownVote(shown, me.id)}
           others={otherVotes(shown, me.id).map(([person, c]) => `${trip?.people.find((p) => p.id === Number(person))?.name ?? "Someone"}: ${CHOICES[c].label}`)}
@@ -449,12 +452,13 @@ export default function GridPage() {
   );
 }
 
-type DetailProps = { item: Item; choice: Choice | null; others: string[]; place: string; onTurn: (turns: 1 | 3) => void; first: boolean; last: boolean; onStep: (by: number) => void; onChoose: (choice: Choice) => void; onUndo: () => void; canUndo: boolean; onConfirmTurn: () => void; onClose: () => void };
+type DetailProps = { trip: number; owner: boolean; item: Item; choice: Choice | null; others: string[]; place: string; onTurn: (turns: 1 | 3) => void; first: boolean; last: boolean; onStep: (by: number) => void; onChoose: (choice: Choice) => void; onUndo: () => void; canUndo: boolean; onConfirmTurn: () => void; onClose: () => void };
 
 const sideways = (x: number, y: number) => Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y);
 
-function Detail({ item, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
+function Detail({ trip, owner, item, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
   const [zoom, setZoom] = useState<{ id?: number; view: View }>({ view: WHOLE });
+  const [framing, setFraming] = useState(false);
   const start = useRef<{ x: number; y: number }>(undefined);
   const view = zoom.id === item.id ? zoom.view : WHOLE;
   const setView = (next: View) => setZoom({ id: item.id, view: next });
@@ -462,6 +466,7 @@ function Detail({ item, choice, others, place, onTurn, first, last, onStep, onCh
   const turnable = item.kind === "photo" && !item.error;
 
   useKeys((e) => {
+    if (framing) return;
     if (isUndo(e)) {
       if (canUndo) onUndo();
     } else if (hasModifier(e)) return;
@@ -480,6 +485,7 @@ function Detail({ item, choice, others, place, onTurn, first, last, onStep, onCh
     if (from && sideways(e.clientX - from.x, e.clientY - from.y)) onStep(e.clientX < from.x ? 1 : -1);
   }
 
+  if (framing) return <FramePicker trip={trip} item={item} onClose={() => setFraming(false)} />;
   return (
     <Dialog title={item.file} onClose={onClose} full>
       <div className={styles.detail}>
@@ -524,6 +530,11 @@ function Detail({ item, choice, others, place, onTurn, first, last, onStep, onCh
         <ChoiceBar value={choice} onChoose={onChoose} onUndo={onUndo} canUndo={canUndo} disabled={!!item.error} keys="numbers" />
         <p className={`muted small ${styles.help}`}>
           {others.length > 0 && <span>{others.join(", ")}. </span>}
+          {owner && item.live && (
+            <button className="text-button" onClick={() => setFraming(true)}>
+              Choose frame
+            </button>
+          )}{" "}
           {item.unsure && (
             <button className="text-button" onClick={pressed(onConfirmTurn)}>
               Confirm rotation

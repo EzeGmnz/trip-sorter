@@ -63,12 +63,13 @@ export default function AddPage() {
 
   const running = trip.jobs.some((j) => isActive(j) && (j.kind === "import" || j.kind === "analyze"));
   const last = trip.jobs.find((j) => j.kind === "import" && j.state === "done");
+  const live = trip.jobs.find((j) => j.kind === "analyze" && j.state === "done")?.result.live ?? 0;
   const blocked = busy || !!choosing;
 
   return (
     <Page title="Add photos" back={back}>
       <JobProgress jobs={trip.jobs} kinds={["import", "analyze"]} />
-      {!running && last && <Result result={last.result} tripId={id} />}
+      {!running && last && <Result result={last.result} live={live} tripId={id} />}
       {choosing && (
         <p role="status" className={styles.waiting}>
           A window opened on your Mac. Choose there to continue.
@@ -180,13 +181,14 @@ export default function AddPage() {
   );
 }
 
-function Result({ result, tripId }: { result: JobResult; tripId: number }) {
+function Result({ result, live, tripId }: { result: JobResult; live: number; tripId: number }) {
   return (
     <div className={styles.result} role="status">
       <p>
         {result.added ? `Added ${count(result.added, "item")}.` : "Nothing new to add."}
         {!!result.duplicates && ` Left out ${count(result.duplicates, "exact copy", "exact copies")}.`}
         {!!result.problems?.length && ` ${count(result.problems.length, "file")} had a problem.`}
+        {live > 0 && ` ${count(live, "Live Photo counts", "Live Photos count")} as one each, though ${live === 1 ? "it has" : "they have"} two files.`}
       </p>
       <Link className="button primary" href={`/trips/${tripId}/sort`}>
         Start sorting

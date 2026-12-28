@@ -30,12 +30,18 @@ export type Item = {
   votes: Votes;
   /** The rotation, as cameras number it. */
   o: number;
-  /** The choice and rotation the folders were made from. Nothing if the trip isn't finished or it isn't known. */
-  made: [Choice | "", number] | null;
+  /** A Live Photo, so one of its frames can stand for it. */
+  live: boolean;
+  /** Seconds into its clip, when a frame was picked over the photo itself. */
+  frame: number | null;
+  /** The choice, rotation and frame the folders were made from. Nothing if the trip isn't finished or it isn't known. */
+  made: [Choice | "", number, number | null] | null;
 };
 
-/** What turning a photo can change. */
-export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "guessed" | "unsure">;
+/** What turning a photo or picking a frame can change. */
+export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "faces" | "soft" | "guessed" | "unsure" | "frame">;
+/** A Live Photo's frames, by their seconds into the clip. */
+export type Frames = { at: number[]; size: [number, number]; main: [number, number]; frame: number | null };
 
 /** What it takes to undo settling a set of similar shots. Only the Mac reads it. */
 export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; resolved: boolean };
@@ -49,6 +55,7 @@ export type JobResult = {
   problems?: Problem[];
   analyzed?: number;
   unreadable?: number;
+  live?: number;
   album?: number;
   share?: number;
   rejected?: number;
@@ -141,5 +148,5 @@ export async function api<T>(path: string, body?: object, options: { method?: st
   throw new ApiError(response.status, data?.error ?? NOT_RUNNING);
 }
 
-type FileName = "thumb" | "view" | "full" | "play" | `frame${0 | 1 | 2 | 3 | 4 | 5}`;
+type FileName = "thumb" | "view" | "full" | "still" | "play" | `moment-${number}` | `frame${0 | 1 | 2 | 3 | 4 | 5}`;
 export const fileUrl = (item: { id: number; v: number }, name: FileName) => `/files/${item.id}/${name}?v=${item.v}`;

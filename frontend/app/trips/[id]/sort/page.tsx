@@ -6,6 +6,7 @@ import { SaveStatus, useSession } from "@/components/App";
 import { ChoiceBar, pressed, release } from "@/components/ChoiceBar";
 import { ContactStrip } from "@/components/ContactStrip";
 import { FilterPanel } from "@/components/FilterPanel";
+import { FramePicker } from "@/components/FramePicker";
 import { BackIcon, ChoiceIcon, CloseIcon, FilterIcon, RotateIcon, SoundIcon } from "@/components/Icons";
 import { Lesson, useLesson } from "@/components/Lesson";
 import { nextZoom, poster } from "@/components/Photo";
@@ -62,6 +63,7 @@ export default function SortPage() {
   const [filtering, setFiltering] = useState(false);
   const [turned, setTurned] = useState<Turned>();
   const [aim, setAim] = useState<number>();
+  const [framing, setFraming] = useState<number>();
   const lesson = useLesson();
   const view = zoom.id === current?.id ? zoom.view : WHOLE;
 
@@ -318,6 +320,11 @@ export default function SortPage() {
             {similar} similar
           </Link>
         )}
+        {!offerFix && owner && current?.live && (
+          <button className="text-button" onClick={pressed(() => setFraming(current.id))}>
+            Choose frame
+          </button>
+        )}
         {!offerFix &&
           current &&
           otherVotes(current, me.id).map(([person, choice]) => (
@@ -356,6 +363,8 @@ export default function SortPage() {
       <footer className={styles.bottom}>
         <ChoiceBar value={current ? ownVote(current, me.id) : null} onChoose={choose} onUndo={undo} canUndo={history.length > 0} disabled={!current} keys="arrows" />
       </footer>
+
+      {framing !== undefined && byId.has(framing) && <FramePicker trip={id} item={byId.get(framing)!} onClose={() => setFraming(undefined)} />}
 
       {filtering && items && (
         <FilterPanel

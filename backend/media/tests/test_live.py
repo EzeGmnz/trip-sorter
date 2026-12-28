@@ -1,0 +1,237 @@
+import struct
+from pathlib import Path
+from unittest import mock
+
+import cv2
+import numpy as np
+from django.conf import settings
+from PIL import Image
+
+from media import analysis, files, finish, helper, space
+from media.auth import UserError
+from media.models import Media, Source, Vote
+
+from .base import SorterTest, exif_for, picture, quiet, write_jpeg
+
+ID = "0A1B2C3D-0000-4000-8000-00000000000{}"
+SHADES = range(20, 230, 7)
+
+
+def apple_note(live_id):
+    """The start of the private notes an iPhone writes, with only the Live Photo ID in them."""
+    text = live_id.encode() + b"\0"
+    return b"Apple iOS\0\0\1MM" + struct.pack(">HHHIII", 1, 17, 2, len(text), 32, 0) + text
+
+
+def write_still(path, live_id, seed=0, orientation=1):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    exif = exif_for(orientation=orientation)
+    exif.get_ifd(34665)[37500] = apple_note(live_id)
+    picture(seed).save(path, "JPEG", quality=92, exif=exif)
+    return path
+
+
+def write_clip(path, size=(320, 240)):
+    """Three seconds at ten frames a second. Each frame has its own shade of gray, and a white top left corner."""
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"avc1"), 10, size)
+    for shade in SHADES:
+        im = np.full((size[1], size[0], 3), shade, np.uint8)
+        im[:size[1] // 4, :size[0] // 4] = 255
+        out.write(im)
+    out.release()
+    return path
+
+
+class LiveTest(SorterTest):
+    """Real clips through the real helper. Only the ID is filled in, because nothing here can write one to a clip."""
+    def setUp(self):
+        super().setUp()
+        self.phone = self.root / "phone"
+        self.ids = {}
+        real = helper.run
+
+        def run(command, *args, lines=()):
+            out = real(command, *args, lines=lines)
+            if command == "video":
+                out[-1]["live_id"] = self.ids.get(Path(args[0]).stem, "")
+            return out
+        p = mock.patch("media.helper.run", run)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def live(self, n=1, **k):
+        self.ids[f"IMG_{n}"] = ID.format(n)
+        write_still(self.phone / f"IMG_{n}.JPG", ID.format(n), n, k.pop("orientation", 1))
+        write_clip(self.phone / f"IMG_{n}.MOV", **k)
+
+    def add(self, managed=True):
+        self.bring_in(Source.FOLDER, self.phone, managed=managed, analyze=False)
+        result = analysis.analyze(self.trip, quiet)
+        self.sign_in()
+        return result
+
+    def shown(self):
+        return self.client.get(f"/api/trips/{self.trip.id}/media").json()["media"]
+
+    def still(self):
+        return Media.objects.get(kind=Media.PHOTO, still=None, filename="IMG_1.JPG")
+
+    def pick(self, seconds, person=None):
+        return self.post(f"/api/media/{self.still().id}/frame", {"seconds": seconds})
+
+    def shade(self, path, where=(.5, .5)):
+        """How bright it looks. Clips have a video color profile, which every viewer converts."""
+        with Image.open(path) as im:
+            return files.to_srgb(im).convert("L").getpixel((int(im.width * where[0]), int(im.height * where[1])))
+
+    def test_both_halves_are_one_photo_to_sort(self):
+        self.live()
+        self.assertEqual(self.add()["live"], 1)
+        self.assertEqual([(m["file"], m["live"], m["frame"]) for m in self.shown()], [("IMG_1.JPG", True, None)])
+        self.assertEqual(self.client.get("/api/trips").json()["trips"][0]["total"], 1)
+        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}").json()["sources"][0]["count"], 1)
+        # Both files are still known, so adding the folder again copies nothing.
+        self.assertEqual(self.bring_in(Source.FOLDER, self.phone, analyze=False)["added"], 0)
+
+    def test_only_apples_id_joins_them(self):
+        """A camera can give a photo and an ordinary video the same name. Hiding that video could lose it."""
+        self.live()
+        self.ids.clear()
+        self.assertEqual(self.add()["live"], 0)
+        self.assertEqual({(m["file"], m["live"]) for m in self.shown()}, {("IMG_1.JPG", False), ("IMG_1.MOV", False)})
+
+    def test_halves_that_arrive_apart_still_meet(self):
+        self.live()
+        (self.phone / "IMG_1.JPG").rename(self.root / "later.jpg")
+        self.add()
+        self.assertEqual([m["file"] for m in self.shown()], ["IMG_1.MOV"])
+        (self.root / "later.jpg").rename(self.phone / "IMG_1.JPG")
+        self.assertEqual(self.add()["live"], 1)
+        self.assertEqual([m["file"] for m in self.shown()], ["IMG_1.JPG"])
+
+    def test_a_clip_someone_chose_stays_its_own(self):
+        self.live()
+        (self.phone / "IMG_1.JPG").rename(self.root / "later.jpg")
+        self.add()
+        Vote.objects.create(person=self.owner, media=Media.objects.get(), choice=Vote.SHARE)
+        (self.root / "later.jpg").rename(self.phone / "IMG_1.JPG")
+        self.assertEqual(self.add()["live"], 0)
+        self.assertEqual(len(self.shown()), 2)
+
+    def test_the_picked_frame_is_the_one_shown_and_used(self):
+        self.live()
+        self.add()
+        url = f"/api/media/{self.still().id}/frame"
+        listed = self.client.get(url).json()
+        self.assertEqual((len(listed["at"]), listed["size"], listed["main"], listed["frame"]), (30, [320, 240], [900, 600], None))
+        home = settings.CACHE_DIR / str(self.still().id)
+        # Every frame differs from the next, so a near miss would show.
+        shades = [self.shade(home / f"moment-{i}.jpg") for i in range(30)]
+        self.assertEqual(shades, sorted(set(shades)))
+        picked = shades[11]
+        self.assertEqual(self.client.get(f"/files/{self.still().id}/moment-11").status_code, 200)
+
+        before = self.still()
+        m = self.pick(listed["at"][11]).json()["media"][0]
+        self.assertEqual((m["w"], m["h"], m["v"], m["frame"]), (320, 240, before.version + 1, listed["at"][11]))
+        self.assertAlmostEqual(self.shade(home / "view.jpg"), picked, delta=2)
+        self.assertAlmostEqual(self.shade(analysis.full_image(self.still())), picked, delta=2)
+
+        self.vote(["share"])
+        result = finish.finish(self.trip, quiet)
+        self.assertEqual((result["album"], result["problems"]), (1, []))
+        base = files.photo_dir(self.trip)
+        self.assertAlmostEqual(self.shade(base / "Album/IMG_1.jpg"), picked, delta=2)
+        self.assertAlmostEqual(self.shade(base / "Share/Feed/IMG_1.jpg"), picked, delta=2)
+        with Image.open(base / "Album/IMG_1.jpg") as im:
+            self.assertEqual((im.size, im.getexif().get_ifd(34665)[36867]), ((320, 240), "2026:05:01 10:00:00"))
+        self.assertEqual(self.shown()[0]["made"], ["share", 1, listed["at"][11]])
+
+        # Back to the photo itself, exactly as it was. Neither original ever changed.
+        m = self.pick(None).json()["media"][0]
+        self.assertEqual((m["w"], m["h"], m["frame"]), (900, 600, None))
+        finish.finish(self.trip, quiet)
+        self.assertEqual((base / "Album/IMG_1.jpg").read_bytes(), (self.phone / "IMG_1.JPG").read_bytes())
+        for x in Media.objects.all():
+            self.assertEqual(files.hash_file(x.path), x.sha256)
+
+    def test_a_frame_stands_the_same_way_as_its_photo_and_turns_with_it(self):
+        self.live(orientation=6, size=(240, 320))
+        self.add()
+        self.pick(1.05)
+        listed = lambda: self.client.get(f"/api/media/{self.still().id}/frame").json()
+        self.assertEqual((listed()["size"], listed()["main"]), ([240, 320], [600, 900]))
+        view = settings.CACHE_DIR / str(self.still().id) / "view.jpg"
+        with Image.open(view) as im:
+            self.assertGreater(im.height, im.width)
+        self.assertGreater(self.shade(view, (.1, .1)), 240)
+        analysis.rotate([self.still()], 1)
+        with Image.open(view) as im:
+            self.assertGreater(im.width, im.height)
+        self.assertGreater(self.shade(view, (.9, .1)), 240)
+        # So do the ones to pick from, and the photo itself beside them.
+        self.assertEqual((listed()["size"], listed()["main"]), ([320, 240], [900, 600]))
+        self.assertGreater(self.shade(view.parent / "moment-3.jpg", (.9, .1)), 240)
+        with Image.open(view.parent / "still.jpg") as im:
+            self.assertGreater(im.width, im.height)
+
+    def test_the_clip_goes_where_its_photo_goes(self):
+        for n in (1, 2):
+            self.live(n)
+        self.add()
+        clip = lambda: Media.objects.get(filename="IMG_1.MOV")
+        Vote.objects.create(person=self.owner, media=self.still(), choice=Vote.REJECT)
+        Vote.objects.create(person=self.owner, media=Media.objects.get(filename="IMG_2.JPG"), choice=Vote.ALBUM)
+        self.assertEqual(finish.finish(self.trip, quiet)["rejected"], 1)
+        self.assertEqual((clip().state, Path(clip().path).parent.name), (Media.REJECTED, "Rejects"))
+        self.assertEqual([p.name for p in (files.photo_dir(self.trip) / "Album").iterdir()], ["IMG_2.jpg"])
+        self.assertEqual(space.usage(self.trip)["rejected_count"], 1)
+
+        # A change of mind keeps both halves out of the Trash.
+        Vote.objects.filter(media=self.still()).update(choice=Vote.ALBUM)
+        self.assertFalse(space.rejects(self.trip).exists())
+        finish.undo_last(self.trip)
+        self.assertEqual((clip().state, files.hash_file(clip().path)), (Media.ACTIVE, clip().sha256))
+        Vote.objects.filter(media=self.still()).update(choice=Vote.REJECT)
+        finish.finish(self.trip, quiet)
+
+        def trash(command, *args, lines=()):
+            for p in lines:
+                Path(p).unlink()
+                yield {"trashed": p}
+        with mock.patch("media.helper.stream", trash):
+            self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
+        self.assertEqual((clip().state, self.still().state), (Media.TRASHED, Media.TRASHED))
+
+    def test_linked_live_photos_are_only_read(self):
+        self.live()
+        before = {p: (p.read_bytes(), p.stat().st_mtime) for p in self.phone.iterdir()}
+        self.add(managed=False)
+        self.assertEqual(self.pick(1.05).status_code, 200)
+        self.vote(["reject"])
+        write_jpeg(self.root / "other/a.jpg", 9)
+        self.bring_in(Source.FOLDER, self.root / "other")
+        Vote.objects.create(person=self.owner, media=Media.objects.get(filename="a.jpg"), choice=Vote.ALBUM)
+        finish.finish(self.trip, quiet)
+        self.assertEqual({p: (p.read_bytes(), p.stat().st_mtime) for p in self.phone.iterdir()}, before)
+
+    def test_what_cannot_be_picked(self):
+        self.live()
+        write_jpeg(self.phone / "plain.jpg", 5)
+        self.add()
+        plain = Media.objects.get(filename="plain.jpg")
+        self.assertEqual(self.client.get(f"/api/media/{plain.id}/frame").json()["error"], "This isn't a Live Photo")
+        for bad in (-1, 99, "1", True):
+            self.assertEqual(self.pick(bad).status_code, 400)
+        # The clip's drive is gone. Nothing changes, and finishing says so before touching anything.
+        self.pick(1.05)
+        clip = Media.objects.get(filename="IMG_1.MOV")
+        Path(clip.path).rename(self.root / "away")
+        self.assertIn("aren't available", self.pick(2.05).json()["error"])
+        self.assertEqual(self.still().frame, 1.05)
+        self.vote(["album"])
+        with self.assertRaisesMessage(UserError, "IMG_1.MOV"):
+            finish.finish(self.trip, quiet)
+        # The frame decides what's made, so only the owner picks it.
+        self.sign_in(self.friend)
+        self.assertEqual(self.pick(None).status_code, 403)

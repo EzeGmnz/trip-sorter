@@ -69,6 +69,7 @@ func video(_ path: String, _ folder: String, _ count: Int) async throws {
         if id.hasSuffix("quicktime.creationdate") { out["created"] = value }
         if id.hasSuffix("quicktime.location.ISO6709") { out["location"] = value }
         if id.hasSuffix("quicktime.model") { out["camera"] = value }
+        if id.hasSuffix("quicktime.content.identifier") { out["live_id"] = value }
     }
     if out["created"] == nil, let date = try await asset.load(.creationDate)?.load(.dateValue) {
         out["created"] = ISO8601DateFormatter().string(from: date)
@@ -93,6 +94,42 @@ func video(_ path: String, _ folder: String, _ count: Int) async throws {
         do { try await session.export(to: proxy, as: .mp4); out["proxy"] = true } catch { out["proxy"] = false }
     }
     emit(out)
+}
+
+// MARK: Live Photos
+
+func exactFrames(_ path: String) -> AVAssetImageGenerator {
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: path)))
+    generator.appliesPreferredTrackTransform = true
+    // The frame that was picked, not the nearest one that's quick to read.
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    return generator
+}
+
+func moments(_ path: String, _ folder: String, _ count: Int) async throws {
+    let generator = exactFrames(path), seconds = try await generator.asset.load(.duration).seconds
+    guard let track = try await generator.asset.loadTracks(withMediaType: .video).first else { fail("This clip has no picture") }
+    let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
+    let shown = size.applying(transform)
+    generator.maximumSize = CGSize(width: 1024, height: 1024)
+    var at: [Double] = []
+    for i in 0..<count {
+        let time = CMTime(seconds: seconds * (Double(i) + 0.5) / Double(count), preferredTimescale: 6000)
+        guard let (image, actual) = try? await generator.image(at: time) else { continue }
+        // A short clip can have fewer frames than places to look.
+        if let last = at.last, actual.seconds - last < 0.001 { continue }
+        try NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.6])!
+            .write(to: URL(fileURLWithPath: "\(folder)/moment-\(at.count).jpg"), options: .atomic)
+        at.append(actual.seconds)
+    }
+    emit(["at": at, "width": Int(abs(shown.width)), "height": Int(abs(shown.height))])
+}
+
+func moment(_ path: String, _ out: String, _ seconds: Double) async throws {
+    let image = try await exactFrames(path).image(at: CMTime(seconds: seconds, preferredTimescale: 600000)).image
+    try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+    emit(["ok": true])
 }
 
 // Copies the picture and sound without re-encoding, leaving out location and other personal details.
@@ -220,6 +257,8 @@ switch a.count > 1 ? a[1] : "" {
 case "vision": vision()
 case "video": do { try await video(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "video-share": do { try await videoShare(a[2], a[3]) } catch { fail(error.localizedDescription) }
+case "moments": do { try await moments(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
+case "moment": do { try await moment(a[2], a[3], Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "trash": trash()
 case "camera-list": cameraList()
 case "camera-fetch": let skip = lines(); cameraFetch(a[2], a[3], only: nil, skip: skip)

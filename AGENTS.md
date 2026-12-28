@@ -79,6 +79,11 @@ Use throwaway data while developing, never the real library:
   handle all of them. When the camera recorded one, faces are only looked for that way up.
 - `Action.details["used"]` holds the choice and rotation each photo had when the folders were made. The app compares it
   with the choices now to say when the folders are out of date.
+- A Live Photo is a HEIC or JPEG and a clip with the same Apple ID in both (`live_id`). The clip keeps its own row, so its
+  file is still checked and tracked, but `still` ties it to its photo: it's never listed or voted on, and moves with it.
+  Matching names aren't enough, because a camera can reuse one for an ordinary video, and hiding that could lose it.
+- `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the
+  clip through `analysis.open_full`. Nothing is written to `Originals`. Only the owner picks, because it decides what's made.
 - Groups of similar shots keep their number until their photos change, because someone may be choosing between them.
 - Files that couldn't be opened are tried again after every import, because a drive may have been unplugged.
 - Sorting pins the photo on screen (`Deck.from`). Photos can arrive or change at any moment, and one that slipped in

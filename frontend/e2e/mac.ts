@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Choice, Google, Item, Job, Person, SetUndo, Source, Space } from "../lib/api";
+import type { Choice, Google, Item, Job, Person, SetUndo, Source, Space, Turned } from "../lib/api";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -36,7 +36,7 @@ export class Mac {
   item(id: number, changes: Partial<Item> = {}): Item {
     return {
       id, kind: "photo", file: `P${id}.jpg`, taken: `2026-05-01T10:00:${String(id).padStart(2, "0")}`, w: 6000, h: 4000, v: 1, group: null, soft: false, sharp: 0.1,
-      faces: 0, face: [0.4, 0.4, 0.1, 0.1], guessed: false, unsure: false, seconds: null, error: "", state: "active", place: false, source: 1, votes: {}, o: 1, made: null, ...changes,
+      faces: 0, face: [0.4, 0.4, 0.1, 0.1], guessed: false, unsure: false, seconds: null, error: "", state: "active", place: false, source: 1, votes: {}, o: 1, made: null, live: false, frame: null, ...changes,
     };
   }
 
@@ -62,10 +62,12 @@ export class Mac {
     return job.id;
   }
 
+  private turned = ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame }: Item): Turned => ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame });
+
   private turn(items: Item[], turns: number) {
     const right = [1, 6, 3, 8];
     for (const { id, w, h, v, o } of items) this.change(id, { guessed: false, unsure: false, v: v + Number(turns > 0), o: right[(right.indexOf(o) + turns) % 4], ...(turns % 2 && { w: h, h: w }) });
-    return { media: items.map(({ id, v, w, h, o, face, guessed, unsure }) => ({ id, v, w, h, o, face, guessed, unsure })) };
+    return { media: items.map(this.turned) };
   }
 
   private answer(path: string, method: string, body: Record<string, unknown>): object | string {
@@ -114,6 +116,13 @@ export class Mac {
       if (!body.choice) delete item.votes[this.me.id];
       return { votes: item.votes };
     }
+    if (path.startsWith("media/") && action === "frame") {
+      const item = this.items.find((m) => m.id === Number(id))!;
+      if (method === "GET") return { at: Array.from({ length: 30 }, (_, i) => i / 10), size: [1440, 1080], main: [4032, 3024], frame: item.frame };
+      const seconds = body.seconds as number | null;
+      Object.assign(item, { frame: seconds, v: item.v + 1, ...(seconds === null ? { w: 4032, h: 3024 } : { w: 1440, h: 1080 }) });
+      return { media: [this.turned(item)] };
+    }
     if (path === "media/rotate") return this.turn(this.items.filter((m) => (body.ids as number[]).includes(m.id)), body.turns as number);
     if (path.startsWith("media/") && action === "rotate") return this.turn(this.items.filter((m) => m.id > Number(id) && m.guessed), body.turns as number);
     if (action === "groups") {
@@ -138,7 +147,7 @@ export class Mac {
     }
     if (action === "finish") {
       Object.assign(this.trip, { finished: true, album_verified: false });
-      for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o];
+      for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame];
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
     if (action === "undo") {

@@ -148,9 +148,9 @@ def trips(request):
     mine = Vote.objects.filter(person=request.person, media=OuterRef("pk")).values("choice")[:1]
     liking = Case(*[When(own=c, then=Value(n)) for n, c in enumerate((Vote.SHARE, Vote.ALBUM, None, Vote.MAYBE, Vote.REJECT)) if c],
                   default=Value(2), output_field=IntegerField())
-    best = (Media.objects.filter(trip=OuterRef("pk"), analyzed=True, error="").exclude(state=Media.TRASHED)
+    best = (Media.objects.filter(trip=OuterRef("pk"), still=None, analyzed=True, error="").exclude(state=Media.TRASHED)
             .annotate(own=Subquery(mine), liking=liking).order_by("liking", "kind", "taken_at", "id"))
-    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED)), cover=Subquery(best.values("id")[:1]),
+    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None)), cover=Subquery(best.values("id")[:1]),
                                  cover_v=Subquery(best.values("version")[:1])).order_by("-id")
     return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "cover": t.cover, "cover_v": t.cover_v or 0, "finished": bool(t.finished_at)} for t in rows]}
 
@@ -165,7 +165,7 @@ def trip(request, trip_id):
     return {"id": t.id, "name": t.name, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
             "people": [person_json(p) for p in Person.objects.all()],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else []}
-                        for s in t.sources.annotate(count=Count("media")).order_by("id")]}
+                        for s in t.sources.annotate(count=Count("media", filter=Q(media__still=None))).order_by("id")]}
 
 
 @api("POST", owner=True)
@@ -183,10 +183,12 @@ def start_import(request, trip_id):
 
 
 def view_json(m):
-    """What turning a photo can change."""
+    """What turning a photo or picking a frame can change."""
     w, h = (m.height, m.width) if files.sideways(m.orientation) else (m.width, m.height)
     return {"id": m.id, "v": m.version, "w": w, "h": h, "o": m.orientation, "face": m.faces[0] if m.faces else m.focus or None,
-            "guessed": m.orientation_source in ("guessed", "likely"), "unsure": m.orientation_source == "guessed"}
+            "guessed": m.orientation_source in ("guessed", "likely"), "unsure": m.orientation_source == "guessed", "frame": m.frame,
+            # Measured on the photo itself, so it says nothing about a frame.
+            "soft": m.soft and m.frame is None, "faces": len(m.faces)}
 
 
 @api("GET")
@@ -198,13 +200,13 @@ def media_list(request, trip_id):
     mine, owner = request.person.id, request.person.role == Person.OWNER
     # Only the owner's choices make the folders, so only the owner needs to know when they no longer match.
     made, items = finishing.made_from(t) if owner else None, []
-    for m in t.media.filter(analyzed=True).exclude(state=Media.TRASHED).defer("fingerprint"):
+    for m in t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).select_related("clip").defer("fingerprint", "clip__fingerprint"):
         v = votes.get(m.id, {})
         # Votes stay hidden from the other person until they've made their own choice.
         items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
-                      "group": m.group_id, "soft": m.soft, "sharp": m.sharpness, "faces": len(m.faces), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
+                      "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
                       "place": m.latitude is not None, "source": m.source_id, "votes": v if owner or mine in v else {},
-                      "made": None if made is None else made.get(str(m.id), ["", m.orientation])})
+                      "made": None if made is None else (made.get(str(m.id), ["", m.orientation]) + [None])[:3]})
     return {"media": items, "groups": {g.id: g.resolved for g in t.groups.all()}, "me": mine}
 
 
@@ -261,6 +263,32 @@ def rotate(request):
             raise UserError("Rotate videos in Resolve")
         analysis.rotate(photos, turns)
     return {"media": [view_json(m) for m in photos]}
+
+
+def live_photo(media_id):
+    m = get_media(media_id)
+    if not hasattr(m, "clip"):
+        raise UserError("This isn't a Live Photo")
+    if not (Path(m.path).exists() and Path(m.clip.path).exists()):
+        raise UserError("This Live Photo's files aren't available. If they're on a drive, connect it and try again.")
+    return m
+
+
+@api("GET", "POST", owner=True)
+def frame(request, media_id):
+    """The frames of a Live Photo, and which of them stands for it. Nothing means the photo itself."""
+    if request.method == "GET":
+        m = live_photo(media_id)
+        found = analysis.moments(m)
+        return {"at": found["at"], "size": found["size"], "main": found["main"], "frame": m.frame}
+    seconds = request.data["seconds"]
+    if seconds is not None and not (type(seconds) in (int, float) and 0 <= seconds < 60):
+        raise UserError("Unknown frame")
+    with analysis.TURNING:
+        m = live_photo(media_id)
+        if seconds != m.frame:
+            analysis.pick_frame(m, seconds)
+    return {"media": [view_json(m)]}
 
 
 @api("POST")
@@ -366,7 +394,7 @@ def cleanup(request, trip_id):
     return {"step": step, "token": token}
 
 
-NAMES = {"thumb": "thumb.jpg", "view": "view.jpg", "play": "play.mp4"}
+NAMES = {"thumb": "thumb.jpg", "view": "view.jpg", "still": "still.jpg", "play": "play.mp4"}
 
 
 def serve(request, media_id, name):
@@ -375,7 +403,7 @@ def serve(request, media_id, name):
     m = get_media(media_id)
     if name == "full" and m.kind == Media.PHOTO:
         path = analysis.full_image(m)
-    elif name in NAMES or re.fullmatch(r"frame[0-5]", name):
+    elif name in NAMES or re.fullmatch(r"frame[0-5]|moment-\d\d?", name):
         path = analysis.folder(m.id) / NAMES.get(name, f"{name}.jpg")
     else:
         return HttpResponse(status=404)
