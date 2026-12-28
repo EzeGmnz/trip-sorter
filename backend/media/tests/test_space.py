@@ -1,0 +1,127 @@
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+from media import files, finish, space
+from media.auth import UserError
+from media.models import Job, Media, Source
+
+from .base import SorterTest, quiet
+
+
+def fake_trash(command, *args, lines=()):
+    assert command == "trash"
+    for p in lines:
+        Path(p).unlink()
+        yield {"trashed": p}
+
+
+class SpaceTest(SorterTest):
+    def setUp(self):
+        super().setUp()
+        self.originals = self.photos(3)
+        self.bring_in()
+
+    def verified(self):
+        self.trip.album_verified_at = datetime.now()
+        self.trip.save()
+
+    def test_only_rejected_imports_go_to_the_trash(self):
+        self.vote(["album", "reject", None])
+        finish.finish(self.trip, quiet)
+        with mock.patch("media.helper.stream", fake_trash):
+            self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
+        self.assertEqual(list(Media.objects.order_by("taken_at").values_list("state", flat=True)), ["active", "trashed", "active"])
+        self.assertEqual(len(list(files.originals_dir(self.trip, "photo").iterdir())), 2)
+
+    def test_locked_until_the_album_is_confirmed(self):
+        for step in (lambda: space.check(self.trip, quiet), lambda: space.erase(self.trip, [1], quiet), lambda: space.confirm(self.trip, [], space.sign(self.trip, [], 0), "yes")):
+            with self.assertRaises(UserError):
+                step()
+        self.assertTrue(all(p.exists() for p in self.originals))
+
+    def test_finishing_again_locks_it_again(self):
+        self.verified()
+        self.vote(["album"])
+        finish.finish(self.trip, quiet)
+        self.trip.refresh_from_db()
+        self.assertIsNone(self.trip.album_verified_at)
+
+    def test_three_confirmations_in_order(self):
+        self.verified()
+        found = space.check(self.trip, quiet)
+        ids, t0 = found["ids"], found["token"]
+        self.assertEqual(len(ids), 3)
+        with self.assertRaises(UserError):
+            space.confirm(self.trip, ids, t0, "Lisbon")
+        _, t1 = space.confirm(self.trip, ids, t0, "yes")
+        _, t2 = space.confirm(self.trip, ids, t1, "yes")
+        for ids_, token, answer in ((ids, t2, "yes"), (ids, t2, "lisbon"), (ids[:2], t2, "Lisbon"), (ids, t2 + "x", "Lisbon")):
+            with self.assertRaises(UserError):
+                space.confirm(self.trip, ids_, token, answer)
+        self.assertEqual(space.confirm(self.trip, ids, t2, "Lisbon")[0], 3)
+
+    def test_expired_check(self):
+        self.verified()
+        with mock.patch("django.core.signing.time.time", return_value=0):
+            token = space.sign(self.trip, [], 0)
+        with self.assertRaisesMessage(UserError, "expired"):
+            space.confirm(self.trip, [], token, "yes")
+
+    def test_changed_or_missing_copies_are_never_erased(self):
+        self.verified()
+        a, b, c = Media.objects.order_by("taken_at")
+        ids = space.check(self.trip, quiet)["ids"]
+        Path(a.path).write_bytes(b"damaged on the Mac")
+        Path(b.origin).write_bytes(b"new photo with the same name")
+        result = space.erase(self.trip, ids, quiet)
+        self.assertEqual((result["deleted"], len(result["problems"])), (1, 2))
+        self.assertEqual([p.exists() for p in self.originals], [True, True, False])
+        self.assertTrue(Path(c.path).exists())
+
+    def test_file_outside_the_card_is_never_erased(self):
+        self.verified()
+        outside = self.root / "outside.NEF"
+        m = Media.objects.first()
+        outside.write_bytes(Path(m.path).read_bytes())
+        Path(m.origin).unlink()
+        Path(m.origin).symlink_to(outside)
+        self.assertNotIn(m.id, space.check(self.trip, quiet)["ids"])
+
+    def test_folder_imports_are_never_removable(self):
+        Source.objects.update(kind=Source.FOLDER)
+        self.assertFalse(space.removable(self.trip).exists())
+
+    def test_camera_erase_checks_again_first(self):
+        self.verified()
+        Source.objects.update(kind=Source.CAMERA)
+        items, deleted = list(Media.objects.all()), []
+
+        def stream(command, device, temp, lines=()):
+            for i, m in enumerate(items):
+                p = Path(temp) / str(m.id)
+                p.write_bytes(Path(m.path).read_bytes() if i else b"different")
+                yield {"key": m.origin, "name": m.filename, "path": str(p)}
+
+        def run(command, device, lines=()):
+            deleted.extend(lines)
+            return [{"deleted": list(lines), "problem": ""}]
+        with mock.patch("media.helper.stream", stream), mock.patch("media.helper.run", run):
+            self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 2)
+        self.assertEqual(deleted, [m.origin for m in items[1:]])
+
+    def test_through_the_api(self):
+        self.sign_in()
+        url = f"/api/trips/{self.trip.id}/cleanup"
+        self.assertEqual(self.post(url, {"start": True}).status_code, 400)
+        self.verified()
+        self.assertIn("job", self.post(url, {"start": True}).json())
+        Job.objects.all().delete()
+        found = space.check(self.trip, quiet)
+        token = found["token"]
+        for answer in ("yes", "yes"):
+            token = self.post(url, {"ids": found["ids"], "token": token, "answer": answer}).json()["token"]
+            self.assertFalse(Job.objects.exists())
+        self.assertEqual(self.post(url, {"ids": found["ids"], "token": token, "answer": "Lisbon"}).json()["step"], 3)
+        self.assertEqual(Job.objects.get().kind, "erase")
+        self.assertTrue(all(p.exists() for p in self.originals))

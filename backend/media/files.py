@@ -1,0 +1,222 @@
+"""File operations. Every write goes to a new file and is checked before it counts."""
+import hashlib
+import io
+import mmap
+import os
+import re
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+from django.conf import settings
+from PIL import Image
+from pillow_heif import register_heif_opener
+
+register_heif_opener()
+Image.MAX_IMAGE_PIXELS = 300_000_000
+
+RAW = {".nef", ".nrw", ".arw", ".cr2", ".cr3", ".dng", ".raf", ".orf", ".rw2"}
+PHOTO = RAW | {".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff", ".webp"}
+VIDEO = {".mov", ".mp4", ".m4v"}
+CHUNK = 4 << 20
+ROTATE = {3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_270, 8: Image.Transpose.ROTATE_90}
+
+
+def kind_of(name):
+    ext = Path(name).suffix.lower()
+    return "photo" if ext in PHOTO else "video" if ext in VIDEO else None
+
+
+def safe_name(name):
+    name = re.sub(r'[/:\\\x00-\x1f]', "-", name).strip(" .")
+    return name[:120] or "Trip"
+
+
+def photo_dir(trip):
+    return settings.PHOTO_TRIPS / safe_name(trip.name)
+
+
+def video_dir(trip):
+    return settings.VIDEO_TRIPS / safe_name(trip.name)
+
+
+def originals_dir(trip, kind):
+    return photo_dir(trip) / "Originals" if kind == "photo" else video_dir(trip) / "Video" / "Media"
+
+
+def rejects_dir(trip, kind):
+    return (photo_dir(trip) if kind == "photo" else video_dir(trip)) / "Rejects"
+
+
+def free_path(folder, name):
+    """A path in folder that doesn't exist yet, keeping the name when possible."""
+    stem, ext = os.path.splitext(name)
+    out, n = folder / name, 2
+    while out.exists():
+        out, n = folder / f"{stem}-{n}{ext}", n + 1
+    return out
+
+
+def hash_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while b := f.read(CHUNK):
+            h.update(b)
+    return h.hexdigest()
+
+
+def save_stream(stream, folder, name, mtime=None, known=lambda sha: False):
+    """Copy a stream to folder and re-read it from disk to verify. Returns (path or None if known, sha, size)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    part = folder / f".{name}.part"
+    h, size = hashlib.sha256(), 0
+    try:
+        with open(part, "wb") as out:
+            while b := stream.read(CHUNK):
+                h.update(b)
+                out.write(b)
+                size += len(b)
+            out.flush()
+            os.fsync(out.fileno())
+        sha = h.hexdigest()
+        if known(sha):
+            return None, sha, size
+        if hash_file(part) != sha:
+            raise OSError(f"{name} didn't copy correctly")
+        if mtime:
+            os.utime(part, (mtime, mtime))
+        final = free_path(folder, name)
+        os.rename(part, final)
+        return final, sha, size
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def clone(src, dst):
+    """Copy a file without using extra space when the disk supports it."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        raise FileExistsError(dst)
+    if subprocess.run(["cp", "-cp", str(src), str(dst)], capture_output=True).returncode:
+        shutil.copy2(src, dst)
+
+
+def move(src, dst_folder):
+    dst_folder.mkdir(parents=True, exist_ok=True)
+    dst = free_path(dst_folder, Path(src).name)
+    os.rename(src, dst)
+    return dst
+
+
+def jpeg_size(b, i):
+    """Dimensions of a JPEG starting at i, or None if it isn't one."""
+    j = i + 2
+    while j + 9 < len(b) and b[j] == 0xFF:
+        marker = b[j + 1]
+        if marker in (0xC0, 0xC1, 0xC2):
+            return int.from_bytes(b[j + 7:j + 9], "big"), int.from_bytes(b[j + 5:j + 7], "big")
+        if marker == 0xDA:
+            return None
+        j += 2 + int.from_bytes(b[j + 2:j + 4], "big")
+    return None
+
+
+def embedded_jpeg(path, min_width=0):
+    """The largest JPEG inside a RAW file, or the smallest one at least min_width wide."""
+    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as b:
+        found, i = [], b.find(b"\xff\xd8\xff")
+        while i >= 0:
+            size = jpeg_size(b, i)
+            if size:
+                found.append((size[0], i))
+                if min_width and size[0] >= min_width:
+                    break
+            i = b.find(b"\xff\xd8\xff", i + 3)
+        if not found:
+            return None
+        start = next((i for w, i in sorted(found) if min_width and w >= min_width), max(found)[1])
+        later = sorted(i for _, i in found if i > start)
+        return b[start:later[0] if later else len(b)]
+
+
+def open_photo(path, min_width=0):
+    """Open any supported photo unrotated, using a RAW file's own JPEG."""
+    if Path(path).suffix.lower() in RAW:
+        data = embedded_jpeg(path, min_width)
+        if data:
+            return Image.open(io.BytesIO(data))
+        out = settings.CACHE_DIR / f"sips-{os.getpid()}.jpg"
+        subprocess.run(["sips", "-s", "format", "jpeg", str(path), "--out", str(out)], capture_output=True, check=True)
+        im = Image.open(io.BytesIO(out.read_bytes()))
+        out.unlink()
+        return im
+    return Image.open(path)
+
+
+def rotated(im, orientation):
+    return im.transpose(ROTATE[orientation]) if orientation in ROTATE else im
+
+
+def to_srgb(im):
+    from PIL import ImageCms
+    icc = im.info.get("icc_profile")
+    if icc:
+        try:
+            im = ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile("sRGB"), outputMode="RGB")
+        except ImageCms.PyCMSError:
+            pass
+    return im.convert("RGB")
+
+
+SRGB = None
+
+
+def srgb_profile():
+    global SRGB
+    if SRGB is None:
+        from PIL import ImageCms
+        SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    return SRGB
+
+
+def read_exif(path):
+    """Capture details from any photo. Missing values are left out."""
+    exif = Image.Exif()
+    if Path(path).suffix.lower() in RAW - {".cr3", ".raf"}:
+        with open(path, "rb") as f:
+            exif.load_from_fp(f)
+            detail, gps = exif.get_ifd(34665), exif.get_ifd(34853)
+    else:
+        try:
+            im = Image.open(path)
+        except OSError:
+            return {}
+        exif = im.getexif()
+        detail, gps = exif.get_ifd(34665), exif.get_ifd(34853)
+    out = {"orientation": exif.get(274, 1), "camera": str(exif.get(272, "")).strip("\x00 ")}
+    stamp = detail.get(36867) or exif.get(36867) or exif.get(306)
+    try:
+        out["taken_at"] = datetime.strptime(str(stamp)[:19], "%Y:%m:%d %H:%M:%S")
+        sub = str(detail.get(37521) or "").strip("\x00 ")
+        if sub.isdigit():
+            out["taken_at"] = out["taken_at"].replace(microsecond=int(sub.ljust(6, "0")[:6]))
+    except ValueError:
+        pass
+    iso = detail.get(34855)
+    if iso:
+        out["iso"] = int(iso[0] if isinstance(iso, tuple) else iso)
+    try:
+        for key, ref, val, neg in (("latitude", 1, 2, "S"), ("longitude", 3, 4, "W")):
+            d, m, s = map(float, gps[val])
+            out[key] = (d + m / 60 + s / 3600) * (-1 if gps.get(ref) == neg else 1)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        out.pop("latitude", None)
+    return out
+
+
+def sidecar_orientation(xmp):
+    m = re.search(r'tiff:Orientation(?:="|>)([1-8])', Path(xmp).read_text(errors="ignore"))
+    return int(m[1]) if m else None
+
+

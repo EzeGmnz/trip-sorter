@@ -1,0 +1,76 @@
+import hashlib
+import json
+import secrets
+from datetime import datetime, timedelta
+from functools import wraps
+
+from django.http import JsonResponse
+
+from .models import Device, PairCode, Person
+
+COOKIE = "trip_sorter"
+ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def new_code(person, minutes=10):
+    code = "".join(secrets.choice(ALPHABET) for _ in range(8))
+    PairCode.objects.filter(expires_at__lt=datetime.now()).delete()
+    PairCode.objects.create(person=person, code_hash=digest(code), expires_at=datetime.now() + timedelta(minutes=minutes))
+    return code
+
+
+def redeem(code, label):
+    """Swap a one-time code for a device cookie. Returns (person, token) or None."""
+    code = "".join(c for c in code.upper() if c in ALPHABET)
+    pair = PairCode.objects.filter(code_hash=digest(code), expires_at__gt=datetime.now()).select_related("person").first()
+    if not pair or not PairCode.objects.filter(id=pair.id).delete()[0]:
+        return None
+    token = secrets.token_urlsafe(32)
+    Device.objects.create(person=pair.person, token_hash=digest(token), label=label[:120])
+    return pair.person, token
+
+
+class DeviceMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        token = request.COOKIES.get(COOKIE)
+        device = token and Device.objects.filter(token_hash=digest(token)).select_related("person").first()
+        request.person = device.person if device else None
+        # Other sites can't send this content type without a CORS check, which we never pass.
+        if request.method not in ("GET", "HEAD") and request.content_type != "application/json":
+            return JsonResponse({"error": "JSON only"}, status=415)
+        return self.get_response(request)
+
+
+def api(*methods, owner=False, public=False):
+    def wrap(view):
+        @wraps(view)
+        def inner(request, *args, **kwargs):
+            if request.method not in methods:
+                return JsonResponse({"error": "Method not allowed"}, status=405)
+            if not public and not request.person:
+                return JsonResponse({"error": "Pair this device first"}, status=401)
+            if owner and request.person.role != Person.OWNER:
+                return JsonResponse({"error": "Only the trip owner can do this"}, status=403)
+            if request.method != "GET":
+                try:
+                    request.data = json.loads(request.body or b"{}")
+                except ValueError:
+                    return JsonResponse({"error": "Invalid JSON"}, status=400)
+            try:
+                result = view(request, *args, **kwargs)
+            except UserError as e:
+                return JsonResponse({"error": str(e)}, status=400)
+            return JsonResponse(result) if isinstance(result, dict) else result
+        return inner
+    return wrap
+
+
+class UserError(Exception):
+    """A problem to show to the person using the app."""

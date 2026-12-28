@@ -1,0 +1,182 @@
+import json
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+from media import files, finish
+from media.auth import UserError
+from media.models import Media, Source, Vote
+
+from .base import SorterTest, quiet, write_jpeg
+
+
+class FinishTest(SorterTest):
+    def setUp(self):
+        super().setUp()
+        self.base = files.photo_dir(self.trip)
+
+    def names(self, folder):
+        return sorted(p.name for p in (self.base / folder).iterdir()) if (self.base / folder).exists() else []
+
+    def test_folders_follow_the_votes(self):
+        self.photos(5)
+        self.bring_in()
+        self.vote(["share", "album", "maybe", "reject", None])
+        result = finish.finish(self.trip, quiet)
+        self.assertEqual((result["album"], result["share"], result["rejected"], result["problems"]), (2, 1, 1, []))
+        self.assertEqual(self.names("Album"), ["DSC_0000.jpg", "DSC_0001.jpg"])
+        self.assertEqual(self.names("Share/Feed"), ["DSC_0000.jpg"])
+        self.assertEqual(self.names("Share/Stories"), ["DSC_0000.jpg"])
+        self.assertEqual(self.names("Rejects"), ["DSC_0003.NEF"])
+        self.assertEqual(self.names("Originals"), ["DSC_0000.NEF", "DSC_0001.NEF", "DSC_0002.NEF", "DSC_0004.NEF"])
+        listed = json.loads((self.base / "Review/To edit.json").read_text())
+        self.assertEqual([p["file"] for p in listed["photos"]], ["DSC_0000.NEF"])
+
+    def test_sizes_and_private_details(self):
+        folder = self.root / "phone"
+        write_jpeg(folder / "a.jpg", gps=True, orientation=6)
+        self.bring_in(Source.FOLDER, folder)
+        self.vote(["share"])
+        finish.finish(self.trip, quiet)
+        for sub, size in (("Feed", (1080, 1350)), ("Stories", (1080, 1920))):
+            with Image.open(self.base / f"Share/{sub}/a.jpg") as im:
+                self.assertEqual(im.size, size)
+                self.assertFalse(im.getexif().get_ifd(34853))
+                self.assertEqual(im.getexif().get_ifd(34665)[36867], "2026:05:01 10:00:00")
+                self.assertIn("icc_profile", im.info)
+        self.assertEqual((self.base / "Album/a.jpg").read_bytes(), (folder / "a.jpg").read_bytes())
+
+    def test_raw_album_photo_keeps_place_and_date(self):
+        from .base import write_nef
+        write_nef(self.card / "a.NEF", gps=True)
+        self.bring_in()
+        self.vote(["album"])
+        finish.finish(self.trip, quiet)
+        with Image.open(self.base / "Album/a.jpg") as im:
+            gps = im.getexif().get_ifd(34853)
+            self.assertEqual((im.size, gps[1], float(gps[2][1]), gps[3]), ((900, 600), "N", 30.0, "W"))
+
+    def test_linked_photos_never_move(self):
+        folder = self.root / "library"
+        before = {p: p.read_bytes() for p in self.photos(2, folder)}
+        self.bring_in(Source.FOLDER, folder, managed=False)
+        self.vote(["album", "reject"])
+        self.assertEqual(finish.finish(self.trip, quiet)["rejected"], 0)
+        self.assertEqual({p: p.read_bytes() for p in folder.iterdir()}, before)
+
+    def test_undo_restores_everything(self):
+        self.photos(3)
+        (self.card / "DCIM/DSC_0002.xmp").write_text("edits")
+        self.bring_in()
+        before = self.names("Originals")
+        self.vote(["share", "album", "reject"])
+        finish.finish(self.trip, quiet)
+        self.assertEqual(self.names("Rejects"), ["DSC_0002.NEF", "DSC_0002.xmp"])
+        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertEqual(self.names("Originals"), before)
+        self.assertEqual(self.names("Album") + self.names("Share/Feed") + self.names("Rejects"), [])
+        self.assertFalse(Media.objects.exclude(state="active").exists())
+        self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
+        self.assertIsNone(finish.undo_last(self.trip))
+
+    def test_edited_files_survive_undo_and_finishing_again(self):
+        self.photos(1)
+        self.bring_in()
+        self.vote(["share"])
+        finish.finish(self.trip, quiet)
+        edited = self.base / "Share/Feed/DSC_0000.jpg"
+        edited.write_bytes(b"edited by hand")
+        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": [str(edited)]})
+        finish.finish(self.trip, quiet)
+        self.assertEqual(edited.read_bytes(), b"edited by hand")
+
+    def test_finishing_again_follows_changed_votes(self):
+        self.photos(3)
+        self.bring_in()
+        self.vote(["album", "reject", "reject"])
+        finish.finish(self.trip, quiet)
+        self.vote(["reject", "album", "reject"])
+        finish.finish(self.trip, quiet)
+        self.assertEqual(self.names("Album"), ["DSC_0001.jpg"])
+        self.assertEqual(self.names("Rejects"), ["DSC_0000.NEF", "DSC_0002.NEF"])
+
+    def test_missing_original_stops_before_changing_anything(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        Path(Media.objects.first().path).rename(self.root / "away.NEF")
+        with self.assertRaisesMessage(UserError, "aren't available"):
+            finish.finish(self.trip, quiet)
+        self.assertEqual(self.names("Rejects") + self.names("Album"), [])
+
+    def test_crash_while_moving_can_be_undone(self):
+        self.photos(4)
+        self.bring_in()
+        self.vote(["album", "reject", "reject", "reject"])
+        real, n = files.move, []
+
+        def fails(*a):
+            n.append(1)
+            if len(n) == 2:
+                raise OSError("disk problem")
+            return real(*a)
+        with mock.patch("media.files.move", fails), self.assertRaises(OSError):
+            finish.finish(self.trip, quiet)
+        self.assertEqual(len(self.names("Rejects")), 1)
+        finish.undo_last(self.trip)
+        self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (4, []))
+
+    def test_google_photos_are_listed_not_duplicated(self):
+        folder = self.root / "takeout"
+        self.photos(2, folder, write_jpeg)
+        self.bring_in(Source.TAKEOUT, folder)
+        self.vote(["share", "album"])
+        result = finish.finish(self.trip, quiet)
+        self.assertEqual(result["in_google"], ["DSC_0001.JPG"])
+        self.assertEqual(self.names("Album"), ["DSC_0000.jpg"])
+
+    def test_only_the_owner_decides(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "album"])
+        self.vote(["reject", "share"], self.friend)
+        result = finish.finish(self.trip, quiet)
+        self.assertEqual((result["album"], result["share"], result["rejected"]), (2, 0, 0))
+
+    def test_nothing_chosen(self):
+        self.photos(1)
+        self.bring_in()
+        with self.assertRaisesMessage(UserError, "Nothing is marked"):
+            finish.finish(self.trip, quiet)
+
+    def test_crop_keeps_faces(self):
+        box, cut = finish.crop_box(3000, 2000, finish.STORY, [[.8, .3, .1, .15]])
+        self.assertFalse(cut)
+        self.assertLessEqual(box[0], 2400)
+        self.assertGreaterEqual(box[2], 2700)
+        self.assertAlmostEqual((box[2] - box[0]) / (box[3] - box[1]), 9 / 16, 2)
+        self.assertTrue(finish.crop_box(3000, 2000, finish.STORY, [[.05, .3, .1, .1], [.85, .3, .1, .1]])[1])
+
+    def test_shared_video_is_cleaned_not_copied(self):
+        folder = self.root / "clips"
+        folder.mkdir()
+        (folder / "a.mov").write_bytes(b"video with location")
+        self.bring_in(Source.FOLDER, folder, analyze=False)
+        Media.objects.update(analyzed=True, width=1080, height=1920)
+        self.vote(["share"])
+
+        def run(command, src, out):
+            self.assertEqual(command, "video-share")
+            Path(out).write_bytes(b"clean")
+        with mock.patch("media.helper.run", run):
+            finish.finish(self.trip, quiet)
+        self.assertEqual((self.base / "Share/Stories/a.mov").read_bytes(), b"clean")
+        self.assertEqual((self.base / "Album/a.mov").read_bytes(), b"video with location")
+        self.assertEqual(self.names("Share/Feed"), [])
+
+        finish.undo_last(self.trip)
+        with mock.patch("media.helper.run", side_effect=UserError("can't be prepared")):
+            result = finish.finish(self.trip, quiet)
+        self.assertEqual(len(result["problems"]), 1)
+        self.assertEqual(self.names("Share/Stories"), [])

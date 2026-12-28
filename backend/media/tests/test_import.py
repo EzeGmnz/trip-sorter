@@ -1,0 +1,135 @@
+import json
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+from media import files, importer
+from media.auth import UserError
+from media.models import Media, Source
+
+from .base import SorterTest, quiet, write_jpeg, write_nef
+
+
+class ImportTest(SorterTest):
+    def test_card_files_are_copied_exactly_and_left_alone(self):
+        originals = {p: p.read_bytes() for p in self.photos(3)}
+        self.assertEqual(self.bring_in()["added"], 3)
+        for p, data in originals.items():
+            self.assertEqual(p.read_bytes(), data)
+        for m in Media.objects.all():
+            self.assertEqual(Path(m.path).read_bytes(), originals[Path(m.origin)])
+            self.assertIn("Lisbon/Originals", m.path)
+
+    def test_importing_again_adds_only_new_files(self):
+        self.photos(2)
+        self.bring_in()
+        write_nef(self.card / "DCIM/DSC_0009.NEF", 9)
+        self.assertEqual(self.bring_in()["added"], 1)
+        self.assertEqual(len(list(files.originals_dir(self.trip, "photo").iterdir())), 3)
+
+    def test_identical_file_from_another_source_is_skipped(self):
+        p = self.photos(1)[0]
+        self.bring_in()
+        other = self.root / "other/copy.NEF"
+        other.parent.mkdir()
+        other.write_bytes(p.read_bytes())
+        self.assertEqual(self.bring_in(Source.FOLDER, other.parent), {"added": 0, "duplicates": 1, "problems": []})
+
+    def test_same_name_different_photo_keeps_both(self):
+        write_nef(self.card / "DCIM/100/DSC_0001.NEF", 1)
+        write_nef(self.card / "DCIM/101/DSC_0001.NEF", 2)
+        self.bring_in()
+        self.assertEqual({m.filename for m in Media.objects.all()}, {"DSC_0001.NEF", "DSC_0001-2.NEF"})
+
+    def test_raw_with_jpeg_and_sidecar_is_one_photo(self):
+        write_nef(self.card / "A.NEF", 1)
+        write_jpeg(self.card / "A.JPG", 1)
+        (self.card / "A.xmp").write_text('<x tiff:Orientation="8"/>')
+        self.bring_in()
+        m = Media.objects.get()
+        self.assertEqual({Path(c).suffix.lower() for c in m.companions}, {".jpg", ".xmp"})
+        self.assertEqual((m.orientation, m.orientation_source), (8, "sidecar"))
+
+    def test_bad_copy_is_reported_and_removed(self):
+        self.photos(2)
+        real, calls = files.hash_file, []
+
+        def corrupted(path):
+            calls.append(path)
+            return "wrong" if len(calls) == 1 else real(path)
+        with mock.patch("media.files.hash_file", corrupted):
+            result = self.bring_in()
+        self.assertEqual((result["added"], len(result["problems"])), (1, 1))
+        folder = files.originals_dir(self.trip, "photo")
+        self.assertEqual(len(list(folder.iterdir())), 1)
+        self.assertEqual(self.bring_in()["added"], 1)
+
+    def test_linked_folder_is_not_copied(self):
+        folder = self.root / "library"
+        self.photos(2, folder)
+        self.bring_in(Source.FOLDER, folder, managed=False)
+        self.assertEqual({Path(m.path).parent for m in Media.objects.all()}, {folder})
+        self.assertFalse(files.photo_dir(self.trip).exists())
+
+    def test_stops_before_filling_the_disk(self):
+        self.photos(1)
+        with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=5e9)), self.assertRaisesMessage(UserError, "free"):
+            self.bring_in()
+        self.assertFalse(Media.objects.exists())
+
+    def test_missing_card(self):
+        with self.assertRaisesMessage(UserError, "connect it again"):
+            self.bring_in(location=self.root / "gone")
+
+    def test_camera_download(self):
+        data = self.photos(3)[0].read_bytes()
+
+        def stream(command, device, folder, lines=()):
+            self.assertEqual(command, "camera-fetch")
+            yield {"total": 3}
+            for i, (size, extra) in enumerate([(len(data), {}), (len(data) + 5, {}), (0, {"error": "Lost connection"})]):
+                p = Path(folder) / f"{i}.NEF"
+                p.write_bytes(data)
+                yield {"key": f"DCIM/{i}.NEF", "name": f"{i}.NEF", "size": size, "path": str(p), **extra}
+        with mock.patch("media.helper.stream", stream):
+            result = self.bring_in(Source.CAMERA, "camera-1")
+        self.assertEqual((result["added"], [p["problem"] for p in result["problems"]]), (1, ["The download was incomplete", "Lost connection"]))
+        self.assertEqual(Media.objects.get().origin, "DCIM/0.NEF")
+
+
+class TakeoutTest(SorterTest):
+    def details(self, title, stamp=1777630000, lat=0.0):
+        return json.dumps({"title": title, "photoTakenTime": {"timestamp": str(stamp)}, "geoData": {"latitude": lat, "longitude": lat}})
+
+    def test_zip_with_details(self):
+        src, z = self.root / "src", self.root / "takeout.zip"
+        a, b, c = write_jpeg(src / "a.jpg", 1), write_jpeg(src / "b.jpg", 2), write_jpeg(src / "c.jpg", 3)
+        with zipfile.ZipFile(z, "w") as f:
+            f.write(a, "Takeout/Trip/IMG_1.jpg")
+            f.writestr("Takeout/Trip/IMG_1.jpg.supplemental-metadata.json", self.details("IMG_1.jpg", lat=41.5))
+            f.write(b, "Takeout/Trip/IMG_1(1).jpg")
+            f.writestr("Takeout/Trip/IMG_1.jpg.supplemental-metadata(1).json", self.details("IMG_1.jpg", lat=12.5))
+            f.write(c, "Takeout/Trip/IMG_1-edited.jpg")
+            f.writestr("Takeout/Trip/metadata.json", '{"title": "Trip"}')
+        self.assertEqual(self.bring_in(Source.TAKEOUT, z, analyze=False)["added"], 3)
+        places = {m.origin.split("/")[-1]: m.latitude for m in Media.objects.all()}
+        self.assertEqual(places, {"IMG_1.jpg": 41.5, "IMG_1(1).jpg": 12.5, "IMG_1-edited.jpg": 41.5})
+
+    def test_shortened_names(self):
+        title = "a" * 60 + ".jpg"
+        index = importer.takeout_index([("T/x.json", lambda: self.details(title).encode())])
+        self.assertEqual(importer.match(index, "T/" + "a" * 47 + ".jpg")["title"], title)
+        self.assertEqual(importer.match(index, "T/other.jpg"), {})
+
+    def test_damaged_zip(self):
+        z = self.root / "bad.zip"
+        z.write_bytes(b"not a zip")
+        with self.assertRaisesMessage(UserError, "damaged or still downloading"):
+            self.bring_in(Source.TAKEOUT, z)
+
+    def test_camera_date_wins_over_takeout(self):
+        write_jpeg(self.root / "t/a.jpg", when=datetime(2026, 5, 3, 9))
+        (self.root / "t/a.jpg.json").write_text(self.details("a.jpg"))
+        self.bring_in(Source.TAKEOUT, self.root / "t")
+        self.assertEqual(Media.objects.get().taken_at, datetime(2026, 5, 3, 9))

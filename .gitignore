@@ -1,0 +1,16 @@
+# Personal data: photos, database, secret key and Google credentials never leave this Mac
+data/
+*.sqlite3*
+secret.key
+client_secret*.json
+.env*
+!.env.example
+
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+.next/
+test-results/
+playwright-report/
+.DS_Store
