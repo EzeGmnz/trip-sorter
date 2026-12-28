@@ -8,7 +8,7 @@ test("opens a photo where the choice can change, and Back closes it", async ({ p
   await page.getByRole("link", { name: "Grid" }).click();
   await tile(page, 2).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Album" }).click();
+  await dialog.getByRole("button", { name: "Album", exact: true }).click();
   await expect.poll(() => mac.vote(2)).toBe("album");
   await page.keyboard.press("ArrowRight");
   await expect(dialog.getByText("P3.jpg").last()).toBeVisible();
@@ -42,6 +42,18 @@ test("many photos at once, with one undo", async ({ page, mac }) => {
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => [1, 2, 3, 4].map((id) => mac.vote(id))).toEqual([null, "maybe", null, "album"]);
   await expect(page.getByRole("button", { name: "Undo" })).toBeHidden();
+
+  // Closing the bar doesn't take the way back with it, however many steps it is.
+  for (const choice of ["No", "Share"]) {
+    await page.getByRole("button", { name: "Select all 6" }).click();
+    await page.getByRole("button", { name: choice, exact: true }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => [1, 2, 3, 4].map((id) => mac.vote(id))).toEqual([null, "maybe", null, "album"]);
 });
 
 test("a whole day, inside a filter", async ({ page, mac }) => {
@@ -59,7 +71,7 @@ test("a whole day, inside a filter", async ({ page, mac }) => {
   await expect(tile(page, 5)).toBeVisible();
   await expect.poll(() => [4, 5, 6].map((id) => mac.vote(id))).toEqual([null, null, null]);
   await page.getByRole("button", { name: "Select day" }).first().click();
-  await page.getByRole("button", { name: "Share" }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByText("Selected", { exact: false })).toBeHidden();
   await expect.poll(() => mac.vote(1)).toBe("share");
@@ -71,12 +83,88 @@ test("a bulk change made offline is kept and sent later", async ({ page, mac }) 
   await page.keyboard.press("Meta+a");
   await expect(page.getByText("6 selected")).toBeVisible();
   mac.offline = true;
-  await page.getByRole("button", { name: "Album" }).click();
+  await page.getByRole("button", { name: "Album", exact: true }).click();
   await expect(page.getByText("Not saved yet, retrying")).toBeVisible();
   mac.offline = false;
   await page.reload();
   await expect(page.getByRole("button", { name: "Photo P6.jpg, Album" })).toBeVisible();
   await expect.poll(() => mac.items.filter((m) => mac.vote(m.id) === "album").length).toBe(6);
+});
+
+test("photos with a guessed rotation are turned or confirmed together", async ({ page, mac }) => {
+  for (const id of [1, 2, 3]) mac.change(id, { guessed: true, unsure: true });
+  await page.goto("/trips/1");
+  await page.getByRole("link", { name: "Rotation 3 to check" }).click();
+  await expect(page.getByText("3 items", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await tile(page, 1).click();
+  await tile(page, 2).click();
+  // Still here after turning, in case one turn isn't enough.
+  await page.getByRole("button", { name: "Turn right" }).click();
+  await page.getByRole("button", { name: "Turn right" }).click();
+  await expect.poll(() => mac.sent("media/rotate")).toEqual([{ ids: [1, 2], turns: 1 }, { ids: [1, 2], turns: 1 }]);
+  await expect(page.getByText("2 selected")).toBeVisible();
+  await tile(page, 1).click();
+  await tile(page, 2).click();
+  await tile(page, 3).click();
+  await page.getByRole("button", { name: "Confirm rotation" }).click();
+  await expect(tile(page, 3)).toBeHidden();
+  expect(mac.sent("media/rotate").at(-1)).toEqual({ ids: [3], turns: 0 });
+  await expect(tile(page, 1)).toBeVisible();
+  // Once they look right, they can go too.
+  await tile(page, 1).click();
+  await page.getByRole("button", { name: "Confirm rotation" }).click();
+  await expect(tile(page, 1)).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Nothing matches these filters" })).toBeVisible();
+});
+
+test("an open photo turns and takes number keys", async ({ page, mac }) => {
+  mac.change(2, { file: `P2-${"long-name-".repeat(8)}.jpg` });
+  await page.goto("/trips/1/grid?photo=2");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("2 of 6")).toBeVisible();
+  // A long name is cut short instead of pushing the buttons off the screen.
+  const next = (await dialog.getByRole("button", { name: "Next" }).boundingBox())!;
+  expect(next.x + next.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await dialog.getByRole("button", { name: "Turn photo right" }).click();
+  await expect.poll(() => mac.items[1].v).toBe(2);
+  await page.keyboard.press("4");
+  await expect.poll(() => mac.vote(2)).toBe("album");
+});
+
+test("tabs show one choice, and each filter can be dropped", async ({ page, mac }) => {
+  mac.change(2, { votes: { 1: "album" }, soft: true });
+  mac.change(3, { votes: { 1: "album" } });
+  await page.goto("/trips/1/grid?blurry=1&type=photo");
+  const tabs = page.getByRole("group", { name: "Choice", exact: true });
+  await expect(tabs.getByRole("button", { name: "All 1" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Remove May be blurry" }).click();
+  await tabs.getByRole("button", { name: "Album 2" }).click();
+  await expect(page.getByText("2 items", { exact: true })).toBeVisible();
+  expect(new URL(page.url()).search).toBe("?choice=album&type=photo");
+  await tabs.getByRole("button", { name: "All 6" }).click();
+  await expect(page.getByText("6 items", { exact: true })).toBeVisible();
+});
+
+test("the size and whole photos are remembered", async ({ page }) => {
+  await page.goto("/trips/1/grid");
+  const width = async () => (await tile(page, 1).boundingBox())!.width;
+  await expect(tile(page, 1)).toBeVisible();
+  const before = await width();
+  await page.getByRole("button", { name: "Larger photos" }).click();
+  await expect.poll(width).toBeGreaterThan(before);
+  await page.getByRole("button", { name: "Show whole photos" }).click();
+  await page.reload();
+  await expect(tile(page, 1).locator("img")).toHaveCSS("object-fit", "contain");
+  expect(await width()).toBeGreaterThan(before);
+});
+
+test("least sharp first puts every day together", async ({ page, mac }) => {
+  mac.change(5, { sharp: 0.001, taken: "2026-05-02T10:00:05" });
+  await page.goto("/trips/1/grid?order=soft");
+  await expect(page.getByRole("heading", { name: "Least sharp first" })).toBeVisible();
+  await expect(page.getByRole("listitem").getByRole("button", { name: /^Photo/ }).first()).toHaveAccessibleName(/P5\.jpg/);
 });
 
 test("arrow keys move between photos", async ({ page, isMobile }) => {
@@ -94,4 +182,77 @@ test("arrow keys move between photos", async ({ page, isMobile }) => {
   await expect(page.getByRole("dialog").getByText("P6.jpg").last()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(tile(page, 6)).toBeFocused();
+});
+
+test("undo in an open photo goes back to the one that changed", async ({ page, mac }) => {
+  mac.change(2, { votes: { 1: "share" } });
+  await page.goto("/trips/1/grid?photo=2");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Undo" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "No", exact: true }).click();
+  await expect.poll(() => mac.vote(2)).toBe("reject");
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await expect(dialog.getByText("3 of 6")).toBeVisible();
+  await dialog.getByRole("button", { name: "Undo" }).click();
+  await expect(dialog.getByText("2 of 6")).toBeVisible();
+  await expect.poll(() => mac.vote(2)).toBe("share");
+});
+
+test("going through the rotations to check takes one tap each", async ({ page, mac }) => {
+  for (const id of [1, 2, 3]) mac.change(id, { guessed: true, unsure: true });
+  await page.goto("/trips/1/grid?unsure=1");
+  await tile(page, 1).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Confirm rotation" }).click();
+  await expect(dialog.getByText("2 of 3")).toBeVisible();
+  // A turned one stays, so the result can be seen.
+  await dialog.getByRole("button", { name: "Turn photo right" }).click();
+  await expect(dialog.getByRole("button", { name: "Confirm rotation" })).toBeHidden();
+  await expect(dialog.getByText("2 of 3")).toBeVisible();
+  expect(mac.sent("media/rotate")).toEqual([{ ids: [1], turns: 0 }, { ids: [2], turns: 1 }]);
+});
+
+test("files that couldn't be opened can be found", async ({ page, mac }) => {
+  mac.change(4, { error: "It's damaged, or it isn't really a photo." });
+  await page.goto("/trips/1");
+  await page.getByRole("link", { name: "See why" }).click();
+  await expect(page.getByText("1 item", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /P4\.jpg, couldn't be opened/ }).click();
+  await expect(page.getByRole("dialog").getByText("It's damaged")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Remove Couldn't be opened" }).click();
+  await expect(page.getByRole("group", { name: "Choice", exact: true }).getByRole("button", { name: "All 6" })).toBeVisible();
+});
+
+test("on a phone every choice tab fits, and so does an open photo's position", async ({ page, mac }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  mac.items = Array.from({ length: 1234 }, (_, i) => mac.item(i + 1, { taken: `2026-05-01T10:00:00.${String(i).padStart(6, "0")}`, file: `P${i + 1}-${"long-name-".repeat(8)}.jpg` }));
+  await page.goto("/trips/1/grid");
+  const tabs = page.getByRole("group", { name: "Choice", exact: true }).getByRole("button");
+  await expect(tabs).toHaveCount(6);
+  for (const box of await tabs.evaluateAll((all) => all.map((t) => ({ right: t.getBoundingClientRect().right, cut: t.scrollWidth > t.clientWidth })))) {
+    expect(box.right).toBeLessThanOrEqual(375);
+    expect(box.cut).toBe(false);
+  }
+  await page.goto("/trips/1/grid?photo=1000");
+  const place = page.getByRole("dialog").getByText("1,000 of 1,234");
+  await expect(place).toBeVisible();
+  expect(await place.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth)).toBe(true);
+});
+
+test("an open reject says what happens to its file", async ({ page, mac }) => {
+  mac.change(2, { votes: { 1: "reject" }, state: "rejected" });
+  await page.goto("/trips/1/grid?photo=2");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Change your choice and finish again to bring it back.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Album", exact: true }).click();
+  await expect(dialog.getByText("stays in the Rejects folder until you finish again")).toBeVisible();
+});
+
+test("what someone else would have chosen differently is one tap away", async ({ page, mac }) => {
+  mac.change(1, { votes: { 1: "album", 2: "reject" } });
+  mac.change(2, { votes: { 1: "album", 2: "album" } });
+  await page.goto("/trips/1");
+  await page.getByRole("link", { name: "Second opinions 1 differ" }).click();
+  await expect(page.getByText("1 item", { exact: true })).toBeVisible();
 });

@@ -3,7 +3,7 @@
 import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useSession, type Session } from "@/components/App";
-import { api, type Choice, type MediaList, type Trip } from "./api";
+import { api, type Choice, type MediaList, type Trip, type Turned } from "./api";
 import { filterQuery, parseFilter, type Filter } from "./filter";
 import { byTime, reuseItems, withVote } from "./media";
 import { Store } from "./store";
@@ -112,6 +112,63 @@ export function useMedia(id: number) {
   const vote = useCallback((itemId: number, choice: Choice | null) => voteAll([{ id: itemId, choice }]), [voteAll]);
   const byId = useMemo(() => new Map(data?.media.map((m) => [m.id, m])), [data]);
   return { items: data?.media, groups: data?.groups, byId, error, reload: store.load, vote, voteAll };
+}
+
+const NONE: ReadonlySet<number> = new Set();
+const AT_ONCE = 40;
+
+/**
+ * Turns photos. Presses wait their turn, so each one counts. `checking` names the filter while it shows
+ * photos to check, and turned ones are held in it until that filter changes.
+ */
+export function useTurn(id: number, checking: string | null) {
+  const session = useSession();
+  const { notify } = session;
+  const store = mediaStore(id, session);
+  const line = useRef<Promise<unknown>>(Promise.resolve());
+  const [waiting, setWaiting] = useState(0);
+  const [held, setHeld] = useState<{ filter: string | null; ids: ReadonlySet<number> }>({ filter: null, ids: NONE });
+
+  /** Resolves to how many photos changed, or to nothing if it failed. */
+  const send = useCallback(
+    (path: string, body: object) => {
+      setWaiting((n) => n + 1);
+      const sent = line.current.then(async () => {
+        try {
+          const { media } = await api<{ media: Turned[] }>(path, body);
+          const changes = new Map(media.map((m) => [m.id, m]));
+          store.update((list) => ({ ...list, media: list.media.map((m) => (changes.has(m.id) ? { ...m, ...changes.get(m.id) } : m)) }));
+          return media.length;
+        } catch (e) {
+          notify(e);
+        } finally {
+          setWaiting((n) => n - 1);
+        }
+      });
+      line.current = sent;
+      return sent;
+    },
+    [store, notify],
+  );
+
+  /** Quarter turns to the right. None confirms that guessed photos are already right. */
+  const turn = useCallback(
+    async (ids: number[], turns: 0 | 1 | 2 | 3) => {
+      if (checking !== null)
+        setHeld((h) => {
+          const before = h.filter === checking ? [...h.ids] : [];
+          return { filter: checking, ids: new Set(turns ? [...before, ...ids] : before.filter((i) => !ids.includes(i))) };
+        });
+      const parts: Promise<number | undefined>[] = [];
+      for (let i = 0; i < ids.length; i += AT_ONCE) parts.push(send("media/rotate", { ids: ids.slice(i, i + AT_ONCE), turns }));
+      return (await Promise.all(parts)).every((n) => n !== undefined);
+    },
+    [send, checking],
+  );
+
+  const turnNeighbors = useCallback((mediaId: number, turns: number, earlier: boolean) => send(`media/${mediaId}/rotate`, { turns, earlier }), [send]);
+
+  return { turn, turnNeighbors, turning: waiting > 0, held: checking !== null && held.filter === checking ? held.ids : NONE };
 }
 
 type Query = { shown: string; seen: string; written: string[]; here: boolean };

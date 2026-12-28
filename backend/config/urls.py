@@ -24,6 +24,7 @@ urlpatterns = [
     path("api/trips/<int:trip_id>/cleanup", v.cleanup),
     path("api/votes", v.votes),
     path("api/media/<int:media_id>/vote", v.vote),
-    path("api/media/<int:media_id>/rotate", v.rotate),
+    path("api/media/rotate", v.rotate),
+    path("api/media/<int:media_id>/rotate", v.rotate_neighbors),
     path("files/<int:media_id>/<slug:name>", v.serve),
 ]

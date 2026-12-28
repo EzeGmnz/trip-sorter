@@ -20,6 +20,19 @@ def final_votes(trip):
     return dict(Vote.objects.filter(media__trip=trip, person__role=Person.OWNER).values_list("media_id", "choice"))
 
 
+def outcome(m, choice):
+    """What the folders hold for a photo with this choice: share, album, reject or nothing."""
+    if choice == Vote.REJECT:
+        return choice if m.managed else ""
+    return choice if choice in (Vote.SHARE, Vote.ALBUM) and not m.error else ""
+
+
+def made_from(trip):
+    """The choice and rotation each photo had when the folders were made, or None when that isn't known."""
+    action = trip.finished_at and trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
+    return action.details.get("used") if action else None
+
+
 def capture_exif(m, place):
     exif = Image.Exif()
     exif[272] = m.camera
@@ -108,11 +121,14 @@ def finish(trip, progress):
     live, chosen = load()
     names, base = output_names(trip, chosen), files.photo_dir(trip)
     album, feed, stories, review = base / "Album", base / "Share" / "Feed", base / "Share" / "Stories", base / "Review"
-    action = Action.objects.create(trip=trip, kind="finish", details={"moves": [], "created": []})
+    action = Action.objects.create(trip=trip, kind="finish", details={
+        "moves": [], "created": [], "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation] for m in live}})
     moves, created, rows, in_google, problems = action.details["moves"], action.details["created"], [], [], []
 
     def record(path):
         created.append({"path": str(path), "sha256": files.hash_file(path)})
+        # Saved each time. A file that's forgotten in an interruption would look edited, and never be removed or updated.
+        action.save()
 
     def make(path, write):
         """Write a file unless an edited version from an earlier finish is already there."""
@@ -172,7 +188,7 @@ def finish(trip, progress):
                     os.rename(p, target)
             moved = dict(entry["files"])
             m.path, m.companions, m.state = moved.get(m.path, m.path), [moved.get(c, c) for c in m.companions], Media.REJECTED
-            m.save()
+            m.save(update_fields=["path", "companions", "state"])
         write_lists(trip, review, rows, in_google, created, record)
     finally:
         action.save()
@@ -187,7 +203,9 @@ def finish(trip, progress):
 def write_lists(trip, review, rows, in_google, created, record):
     review.mkdir(parents=True, exist_ok=True)
     for f in ("To edit.json", "Picks.csv"):
-        (review / f).unlink(missing_ok=True)
+        # Undoing already removed the app's own. One that's left was edited, so it stays under a new name.
+        if (review / f).exists():
+            os.rename(review / f, files.free_path(review, f))
     (review / "To edit.json").write_text(json.dumps({"trip": trip.name, "photos": [r for r in rows if r["share"]],
                                                      "already_in_google_photos": in_google}, indent=2, ensure_ascii=False))
     with open(review / "Picks.csv", "w", newline="") as f:
@@ -217,7 +235,7 @@ def undo_last(trip):
                 os.rename(new, target)
                 back[new] = str(target)
         m.path, m.companions, m.state = back.get(m.path, m.path), [back.get(c, c) for c in m.companions], Media.ACTIVE
-        m.save()
+        m.save(update_fields=["path", "companions", "state"])
     for c in action.details["created"]:
         p = Path(c["path"])
         if p.exists():

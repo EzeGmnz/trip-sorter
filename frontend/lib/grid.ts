@@ -1,3 +1,42 @@
+import { useCallback, useState, type CSSProperties } from "react";
+import { deviceStorage } from "./votes";
+
+/** The least width of a tile. Previews are 520 px, so larger ones would look soft. */
+export const SIZES = [80, 112, 160, 220, 300];
+const VIEW = "trip-sorter:grid";
+
+type Tiles = { size?: number; whole: boolean };
+
+function read(text: string | null): Tiles {
+  try {
+    const { size, whole } = JSON.parse(text ?? "{}");
+    return { size: SIZES[size] ? size : undefined, whole: whole === true };
+  } catch {
+    return { whole: false };
+  }
+}
+
+/** How the grid looks, remembered on this device. */
+export function useTiles() {
+  const [storage] = useState(() => deviceStorage());
+  const [tiles, setTiles] = useState(() => read(storage.get(VIEW)));
+  const size = tiles.size ?? (typeof window !== "undefined" && window.innerWidth >= 900 ? 2 : 1);
+  const save = useCallback(
+    (next: Tiles) => {
+      storage.set(VIEW, JSON.stringify(next));
+      setTiles(next);
+    },
+    [storage],
+  );
+  return {
+    size,
+    whole: tiles.whole,
+    style: { "--tile": `${SIZES[size]}px` } as CSSProperties,
+    resize: (by: number) => save({ ...tiles, size: Math.min(SIZES.length - 1, Math.max(0, size + by)) }),
+    toggleWhole: () => save({ ...tiles, whole: !tiles.whole }),
+  };
+}
+
 export const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
 
 /**

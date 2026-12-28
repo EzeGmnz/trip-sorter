@@ -4,18 +4,21 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import { SaveStatus, useSession } from "@/components/App";
-import { release } from "@/components/ChoiceBar";
-import { BackIcon, CheckIcon, NextIcon, ZoomIcon } from "@/components/Icons";
+import { pressed, release } from "@/components/ChoiceBar";
+import { BackIcon, CheckIcon, NextIcon, RotateIcon, UndoIcon, ZoomIcon } from "@/components/Icons";
 import { nextZoom, Shot } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { api, fileUrl, type Item } from "@/lib/api";
+import { api, fileUrl, type Item, type SetUndo } from "@/lib/api";
 import { clock, number } from "@/lib/format";
-import { hasModifier, useAction, useKeys, useMedia, useQuery, useSize, useTripId } from "@/lib/hooks";
+import { hasModifier, isUndo, useAction, useKeys, useMedia, useQuery, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
 import { groupsOf, ownVote, sharpest } from "@/lib/media";
+import { leaveSettled, reseat, type Settled } from "@/lib/sets";
 import { isZoomed, WHOLE } from "@/lib/zoom";
 import styles from "./duplicates.module.css";
 
 const TILE_FOOTER = 48;
+/** The Mac answers these at once, so waiting longer only hides that it's asleep. */
+const SOON = { timeout: 15000 };
 
 /** The number of columns that shows the photos largest. */
 function bestColumns(items: Item[], room: { w: number; h: number }) {
@@ -32,6 +35,9 @@ export default function DuplicatesPage() {
   const id = useTripId();
   const { me, owner, queue, notify } = useSession();
   const { items, groups: settled, error, reload } = useMedia(id);
+  const { trip } = useTrip(id);
+  useReloadAfterJobs(trip, reload);
+  const { turn } = useTurn(id, null);
   const router = useRouter();
   const [address, write] = useQuery(`/trips/${id}/duplicates`);
   const query = new URLSearchParams(address);
@@ -43,6 +49,7 @@ export default function DuplicatesPage() {
   const [list, setList] = useState<number[]>();
   const [at, setAt] = useState(0);
   const [handled, setHandled] = useState<number | null>(null);
+  const [history, setHistory] = useState<Settled[]>([]);
   const [kept, setKept] = useState<Record<number, number[]>>({});
   const [shown, setShown] = useState<number>();
   const [choice, setChoice] = useState<"album" | "share">("album");
@@ -51,7 +58,13 @@ export default function DuplicatesPage() {
   const stage = useRef<HTMLDivElement>(null);
   const room = useSize(stage);
 
-  useLayoutEffect(() => () => setList(undefined), []);
+  useLayoutEffect(
+    () => () => {
+      setList(undefined);
+      setHistory([]);
+    },
+    [],
+  );
 
   const groups = items && settled ? groupsOf(items, settled, me.id, owner) : [];
   const idsFor = (everything: boolean) => groups.filter((g) => everything || !g.resolved).map((g) => g.id);
@@ -70,6 +83,17 @@ export default function DuplicatesPage() {
       setAll(all || everything);
       setList(next);
       setAt(next.indexOf(wanted));
+    }
+  } else if (list && settled && !visiting) {
+    const moved = reseat(
+      list,
+      at,
+      groups.map((g) => g.id),
+      groups.filter((g) => !g.resolved).map((g) => g.id),
+    );
+    if (moved) {
+      setList(moved.list);
+      setAt(moved.at);
     }
   }
 
@@ -111,13 +135,39 @@ export default function DuplicatesPage() {
     void run(async () => {
       // A vote still waiting to be saved would otherwise land after this and change it back.
       if (!(await queue.flush())) return notify("Some earlier choices aren't saved yet. Try again in a moment.");
-      await api(`trips/${id}/groups/${group.id}`, { keep: ids, choice });
+      const { undo } = await api<{ undo: SetUndo }>(`trips/${id}/groups/${group.id}`, { keep: ids, choice }, SOON);
+      const set = { group: group.id, undo, at: Number(query.get("at")) || group.items[0].id };
       setKept((k) => ({ ...k, [group.id]: ids }));
+      if (visiting) leaveSettled(id, set);
+      else setHistory((all) => [...all, set]);
       // Sorting should already show the result when it comes back.
       if (visiting) await reload();
       go(at + 1);
       if (!visiting) await reload();
     });
+  }
+
+  function undo() {
+    const last = history.at(-1);
+    if (!last || !list || busy) return;
+    void run(async () => {
+      if (!(await queue.flush())) return notify("Some earlier choices aren't saved yet. Try again in a moment.");
+      await api(`trips/${id}/groups/${last.group}`, { undo: last.undo }, SOON);
+      setHistory((all) => all.filter((s) => s !== last));
+      await reload();
+      setView(WHOLE);
+      setShown(undefined);
+      // What was ticked stays ticked, so a slip takes one press to put right.
+      if (!list.includes(last.group)) setList([last.group, ...list]);
+      setAt(Math.max(0, list.indexOf(last.group)));
+    });
+  }
+
+  /** The one being looked at: under the pointer, reached with Tab, or the only one showing. */
+  function turnThis() {
+    const tile = document.querySelector<HTMLElement>("li[data-shot]:hover, li[data-shot]:focus-within");
+    const itemId = single ? active?.id : Number(tile?.dataset.shot);
+    if (itemId) void turn([itemId], 1);
   }
 
   const zoomed = isZoomed(view);
@@ -130,6 +180,10 @@ export default function DuplicatesPage() {
   }
 
   useKeys((e) => {
+    if (isUndo(e)) {
+      e.preventDefault();
+      return undo();
+    }
     if (hasModifier(e) || !group || e.repeat) return;
     const position = Number(e.key);
     if (position >= 1 && position <= group.items.length) {
@@ -139,6 +193,7 @@ export default function DuplicatesPage() {
     else if (e.key === "ArrowRight") go(at + 1);
     else if (e.key === "ArrowLeft") go(at - 1);
     else if (e.key === " ") zoom();
+    else if (e.key.toLowerCase() === "r") turnThis();
     else if (e.key === "Escape" && zoomed) setView(WHOLE);
     else if (e.key === "Escape" && visiting) leave();
     else return;
@@ -160,6 +215,17 @@ export default function DuplicatesPage() {
     >
       <span className={styles.box}>{keep.includes(item.id) && <CheckIcon />}</span>
       Keep
+    </button>
+  );
+
+  const turnButton = (item: Item) => (
+    <button className={`icon ${styles.turn}`} aria-label={`Turn ${item.file} right`} aria-keyshortcuts="r" onClick={pressed(() => void turn([item.id], 1))}>
+      <RotateIcon />
+    </button>
+  );
+  const undoButton = !visiting && (
+    <button className="icon" aria-label="Undo the last set" aria-keyshortcuts="z" disabled={!history.length || busy} onClick={pressed(undo)}>
+      <UndoIcon />
     </button>
   );
 
@@ -199,6 +265,11 @@ export default function DuplicatesPage() {
         {items && list && !group && (
           <Empty title={groups.length ? "Nothing left to choose" : "No similar shots found"}>
             <p className="muted">{groups.length ? "You've been through every set of similar shots here." : "When several shots of the same moment turn up, you can pick the best one here."}</p>
+            {history.length > 0 && (
+              <button className="button" onClick={undo} disabled={busy}>
+                Undo the last set
+              </button>
+            )}
             <Link className="button primary" href={`/trips/${id}`}>
               Back to trip
             </Link>
@@ -212,7 +283,8 @@ export default function DuplicatesPage() {
             <div className={styles.caption}>
               {keepButton(active)}
               {active.id === best && <span>Sharpest</span>}
-              <span className="muted">{clock(active.taken)}</span>
+              <span className={`muted ${styles.when}`}>{clock(active.taken)}</span>
+              {turnButton(active)}
             </div>
             <ul className={styles.strip}>
               {group.items.map((item, i) => (
@@ -234,7 +306,7 @@ export default function DuplicatesPage() {
         {group && room.w > 0 && !single && (
           <ul className={styles.tiles} style={{ gridTemplateColumns: `repeat(${bestColumns(group.items, room)}, minmax(0, 1fr))` }}>
             {group.items.map((item, i) => (
-              <li key={item.id} className={keep.includes(item.id) ? styles.kept : undefined}>
+              <li key={item.id} data-shot={item.id} className={keep.includes(item.id) ? styles.kept : undefined}>
                 <div className={styles.photo}>
                   <Shot item={item} like={group.items[0]} view={view} onView={setView} onTap={() => toggle(item.id)} />
                 </div>
@@ -242,6 +314,7 @@ export default function DuplicatesPage() {
                   {keepButton(item)}
                   {item.id === best && <span>Sharpest</span>}
                   {i < 9 && <kbd className="muted">{i + 1}</kbd>}
+                  {turnButton(item)}
                 </div>
               </li>
             ))}
@@ -257,17 +330,13 @@ export default function DuplicatesPage() {
                 <BackIcon />
               </button>
             )}
-            <button
-              className="icon"
-              aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}
-              aria-pressed={zoomed}
-              onClick={(e) => {
-                release(e);
-                zoom();
-              }}
-            >
-              <ZoomIcon />
-            </button>
+            {undoButton}
+            {/* A single photo zooms with a tap, as it does while sorting. */}
+            {!single && (
+              <button className="icon" aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"} aria-pressed={zoomed} onClick={pressed(zoom)}>
+                <ZoomIcon />
+              </button>
+            )}
             <div className={styles.switch} role="group" aria-label="Put kept shots in">
               {(["album", "share"] as const).map((c) => (
                 <button key={c} aria-pressed={choice === c} onClick={() => setChoice(c)}>

@@ -3,7 +3,8 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Item, Source } from "@/lib/api";
 import { count, number, shortDay } from "@/lib/format";
-import { facetCounts, FLAG_ORDER, FLAGS, showName, SHOWS, toggle, type Filter, type Viewer } from "@/lib/filter";
+import { facetCounts, FLAG_ORDER, FLAGS, SHAPE_ORDER, SHAPES, showName, SHOWS, toggle, type Filter, type Viewer } from "@/lib/filter";
+import { ORDERS, type Order } from "@/lib/media";
 import { CloseIcon } from "./Icons";
 import styles from "./FilterPanel.module.css";
 
@@ -69,18 +70,19 @@ export function FilterPanel({ items, filter, viewer, owner, sources, found, chan
         <Facet name="Type">
           {(["photo", "video"] as const).map((t) => option(t === "photo" ? "Photos" : "Videos", counts.type.get(t) ?? 0, filter.type.includes(t), () => change((f) => ({ type: toggle(f.type, t) }))))}
         </Facet>
+        <Facet name="Shape">{SHAPE_ORDER.map((s) => option(SHAPES[s], counts.shape.get(s) ?? 0, filter.shape.includes(s), () => change((f) => ({ shape: toggle(f.shape, s) }))))}</Facet>
         <Facet name="Only show">
-          {FLAG_ORDER.filter((flag) => owner || flag !== "disagree").map((flag) => option(FLAGS[flag], counts.flags[flag], filter[flag], () => change((f) => ({ [flag]: !f[flag] }))))}
+          {FLAG_ORDER.filter((flag) => (owner || flag !== "disagree") && (flag !== "broken" || filter.broken || counts.flags.broken > 0)).map((flag) => option(FLAGS[flag], counts.flags[flag], filter[flag], () => change((f) => ({ [flag]: !f[flag] }))))}
         </Facet>
         <Facet name="Day">{days.map((day) => option(shortDay(day, true), counts.day.get(day) ?? 0, filter.day.includes(day), () => change((f) => ({ day: toggle(f.day, day) }))))}</Facet>
         {sources.length > 1 && (
           <Facet name="Source">{sources.map((s) => option(s.label, counts.source.get(s.id) ?? 0, filter.source.includes(s.id), () => change((f) => ({ source: toggle(f.source, s.id) }))))}</Facet>
         )}
         <Facet name="Order">
-          {[false, true].map((newest) => (
-            <label key={String(newest)} className={styles.option}>
-              <input type="radio" name="order" checked={filter.newest === newest} onChange={() => change(() => ({ newest }))} />
-              <span>{newest ? "Newest first" : "Oldest first"}</span>
+          {(Object.keys(ORDERS) as Order[]).map((order) => (
+            <label key={order} className={styles.option}>
+              <input type="radio" name="order" checked={filter.order === order} onChange={() => change(() => ({ order }))} />
+              <span>{ORDERS[order]}</span>
             </label>
           ))}
         </Facet>

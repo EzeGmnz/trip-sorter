@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SaveStatus, useSession } from "@/components/App";
-import { ChoiceBar, release } from "@/components/ChoiceBar";
+import { ChoiceBar, pressed, release } from "@/components/ChoiceBar";
 import { ContactStrip } from "@/components/ContactStrip";
 import { FilterPanel } from "@/components/FilterPanel";
 import { BackIcon, ChoiceIcon, CloseIcon, FilterIcon, RotateIcon, SoundIcon } from "@/components/Icons";
@@ -15,8 +15,9 @@ import { api, type Choice, type Item } from "@/lib/api";
 import * as decks from "@/lib/deck";
 import { applyFilter, describeFilter, filterQuery, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
 import { count, number, shortDay } from "@/lib/format";
-import { hasModifier, isUndo, useFilter, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId } from "@/lib/hooks";
-import { CHOICES, countChoices, dayOf, groupsOf, otherVotes, ownVote } from "@/lib/media";
+import { hasModifier, isUndo, useFilter, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
+import { changedSince, CHOICES, countChoices, dayOf, groupsOf, otherVotes, ownVote } from "@/lib/media";
+import { collectSettled, type Settled } from "@/lib/sets";
 import { KEYS } from "@/lib/swipe";
 import { WHOLE, type View } from "@/lib/zoom";
 import styles from "./sort.module.css";
@@ -24,7 +25,8 @@ import styles from "./sort.module.css";
 const AHEAD = 6;
 const NOTHING: Item[] = [];
 
-type Turned = { id: number; unsure: boolean; turns: number };
+type Turned = { id: number; guessed: boolean; turns: number };
+type Step = { id: number; previous: Choice | null; choice: Choice } | Settled;
 type Card = { item: Item; role: "current" | "next" | "leaving"; toward?: Choice };
 
 export default function SortPage() {
@@ -37,7 +39,8 @@ export default function SortPage() {
 
   const { filter, change, query, write } = useFilter(`${base}/sort`, TO_SORT, owner);
   const key = filterQuery(filter, TO_SORT);
-  const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING) }), [me.id, items]);
+  const { turn, turnNeighbors, turning, held } = useTurn(id, filter.unsure ? key : null);
+  const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING), held }), [me.id, items, held]);
   const readable = useMemo(() => (items ?? NOTHING).filter((m) => !m.error), [items]);
   const matching = useMemo(() => applyFilter(readable, filter, viewer), [readable, filter, viewer]);
 
@@ -48,17 +51,17 @@ export default function SortPage() {
     const left = byId.get(Number(new URLSearchParams(query).get("at")));
     setDeck(decks.newDeck(key, matching, me.id, deck ? keep : left));
   }
-  const cards = useMemo(() => (deck ? decks.deal(matching, deck, me.id, filter.newest, byId) : NOTHING), [matching, deck, me.id, filter.newest, byId]);
+  const cards = useMemo(() => (deck ? decks.deal(matching, deck, me.id, filter.order, byId) : NOTHING), [matching, deck, me.id, filter.order, byId]);
   const current = cards[0] as Item | undefined;
 
-  const [history, setHistory] = useState<{ id: number; previous: Choice | null; choice: Choice }[]>([]);
+  const [history, setHistory] = useState<Step[]>([]);
   const [leaving, setLeaving] = useState<{ item: Item; choice: Choice }[]>([]);
   const [hint, setHint] = useState<Choice | null>(null);
   const [zoom, setZoom] = useState<{ id?: number; view: View }>({ view: WHOLE });
   const [sound, setSound] = useState(false);
   const [filtering, setFiltering] = useState(false);
   const [turned, setTurned] = useState<Turned>();
-  const [turning, setTurning] = useState("");
+  const [aim, setAim] = useState<number>();
   const lesson = useLesson();
   const view = zoom.id === current?.id ? zoom.view : WHOLE;
 
@@ -83,6 +86,9 @@ export default function SortPage() {
     });
   }, [aheadKey]);
 
+  // Runs again each time this page comes back, which may be after settling a set of similar shots.
+  useEffect(() => collectSettled(id, (set) => setHistory((all) => [...all, set])), [id]);
+
   function choose(choice: Choice) {
     if (!current || !deck) return;
     const item = current;
@@ -92,7 +98,7 @@ export default function SortPage() {
     setTurned(undefined);
     setHint(null);
     setZoom({ view: WHOLE });
-    setDeck(decks.choose(deck, item.id));
+    setDeck(decks.choose(deck, item.id, cards[1]));
     lesson.finish();
     vote(item.id, choice);
   }
@@ -101,46 +107,50 @@ export default function SortPage() {
     const last = history.at(-1);
     if (!last || !deck) return;
     setHistory(history.slice(0, -1));
-    setLeaving((all) => all.filter((l) => l.item.id !== last.id));
     setTurned(undefined);
     setZoom({ view: WHOLE });
-    setDeck(decks.takeBack(deck, last.id, last.choice));
+    if ("group" in last) return void undoSet(last);
+    setLeaving((all) => all.filter((l) => l.item.id !== last.id));
+    setDeck(decks.takeBack(deck, last.id, last.choice, current));
     vote(last.id, last.previous);
+  }
+
+  async function undoSet(set: Settled) {
+    try {
+      await api(`trips/${id}/groups/${set.group}`, { undo: set.undo }, { timeout: 15000 });
+    } catch (e) {
+      setHistory((all) => [...all, set]);
+      return notify(e);
+    }
+    await reload();
+    setDeck((d) => d && decks.takeBack(d, set.at, undefined, current));
+  }
+
+  function jump(at: number, toward: -1 | 0 | 1 = 0) {
+    const to = decks.stop(readable, cards, at, toward);
+    if (!to || !deck || to.id === current?.id) return;
+    setTurned(undefined);
+    setZoom({ view: WHOLE });
+    setDeck({ ...deck, from: to, back: undefined });
   }
 
   const narrow = (changes: (now: Filter) => Partial<Filter>) => {
     setKeep(current);
     change(changes);
   };
-  const clear = () => narrow((now) => ({ ...TO_SORT, newest: now.newest }));
+  const clear = () => narrow((now) => ({ ...TO_SORT, order: now.order }));
 
-  async function rotate(left: boolean) {
-    if (!current || current.kind !== "photo" || turning) return;
-    const { id: mediaId, unsure } = current;
-    setTurning("Turning");
-    try {
-      await api(`media/${mediaId}/rotate`, left ? { left } : {});
-      setTurned((t) => (t?.id === mediaId ? { ...t, turns: t.turns + (left ? 3 : 1) } : { id: mediaId, unsure, turns: left ? 3 : 1 }));
-      await reload();
-    } catch (e) {
-      notify(e);
-    } finally {
-      setTurning("");
-    }
+  async function rotate(turns: 1 | 3) {
+    if (current?.kind !== "photo") return;
+    const { id: mediaId, guessed } = current;
+    setTurned((t) => (t?.id === mediaId ? { ...t, turns: t.turns + turns } : { id: mediaId, guessed, turns }));
+    if (!(await turn([mediaId], turns))) setTurned(undefined);
   }
 
   async function fixNext({ id: mediaId, turns }: Turned) {
-    setTurning("Fixing the next photos");
-    try {
-      const { changed } = await api<{ changed: number }>(`media/${mediaId}/rotate`, { following: turns % 4 });
-      notify(changed ? `Turned ${count(changed, "more photo")}` : "No other photos needed turning");
-    } catch (e) {
-      notify(e);
-    } finally {
-      setTurned(undefined);
-      await reload();
-      setTurning("");
-    }
+    setTurned(undefined);
+    const changed = await turnNeighbors(mediaId, turns % 4, filter.order === "newest");
+    if (changed !== undefined) notify(changed ? `Turned ${count(changed, "more photo")}` : "No other photos needed turning");
   }
 
   const toggleZoom = () => {
@@ -170,7 +180,7 @@ export default function SortPage() {
     } else if (e.key === "Escape") {
       if (view !== WHOLE) setZoom({ view: WHOLE });
       else setFiltering(false);
-    } else if (e.key.toLowerCase() === "r" && !e.repeat) void rotate(e.shiftKey);
+    } else if (e.key.toLowerCase() === "r" && !e.repeat) void rotate(e.shiftKey ? 3 : 1);
     else if (e.key.toLowerCase() === "f") setFiltering(!filtering);
   });
 
@@ -181,8 +191,9 @@ export default function SortPage() {
   ].sort((a, b) => a.item.id - b.item.id);
 
   const similar = current && current.group !== null ? readable.filter((m) => m.group === current.group).length : 0;
-  const offerFix = turned && turned.id === current?.id && turned.unsure && turned.turns % 4 !== 0;
-  const summary = key.replace(/&?order=newest/, "") ? describeFilter(filter, trip?.sources) || "Everything" : "";
+  const offerFix = turned && turned.id === current?.id && turned.guessed && turned.turns % 4 !== 0;
+  const placeOf = (at: number) => `${shortDay(dayOf(readable[at]), true)}, ${number(at + 1)} of ${number(readable.length)}`;
+  const summary = key.replace(/&?order=\w+/, "") ? describeFilter(filter, trip?.sources) || "Everything" : "";
 
   return (
     <main className={styles.screen} data-panel={filtering || undefined}>
@@ -231,7 +242,9 @@ export default function SortPage() {
           items={readable}
           me={me.id}
           currentId={current?.id ?? -1}
-          label={current ? `Photo ${number(readable.indexOf(current) + 1)} of ${number(readable.length)} in the trip, ${shortDay(dayOf(current))}` : `${number(readable.length)} in the trip`}
+          label={current ? placeOf(readable.indexOf(current)) : `${number(readable.length)} in the trip`}
+          onJump={current && jump}
+          onAim={setAim}
         />
       )}
 
@@ -251,6 +264,11 @@ export default function SortPage() {
             onZoom={toggleZoom}
           />
         ))}
+        {aim !== undefined && readable[aim] && (
+          <p className={styles.hint} data-testid="aim">
+            {placeOf(aim)}
+          </p>
+        )}
         {hint && (
           <p className={styles.hint} data-choice={hint} data-testid="hint">
             <ChoiceIcon choice={hint} />
@@ -269,6 +287,8 @@ export default function SortPage() {
             busy={busy}
             owner={owner}
             maybe={counts.maybe}
+            changed={owner && trip ? changedSince(readable, trip.sources, me.id).length : 0}
+            finished={trip?.finished ?? false}
             groups={groupsOf(readable, groups!, me.id, owner).filter((g) => !g.resolved).length}
             onClear={clear}
             onAgain={() => setDeck({ filter: key, passed: new Set() })}
@@ -277,10 +297,15 @@ export default function SortPage() {
       </div>
 
       <div className={styles.info}>
-        {turning && <span role="status">{turning}</span>}
+        {turning && <span role="status">Turning</span>}
         {offerFix && !turning && (
           <button className="text-button" onClick={() => void fixNext(turned)}>
-            Also fix the next photos
+            {filter.order === "newest" ? "Also fix the ones before it" : "Also fix the next photos"}
+          </button>
+        )}
+        {!offerFix && !turning && current?.unsure && (
+          <button className="text-button" onClick={pressed(() => void turn([current.id], 0))}>
+            Confirm rotation
           </button>
         )}
         {!offerFix && current?.soft && <span>May be blurry</span>}
@@ -318,10 +343,9 @@ export default function SortPage() {
             className="icon"
             aria-label="Turn photo right"
             aria-keyshortcuts="r"
-            disabled={!!turning}
             onClick={(e) => {
               release(e);
-              void rotate(false);
+              void rotate(1);
             }}
           >
             <RotateIcon />
@@ -330,7 +354,7 @@ export default function SortPage() {
       </div>
 
       <footer className={styles.bottom}>
-        <ChoiceBar value={current ? ownVote(current, me.id) : null} onChoose={choose} onUndo={undo} canUndo={history.length > 0} disabled={!current} keys />
+        <ChoiceBar value={current ? ownVote(current, me.id) : null} onChoose={choose} onUndo={undo} canUndo={history.length > 0} disabled={!current} keys="arrows" />
       </footer>
 
       {filtering && items && (
@@ -361,15 +385,22 @@ type EndProps = {
   owner: boolean;
   maybe: number;
   groups: number;
+  finished: boolean;
+  changed: number;
   onClear: () => void;
   onAgain: () => void;
 };
 
-function End({ base, summary, passed, total, todo, busy, owner, maybe, groups, onClear, onAgain }: EndProps) {
+function End({ base, summary, passed, total, todo, busy, owner, maybe, groups, finished, changed, onClear, onAgain }: EndProps) {
   if (!total)
     return (
       <Empty title={busy ? "Getting your photos ready" : "No photos yet"}>
         <p className="muted">{busy ? "They show up here as soon as the previews are done." : "Photos show up here once they're added to the trip."}</p>
+        {owner && !busy && (
+          <Link className="button primary" href={`${base}/add`}>
+            Add photos
+          </Link>
+        )}
       </Empty>
     );
   if (summary && !passed)
@@ -396,7 +427,8 @@ function End({ base, summary, passed, total, todo, busy, owner, maybe, groups, o
   const steps = [
     groups > 0 && { href: "duplicates", label: `Choose between similar shots (${number(groups)})` },
     maybe > 0 && { href: "compare", label: `Compare the ones you weren't sure about (${number(maybe)})` },
-    owner && { href: "finish", label: "Finish the trip" },
+    owner && !finished && { href: "finish", label: "Finish the trip" },
+    changed > 0 && { href: "finish", label: `Update the folders (${number(changed)} changed)` },
     { href: "grid", label: "See everything in the grid" },
   ].filter((s) => !!s);
   return (

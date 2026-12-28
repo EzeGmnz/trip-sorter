@@ -1,8 +1,9 @@
 """Previews, orientation, sharpness and similar-shot groups."""
 import base64
-import io
 import math
+import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from django.conf import settings
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from . import files, helper
 from .models import Group, Media
@@ -19,6 +20,12 @@ TILES = 24
 BURST_GAP, SCENE_GAP = timedelta(seconds=10), timedelta(minutes=3)
 BURST_DISTANCE, SCENE_DISTANCE = 0.62, 0.42
 SOFT, DARK = 0.006, 40
+# Ways a camera is held, how common each is, and how often the next shot is held the same way.
+HOLDS, COMMON, STAY = (1, 8, 6), np.array([.3, .66, .04]), .8
+# Seconds until one shot says little about the next, and how sure a guess must be to go without a check.
+HOLD_TIME, SURE = 1800, .9
+# One turn at a time, so two people turning the same photo can't undo each other.
+TURNING = threading.Lock()
 
 
 def folder(media_id):
@@ -50,20 +57,31 @@ def subject_sharpness(tiles, boxes):
 def turn_box(b, o):
     """Move a box from the stored image to the image as shown."""
     x, y, w, h = b[:4]
-    return {1: [x, y, w, h], 8: [y, 1 - x - w, h, w], 6: [1 - y - h, x, h, w], 3: [1 - x - w, 1 - y - h, w, h]}.get(o, [x, y, w, h])
+    return {2: [1 - x - w, y, w, h], 3: [1 - x - w, 1 - y - h, w, h], 4: [x, 1 - y - h, w, h], 5: [y, x, h, w],
+            6: [1 - y - h, x, h, w], 7: [1 - y - h, 1 - x - w, h, w], 8: [y, 1 - x - w, h, w]}.get(o, [x, y, w, h])
 
 
 def unturn_box(b, o):
     return turn_box(b, {8: 6, 6: 8}.get(o, o))
 
 
+def save_whole(im, path, quality):
+    """Save aside and swap in, because browsers keep whatever they're served, even half a file."""
+    part = path.with_name(f".{path.name}-{threading.get_ident()}.part")
+    try:
+        im.save(part, "JPEG", quality=quality, icc_profile=files.srgb_profile())
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def write_views(m):
     """Make the rotated thumbnail and screen-size view from the stored base image."""
     with Image.open(folder(m.id) / "base.jpg") as base:
         view = files.rotated(base.convert("RGB"), m.orientation)
-    view.save(folder(m.id) / "view.jpg", quality=88, icc_profile=files.srgb_profile())
+    save_whole(view, folder(m.id) / "view.jpg", 88)
     view.thumbnail((520, 520), Image.Resampling.LANCZOS)
-    view.save(folder(m.id) / "thumb.jpg", quality=82, icc_profile=files.srgb_profile())
+    save_whole(view, folder(m.id) / "thumb.jpg", 82)
 
 
 def prepare(m):
@@ -78,7 +96,8 @@ def prepare(m):
         m.latitude, m.longitude = exif["latitude"], exif["longitude"]
     xmp = next((c for c in m.companions if c.lower().endswith(".xmp") and Path(c).exists()), None)
     side = files.sidecar_orientation(xmp) if xmp and raw else None
-    tag = exif.get("orientation") or 1
+    tag = exif.get("orientation")
+    tag = tag if tag in files.ROTATE else 1
     m.orientation, m.orientation_source = (side, "sidecar") if side else (tag, "camera" if tag != 1 or not raw else "")
     with files.open_photo(m.path, 3000) as im:
         if im.format == "HEIF":
@@ -114,41 +133,56 @@ def prepare_video(m):
     m.orientation, m.orientation_source = 1, "camera"
 
 
+def likely_run(evidence, jumps):
+    """The likeliest sequence (Viterbi), and how sure each step of it is (forward-backward)."""
+    best, back, forward = evidence[0], [], [evidence[0]]
+    for e, jump in zip(evidence[1:], jumps):
+        options = best[:, None] + jump
+        back.append(options.argmax(0))
+        best = options.max(0) + e
+        forward.append(np.logaddexp.reduce(forward[-1][:, None] + jump, axis=0) + e)
+    path = [int(best.argmax())]
+    for step in reversed(back):
+        path.append(int(step[path[-1]]))
+    path.reverse()
+    after, sure = np.zeros(len(best)), []
+    for i in reversed(range(len(evidence))):
+        total = forward[i] + after
+        sure.append(float(np.exp(total[path[i]] - np.logaddexp.reduce(total))))
+        if i:
+            after = np.logaddexp.reduce(jumps[i - 1] + evidence[i] + after, axis=1)
+    return path, sure[::-1]
+
+
 def settle_orientation(rows):
     """Pick orientations for photos whose camera didn't record one.
 
-    Each photo offers evidence (upright faces, recognizable scenes). Neighbors in time tend to be
-    held the same way, so the best sequence is chosen for the whole run (Viterbi).
+    Each photo offers evidence (upright faces, recognizable scenes). Shots close in time tend to be
+    held the same way, so the best sequence is chosen for the whole run.
     Only upright faces may overrule a sidecar: on real trips scene guesses did so wrongly.
     rows: [(media, faces, scene, fixed orientation or None, sidecar orientation or None)] in time order.
     """
-    states, prior, stay = (1, 8, 6), (.3, .66, .04), .8
     if not rows:
         return
-    jump = [[math.log(stay if a == b else (1 - stay) * prior[b] / (1 - prior[a])) for b in range(3)] for a in range(3)]
+    same = np.where(np.eye(3, dtype=bool), STAY, (1 - STAY) * COMMON / (1 - COMMON[:, None]))
+
+    def jump(a, b):
+        near = math.exp(-max(0, (b.taken_at - a.taken_at).total_seconds()) / HOLD_TIME)
+        return np.log(near * same + (1 - near) * COMMON)
 
     def evidence(faces, scene, fixed, sidecar):
         fixed = fixed or (sidecar if not any(faces.values()) else None)
         if fixed:
-            return [0 if s == fixed else -50 for s in states]
+            return np.array([0. if s == fixed else -50. for s in HOLDS])
         top = max(max(scene.values(), default=0), 1e-6)
-        return [4 * sum(f[4] for f in faces.get(str(s), [])) + 2 * scene.get(str(s), 0) / top + (3 if s == sidecar else 0) + math.log(p) for s, p in zip(states, prior)]
+        return np.array([4 * sum(f[4] for f in faces.get(str(s), [])) + 4 * scene.get(str(s), 0) / top + (3 if s == sidecar else 0) + math.log(p) for s, p in zip(HOLDS, COMMON)])
 
-    ev = [evidence(*r[1:]) for r in rows]
-    score, back = ev[0], []
-    for e in ev[1:]:
-        best = [max(range(3), key=lambda i: score[i] + jump[i][j]) for j in range(3)]
-        score = [score[best[j]] + jump[best[j]][j] + e[j] for j in range(3)]
-        back.append(best)
-    j = max(range(3), key=lambda i: score[i])
-    path = [j]
-    for best in reversed(back):
-        j = best[j]
-        path.append(j)
-    for (m, faces, _, fixed, sidecar), j in zip(rows, reversed(path)):
-        if not fixed and not (sidecar and not faces.get(str(states[j]))):
-            m.orientation = states[j]
-            m.orientation_source = "sidecar" if sidecar == states[j] else "detected" if faces.get(str(states[j])) else "guessed"
+    path, sure = likely_run([evidence(*r[1:]) for r in rows], [jump(a[0], b[0]) for a, b in zip(rows, rows[1:])])
+    for (m, faces, _, fixed, sidecar), step, chance in zip(rows, path, sure):
+        o = HOLDS[step]
+        if not fixed and not (sidecar and not faces.get(str(o))):
+            m.orientation = o
+            m.orientation_source = "sidecar" if sidecar == o else "guessed" if chance < SURE else "detected" if faces.get(str(o)) else "likely"
 
 
 def distance(a, b):
@@ -156,9 +190,10 @@ def distance(a, b):
 
 
 def regroup(trip):
-    """Group shots of the same moment. Keeps groups you already settled when their photos are unchanged."""
-    items = [m for m in trip.media.filter(state=Media.ACTIVE, kind=Media.PHOTO).exclude(fingerprint=None) if m.taken_at]
-    settled = {frozenset(g.media.values_list("id", flat=True)) for g in trip.groups.filter(resolved=True)}
+    """Group shots of the same moment. A group you settled stays settled unless it gains a photo."""
+    items = [m for m in trip.media.filter(kind=Media.PHOTO).exclude(state=Media.TRASHED).exclude(fingerprint=None) if m.taken_at]
+    before = {frozenset(g.media.values_list("id", flat=True)): g for g in trip.groups.all()}
+    settled = [ids for ids, g in before.items() if g.resolved]
     sets = []
     for m in items:
         best = None
@@ -171,13 +206,18 @@ def regroup(trip):
             if d < (BURST_DISTANCE if gap <= BURST_GAP else SCENE_DISTANCE) and (not best or d < best[0]):
                 best = d, members
         best[1].append(m) if best else sets.append([m])
-    trip.media.update(group=None)
-    trip.groups.all().delete()
+    kept = []
     for members in sets:
         if len(members) > 1:
-            ids = [m.id for m in members]
-            g = Group.objects.create(trip=trip, resolved=frozenset(ids) in settled)
-            Media.objects.filter(id__in=ids).update(group=g)
+            ids = frozenset(m.id for m in members)
+            # An unchanged group keeps its number, because someone may be choosing from it right now.
+            g = before.get(ids)
+            if not g:
+                g = Group.objects.create(trip=trip, resolved=any(old.issuperset(ids) for old in settled))
+                Media.objects.filter(id__in=ids).update(group=g)
+            kept.append(g.id)
+    trip.media.exclude(group=None).exclude(group__in=kept).update(group=None)
+    trip.groups.exclude(id__in=kept).delete()
 
 
 def subject_boxes(m):
@@ -191,8 +231,18 @@ def score(m):
         m.soft = m.sharpness is not None and m.sharpness < SOFT and light > DARK
 
 
+def problem(e):
+    """Why a file couldn't be opened, in words that help."""
+    if isinstance(e, FileNotFoundError):
+        return "It isn't where it was. If it's on a card or drive, connect that and add the same folder again."
+    if isinstance(e, UnidentifiedImageError):
+        return "It's damaged, or it isn't really a photo."
+    return str(e) or type(e).__name__
+
+
 def analyze(trip, progress):
-    todo = list(trip.media.filter(analyzed=False, state=Media.ACTIVE))
+    # Files that couldn't be opened are tried again, because a drive may have been unplugged.
+    todo = list(trip.media.filter(state=Media.ACTIVE).exclude(analyzed=True, error=""))
     total, done = len(todo), 0
     photos, unsure = [], set()
 
@@ -201,7 +251,7 @@ def analyze(trip, progress):
             return m, (prepare(m) if m.kind == Media.PHOTO else prepare_video(m)), ""
         except Exception as e:
             # One unreadable file must never stop the rest.
-            return m, None, str(e) or type(e).__name__
+            return m, None, problem(e)
 
     with ThreadPoolExecutor(5) as pool:
         for m, needs, error in pool.map(attempt, todo):
@@ -218,7 +268,8 @@ def analyze(trip, progress):
                 unsure.add(m.id)
 
     by_path, seen = {str(folder(m.id) / "base.jpg"): m for m in photos}, {}
-    for out in helper.stream("vision", lines=by_path):
+    # With a known rotation there's only one way to look for faces. 0 tries each way a camera is held.
+    for out in helper.stream("vision", lines=[f"{0 if m.id in unsure else m.orientation}\t{path}" for path, m in by_path.items()]):
         done += 1
         m = by_path[out["path"]]
         seen[m.id] = out
@@ -248,14 +299,27 @@ def analyze(trip, progress):
     return {"analyzed": len(photos), "unreadable": total - len(photos)}
 
 
-def rotate(m, orientation):
-    old = m.orientation
-    m.faces = [turn_box(unturn_box(f, old), orientation) for f in m.faces]
-    m.focus = turn_box(unturn_box(m.focus, old), orientation) if m.focus else []
-    m.orientation, m.orientation_source = orientation, "manual"
-    write_views(m)
-    m.version += 1
-    m.save()
+def turned(orientation, turns):
+    """The orientation after some quarter turns to the right."""
+    around = (2, 7, 4, 5) if orientation in (2, 7, 4, 5) else (1, 6, 3, 8)
+    return around[(around.index(orientation) + turns) % 4]
+
+
+def rotate(photos, turns):
+    """Give photos quarter turns to the right. With none, they were already the right way up."""
+    def turn(m):
+        old, m.orientation = m.orientation, turned(m.orientation, turns)
+        m.faces = [turn_box(unturn_box(f, old), m.orientation) for f in m.faces]
+        m.focus = turn_box(unturn_box(m.focus, old), m.orientation) if m.focus else []
+        write_views(m)
+        m.version += 1
+        return m
+
+    with ThreadPoolExecutor(5) as pool:
+        for m in pool.map(turn, photos) if turns else photos:
+            m.orientation_source = "manual"
+            # Only these: a task may have moved the file meanwhile, and its new path must stay.
+            m.save(update_fields=["orientation", "orientation_source", "faces", "focus", "version"])
 
 
 def full_image(m):
@@ -264,9 +328,7 @@ def full_image(m):
     if not out.exists():
         with files.open_photo(m.path) as im:
             im = files.rotated(files.to_srgb(im), m.orientation)
-        buf = io.BytesIO()
-        im.save(buf, "JPEG", quality=90, icc_profile=files.srgb_profile())
-        out.write_bytes(buf.getvalue())
+        save_whole(im, out, 90)
         old = sorted(settings.CACHE_DIR.glob("*/full-*.jpg"), key=lambda p: p.stat().st_mtime)[:-150]
         for p in old:
             p.unlink(missing_ok=True)

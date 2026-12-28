@@ -11,7 +11,7 @@ from django.db.models import Count, Q, Sum
 
 from . import files, google, helper
 from .auth import UserError
-from .models import Media, Source
+from .models import Media, Person, Source, Vote
 
 STEPS = 3
 
@@ -32,17 +32,24 @@ def folder_size(path):
     return size, count
 
 
+def rejects(trip):
+    """Rejected imports the owner still says no to. One they changed their mind about must not go to the Trash."""
+    no = Vote.objects.filter(person__role=Person.OWNER, choice=Vote.REJECT).values("media")
+    return trip.media.filter(state=Media.REJECTED, managed=True, id__in=no)
+
+
 def usage(trip):
     photo, video = files.photo_dir(trip), files.video_dir(trip)
     disk = shutil.disk_usage(settings.WORKSPACE)
-    media = trip.media.aggregate(linked=Sum("size", filter=Q(managed=False)), rejected=Count("id", filter=Q(state=Media.REJECTED, managed=True)))
+    media = trip.media.aggregate(linked=Sum("size", filter=Q(managed=False)))
+    gone = rejects(trip).aggregate(count=Count("id"), size=Sum("size"))
     album, album_files = folder_size(photo / "Album")
     return {
         "originals": folder_size(photo / "Originals")[0] + folder_size(video / "Video" / "Media")[0],
         "rejects": folder_size(photo / "Rejects")[0] + folder_size(video / "Rejects")[0],
         "album": album, "album_files": album_files, "share": folder_size(photo / "Share")[0],
         "previews": sum(folder_size(settings.CACHE_DIR / str(i))[0] for i in trip.media.values_list("id", flat=True)),
-        "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": media["rejected"],
+        "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0,
         "removable": removable(trip).count(), "album_verified": bool(trip.album_verified_at),
     }
 
@@ -50,7 +57,7 @@ def usage(trip):
 def trash_rejects(trip):
     """Move rejected imports to the Mac's Trash, where they can still be recovered."""
     gone, problems = 0, []
-    items = [m for m in trip.media.filter(state=Media.REJECTED, managed=True) if Path(m.path).parent.name == "Rejects"]
+    items = [m for m in rejects(trip) if Path(m.path).parent.name == "Rejects"]
     owners = {p: m for m in items for p in [m.path, *m.companions]}
     for out in helper.stream("trash", lines=owners):
         if "error" in out:
@@ -58,7 +65,7 @@ def trash_rejects(trip):
         elif out["trashed"] == owners[out["trashed"]].path:
             m = owners[out["trashed"]]
             m.state = Media.TRASHED
-            m.save()
+            m.save(update_fields=["state"])
             gone += 1
     return {"trashed": gone, "problems": problems}
 
@@ -166,7 +173,7 @@ def erase(trip, ids, progress):
 
     def mark(m):
         m.source_deleted_at = datetime.now()
-        m.save()
+        m.save(update_fields=["source_deleted_at"])
 
     for source, mine in by_source(items):
         good = matches(source, mine, tick)

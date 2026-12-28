@@ -13,29 +13,42 @@ func emit(_ object: [String: Any]) {
 func fail(_ message: String) -> Never { emit(["error": message]); exit(1) }
 func box(_ r: CGRect) -> [Double] { [r.minX, 1 - r.maxY, r.width, r.height].map { Double($0) } }
 
-// MARK: vision: image paths on stdin, one JSON line each
+// MARK: vision: "rotation<tab>path" on stdin, one JSON line each. Rotation 0 is unknown, so faces are looked for each way up.
 
+func upright(_ face: VNDetectFaceRectanglesRequest) -> [[Double]] {
+    (face.results ?? []).filter { abs($0.roll?.doubleValue ?? 0) < 0.8 }.map { box($0.boundingBox) + [Double($0.confidence)] }
+}
+func describe(_ print: VNGenerateImageFeaturePrintRequest, _ salient: VNGenerateAttentionBasedSaliencyImageRequest, _ out: inout [String: Any]) {
+    if let f = print.results?.first { out["print"] = f.data.base64EncodedString() }
+    if let s = salient.results?.first?.salientObjects?.first { out["salient"] = box(s.boundingBox) }
+}
 func vision() {
     var paths: [String] = []
     while let line = readLine() { paths.append(line) }
     let options: [(String, CGImagePropertyOrientation)] = [("1", .up), ("8", .left), ("6", .right)]
     DispatchQueue.concurrentPerform(iterations: paths.count) { i in
         autoreleasepool {
-            let url = URL(fileURLWithPath: paths[i])
+            let line = paths[i].split(separator: "\t", maxSplits: 1).map(String.init)
+            let path = line[1], known = CGImagePropertyOrientation(rawValue: UInt32(line[0]) ?? 0)
+            let url = URL(fileURLWithPath: path)
             var faces: [String: Any] = [:], scene: [String: Any] = [:]
-            var out: [String: Any] = ["path": paths[i]]
-            for (name, orientation) in options {
+            var out: [String: Any] = ["path": path]
+            if let known {
+                let face = VNDetectFaceRectanglesRequest()
+                try? VNImageRequestHandler(url: url, orientation: known).perform([face])
+                faces[line[0]] = upright(face)
+                let print = VNGenerateImageFeaturePrintRequest(), salient = VNGenerateAttentionBasedSaliencyImageRequest()
+                try? VNImageRequestHandler(url: url, orientation: .up).perform([print, salient])
+                describe(print, salient, &out)
+            }
+            for (name, orientation) in known == nil ? options : [] {
                 let face = VNDetectFaceRectanglesRequest(), classify = VNClassifyImageRequest()
                 let print = VNGenerateImageFeaturePrintRequest(), salient = VNGenerateAttentionBasedSaliencyImageRequest()
                 let requests: [VNRequest] = name == "1" ? [face, classify, print, salient] : [face, classify]
                 try? VNImageRequestHandler(url: url, orientation: orientation).perform(requests)
-                faces[name] = (face.results ?? []).filter { abs($0.roll?.doubleValue ?? 0) < 0.8 }
-                    .map { box($0.boundingBox) + [Double($0.confidence)] }
+                faces[name] = upright(face)
                 scene[name] = (classify.results ?? []).reduce(0.0) { $0 + Double($1.confidence * $1.confidence) }
-                if name == "1" {
-                    if let f = print.results?.first { out["print"] = f.data.base64EncodedString() }
-                    if let s = salient.results?.first?.salientObjects?.first { out["salient"] = box(s.boundingBox) }
-                }
+                if name == "1" { describe(print, salient, &out) }
             }
             out["faces"] = faces; out["scene"] = scene
             emit(out)

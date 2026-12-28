@@ -27,7 +27,8 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 
 1. Never edit or overwrite an original. Copy to a temporary file, re-read it from disk, compare hashes, then rename.
 2. Linked sources (`managed=False`) are read in place. Never move, rename or delete their files.
-3. Only `space.py` removes a user's files. On the Mac it can only move rejected imports to the Trash.
+3. Only `space.py` removes a user's files. On the Mac it can only move rejected imports to the Trash, and only
+   those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
 4. A camera or card file can be deleted only after all of these: Google confirms every file in the album, the Mac's
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.
@@ -36,7 +37,8 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 7. Undo must keep any file that was edited after the app made it.
 8. The owner's vote decides. Other people's votes are advice, hidden from each other until they've voted.
 
-9. Log a file move before making it, so an interruption at any point can be undone.
+9. Log a file move before making it, so an interruption at any point can be undone. Save the log after each file made
+   too: one that's missing from it looks edited, so it would never be updated or removed. Closing the window counts.
 10. Anything that moves or removes trip files runs in the worker or inside `files.exclusive()`, never alongside a task.
 11. Google and device tokens stay in private files in `data/`. Never log them or send them to the browser.
 
@@ -54,6 +56,8 @@ Needs macOS, Xcode command line tools, `uv` and Node 20.9 or later.
     cd backend && uv run python manage.py test           # backend tests
     cd frontend && npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run build
 
+Stop your own `next dev` before the e2e tests. Only one can run in this folder at a time.
+
 Use throwaway data while developing, never the real library:
 
     export SORTER_DATA=/tmp/ts-data SORTER_WORKSPACE=/tmp/ts-ws
@@ -67,10 +71,23 @@ Use throwaway data while developing, never the real library:
 
 - Times are local and have no time zone, because cameras don't record one.
 - A Nikon D5600 with auto rotation off marks every NEF as horizontal. `settle_orientation` works out the
-  rotation from faces, scenes and neighboring shots. It is sometimes wrong, so rotating by hand must stay easy.
+  rotation from faces, scenes and shots close in time. It is sometimes wrong, so rotating by hand must stay easy.
+  Rotations it isn't sure of are `guessed` and show under "Rotation to check". Surer ones are `likely`. On 96 RAWs
+  from two trips with known rotations it got 8 wrong, and 7 of those were among the 21 it flagged. Check changes
+  against real photos with sidecars the same way.
+- Cameras tag photos with rotations 1 to 8, and 2, 4, 5 and 7 are mirrored. `files.ROTATE`, `turn_box` and `turned`
+  handle all of them. When the camera recorded one, faces are only looked for that way up.
+- `Action.details["used"]` holds the choice and rotation each photo had when the folders were made. The app compares it
+  with the choices now to say when the folders are out of date.
+- Groups of similar shots keep their number until their photos change, because someone may be choosing between them.
+- Files that couldn't be opened are tried again after every import, because a drive may have been unplugged.
+- Sorting pins the photo on screen (`Deck.from`). Photos can arrive or change at any moment, and one that slipped in
+  front would get the swipe meant for another.
+- Save only the fields you changed (`update_fields`). A task can move a file while someone turns or votes on it.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data.
 - Google only shows an app what that app uploaded. Its Library API can take photos out of an album but not delete them.
-- One filter model (`frontend/lib/filter.ts`) drives both Sort and Grid, and lives in the page address.
+- One filter model (`frontend/lib/filter.ts`) drives both Sort and Grid, and lives in the page address. A photo that
+  was just turned is held in "Rotation to check" until the filter changes, so it can be turned again.
 - Image URLs are cached forever. Change `Media.version` whenever a preview changes.
 - Similarity and blur limits at the top of `analysis.py` were tuned on real trips. Check them on real photos after
   changing them, not only against tests.

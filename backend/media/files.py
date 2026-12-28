@@ -23,7 +23,9 @@ RAW = {".nef", ".nrw", ".arw", ".cr2", ".cr3", ".dng", ".raf", ".orf", ".rw2"}
 PHOTO = RAW | {".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff", ".webp"}
 VIDEO = {".mov", ".mp4", ".m4v"}
 CHUNK = 4 << 20
-ROTATE = {3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_270, 8: Image.Transpose.ROTATE_90}
+# How to show a photo upright, by the way its camera was held. 2, 4, 5 and 7 are also mirrored, as some front cameras do.
+ROTATE = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM, 5: Image.Transpose.TRANSPOSE,
+          6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE, 8: Image.Transpose.ROTATE_90}
 
 
 @contextmanager
@@ -179,6 +181,11 @@ def open_photo(path, min_width=0):
 
 def rotated(im, orientation):
     return im.transpose(ROTATE[orientation]) if orientation in ROTATE else im
+
+
+def sideways(orientation):
+    """Whether width and height swap when shown."""
+    return orientation in (5, 6, 7, 8)
 
 
 def to_srgb(im):

@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Choice, Google, Item, Job, Person, Source, Space } from "../lib/api";
+import type { Choice, Google, Item, Job, Person, SetUndo, Source, Space } from "../lib/api";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -20,7 +20,7 @@ export class Mac {
   items: Item[] = [];
   groups: Record<string, boolean> = {};
   jobs: Job[] = [];
-  space: Space = { originals: 9e9, rejects: 1.5e9, album: 2e8, album_files: 143, share: 1e7, previews: 5e7, linked: 0, free: 1e11, disk: 5e11, rejected_count: 2, removable: 3, album_verified: false };
+  space: Space = { originals: 9e9, rejects: 1.5e9, album: 2e8, album_files: 143, share: 1e7, previews: 5e7, linked: 0, free: 1e11, disk: 5e11, rejected_count: 2, rejected_size: 1.5e9, removable: 3, album_verified: false };
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
   trashed = 0;
@@ -36,7 +36,7 @@ export class Mac {
   item(id: number, changes: Partial<Item> = {}): Item {
     return {
       id, kind: "photo", file: `P${id}.jpg`, taken: `2026-05-01T10:00:${String(id).padStart(2, "0")}`, w: 6000, h: 4000, v: 1, group: null, soft: false, sharp: 0.1,
-      faces: 0, face: [0.4, 0.4, 0.1, 0.1], unsure: false, seconds: null, error: "", state: "active", place: false, source: 1, votes: {}, ...changes,
+      faces: 0, face: [0.4, 0.4, 0.1, 0.1], guessed: false, unsure: false, seconds: null, error: "", state: "active", place: false, source: 1, votes: {}, o: 1, made: null, ...changes,
     };
   }
 
@@ -60,6 +60,12 @@ export class Mac {
     Object.defineProperty(job, "state", { enumerable: true, get: () => (asked++ > 0 ? "done" : "running") });
     Object.defineProperty(job, "result", { enumerable: true, get: () => (asked > 1 ? result : {}) });
     return job.id;
+  }
+
+  private turn(items: Item[], turns: number) {
+    const right = [1, 6, 3, 8];
+    for (const { id, w, h, v, o } of items) this.change(id, { guessed: false, unsure: false, v: v + Number(turns > 0), o: right[(right.indexOf(o) + turns) % 4], ...(turns % 2 && { w: h, h: w }) });
+    return { media: items.map(({ id, v, w, h, o, face, guessed, unsure }) => ({ id, v, w, h, o, face, guessed, unsure })) };
   }
 
   private answer(path: string, method: string, body: Record<string, unknown>): object | string {
@@ -108,24 +114,36 @@ export class Mac {
       if (!body.choice) delete item.votes[this.me.id];
       return { votes: item.votes };
     }
-    if (path.startsWith("media/") && action === "rotate") {
-      if (body.following) return { changed: 2 };
-      const item = this.items.find((m) => m.id === Number(id))!;
-      this.change(item.id, { w: item.h, h: item.w, v: item.v + 1, unsure: false });
-      return { changed: 1 };
-    }
+    if (path === "media/rotate") return this.turn(this.items.filter((m) => (body.ids as number[]).includes(m.id)), body.turns as number);
+    if (path.startsWith("media/") && action === "rotate") return this.turn(this.items.filter((m) => m.id > Number(id) && m.guessed), body.turns as number);
     if (action === "groups") {
-      for (const m of this.items.filter((i) => i.group === Number(gid)))
-        m.votes = { ...m.votes, [this.me.id]: (body.keep as number[]).includes(m.id) ? (body.choice as Choice) : "reject" };
+      const undo = body.undo as SetUndo | undefined;
+      if (undo) {
+        for (const [itemId, [, old]] of Object.entries(undo.votes)) {
+          const m = this.items.find((i) => i.id === Number(itemId))!;
+          m.votes = { ...m.votes, [this.me.id]: old! };
+          if (!old) delete m.votes[this.me.id];
+        }
+        this.groups[gid] = undo.resolved;
+        return { ok: true };
+      }
+      const before: SetUndo = { votes: {}, resolved: this.groups[gid] };
+      for (const m of this.items.filter((i) => i.group === Number(gid))) {
+        const choice = (body.keep as number[]).includes(m.id) ? (body.choice as Choice) : "reject";
+        before.votes[m.id] = [choice, m.votes[this.me.id] ?? null];
+        m.votes = { ...m.votes, [this.me.id]: choice };
+      }
       this.groups[gid] = true;
-      return { ok: true };
+      return { undo: before };
     }
     if (action === "finish") {
       Object.assign(this.trip, { finished: true, album_verified: false });
+      for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o];
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
     if (action === "undo") {
       this.trip.finished = false;
+      for (const m of this.items) m.made = null;
       return { kept_edited: ["/Trips/Test trip/Album/P1.jpg"] };
     }
     if (action === "trash") {

@@ -81,8 +81,9 @@
   line-height: 20px;
 }
 
-.caption > :last-child:not(:first-child) {
-  margin-left: auto;
+.caption > .turn {
+  margin: 0 -12px 0 auto;
+  color: var(--muted);
 }
 
 .caption kbd {
@@ -244,6 +245,16 @@
   }
 }
 
+@media (max-width: 360px) {
+  .tools {
+    gap: 0;
+  }
+
+  .tools .switch button {
+    padding: 0 8px;
+  }
+}
+
 @media (orientation: landscape) and (max-height: 560px) {
   .single {
     display: grid;
@@ -252,6 +263,10 @@
 
   .single .photo {
     grid-area: photo;
+  }
+
+  .when {
+    display: none;
   }
 
   .single .strip {

@@ -71,7 +71,77 @@ test("compare: winners, an odd one out and undo", async ({ page, mac }) => {
   await expect(page.getByText("1 of 2")).toBeVisible();
   await expect.poll(() => [mac.vote(1), mac.vote(2)]).toEqual(["maybe", "maybe"]);
   await page.getByRole("button", { name: "Keep both" }).click();
-  await page.getByRole("button", { name: "Still not sure" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
   await expect(page.getByText("That was the last pair")).toBeVisible();
   await expect.poll(() => [1, 2, 3].map((id) => mac.vote(id))).toEqual(["album", "album", "maybe"]);
+});
+
+test("duplicates: a set can be undone, from the keyboard or at the end", async ({ page, mac }) => {
+  for (const id of [1, 2]) mac.change(id, { group: 5 });
+  for (const id of [3, 4]) mac.change(id, { group: 6 });
+  mac.change(2, { votes: { 1: "maybe" } });
+  mac.groups = { 5: false, 6: false };
+  await page.goto("/trips/1/duplicates");
+  await expect(page.getByRole("button", { name: "Undo the last set" })).toBeDisabled();
+  await page.keyboard.press("1");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("2 of 2")).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(page.getByText("1 of 2")).toBeVisible();
+  await expect.poll(() => [mac.vote(1), mac.vote(2), mac.groups[5]]).toEqual([null, "maybe", false]);
+  // What was ticked is still ticked.
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("2 of 2")).toBeVisible();
+  await page.getByRole("button", { name: "Reject all" }).click();
+  await expect(page.getByText("Nothing left to choose")).toBeVisible();
+  await page.getByRole("button", { name: "Undo the last set" }).click();
+  await expect(page.getByText("2 of 2")).toBeVisible();
+  await expect.poll(() => [mac.vote(3), mac.vote(4)]).toEqual([null, null]);
+});
+
+test("duplicates: keeps its place when more photos are added", async ({ page, mac }) => {
+  for (const id of [1, 2]) mac.change(id, { group: 5 });
+  for (const id of [3, 4]) mac.change(id, { group: 6 });
+  mac.groups = { 5: false, 6: false };
+  await page.goto("/trips/1/duplicates");
+  await page.getByRole("button", { name: "Skip this set" }).click();
+  await expect(page.getByText("2 of 2")).toBeVisible();
+  // The set on screen gained a photo, so the Mac made it again.
+  for (const id of [3, 4, 5]) mac.change(id, { group: 9 });
+  mac.groups = { 5: false, 9: false };
+  await page.waitForTimeout(2100);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("button", { name: /P5\.jpg/ }).or(page.getByRole("button", { name: "Show shot 3" })).first()).toBeVisible();
+  await expect(page.getByText("2 of 2")).toBeVisible();
+});
+
+test("photos can be turned while choosing between them", async ({ page, mac, isMobile }) => {
+  for (const id of [1, 2]) mac.change(id, { group: 5, votes: { 1: "maybe" } });
+  mac.groups = { 5: false };
+  await page.goto("/trips/1/duplicates");
+  await page.getByRole("button", { name: "Turn P1.jpg right" }).click();
+  await expect.poll(() => mac.items[0].v).toBe(2);
+  if (!isMobile) await page.getByAltText("P2.jpg").hover();
+  await page.keyboard.press("r");
+  await expect.poll(() => mac.sent("media/rotate").length).toBe(2);
+  expect(mac.sent("media/rotate")[1]).toEqual({ ids: [isMobile ? 1 : 2], turns: 1 });
+  expect(mac.sent("trips/1/groups/5")).toEqual([]);
+  await page.goto("/trips/1/compare");
+  await page.getByRole("button", { name: "Turn P2.jpg right" }).click();
+  await expect.poll(() => mac.sent("media/rotate").at(-1)).toEqual({ ids: [2], turns: 1 });
+  await expect(page.getByText("1 of 1")).toBeVisible();
+});
+
+test("compare: a skipped pair stays as it was, and nothing is off the screen in landscape", async ({ page, mac }) => {
+  await page.setViewportSize({ width: 734, height: 343 });
+  for (const id of [1, 2, 3, 4]) mac.change(id, { votes: { 1: "maybe" } });
+  await page.goto("/trips/1/compare");
+  await expect(page.getByText("The other is a No.")).toBeVisible();
+  for (const name of ["Keep both", "Neither", "Skip", "Undo"]) await expect(page.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  for (const n of [0, 1]) await expect(page.getByRole("button", { name: "Pick this one" }).nth(n)).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Skip" }).click();
+  await expect(page.getByText("2 of 2")).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(page.getByText("1 of 2")).toBeVisible();
+  expect(mac.requests).toEqual([]);
 });

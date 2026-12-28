@@ -283,7 +283,10 @@ test("comparing similar shots comes back to the same place", async ({ page, mac 
   await page.getByRole("button", { name: "Keep 1, reject 1" }).click();
   await expectCard(page, 5);
   await expect(page.getByText("4 of 6 sorted")).toBeVisible();
-  // Undo still reaches the choices made before the detour.
+  // Undo takes back the set first, then the choices made before the detour.
+  await page.keyboard.press("z");
+  await expectCard(page, 3);
+  await expect.poll(() => [mac.vote(3), mac.vote(4)]).toEqual([null, null]);
   await page.keyboard.press("z");
   await expectCard(page, 2);
   await page.goBack();
@@ -389,13 +392,29 @@ test("votes made offline wait, survive a reload and are sent later", async ({ pa
 });
 
 test("turning a guessed photo offers to fix the next ones", async ({ page, mac }) => {
-  mac.change(1, { unsure: true });
+  for (const id of [1, 2, 3]) mac.change(id, { guessed: true });
   await page.goto("/trips/1/sort");
   await expectCard(page, 1);
   await page.keyboard.press("r");
   await page.getByRole("button", { name: "Also fix the next photos" }).click();
   await expect(page.getByText("Turned 2 more photos")).toBeVisible();
-  expect(mac.sent("media/1/rotate")).toEqual([{}, { following: 1 }]);
+  expect(mac.sent("media/rotate")).toEqual([{ ids: [1], turns: 1 }]);
+  expect(mac.sent("media/1/rotate")).toEqual([{ turns: 1, earlier: false }]);
+});
+
+test("quick turns each count, and the photo stays among the ones to check", async ({ page, mac }) => {
+  for (const id of [2, 4]) mac.change(id, { guessed: true, unsure: true });
+  await page.goto("/trips/1/sort?unsure=1");
+  await expectCard(page, 2);
+  await expect(page.getByRole("button", { name: "Confirm rotation" })).toBeVisible();
+  await page.keyboard.press("r");
+  await page.keyboard.press("r");
+  await page.keyboard.press("Shift+R");
+  await expect.poll(() => mac.sent("media/rotate").map((b) => b.turns)).toEqual([1, 1, 3]);
+  await expect(page.getByText("Turning")).toBeHidden();
+  await expectCard(page, 2);
+  await page.keyboard.press("ArrowRight");
+  await expectCard(page, 4);
 });
 
 test("another person's choice shows only after making your own", async ({ page, mac }) => {
@@ -422,4 +441,51 @@ test("the end says what to do next", async ({ page, mac }) => {
   await expect(page.getByRole("heading", { name: "All sorted" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Compare the ones you weren't sure about (1)" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Finish the trip" })).toBeVisible();
+});
+
+test("the strip goes to another part of the trip", async ({ page, mac }) => {
+  mac.items = Array.from({ length: 30 }, (_, i) => mac.item(i + 1, { taken: `2026-05-0${1 + Math.floor(i / 10)}T10:00:${String(i).padStart(2, "0")}` }));
+  mac.change(16, { votes: { 1: "album" } });
+  await page.goto("/trips/1/sort");
+  await expectCard(page, 1);
+  const strip = page.getByRole("slider", { name: "Place in the trip" });
+  const box = (await strip.boundingBox())!;
+  const x = (share: number) => box.x + box.width * share;
+  await page.mouse.move(x(0.2), box.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(x(0.516), box.y + 4, { steps: 4 });
+  await expect(page.getByTestId("aim")).toHaveText("Sat 2 May, 16 of 30");
+  await expectCard(page, 1);
+  await page.mouse.up();
+  await expect(page.getByTestId("aim")).toBeHidden();
+  // 16 already has a choice, so the nearest one that doesn't comes up. The arrow keys still choose.
+  await expectCard(page, 15);
+  await page.keyboard.press("ArrowRight");
+  await expectCard(page, 17);
+  await expect.poll(() => mac.vote(15)).toBe("album");
+  await strip.focus();
+  await page.keyboard.press("PageDown");
+  await expectCard(page, 21);
+  await page.keyboard.press("PageUp");
+  await expectCard(page, 11);
+  await page.keyboard.press("End");
+  await expectCard(page, 30);
+  await page.keyboard.press("ArrowLeft");
+  await expectCard(page, 29);
+  await expect.poll(() => mac.requests.length).toBe(1);
+});
+
+test("photos that arrive while sorting don't take the place of the one on screen", async ({ page, mac }) => {
+  mac.items = [mac.item(5), mac.item(6)];
+  await page.goto("/trips/1/sort");
+  await expectCard(page, 5);
+  mac.items.push(mac.item(1));
+  await page.waitForTimeout(2100);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("0 of 3 sorted")).toBeVisible();
+  await expectCard(page, 5);
+  for (const id of [6, 1]) {
+    await page.keyboard.press("ArrowRight");
+    await expectCard(page, id);
+  }
 });

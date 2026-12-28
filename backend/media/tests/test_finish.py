@@ -4,7 +4,7 @@ from unittest import mock
 
 from PIL import Image
 
-from media import files, finish
+from media import analysis, files, finish
 from media.auth import UserError
 from media.models import Media, Source, Vote
 
@@ -64,6 +64,17 @@ class FinishTest(SorterTest):
         self.vote(["album", "reject"])
         self.assertEqual(finish.finish(self.trip, quiet)["rejected"], 0)
         self.assertEqual({p: p.read_bytes() for p in folder.iterdir()}, before)
+
+    def test_turning_a_photo_while_finishing_is_kept(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+
+        def progress(done, total, name):
+            Media.objects.filter(filename=name).update(orientation=6)
+        finish.finish(self.trip, progress)
+        m = Media.objects.get(filename="DSC_0001.NEF")
+        self.assertEqual((m.orientation, m.state, Path(m.path).parent.name), (6, Media.REJECTED, "Rejects"))
 
     def test_undo_restores_everything(self):
         self.photos(3)
@@ -198,3 +209,53 @@ class FinishTest(SorterTest):
             result = finish.finish(self.trip, quiet)
         self.assertEqual(len(result["problems"]), 1)
         self.assertEqual(self.names("Share/Stories"), [])
+
+    def test_an_interruption_remembers_every_file_made_so_far(self):
+        """Closing the window kills the worker. A forgotten file would look edited, and stay in the album for good."""
+        self.photos(3)
+        self.bring_in()
+        self.vote(["share", "album", "album"])
+        known = []
+
+        def progress(done, total, name):
+            known.append({Path(c["path"]).name for a in finish.Action.objects.all() for c in a.details["created"]})
+            if done == 2:
+                self.assertEqual(self.names("Album"), ["DSC_0000.jpg", "DSC_0001.jpg"])
+        finish.finish(self.trip, progress)
+        self.assertEqual(known[1:3], [{"DSC_0000.jpg"}, {"DSC_0000.jpg", "DSC_0001.jpg"}])
+
+    def test_an_edited_list_is_kept_when_finishing_again(self):
+        self.photos(1)
+        self.bring_in()
+        self.vote(["share"])
+        finish.finish(self.trip, quiet)
+        (self.base / "Review/Picks.csv").write_text("my notes")
+        finish.finish(self.trip, quiet)
+        self.assertEqual(self.names("Review"), ["Picks-2.csv", "Picks.csv", "To edit.json"])
+        self.assertEqual((self.base / "Review/Picks-2.csv").read_text(), "my notes")
+
+    def made(self):
+        self.sign_in()
+        return [m["made"] for m in self.client.get(f"/api/trips/{self.trip.id}/media").json()["media"]]
+
+    def test_the_app_knows_what_the_folders_were_made_from(self):
+        self.photos(4)
+        self.bring_in()
+        self.vote(["share", "album", "reject", "maybe"])
+        self.assertEqual(self.made(), [None] * 4)
+        finish.finish(self.trip, quiet)
+        analysis.rotate([Media.objects.first()], 1)
+        self.vote(["album", "reject", "album", None])
+        self.assertEqual(self.made(), [["share", 1], ["album", 1], ["reject", 1], ["", 1]])
+        finish.undo_last(self.trip)
+        self.assertEqual(self.made(), [None] * 4)
+
+    def test_a_finish_from_before_that_was_recorded_makes_no_claim(self):
+        self.photos(1)
+        self.bring_in()
+        self.vote(["album"])
+        finish.finish(self.trip, quiet)
+        a = finish.Action.objects.get()
+        del a.details["used"]
+        a.save()
+        self.assertEqual(self.made(), [None])

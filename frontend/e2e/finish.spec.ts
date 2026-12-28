@@ -156,3 +156,21 @@ test("Google Photos: an upload with problems isn't confirmed", async ({ page, ma
   await expect(page.getByRole("button", { name: "Upload again" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeDisabled();
 });
+
+test("says when the folders no longer match the choices", async ({ page, mac }) => {
+  await page.goto("/trips/1/finish");
+  await page.getByRole("button", { name: "Finish trip" }).click();
+  await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
+  await expect(page.getByText("The folders are out of date.")).toBeHidden();
+  await page.goto("/trips/1/grid?photo=2");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "No", exact: true }).click();
+  await page.keyboard.press("ArrowLeft");
+  await dialog.getByRole("button", { name: "Turn photo right" }).click();
+  await expect.poll(() => mac.items[0].o).toBe(6);
+  await page.goto("/trips/1");
+  await page.getByRole("link", { name: "Finish 2 changes not in the folders" }).click();
+  await expect(page.getByText("The folders are out of date. 2 items changed since you finished.")).toBeVisible();
+  await page.getByRole("button", { name: "Finish again" }).click();
+  await expect(page.getByText("The folders are out of date.")).toBeHidden();
+});

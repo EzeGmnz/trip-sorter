@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFilter, describeFilter, EVERYTHING, facetCounts, filterQuery, isNarrowed, parseFilter, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
+import { applyFilter, describeFilter, EVERYTHING, facetCounts, filterParts, filterQuery, isNarrowed, parseFilter, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
 import { make } from "./make";
 
 const items = [
@@ -38,7 +38,26 @@ describe("filter", () => {
   });
 
   it("can put the newest first", () => {
-    expect(find({ choice: ["todo"], newest: true })).toEqual([14, 13, 1]);
+    expect(find({ choice: ["todo"], order: "newest" })).toEqual([14, 13, 1]);
+  });
+});
+
+describe("rotation, shape and sharpness", () => {
+  const shots = [make(1, { sharp: 0.2, unsure: true }), make(2, { w: 3000, h: 4000, sharp: 0.01 }), make(3, { kind: "video" }), make(4, { sharp: 0.1 })];
+  const shown = (changes: Partial<Filter>, held?: Set<number>) => applyFilter(shots, { ...EVERYTHING, ...changes }, { me: 1, similar: new Set(), held }).map((m) => m.id);
+
+  it("finds photos by shape and by rotation to check", () => {
+    expect(shown({ shape: ["vertical"] })).toEqual([2]);
+    expect(shown({ shape: ["horizontal"], type: ["photo"] })).toEqual([1, 4]);
+    expect(shown({ unsure: true })).toEqual([1]);
+  });
+
+  it("keeps a photo that was just turned among the ones to check", () => {
+    expect(shown({ unsure: true }, new Set([4]))).toEqual([1, 4]);
+  });
+
+  it("puts the least sharp first, and videos last", () => {
+    expect(shown({ order: "soft" })).toEqual([2, 4, 1, 3]);
   });
 });
 
@@ -50,7 +69,7 @@ describe("counts beside the options", () => {
     expect(Object.fromEntries(counts.type)).toEqual({ photo: 2, video: 1 });
     expect(Object.fromEntries(counts.day)).toEqual({ "2026-05-01": 0, "2026-05-02": 1 });
     expect(Object.fromEntries(counts.source)).toEqual({ 1: 1, 2: 0 });
-    expect(counts.flags).toEqual({ blurry: 0, similar: 0, people: 0, disagree: 0 });
+    expect(counts.flags).toEqual({ blurry: 0, unsure: 0, similar: 0, people: 0, disagree: 0, broken: 0 });
   });
 
   it("match what choosing the option gives", () => {
@@ -63,9 +82,9 @@ describe("counts beside the options", () => {
 
 describe("address", () => {
   it("is readable and comes back the same", () => {
-    const filter: Filter = { ...EVERYTHING, choice: ["todo", "maybe"], type: ["video"], day: ["2026-05-05"], source: [2], people: true, newest: true };
+    const filter: Filter = { ...EVERYTHING, choice: ["todo", "maybe"], type: ["video"], day: ["2026-05-05"], source: [2], shape: ["vertical"], people: true, order: "newest" };
     const query = filterQuery(filter, EVERYTHING);
-    expect(query).toBe("choice=todo,maybe&type=video&people=1&day=2026-05-05&source=2&order=newest");
+    expect(query).toBe("choice=todo,maybe&type=video&shape=vertical&people=1&day=2026-05-05&source=2&order=newest");
     expect(parseFilter(query, EVERYTHING)).toEqual(filter);
   });
 
@@ -86,10 +105,28 @@ describe("address", () => {
   });
 });
 
+it("drops one part and keeps the rest", () => {
+  const filter: Filter = { ...EVERYTHING, type: ["video"], choice: ["maybe", "album"], day: ["2026-05-05", "2026-05-06", "2026-05-07"], blurry: true };
+  const without = (label: string) => ({ ...filter, ...filterParts(filter).find((p) => p.label === label)!.without(filter) });
+  expect(filterParts(filter).map((p) => p.label)).toEqual(["Videos", "Not sure", "Album", "May be blurry", "3 days"]);
+  expect(without("Album")).toEqual({ ...filter, choice: ["maybe"] });
+  expect(without("3 days")).toEqual({ ...filter, day: [] });
+  expect(without("May be blurry")).toEqual({ ...filter, blurry: false });
+});
+
 it("reads as plain words", () => {
   const sources = [{ id: 2, kind: "folder" as const, label: "iPhone", managed: false, count: 1, problems: [] }];
   expect(describeFilter({ ...EVERYTHING, type: ["video"], choice: ["maybe"], day: ["2026-05-05"] })).toBe("Videos, not sure, 5 May");
   expect(describeFilter({ ...EVERYTHING, blurry: true, day: ["2026-05-05", "2026-05-06", "2026-05-07"], source: [2] }, sources)).toBe("May be blurry, 3 days, iPhone");
   expect(describeFilter(EVERYTHING)).toBe("");
-  expect(isNarrowed({ ...EVERYTHING, newest: true })).toBe(false);
+  expect(isNarrowed({ ...EVERYTHING, order: "newest" })).toBe(false);
+});
+
+describe("files that couldn't be opened", () => {
+  it("can be listed on their own", () => {
+    expect(find({ broken: true })).toEqual([15]);
+    expect(find({ broken: true, type: ["video"] })).toEqual([]);
+    expect(parseFilter("broken=1", EVERYTHING).broken).toBe(true);
+    expect(facetCounts(items, EVERYTHING, viewer).flags.broken).toBe(1);
+  });
 });

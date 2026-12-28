@@ -4,7 +4,7 @@ from unittest import mock
 
 from media import files, finish, space
 from media.auth import UserError
-from media.models import Job, Media, Source
+from media.models import Job, Media, Source, Vote
 
 from .base import SorterTest, quiet
 
@@ -133,3 +133,15 @@ class SpaceTest(SorterTest):
         self.assertEqual(self.post(url, {"ids": found["ids"], "token": token, "answer": "Lisbon"}).json()["step"], 3)
         self.assertEqual(Job.objects.get().kind, "erase")
         self.assertTrue(all(p.exists() for p in self.originals))
+
+    def test_a_reject_you_changed_your_mind_about_is_never_trashed(self):
+        self.vote(["album", "reject", "reject"])
+        finish.finish(self.trip, quiet)
+        rejects = Media.objects.filter(state=Media.REJECTED)
+        self.assertEqual(space.usage(self.trip)["rejected_count"], 2)
+        Vote.objects.filter(media__in=rejects).update(choice=Vote.ALBUM)
+        self.assertEqual((space.usage(self.trip)["rejected_count"], space.usage(self.trip)["rejected_size"]), (0, 0))
+        with mock.patch("media.helper.stream", fake_trash):
+            self.assertEqual(space.trash_rejects(self.trip)["trashed"], 0)
+        self.assertTrue(all(Path(m.path).exists() for m in rejects))
+        self.assertEqual(rejects.count(), 2)

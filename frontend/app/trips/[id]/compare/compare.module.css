@@ -8,8 +8,16 @@
 .help {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+}
+
+.place {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
 }
 
 .pair {
@@ -49,8 +57,13 @@
   line-height: 20px;
 }
 
-.pair figcaption svg {
+.pair figcaption :global(.button) svg {
   color: var(--album);
+}
+
+.pair figcaption :global(.icon) {
+  margin-left: auto;
+  color: var(--muted);
 }
 
 .bottom {
@@ -81,7 +94,41 @@
 
 @media (orientation: landscape) and (max-height: 560px) {
   .compare {
-    height: calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom));
-    min-height: 248px;
+    display: grid;
+    grid-template: "pair help" auto "pair bottom" minmax(0, 1fr) / minmax(0, 1fr) 136px;
+    gap: 0 16px;
+    height: calc(100dvh - 92px - var(--safe-top) - var(--safe-bottom));
+    min-height: 224px;
+  }
+
+  .pair {
+    grid-area: pair;
+  }
+
+  .pair figcaption {
+    padding: 0;
+  }
+
+  .help {
+    grid-area: help;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin: 0;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .bottom {
+    grid-area: bottom;
+    flex-wrap: wrap;
+    align-content: flex-end;
+    gap: 4px;
+    padding: 0;
+  }
+
+  .bottom :global(.button) {
+    flex: 1 0 100%;
+    order: 1;
   }
 }

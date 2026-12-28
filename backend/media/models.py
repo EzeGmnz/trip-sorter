@@ -72,7 +72,7 @@ class Media(models.Model):
     height = models.IntegerField(default=0)
     duration = models.FloatField(null=True, blank=True)
     orientation = models.IntegerField(default=1)
-    # sidecar, camera, detected, guessed or manual
+    # sidecar, camera, detected (upright faces), likely, guessed (worth a check) or manual
     orientation_source = models.CharField(max_length=10, blank=True)
     analyzed = models.BooleanField(default=False)
     error = models.TextField(blank=True)

@@ -1,0 +1,127 @@
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 -20px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tabs button:first-child {
+  margin-left: -12px;
+}
+
+.tabs button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tabs button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tabs button:first-child[aria-pressed="true"] {
+  margin-left: 0;
+}
+
+.tabs button:focus-visible,
+.parts button:focus-visible {
+  outline-offset: -2px;
+}
+
+.tabs span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.parts {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.parts button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.parts .clear {
+  padding: 0 4px;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.parts span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.parts svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+@media (hover: hover) {
+  .tabs button:hover:not(:disabled) {
+    color: var(--text);
+  }
+
+  .parts button:not(.clear):hover {
+    background: var(--raised);
+  }
+}
+
+/* Six narrow columns, so every choice shows without scrolling. */
+@media (max-width: 560px) {
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0;
+    margin: 0 -12px;
+    padding: 0;
+  }
+
+  .tabs button,
+  .tabs button:first-child,
+  .tabs button:first-child[aria-pressed="true"] {
+    margin: 0;
+    padding: 4px 0;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .tabs span {
+    display: block;
+    margin: 0;
+  }
+}

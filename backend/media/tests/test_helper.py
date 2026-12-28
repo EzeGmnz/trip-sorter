@@ -21,6 +21,9 @@ class HelperTest(SimpleTestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "a.jpg"
             picture(1).save(p)
-            out = helper.run("vision", lines=[p])[0]
+            out = helper.run("vision", lines=[f"0\t{p}"])[0]
+            known = helper.run("vision", lines=[f"7\t{p}"])[0]
         self.assertEqual(set(out["faces"]), {"1", "8", "6"})
+        self.assertEqual((known["path"], set(known["faces"])), (str(p), {"7"}))
         self.assertGreater(len(out["print"]), 1000)
+        self.assertEqual(known["print"], out["print"])

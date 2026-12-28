@@ -12,7 +12,7 @@ import { Empty, ErrorNote, Loading } from "@/components/States";
 import type { Item } from "@/lib/api";
 import { count, number, shortDay } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useTrip, useTripId } from "@/lib/hooks";
-import { byDay, CHOICES, countChoices, groupsOf, highlights, swipesSaved } from "@/lib/media";
+import { byDay, changedSince, CHOICES, countChoices, disagree, groupsOf, highlights, swipesSaved } from "@/lib/media";
 import styles from "./home.module.css";
 
 const SHOWN = ["share", "album", "maybe", "reject"] as const;
@@ -49,6 +49,9 @@ export default function TripPage() {
   const open = sets.filter((g) => !g.resolved).length;
   const saved = swipesSaved(sets, me.id);
   const base = `/trips/${id}`;
+  const guesses = readable.filter((m) => m.unsure).length;
+  const apart = owner ? readable.filter((m) => disagree(m, me.id)).length : 0;
+  const changed = owner ? changedSince(readable, trip.sources, me.id).length : 0;
   const longest = Math.max(...days.map((d) => d.items.length), 1);
 
   if (!counts.total)
@@ -135,6 +138,16 @@ export default function TripPage() {
           <Link href={`${base}/grid`}>
             Grid <span>{count(items.length, "item")}</span>
           </Link>
+          {guesses > 0 && (
+            <Link href={`${base}/grid?unsure=1`}>
+              Rotation <span>{number(guesses)} to check</span>
+            </Link>
+          )}
+          {apart > 0 && (
+            <Link href={`${base}/grid?disagree=1`}>
+              Second opinions <span>{number(apart)} differ from yours</span>
+            </Link>
+          )}
           {owner && (
             <Link href={`${base}/add`}>
               Add photos <span>{count(trip.sources.length, "source")}</span>
@@ -142,13 +155,13 @@ export default function TripPage() {
           )}
           {owner && (
             <Link href={`${base}/finish`}>
-              Finish <span>{trip.finished ? "Finished" : "Make the folders"}</span>
+              Finish <span>{!trip.finished ? "Make the folders" : changed ? `${count(changed, "change")} not in the folders` : "Finished"}</span>
             </Link>
           )}
         </nav>
         {counts.unreadable > 0 && (
           <p className="muted small">
-            {count(counts.unreadable, "file")} couldn&apos;t be opened. {counts.unreadable === 1 ? "It's" : "They're"} listed in the grid.
+            {count(counts.unreadable, "file")} couldn&apos;t be opened. <Link href={`${base}/grid?broken=1`}>See {counts.unreadable === 1 ? "why" : "which"}</Link>
           </p>
         )}
       </div>

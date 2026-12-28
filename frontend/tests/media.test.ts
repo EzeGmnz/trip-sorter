@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { byDay, byTime, countChoices, finishPlan, groupsOf, highlights, reuseItems, sharpest, swipesSaved, withVote } from "@/lib/media";
+import { byDay, byTime, changedSince, countChoices, finishPlan, groupsOf, highlights, reuseItems, sharpest, swipesSaved, withVote } from "@/lib/media";
+import type { Source } from "@/lib/api";
 import { make } from "./make";
 
 const ME = 1;
@@ -76,6 +77,13 @@ describe("similar shots", () => {
   });
 });
 
+it("doesn't turn a photo back when an older list arrives late", () => {
+  const turned = [make(1, { v: 2, w: 3000, h: 4000 })];
+  const late = [make(1, { v: 1, guessed: true, unsure: true, votes: { 1: "album" } })];
+  expect(reuseItems(turned, late)).toEqual([make(1, { v: 2, w: 3000, h: 4000, votes: { 1: "album" } })]);
+  expect(reuseItems(turned, [make(1, { v: 3 })])[0].w).toBe(4000);
+});
+
 it("splits the grid by day", () => {
   const items = [make(1, { error: "Damaged", taken: "1970-01-01T00:00:00" }), make(2), make(3), make(12)];
   expect(byDay(items).map((d) => [d.day, d.items.length])).toEqual([["", 1], ["2026-05-01", 2], ["2026-05-02", 1]]);
@@ -98,4 +106,34 @@ it("plans the finish: linked files stay, Takeout photos aren't copied twice", ()
     make(8, { votes: { 1: "maybe" } }),
   ];
   expect(finishPlan(items, sources, ME)).toEqual({ album: 3, feedAndStories: 1, shareVideos: 1, inGoogle: 1, rejectsMoved: 1, rejectsLeft: 1 });
+});
+
+describe("folders that are out of date", () => {
+  const sources: Source[] = [{ id: 1, kind: "card", label: "Card", managed: true, count: 1, problems: [] }, { id: 2, kind: "folder", label: "Linked", managed: false, count: 1, problems: [] }];
+  const changed = (...items: Parameters<typeof changedSince>[0]) => changedSince(items, sources, ME).map((m) => m.id);
+
+  it("counts choices and rotations that differ from what the folders were made from", () => {
+    expect(
+      changed(
+        make(1, { votes: { 1: "album" }, made: ["album", 1] }),
+        make(2, { votes: { 1: "reject" }, made: ["album", 1] }),
+        make(3, { votes: { 1: "album" }, made: ["", 1] }),
+        make(4, { votes: { 1: "share" }, made: ["share", 1], o: 6 }),
+        make(5, { made: ["reject", 1] }),
+      ),
+    ).toEqual([2, 3, 4, 5]);
+  });
+
+  it("leaves out changes that make no difference to them", () => {
+    expect(
+      changed(
+        make(1, { votes: { 1: "maybe" }, made: ["", 1] }),
+        make(2, { votes: { 1: "reject" }, made: ["reject", 1], o: 6 }),
+        make(3, { votes: { 1: "reject" }, made: ["", 1], source: 2 }),
+        make(4, { votes: { 1: "album" }, made: null }),
+        make(5, { made: ["", 1], o: 8 }),
+        make(6, { made: ["", 1], error: "Damaged" }),
+      ),
+    ).toEqual([]);
+  });
 });

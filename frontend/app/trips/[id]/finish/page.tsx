@@ -13,7 +13,7 @@ import { ErrorNote, Loading } from "@/components/States";
 import { api, type JobResult, type Problem, type Space } from "@/lib/api";
 import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
-import { countChoices, finishPlan } from "@/lib/media";
+import { changedSince, countChoices, finishPlan } from "@/lib/media";
 import { Store } from "@/lib/store";
 import styles from "./finish.module.css";
 
@@ -63,6 +63,7 @@ export default function FinishPage() {
   const counts = countChoices(items, me.id);
   const plan = finishPlan(items, trip.sources, me.id);
   const active = trip.jobs.find(isActive);
+  const changed = changedSince(items, trip.sources, me.id).length;
   const result = trip.finished ? trip.jobs.find((j) => j.kind === "finish" && j.state === "done")?.result : undefined;
   const nothing = plan.album + plan.inGoogle === 0;
 
@@ -108,9 +109,17 @@ export default function FinishPage() {
         <section className={styles.first}>
           <h2>The trip is finished</h2>
           {result && <Result result={result} />}
-          <p className="muted">Changed some choices? Finish again to update the folders, or undo to put everything back.</p>
+          {changed > 0 ? (
+            <div role="status" className={styles.note}>
+              <p>
+                <strong>The folders are out of date.</strong> {count(changed, "item")} changed since you finished. Finish again to update them{space.data?.album_verified ? ", then upload the album again" : ""}.
+              </p>
+            </div>
+          ) : (
+            <p className="muted">If you change a choice or turn a photo, finish again to update the folders. Undo puts everything back.</p>
+          )}
           <div className="actions">
-            <button className="button" onClick={() => void finish()} disabled={busy || !!active || nothing}>
+            <button className={changed ? "button primary" : "button"} onClick={() => void finish()} disabled={busy || !!active || nothing}>
               Finish again
             </button>
             <button className="button" onClick={() => setUndoing(true)} disabled={busy || !!active}>
@@ -197,7 +206,7 @@ export default function FinishPage() {
       {trashing && space.data && (
         <Confirm title="Move rejects to Trash?" confirm="Move to Trash" danger busy={busy} onConfirm={() => void trash()} onClose={() => setTrashing(false)}>
           <p>
-            {count(space.data.rejected_count, "item")} ({formatSize(space.data.rejects)}) will move to the Trash on this Mac. You can still get them back until you empty the Trash.
+            {count(space.data.rejected_count, "item")} ({formatSize(space.data.rejected_size)}) will move to the Trash on this Mac. You can still get them back until you empty the Trash.
           </p>
         </Confirm>
       )}

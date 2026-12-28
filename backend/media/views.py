@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
@@ -144,9 +144,15 @@ def trips(request):
         if Trip.objects.filter(name__iexact=name).exists() or files.photo_dir(Trip(name=name)).exists():
             raise UserError("A trip with that name already exists")
         return {"id": Trip.objects.create(name=name).id}
-    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED))).order_by("-id")
-    covers = {t: (i, v) for t, i, v in Media.objects.filter(analyzed=True, error="").exclude(state=Media.TRASHED).order_by("-id").values_list("trip_id", "id", "version")}
-    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "cover": covers.get(t.id, [None])[0], "cover_v": covers.get(t.id, [0, 0])[1], "finished": bool(t.finished_at)} for t in rows]}
+    # Someone's own favorites come first, and photos they said no to only when there's nothing else.
+    mine = Vote.objects.filter(person=request.person, media=OuterRef("pk")).values("choice")[:1]
+    liking = Case(*[When(own=c, then=Value(n)) for n, c in enumerate((Vote.SHARE, Vote.ALBUM, None, Vote.MAYBE, Vote.REJECT)) if c],
+                  default=Value(2), output_field=IntegerField())
+    best = (Media.objects.filter(trip=OuterRef("pk"), analyzed=True, error="").exclude(state=Media.TRASHED)
+            .annotate(own=Subquery(mine), liking=liking).order_by("liking", "kind", "taken_at", "id"))
+    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED)), cover=Subquery(best.values("id")[:1]),
+                                 cover_v=Subquery(best.values("version")[:1])).order_by("-id")
+    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "cover": t.cover, "cover_v": t.cover_v or 0, "finished": bool(t.finished_at)} for t in rows]}
 
 
 @api("GET")
@@ -176,6 +182,13 @@ def start_import(request, trip_id):
     return {"job": Job.objects.create(trip=t, kind="import", params={"source": s.id}).id}
 
 
+def view_json(m):
+    """What turning a photo can change."""
+    w, h = (m.height, m.width) if files.sideways(m.orientation) else (m.width, m.height)
+    return {"id": m.id, "v": m.version, "w": w, "h": h, "o": m.orientation, "face": m.faces[0] if m.faces else m.focus or None,
+            "guessed": m.orientation_source in ("guessed", "likely"), "unsure": m.orientation_source == "guessed"}
+
+
 @api("GET")
 def media_list(request, trip_id):
     t = get_object_or_404(Trip, id=trip_id)
@@ -183,14 +196,15 @@ def media_list(request, trip_id):
     for person_id, media_id, choice in Vote.objects.filter(media__trip=t).values_list("person_id", "media_id", "choice"):
         votes.setdefault(media_id, {})[person_id] = choice
     mine, owner = request.person.id, request.person.role == Person.OWNER
-    items = []
+    # Only the owner's choices make the folders, so only the owner needs to know when they no longer match.
+    made, items = finishing.made_from(t) if owner else None, []
     for m in t.media.filter(analyzed=True).exclude(state=Media.TRASHED).defer("fingerprint"):
         v = votes.get(m.id, {})
         # Votes stay hidden from the other person until they've made their own choice.
-        items.append({"id": m.id, "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(), "w": m.width if m.orientation in (1, 3) else m.height,
-                      "h": m.height if m.orientation in (1, 3) else m.width, "v": m.version, "group": m.group_id, "soft": m.soft, "sharp": m.sharpness, "faces": len(m.faces),
-                      "face": m.faces[0] if m.faces else m.focus or None, "unsure": m.orientation_source == "guessed", "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
-                      "place": m.latitude is not None, "source": m.source_id, "votes": v if owner or mine in v else {}})
+        items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
+                      "group": m.group_id, "soft": m.soft, "sharp": m.sharpness, "faces": len(m.faces), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
+                      "place": m.latitude is not None, "source": m.source_id, "votes": v if owner or mine in v else {},
+                      "made": None if made is None else made.get(str(m.id), ["", m.orientation])})
     return {"media": items, "groups": {g.id: g.resolved for g in t.groups.all()}, "me": mine}
 
 
@@ -229,47 +243,87 @@ def votes(request):
     return {"votes": {i: v if owner or wanted[i] else {} for i, v in found.items()}}
 
 
-@api("POST")
-def rotate(request, media_id):
-    """Turn a photo a quarter turn. Or, after turning it, give the same turns to later photos guessed the same way."""
-    m = get_media(media_id)
-    if m.kind != Media.PHOTO:
-        raise UserError("Rotate videos in Resolve")
-    right, left = {1: 6, 6: 3, 3: 8, 8: 1}, {6: 1, 3: 6, 8: 3, 1: 8}
-    turns, changed = request.data.get("following"), []
-    if turns is None:
-        changed, new = [m], (left if request.data.get("left") else right).get(m.orientation, 1)
-    elif turns in (1, 2, 3):
-        old = new = m.orientation
-        for _ in range(turns):
-            old = left.get(old, 1)
-        for other in m.trip.media.filter(state=Media.ACTIVE, kind=Media.PHOTO, taken_at__gt=m.taken_at).order_by("taken_at", "filename"):
-            if other.orientation_source != "guessed" or other.orientation != old:
-                break
-            changed.append(other)
-    else:
+def turns_in(request, least):
+    turns = request.data.get("turns")
+    if turns not in range(least, 4):
         raise UserError("Unknown turn")
-    for x in changed:
-        analysis.rotate(x, new)
-    return {"changed": len(changed)}
+    return turns
+
+
+@api("POST")
+def rotate(request):
+    """Give photos quarter turns to the right. No turns confirms photos whose rotation was a guess."""
+    turns, ids = turns_in(request, 0), [int(i) for i in request.data["ids"][:500]]
+    with analysis.TURNING:
+        found = list(Media.objects.exclude(state=Media.TRASHED).filter(id__in=ids, analyzed=True, error=""))
+        photos = [m for m in found if m.kind == Media.PHOTO and (turns or m.orientation_source in ("guessed", "likely"))]
+        if turns and found and not photos:
+            raise UserError("Rotate videos in Resolve")
+        analysis.rotate(photos, turns)
+    return {"media": [view_json(m) for m in photos]}
+
+
+@api("POST")
+def rotate_neighbors(request, media_id):
+    """After turning a photo, give the same turns to the ones next to it that were guessed the same way."""
+    turns, earlier = turns_in(request, 1), bool(request.data.get("earlier"))
+    with analysis.TURNING:
+        m = get_media(media_id)
+        old, run = analysis.turned(m.orientation, -turns), []
+        rows = list(m.trip.media.filter(Q(id=m.id) | Q(state=Media.ACTIVE, kind=Media.PHOTO, analyzed=True, error="")))
+        at = next(i for i, x in enumerate(rows) if x.id == m.id)
+        for other in reversed(rows[:at]) if earlier else rows[at + 1:]:
+            if other.orientation_source not in ("guessed", "likely") or other.orientation != old:
+                break
+            run.append(other)
+        analysis.rotate(run, turns)
+    return {"media": [view_json(x) for x in run]}
 
 
 @api("POST")
 def settle_group(request, trip_id, group_id):
-    """Keep some shots in a group and reject the rest, as this person's votes."""
+    """Keep some shots in a group and reject the rest, as this person's votes. The answer holds what it takes to undo that."""
     t = get_object_or_404(Trip, id=trip_id)
-    g = get_object_or_404(t.groups, id=group_id)
+    g = t.groups.filter(id=group_id).first()
+    if "undo" in request.data:
+        return unsettle(request.person, t, g, request.data["undo"])
+    if not g:
+        raise UserError("These shots were just put in different sets, because the trip changed. Take another look.")
     keep, choice = set(request.data.get("keep", [])), request.data.get("choice", Vote.ALBUM)
     members = list(g.media.all())
     if not keep <= {m.id for m in members} or choice not in (Vote.ALBUM, Vote.SHARE):
         raise UserError("Those photos aren't in this group")
-    for m in members:
-        current = Vote.objects.filter(person=request.person, media=m).values_list("choice", flat=True).first()
-        new = (current if current == Vote.SHARE else choice) if m.id in keep else Vote.REJECT
-        Vote.objects.update_or_create(person=request.person, media=m, defaults={"choice": new})
-    if request.person.role == Person.OWNER:
-        g.resolved = True
-        g.save()
+    undo = {"votes": {}, "resolved": g.resolved}
+    with transaction.atomic():
+        for m in members:
+            current = Vote.objects.filter(person=request.person, media=m).values_list("choice", flat=True).first()
+            new = (current if current == Vote.SHARE else choice) if m.id in keep else Vote.REJECT
+            Vote.objects.update_or_create(person=request.person, media=m, defaults={"choice": new})
+            undo["votes"][m.id] = [new, current]
+        if request.person.role == Person.OWNER:
+            g.resolved = True
+            g.save()
+    return {"undo": undo}
+
+
+def unsettle(person, trip, group, undo):
+    """Put back the votes a set had before, except any that changed again since."""
+    changes = {int(i): (new, old) for i, (new, old) in undo["votes"].items()}
+    if not {c for pair in changes.values() for c in pair} <= {None, *Vote.CHOICES}:
+        raise UserError("Unknown choice")
+    with transaction.atomic():
+        for v in Vote.objects.filter(person=person, media__trip=trip, media__in=changes):
+            new, old = changes[v.media_id]
+            if v.choice != new:
+                continue
+            if old:
+                v.choice = old
+                v.save()
+            else:
+                v.delete()
+        if group and person.role == Person.OWNER:
+            group.resolved = bool(undo["resolved"])
+            group.save()
     return {"ok": True}
 
 

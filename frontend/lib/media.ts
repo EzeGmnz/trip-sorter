@@ -11,6 +11,16 @@ export const CHOICE_ORDER: Choice[] = ["reject", "maybe", "share", "album"];
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export const byTime = (a: Item, b: Item) => compare(a.taken ?? "", b.taken ?? "") || compare(a.file, b.file) || a.id - b.id;
 
+export const ORDERS = { oldest: "Oldest first", newest: "Newest first", soft: "Least sharp first" };
+export type Order = keyof typeof ORDERS;
+
+/** Videos have no sharpness, so they come after every photo. */
+export const byOrder: Record<Order, (a: Item, b: Item) => number> = {
+  oldest: byTime,
+  newest: (a, b) => byTime(b, a),
+  soft: (a, b) => (a.sharp ?? Infinity) - (b.sharp ?? Infinity) || byTime(a, b),
+};
+
 export const dayOf = (item: Item) => (item.error || !item.taken ? "" : item.taken.slice(0, 10));
 
 export const ownVote = (item: Item, me: number): Choice | null => item.votes[me] ?? null;
@@ -63,12 +73,17 @@ export const swipesSaved = (groups: Group[], me: number) =>
 const sameValue = (a: unknown, b: unknown) => a === b || (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b));
 const sameItem = (a: Item, b: Item) => (Object.keys(b) as (keyof Item)[]).every((key) => sameValue(a[key], b[key]));
 
+/** A list asked for before a photo was turned can arrive after it, and must not turn it back. */
+const newest = (old: Item, m: Item): Item => (old.v > m.v ? { ...m, v: old.v, w: old.w, h: old.h, o: old.o, face: old.face, guessed: old.guessed, unsure: old.unsure } : m);
+
 /** Keeps the items that didn't change, so a refresh only redraws what did. */
 export function reuseItems(before: Item[], after: Item[]): Item[] {
   const known = new Map(before.map((m) => [m.id, m]));
   const merged = after.map((m) => {
     const old = known.get(m.id);
-    return old && sameItem(old, m) ? old : m;
+    if (!old) return m;
+    const now = newest(old, m);
+    return sameItem(old, now) ? old : now;
   });
   return merged.length === before.length && merged.every((m, i) => m === before[i]) ? before : merged;
 }
@@ -106,6 +121,18 @@ export function byDay(items: Item[]): { day: string; items: Item[] }[] {
     else days.push({ day, items: [item] });
   }
   return days;
+}
+
+/** Photos whose folders would come out differently if the trip were finished again. */
+export function changedSince(items: Item[], sources: Trip["sources"], me: number): Item[] {
+  const managed = new Set(sources.filter((s) => s.managed).map((s) => s.id));
+  return items.filter((item) => {
+    if (!item.made || item.error) return false;
+    const vote = ownVote(item, me);
+    const kept = vote === "share" || vote === "album";
+    const now = kept || (vote === "reject" && managed.has(item.source)) ? vote : "";
+    return now !== item.made[0] || (kept && item.o !== item.made[1]);
+  });
 }
 
 export type FinishPlan = { album: number; feedAndStories: number; shareVideos: number; inGoogle: number; rejectsMoved: number; rejectsLeft: number };

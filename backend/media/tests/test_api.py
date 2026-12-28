@@ -88,15 +88,43 @@ class ApiTest(SorterTest):
         self.assertTrue(g.resolved)
         self.assertEqual(list(Vote.objects.filter(person=self.owner).order_by("media_id").values_list("choice", flat=True)), ["share", "album", "reject"])
 
-    def test_rotating_following_guesses(self):
-        Media.objects.filter(id__in=self.ids[:2]).update(orientation=8, orientation_source="guessed")
+    def orientations(self):
+        return list(Media.objects.order_by("taken_at", "filename").values_list("orientation", flat=True))
+
+    def test_turning_several_photos(self):
+        a, b, c = self.ids
         self.sign_in()
-        url = f"/api/media/{self.ids[0]}/rotate"
-        self.assertEqual(self.post(url).json(), {"changed": 1})
-        self.assertEqual(list(Media.objects.values_list("orientation", flat=True)), [1, 8, 1])
-        self.assertEqual(self.post(url, {"following": 1}).json(), {"changed": 1})
-        self.assertEqual(list(Media.objects.values_list("orientation", flat=True)), [1, 1, 1])
-        self.assertEqual(self.post(url, {"following": 4}).status_code, 400)
+        changed = self.post("/api/media/rotate", {"ids": [a, b, 999], "turns": 1}).json()["media"]
+        self.assertEqual([(m["id"], m["v"], m["w"] < m["h"]) for m in changed], [(a, 1, True), (b, 1, True)])
+        self.assertEqual(self.orientations(), [6, 6, 1])
+        self.post("/api/media/rotate", {"ids": [a], "turns": 3})
+        self.assertEqual(self.orientations(), [1, 6, 1])
+        for bad in ({"ids": [a], "turns": 4}, {"ids": [a]}, {"ids": "x", "turns": 1}, {"turns": 1}):
+            self.assertEqual(self.post("/api/media/rotate", bad).status_code, 400, bad)
+        Media.objects.filter(id=c).update(kind=Media.VIDEO)
+        self.assertContains(self.post("/api/media/rotate", {"ids": [c], "turns": 1}), "Resolve", status_code=400)
+
+    def test_confirming_a_guess(self):
+        a, b, _ = self.ids
+        Media.objects.filter(id=a).update(orientation=8, orientation_source="guessed")
+        self.sign_in()
+        self.assertEqual([self.media()[i]["unsure"] for i in (a, b)], [True, False])
+        changed = self.post("/api/media/rotate", {"ids": [a, b], "turns": 0}).json()["media"]
+        self.assertEqual([(m["id"], m["v"], m["unsure"], m["guessed"]) for m in changed], [(a, 0, False, False)])
+        self.assertEqual(self.orientations(), [8, 1, 1])
+
+    def test_turning_the_photos_around_one(self):
+        """Shots from the same second count too, and the run ends at a photo that wasn't guessed the same way."""
+        a, b, c = self.ids
+        Media.objects.update(orientation=8, orientation_source="likely", taken_at=datetime(2026, 5, 1, 10))
+        self.sign_in()
+        self.post("/api/media/rotate", {"ids": [b], "turns": 1})
+        self.assertEqual([m["id"] for m in self.post(f"/api/media/{b}/rotate", {"turns": 1}).json()["media"]], [c])
+        self.assertEqual(self.orientations(), [8, 1, 1])
+        self.assertEqual([m["id"] for m in self.post(f"/api/media/{b}/rotate", {"turns": 1, "earlier": True}).json()["media"]], [a])
+        self.assertEqual(self.orientations(), [1, 1, 1])
+        self.assertEqual(self.post(f"/api/media/{b}/rotate", {"turns": 1}).json()["media"], [])
+        self.assertEqual(self.post(f"/api/media/{b}/rotate", {"turns": 4}).status_code, 400)
 
     def test_byte_ranges(self):
         self.sign_in()
@@ -154,3 +182,47 @@ class ApiTest(SorterTest):
         r = self.client.get("/api/me")
         self.assertEqual((r["X-Content-Type-Options"], r["Cache-Control"]), ("nosniff", "no-store"))
         self.assertIn("immutable", self.client.get(f"/files/{self.ids[0]}/thumb")["Cache-Control"])
+
+    def test_the_cover_is_a_photo_you_liked(self):
+        self.photos(4)
+        self.bring_in()
+        cover = lambda: self.client.get("/api/trips").json()["trips"][0]["cover"]
+        a, b, c, d = Media.objects.values_list("id", flat=True)
+        self.sign_in()
+        self.assertEqual(cover(), a)
+        self.vote(["reject"])
+        self.assertEqual(cover(), b)
+        self.vote(["reject", "maybe", "album", "share"])
+        self.assertEqual(cover(), d)
+        self.vote(["reject"] * 4)
+        self.assertEqual(cover(), a)
+        # Someone else's cover follows their own choices, so it can't give the owner's away.
+        self.sign_in(self.friend)
+        self.vote([None, None, "album"], self.friend)
+        self.assertEqual(cover(), c)
+
+    def test_settling_a_set_can_be_undone(self):
+        self.photos(3)
+        self.bring_in()
+        a, b, c = Media.objects.all()
+        g = Group.objects.create(trip=self.trip)
+        Media.objects.update(group=g)
+        self.vote([None, "share", "maybe"])
+        self.sign_in()
+        url = f"/api/trips/{self.trip.id}/groups/{g.id}"
+        choices = lambda: dict(Vote.objects.filter(person=self.owner).values_list("media_id", "choice"))
+        before = choices()
+        undo = self.post(url, {"keep": [a.id]}).json()["undo"]
+        self.assertEqual(choices(), {a.id: "album", b.id: "reject", c.id: "reject"})
+        # Anything changed again since is left alone.
+        Vote.objects.filter(media=c).update(choice="share")
+        self.assertEqual(self.post(url, {"undo": undo}).status_code, 200)
+        self.assertEqual(choices(), {**before, c.id: "share"})
+        g.refresh_from_db()
+        self.assertFalse(g.resolved)
+        for bad in ({"votes": {"x": []}}, {"votes": {str(a.id): ["album", "nope"]}, "resolved": False}, "x"):
+            self.assertEqual(self.post(url, {"undo": bad}).status_code, 400)
+        self.assertEqual(choices(), {**before, c.id: "share"})
+        # The set may have been put together again since.
+        g.delete()
+        self.assertEqual(self.post(url, {"keep": [a.id]}).status_code, 400)

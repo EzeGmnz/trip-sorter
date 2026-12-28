@@ -18,6 +18,9 @@ export type Item = {
   sharp: number | null;
   faces: number;
   face: Box | null;
+  /** The app worked out the rotation, because the camera didn't record one. */
+  guessed: boolean;
+  /** Guessed, and not surely enough to skip a look. */
   unsure: boolean;
   seconds: number | null;
   error: string;
@@ -25,7 +28,17 @@ export type Item = {
   place: boolean;
   source: number;
   votes: Votes;
+  /** The rotation, as cameras number it. */
+  o: number;
+  /** The choice and rotation the folders were made from. Nothing if the trip isn't finished or it isn't known. */
+  made: [Choice | "", number] | null;
 };
+
+/** What turning a photo can change. */
+export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "guessed" | "unsure">;
+
+/** What it takes to undo settling a set of similar shots. Only the Mac reads it. */
+export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; resolved: boolean };
 
 export type MediaList = { media: Item[]; groups: Record<string, boolean>; me: number };
 export type Problem = { file: string; problem: string };
@@ -82,7 +95,9 @@ export type Space = {
   linked: number;
   free: number;
   disk: number;
+  /** Rejects that would go to the Trash. */
   rejected_count: number;
+  rejected_size: number;
   removable: number;
   album_verified: boolean;
 };
