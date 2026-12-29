@@ -8,6 +8,7 @@ from django.conf import settings
 
 from media import choices, files, finish, google, importer, space, tell
 from media.auth import UserError
+from media.management.commands import worker
 from media.models import Job, Media, Source, Trip, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
@@ -783,11 +784,11 @@ class LockTest(SorterTest):
             space.erase(self.trip, which, quiet)
         self.post(f"/api/trips/{self.trip.id}/cleanup", {"formatted": True})
         # Another card, or none, doesn't bring it up again.
-        space.recover_card(self.trip)
+        worker.recover()
         self.assertEqual((space.usage(self.trip)["card_hidden"], tell.unseen(self.trip)), ([], []))
         away.rename(self.card)
         with mock.patch("media.files.give_free_name", side_effect=OSError(30, "Read-only file system")):
-            space.recover_card(self.trip)
+            worker.recover()
         self.assertEqual((space.usage(self.trip)["card_hidden"], a.exists()), ([a.name], False))
         found = space.check(self.trip, quiet)
         told, = tell.unseen(self.trip)

@@ -4,6 +4,7 @@ import traceback
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Q
 
 from media import analysis, archive, away, faces, files, finish, google, helper, importer, parts, search, sources, space, stop
 from media.auth import UserError
@@ -134,7 +135,7 @@ def recover():
             space.recover(trip)
         for trip in Trip.objects.filter(away__isnull=False).distinct():
             away.recover(trip)
-        for trip in Trip.objects.filter(actions__kind="card", actions__details__done=False).distinct():
+        for trip in Trip.objects.filter(Q(actions__details__done=False) | Q(actions__details__formatted=True), actions__kind="card").distinct():
             space.recover_card(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
             finish.settle(trip)
