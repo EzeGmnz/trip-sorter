@@ -38,11 +38,9 @@ type Props = {
   onZoom: () => void;
 };
 
-const sizeOf = (card: HTMLElement) => ({ w: card.offsetWidth, h: card.offsetHeight });
-
 /** Straight on from where the finger let go, until it's off the screen. */
-function wayOut(card: HTMLElement, choice: Choice, from: Vector): Vector {
-  const to = { x: EXIT[choice].x * card.offsetWidth * 1.15, y: EXIT[choice].y * card.offsetHeight * 1.15 };
+function wayOut(size: { w: number; h: number }, choice: Choice, from: Vector): Vector {
+  const to = { x: EXIT[choice].x * size.w * 1.15, y: EXIT[choice].y * size.h * 1.15 };
   const along = to.x ? from.x / to.x : from.y / to.y;
   const drift = along > 0.05 ? Math.min(1 / along, 4) : 1;
   return to.x ? { x: to.x, y: from.y * drift } : { x: from.x * drift, y: to.y };
@@ -62,7 +60,12 @@ export function SwipeCard({ item, role, toward, view, stage, insets, fill, sound
   // These move the card without React drawing anything again.
   const x = useMotionValue(0);
   const y = useMotionValue(0);
-  const rotate = useTransform(x, (now) => (ref.current ? (now / ref.current.offsetWidth) * 9 : 0));
+  /** A card is as large as the stage. Asking the browser in the middle of a drag would make it work out every style again. */
+  const size = useRef(stage);
+  useLayoutEffect(() => {
+    if (stage.w) size.current = stage;
+  }, [stage]);
+  const rotate = useTransform(x, (now) => (size.current.w ? (now / size.current.w) * 9 : 0));
   /** Where the card was when the finger landed, and how fast it went when it let go. */
   const held = useRef<Vector>(undefined);
   const released = useRef<Vector>(STILL);
@@ -71,7 +74,8 @@ export function SwipeCard({ item, role, toward, view, stage, insets, fill, sound
 
   // The next photo shows through as this one moves away.
   const reveal = () => {
-    if (role === "current") ref.current?.parentElement?.style.setProperty("--away", String(Math.min(1, Math.hypot(x.get(), y.get()) / 260)));
+    // Only that one hears about it. Anything further up would pass it on to the whole screen.
+    if (role === "current") ref.current?.parentElement?.querySelector<HTMLElement>("[data-next]")?.style.setProperty("--away", String(Math.min(1, Math.hypot(x.get(), y.get()) / 260)));
   };
   useMotionValueEvent(x, "change", reveal);
   useMotionValueEvent(y, "change", reveal);
@@ -90,15 +94,14 @@ export function SwipeCard({ item, role, toward, view, stage, insets, fill, sound
   );
 
   useLayoutEffect(() => {
-    const card = ref.current!;
+    if (!size.current.w) size.current = { w: ref.current!.offsetWidth, h: ref.current!.offsetHeight };
     if (role === "leaving" && toward) {
-      const to = wayOut(card, toward, { x: x.get(), y: y.get() });
+      const to = wayOut(size.current, toward, { x: x.get(), y: y.get() });
       exits.set(item.id, to);
       go(to, { type: "spring", bounce: 0, visualDuration: 0.2 }, released.current);
-      card.parentElement?.style.setProperty("--away", "0");
     } else if (role === "current") {
       if (toward && !mounted.current) {
-        const from = exits.get(item.id) ?? wayOut(card, toward, STILL);
+        const from = exits.get(item.id) ?? wayOut(size.current, toward, STILL);
         x.jump(from.x);
         y.jump(from.y);
       }
@@ -142,14 +145,14 @@ export function SwipeCard({ item, role, toward, view, stage, insets, fill, sound
         const now = at(by);
         x.set(now.x);
         y.set(now.y);
-        show(decide(now, STILL, sizeOf(ref.current!)));
+        show(decide(now, STILL, size.current));
       },
       end: (by, speed) => {
         const now = held.current ? at(by) : by;
         held.current = undefined;
         finger.down = false;
         show(null);
-        const choice = decide(now, speed, sizeOf(ref.current!));
+        const choice = decide(now, speed, size.current);
         released.current = choice ? speed : STILL;
         if (choice) onChoose(choice);
         else go(STILL, GLIDE, speed);
@@ -169,7 +172,7 @@ export function SwipeCard({ item, role, toward, view, stage, insets, fill, sound
   const crop = covers && stage.w ? place(item, stage, filled(item, stage)) : undefined;
   const frame = covers ? { inset: 0, "--fit": "cover", "--at": crop && `${crop.x}px ${crop.y}px` } : insets;
   return (
-    <motion.div ref={ref} style={{ x, y, rotate }} className={`${styles.card} ${styles[role]}`} aria-hidden={role !== "current"} data-testid={role === "current" ? "card" : undefined} data-id={item.id} {...(role === "current" && gestures)}>
+    <motion.div ref={ref} style={{ x, y, rotate }} className={`${styles.card} ${styles[role]}`} aria-hidden={role !== "current"} data-testid={role === "current" ? "card" : undefined} data-id={item.id} data-next={role === "next" || undefined} {...(role === "current" && gestures)}>
       <div className={styles.frame} style={frame as CSSProperties}>
         <ItemPicture item={item} name="view" alt={name} className={styles.photo} />
         {playing && (

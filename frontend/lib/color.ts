@@ -75,12 +75,12 @@ export function toneStyle(color?: Color | null): CSSProperties | undefined {
   return made.get(key);
 }
 
-const ticks = new Map<string, string>();
+/** By the color itself, because the strip asks for hundreds of them after every choice. */
+const ticks = new WeakMap<Color, string>();
 
 /** A photo's own color for its tick in the strip, light enough to see on every surface. */
 export function tickOf(color?: Color | null) {
   if (!color) return "#9a9ca3";
-  const key = color.join();
-  if (!ticks.has(key)) ticks.set(key, hex(rgbOf([Math.min(0.84, Math.max(0.62, color[0] + 0.18)), Math.min(0.16, color[1] * 1.6), color[2]])));
-  return ticks.get(key)!;
+  if (!ticks.has(color)) ticks.set(color, hex(rgbOf([Math.min(0.84, Math.max(0.62, color[0] + 0.18)), Math.min(0.16, color[1] * 1.6), color[2]])));
+  return ticks.get(color)!;
 }

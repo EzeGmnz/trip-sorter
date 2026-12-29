@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { SaveStatus, tellStood, useSession } from "@/components/App";
 import { ChoiceBar, pressed, release } from "@/components/ChoiceBar";
 import { ContactStrip } from "@/components/ContactStrip";
@@ -217,6 +217,8 @@ export default function SortPage() {
     else if (e.key.toLowerCase() === "f") setFiltering(!filtering);
   });
 
+  // The next photo goes first, and the color around it follows right after.
+  const tone = useDeferredValue(current?.color ?? trip?.color);
   const counts = useMemo(() => countChoices(readable, me.id), [readable, me.id]);
   const stack: Card[] = [
     ...cards.slice(0, 2).map((item, i): Card => ({ item, role: i ? "next" : "current", toward: !i && deck?.back?.id === item.id ? deck.back.choice : undefined })),
@@ -265,7 +267,7 @@ export default function SortPage() {
   );
 
   return (
-    <main className={styles.screen} data-tone data-panel={filtering || undefined} style={{ ...toneStyle(current?.color ?? trip?.color), "--clear-top": `${insets.top}px`, "--clear-right": `${insets.right}px`, "--clear-bottom": `${insets.bottom}px` } as CSSProperties}>
+    <main className={styles.screen} data-tone data-panel={filtering || undefined} style={{ ...toneStyle(tone), "--clear-top": `${insets.top}px`, "--clear-right": `${insets.right}px`, "--clear-bottom": `${insets.bottom}px` } as CSSProperties}>
       <h1 className="visually-hidden">Sort {trip?.name}</h1>
       <header ref={top} className={styles.top}>
         <IconLink className="over" href={base} aria-label="Back to trip">
@@ -323,7 +325,7 @@ export default function SortPage() {
       </header>
 
       <div ref={screen} className={styles.stage}>
-        <Ground color={current?.color ?? trip?.color} />
+        <Ground color={tone} />
         <span className={styles.wash} data-choice={(!overtaken && hint) || undefined} aria-hidden="true" />
         {stack.map(({ item, role, toward }) => (
           <SwipeCard key={item.id} item={item} role={role} toward={toward} view={view} stage={stage} insets={insets} fill={fills(item)} sound={sound} onSound={setSound} onChoose={choose} onHint={setHint} onZoom={zoomOrLearn} />
