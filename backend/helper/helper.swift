@@ -482,13 +482,18 @@ final class Opened: NSObject, WKNavigationDelegate {
     giveUp(after: 120)
     let settings = WKWebViewConfiguration()
     settings.websiteDataStore = .nonPersistent()
-    let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 400), configuration: settings), opened = Opened(), url = URL(fileURLWithPath: page)
-    view.navigationDelegate = opened
-    let problem: String? = await withCheckedContinuation { go in
-        opened.over = { go.resume(returning: $0); opened.over = nil }
-        view.loadFileURL(url, allowingReadAccessTo: url)
+    let opened = Opened(), url = URL(fileURLWithPath: page)
+    func open() async -> WKWebView {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 400), configuration: settings)
+        view.navigationDelegate = opened
+        let problem: String? = await withCheckedContinuation { go in
+            opened.over = { go.resume(returning: $0); opened.over = nil }
+            view.loadFileURL(url, allowingReadAccessTo: url)
+        }
+        if let problem { fail(problem) }
+        return view
     }
-    if let problem { fail(problem) }
+    var view = await open(), since = Date()
     let w = width * dots, h = height * dots
     let writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: out), fileType: .mp4)
     writer.shouldOptimizeForNetworkUse = true
@@ -508,6 +513,8 @@ final class Opened: NSObject, WKNavigationDelegate {
     writer.startSession(atSourceTime: .zero)
     let total = Int((seconds * Double(rate)).rounded()), colors = CGColorSpace(name: CGColorSpace.sRGB)!
     for n in 0..<total {
+        // macOS slows a page that nobody sees down to almost nothing after half a minute. A frame only depends on its time, so a new page goes on where the last one was.
+        if Date().timeIntervalSince(since) > 15 { view = await open(); since = Date() }
         // For each frame, so a long video has all the time it needs.
         giveUp(after: 120)
         guard let text = try await view.callAsyncJavaScript("return window.film.frame(at, w, h, dots)", arguments: ["at": Double(n) / Double(rate), "w": width, "h": height, "dots": dots], contentWorld: .page) as? String,
@@ -524,7 +531,10 @@ final class Opened: NSObject, WKNavigationDelegate {
         CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
         CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
         CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
-        while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 2_000_000) }
+        while !input.isReadyForMoreMediaData {
+            guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
         guard frames.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(rate))) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         if n % 10 == 0 { emit(["frame": n, "total": total]) }
     }
