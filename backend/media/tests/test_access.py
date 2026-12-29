@@ -63,6 +63,7 @@ ADDRESSES = {
     "api/trips/<int:trip_id>/space": {"GET": OWNER},
     "api/trips/<int:trip_id>/trash": {"POST": OWNER},
     "api/trips/<int:trip_id>/cleanup": {"POST": OWNER},
+    "api/trips/<int:trip_id>/archive": {"GET": OWNER, "POST": OWNER},
     "api/looks": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/look": {"POST": OWNER},
     "files/<int:media_id>/look-<int:look_id>": dict.fromkeys(READS, OWNER),
@@ -112,7 +113,7 @@ class AddressesTest(SorterTest):
         token = {"Authorization": f"Bearer {load(access.FILE)['token']}"}
         self.headers = {NOBODY: {}, GUEST: {"X-Invite": get(Source.PHONE).invite(self.trip)}, FRIEND: {}, OWNER_: {}, ASSISTANT: token, TRUSTED: token}
         # Whatever they'd do on this computer or ask of another, they don't do it here.
-        for what, how in (("media.system.choose", {"return_value": ""}), ("media.system.open_page", {}), ("media.importer.cards", {"return_value": []}),
+        for what, how in (("media.system.choose", {"return_value": ""}), ("media.system.open_page", {}), ("media.importer.cards", {"return_value": []}), ("media.system.externals", {"return_value": []}),
                           ("media.helper.run", {"side_effect": UserError("Not in this test")}), ("urllib.request.OpenerDirector.open", {"side_effect": AssertionError("Asked another computer")})):
             p = mock.patch(what, **how)
             p.start()

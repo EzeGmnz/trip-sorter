@@ -89,6 +89,23 @@ def owner_name():
     return "Owner"
 
 
+def externals(quick=False):
+    raise UserError("This server can't archive on a drive yet.")
+
+
+def reveal(path):
+    raise UserError("This server has no screen to show it on.")
+
+
+def past_cache(f):
+    if hasattr(os, "posix_fadvise"):
+        os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+
+
+def settle(f):
+    os.fsync(f.fileno())
+
+
 # What helper.swift answers on a Mac
 
 def stream(command, *args, lines=()):

@@ -223,6 +223,8 @@ class Job(models.Model):
     # Finding people only runs when nothing else is waiting, and nothing waits for it.
     FACES = "faces"
     PARTS = "parts"
+    # Copying a trip to a drive and reading it again there. Like an import, these can be stopped.
+    ARCHIVING = ("archive", "archive-check")
     # Stopping is running until the worker notices. Stopped is how it ended, because its owner asked.
     QUEUED, RUNNING, DONE, FAILED, STOPPING, STOPPED = "queued", "running", "done", "failed", "stopping", "stopped"
     trip = models.ForeignKey(Trip, models.CASCADE, null=True, related_name="jobs")
@@ -244,6 +246,49 @@ class Action(models.Model):
     details = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)
     undone_at = models.DateTimeField(null=True, blank=True)
+
+
+class Archive(models.Model):
+    """Where a trip was copied to on an external drive. The drive is known by its own ID, because names change and two can have the same."""
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="archives")
+    drive = models.CharField(max_length=64)
+    # What the drive was called when it was last seen.
+    name = models.CharField(max_length=255)
+    # The trip's own folder, seen from the top of the drive.
+    folder = models.TextField()
+    # Whether the owner asked for the originals too, the last time.
+    originals = models.BooleanField(default=True)
+    # The hidden file on the drive that's being written. Its name is here before the file is there, so only the app's own is ever cleared.
+    making = models.CharField(max_length=60, blank=True)
+    # When it last went through to the end, and whether the time after that did too.
+    archived_at = models.DateTimeField(null=True, blank=True)
+    whole = models.BooleanField(default=False)
+    # What the last time had trouble with.
+    problems = models.JSONField(default=list)
+    # When everything on it was last read again, and what was missing or different then.
+    checked_at = models.DateTimeField(null=True, blank=True)
+    damage = models.JSONField(default=list)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["drive", "folder"], name="one_archive_per_folder")]
+
+
+class Archived(models.Model):
+    """A file the app put on a drive. It stays listed when it's edited or lost there, so a check can tell."""
+    ALBUM, ORIGINAL, BESIDE, LIST = "album", "original", "beside", "list"
+    archive = models.ForeignKey(Archive, models.CASCADE, related_name="files")
+    media = models.ForeignKey(Media, models.SET_NULL, null=True, blank=True, related_name="archived")
+    # A finished copy, an original, a file next to an original, or the list of checksums.
+    role = models.CharField(max_length=10)
+    # Seen from the trip's folder on the drive.
+    path = models.TextField()
+    sha256 = models.CharField(max_length=64)
+    size = models.BigIntegerField()
+    # It has its name on the drive. Before that it's only written down, so an interruption leaves nothing unknown.
+    named = models.BooleanField(default=False)
+    # What tells whether the file there, and the one here it was made from, were written to since.
+    look = models.JSONField(default=list)
+    source = models.JSONField(default=list)
 
 
 class Assistant(models.Model):

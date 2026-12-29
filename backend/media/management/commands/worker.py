@@ -5,7 +5,7 @@ import traceback
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from media import analysis, faces, files, finish, google, helper, importer, parts, sources, space, stop
+from media import analysis, archive, faces, files, finish, google, helper, importer, parts, sources, space, stop
 from media.auth import UserError
 from media.models import Job, Media, Source, Trip
 
@@ -42,6 +42,11 @@ def run(job):
         return result
     if job.kind == Job.PARTS:
         return parts.find(job.trip, progress, again=job.params.get("again", False))
+    if job.kind in Job.ARCHIVING:
+        with stop.watching(lambda: asked(job)):
+            if job.kind == "archive":
+                return archive.archive(job.trip, progress, job.params["drive"], job.params["folder"], job.params["originals"])
+            return archive.check(job.trip, progress, job.params["archive"])
     if job.kind == "erase":
         return space.erase(job.trip, job.params["ids"], progress)
     if job.kind == "finish":
@@ -76,10 +81,12 @@ def start(job):
 
 
 def end(job, **how):
-    """Note how a task ended. An import that was asked to stop ends as stopped, also when it was done or failed just before it noticed."""
+    """Note how a task ended. One that was asked to stop ends as stopped. An import that was asked to stop ends as stopped, also when it was done or failed just before it noticed."""
     with transaction.atomic():
         job.refresh_from_db()
-        if job.state == Job.STOPPING:
+        if job.state == Job.STOPPING and job.kind in Job.ARCHIVING:
+            Job.objects.filter(id=job.id).update(**{**how, "state": Job.STOPPED})
+        elif job.state == Job.STOPPING:
             importer.stopped(job, how.get("result"))
             if "result" not in how and not job.trip.jobs.filter(kind="analyze", state=Job.QUEUED).exists():
                 prepare(job)
@@ -101,6 +108,7 @@ def recover():
             space.recover(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
             finish.settle(trip)
+    Job.objects.filter(state=Job.STOPPING, kind__in=Job.ARCHIVING).update(state=Job.STOPPED)
     # Nothing is lost when finding people is interrupted, so it just goes on.
     Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
     Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")

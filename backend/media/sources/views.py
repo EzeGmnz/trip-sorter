@@ -86,16 +86,19 @@ def stop_import(request, job_id):
 
 
 def stop_job(**which):
-    """Stop an import, or take it out of the line. Asking again changes nothing. Says how it is then."""
+    """Stop an import or an archive, or take it out of the line. Asking again changes nothing. Says how it is then."""
     with transaction.atomic():
-        job = get_object_or_404(Job, kind="import", **which)
+        job = get_object_or_404(Job, kind__in=("import", *Job.ARCHIVING), **which)
         waiting = job.state == Job.QUEUED
         if waiting or job.state == Job.RUNNING:
             job.state, job.params = Job.STOPPING, {**job.params, "stopped": time.time()}
             job.save(update_fields=["state", "params"])
         if waiting:
             # The worker hasn't seen it, so nobody else would end it.
-            importer.stopped(job)
+            if job.kind == "import":
+                importer.stopped(job)
+            else:
+                Job.objects.filter(id=job.id).update(state=Job.STOPPED)
             job.refresh_from_db()
     return job.state
 
