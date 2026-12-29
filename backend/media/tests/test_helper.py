@@ -39,3 +39,13 @@ class HelperTest(SimpleTestCase):
         self.assertEqual((known["path"], set(known["faces"])), (str(p), {"7"}))
         self.assertGreater(len(out["print"]), 1000)
         self.assertEqual(known["print"], out["print"])
+
+    def test_faces_are_looked_for_in_every_file_it_can_open(self):
+        import tempfile
+
+        from .base import picture
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.jpg"
+            picture(1).save(p)
+            out = helper.run("faces", lines=[p, f"{d}/nope.jpg"])
+        self.assertEqual({o["path"]: o["faces"] for o in out}, {str(p): [], f"{d}/nope.jpg": []})

@@ -70,6 +70,9 @@ class LinuxTest(SorterTest):
         self.assertLess(np.linalg.norm(prints[0] - prints[1]), .2)
         self.assertGreater(np.linalg.norm(prints[0] - prints[2]), 1)
 
+    def test_finding_people_gets_an_answer_for_every_photo(self):
+        self.assertEqual(ask("faces", lines=["/a.jpg", "/b.jpg"]), [{"path": "/a.jpg", "faces": []}, {"path": "/b.jpg", "faces": []}])
+
     def test_a_flat_picture_has_a_fingerprint(self):
         self.assertFalse(np.isnan(np.frombuffer(linux.fingerprint(Image.new("RGB", (90, 60), "gray")), np.float32)).any())
 

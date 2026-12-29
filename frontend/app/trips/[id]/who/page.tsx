@@ -126,7 +126,7 @@ export default function WhoPage() {
               <AnimatePresence mode="popLayout" initial={false}>
                 {suggested.map((p) => (
                   <motion.li key={p.id} layout="position" exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }} transition={GLIDE}>
-                    <Suggestion person={p} names={named.map((n) => n.name)} busy={busy} onName={(name) => void correct("name", { who: p.id, name })} onOpen={() => setOpen(p.id)} onIgnore={() => void correct("ignore", { who: p.id })} />
+                    <Suggestion person={p} maybe={answer.people.find((o) => o.id === p.maybe)} names={named.map((n) => n.name)} busy={busy} onName={(name) => void correct("name", { who: p.id, name })} onOpen={() => setOpen(p.id)} onIgnore={() => void correct("ignore", { who: p.id })} onSame={() => void correct("merge", { who: p.id, into: p.maybe })} />
                   </motion.li>
                 ))}
               </AnimatePresence>
@@ -169,9 +169,9 @@ export default function WhoPage() {
   );
 }
 
-type SuggestionProps = { person: Found; names: string[]; busy: boolean; onName: (name: string) => void; onOpen: () => void; onIgnore: () => void };
+type SuggestionProps = { person: Found; maybe?: Found; names: string[]; busy: boolean; onName: (name: string) => void; onOpen: () => void; onIgnore: () => void; onSame: () => void };
 
-function Suggestion({ person, names, busy, onName, onOpen, onIgnore }: SuggestionProps) {
+function Suggestion({ person, maybe, names, busy, onName, onOpen, onIgnore, onSame }: SuggestionProps) {
   const [name, setName] = useState("");
   return (
     <form
@@ -186,6 +186,15 @@ function Suggestion({ person, names, busy, onName, onOpen, onIgnore }: Suggestio
           <Face key={f} id={f} />
         ))}
       </button>
+      {maybe && (
+        <div className={styles.maybe}>
+          <Face id={maybe.faces[0]} />
+          <span>{maybe.name ? `Is this also ${maybe.name}?` : `Is this the same person, from ${count(maybe.media, "other photo")}?`}</span>
+          <Button type="button" disabled={busy} onClick={onSame}>
+            Same person
+          </Button>
+        </div>
+      )}
       <div className={styles.name}>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Name" maxLength={60} autoComplete="off" list={`names-${person.id}`} />
         {/* Choosing a name that's already there joins the two. */}

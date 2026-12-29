@@ -76,6 +76,21 @@
   cursor: pointer;
 }
 
+.maybe {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.maybe img {
+  width: 48px;
+}
+
+.maybe span {
+  flex: 1;
+}
+
 .name {
   display: flex;
   gap: 8px;
