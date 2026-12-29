@@ -213,6 +213,8 @@ test("Google Photos: set up once, sign in, upload and confirm", async ({ page, m
   await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeEnabled();
   expect(mac.sent("google")).toEqual([{ action: "setup" }, { action: "connect" }]);
 
+  // Nothing changed, so it's folded away.
+  await page.getByText("Change or undo").click();
   await page.getByRole("button", { name: "Finish again" }).click();
   await expect(page.getByText("The album folder changed since the last upload")).toBeVisible();
   await expect(page.getByRole("button", { name: "Upload again" })).toBeEnabled();
