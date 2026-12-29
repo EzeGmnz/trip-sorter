@@ -139,13 +139,13 @@ function Status({ progress: p, left }: { progress: Progress; left: boolean }) {
         ) : (
           <>
             <p className={styles.numbers}>
-              <span>{p.arrived < p.files ? "Sending" : "Adding to the trip"}</span>
+              <span>{p.paused ? "Stopped on the Mac" : p.arrived < p.files ? "Sending" : "Adding to the trip"}</span>
               <span className="muted">
                 {number(p.arrived)} of {number(p.files)}
               </span>
             </p>
             <progress aria-label="Sent" max={p.bytes || 1} value={p.done} />
-            <p className="muted small">{p.stuck ? "Can't reach the Mac. It goes on by itself when both are on the same Wi-Fi." : "Keep this page open. If the screen locks, it waits and goes on when you come back."}</p>
+            <p className="muted small">{p.paused ? "What you sent is kept there. To carry on, press Import again on the Mac's Add photos page, or scan a new code there." : p.stuck ? "Can't reach the Mac. It goes on by itself when both are on the same Wi-Fi." : "Keep this page open. If the screen locks, it waits and goes on when you come back."}</p>
           </>
         )}
       </div>

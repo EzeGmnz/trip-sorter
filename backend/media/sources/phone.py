@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from django.conf import settings
 from django.core import signing
 
-from .. import files, importer
+from .. import files, importer, stop
 from ..auth import UserError
 from ..models import Job, Source
 from .base import Kind
@@ -29,6 +29,10 @@ DAY = 24 * 3600
 MANY, QUIET = 25, 3
 
 
+class Paused(UserError):
+    """The owner stopped this phone's import, so it has to wait."""
+
+
 class Phone(Kind):
     id, name, choose, phone = Source.PHONE, "Phone", "sent", True
 
@@ -39,13 +43,35 @@ class Phone(Kind):
     # A phone that scanned the code can add to one trip, and see or do nothing else.
 
     def invite(self, trip):
-        return signing.dumps(trip.id, salt="send")
+        return signing.dumps([trip.id, time.time()], salt="send")
 
     def invited(self, trip, token):
+        """When the code was made, or nothing if it isn't one for this trip."""
         try:
-            return signing.loads(token, salt="send", max_age=HOURS * 3600) == trip.id
-        except signing.BadSignature:
-            return False
+            to, made = signing.loads(token, salt="send", max_age=HOURS * 3600)
+        except (signing.BadSignature, TypeError):
+            return None
+        return made if to == trip.id else None
+
+    # Stopping
+
+    def last(self, source):
+        return source.trip.jobs.filter(kind="import", params__source=source.id).order_by("-id").first()
+
+    def paused(self, source):
+        """Whether its import was stopped. A phone that's still sending must not start it again by itself."""
+        last = source and self.last(source)
+        return bool(last) and last.state in (Job.STOPPING, Job.STOPPED) and not last.params.get("over")
+
+    def welcome(self, trip, label, made):
+        """A code that was made after the import was stopped means the owner wants photos from phones again."""
+        source = trip.sources.filter(kind=self.id, label=label).first()
+        if self.paused(source) and made and made > self.last(source).params.get("stopped", made):
+            last = self.last(source)
+            Job.objects.filter(id=last.id).update(params={**last.params, "over": True})
+
+    def left(self, source):
+        return {"phone": source.label, "waiting": len(self.ready(source))}
 
     # Receiving
 
@@ -53,9 +79,9 @@ class Phone(Kind):
         return settings.DATA_DIR / "received" / str(source.id)
 
     def offer(self, trip, label, wanted):
-        """What the phone still has to send. Asking again later tells what became of each file."""
+        """What the phone still has to send. Asking again later tells what became of each file. New ones aren't taken while it's paused."""
         source = trip.sources.filter(kind=self.id, label=label).first()
-        out = {}
+        out, paused = {}, self.paused(source)
         for f in wanted:
             key, name, size = str(f["id"]), str(f["name"]), int(f["size"])
             if not re.fullmatch(r"[0-9a-f]{64}", key) or size < 0:
@@ -68,14 +94,14 @@ class Phone(Kind):
                 out[key] = waiting.about(trip)
             elif self.known(trip, key, size):
                 out[key] = {"have": size, "state": "there"}
-            else:
+            elif not paused:
                 # Twice, because the copy that waits is only removed once the trip has its own.
                 importer.check_space(size * 2)
                 source = source or Source.objects.get_or_create(trip=trip, kind=self.id, location=label, managed=True, defaults={"label": label})[0]
                 waiting = Waiting(self.folder(source), key)
                 waiting.note(name=clean(name), size=size, modified=float(f.get("modified") or 0) / 1000, state="")
                 out[key] = waiting.about(trip)
-        return out
+        return {"stopped": paused, "files": out}
 
     def known(self, trip, key, size):
         same = trip.media.filter(size=size)
@@ -87,6 +113,8 @@ class Phone(Kind):
         waiting = Waiting(self.folder(source), key) if source and re.fullmatch(r"[0-9a-f]{64}", key) else None
         if not waiting or not waiting.info:
             raise UserError("Offer this file first")
+        if self.paused(source):
+            raise Paused("The import was stopped")
         return waiting.add(at, total, data)
 
     # Importing
@@ -99,20 +127,20 @@ class Phone(Kind):
         return [w for w in found if w.info and w.info["state"] in ("", "problem") and w.whole()]
 
     def again(self, source):
-        return bool(self.ready(source))
+        return bool(self.ready(source)) or self.paused(source)
 
     def check(self, location):
         # Location is the phone's name. What it sent is already here.
-        if not any(self.ready(s) for s in Source.objects.filter(kind=self.id, location=location)):
+        if not any(self.again(s) for s in Source.objects.filter(kind=self.id, location=location)):
             raise UserError("Nothing is waiting. Send photos from the phone.")
 
     def queue(self):
         """Called by the worker when it has nothing else to do. Returns an import if a phone sent something."""
         for source in Source.objects.filter(kind=self.id):
             ready = [w for w in self.ready(source) if not w.info["state"]]
-            if not ready or len(ready) < MANY and time.time() - max(w.part.stat().st_mtime for w in ready) < QUIET:
+            if not ready or self.paused(source) or len(ready) < MANY and time.time() - max(w.part.stat().st_mtime for w in ready) < QUIET:
                 continue
-            last = source.trip.jobs.filter(kind="import", params__source=source.id).order_by("-id").first()
+            last = self.last(source)
             # Trying the same thing right after it failed won't help. Another file or the owner starts it again.
             if last and last.state == Job.FAILED and self.tried.get(source.id) == len(ready):
                 continue
@@ -127,7 +155,15 @@ class Phone(Kind):
     def items(self, source):
         folder = self.folder(source)
         self.tidy(folder)
-        yield [self.item(source.trip, w) for w in self.ready(source)]
+        ready = []
+        for w in self.ready(source):
+            if source.trip.media.filter(origin=origin(w.key)).exists():
+                # The app was closed right after it was added.
+                w.note(state="added")
+                w.drop()
+            else:
+                ready.append(w)
+        yield [self.item(source.trip, w) for w in ready]
 
     def item(self, trip, waiting):
         info, key = waiting.info, waiting.key
@@ -216,7 +252,10 @@ class Waiting:
     def intact(self, key):
         """Compare the whole file on disk with what the phone read, piece by piece."""
         with open(self.part, "rb") as f:
-            found = [hashlib.sha256(b).hexdigest() for b in iter(lambda: f.read(PIECE), b"")]
+            found = []
+            while b := f.read(PIECE):
+                found.append(hashlib.sha256(b).hexdigest())
+                stop.check()
         return (found or [hashlib.sha256(b"").hexdigest()]) == self.counted() and fingerprint(self.part) == key
 
     def drop(self):

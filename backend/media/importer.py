@@ -12,9 +12,9 @@ from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 
-from . import files, formats, helper, pairs, system, titles
+from . import files, formats, helper, pairs, stop, system, titles
 from .auth import UserError
-from .models import Media, Source
+from .models import Job, Media, Source
 
 # Linked files are only read. Reading several at once takes under half the time.
 READERS = 4
@@ -28,6 +28,8 @@ SYSTEM = {".DS_Store", ".localized", ".nomedia", ".apdisk", "Thumbs.db", "deskto
           ".DocumentRevisions-V100", ".VolumeIcon.icns", ".com.apple.timemachine.donotpresent", ".metadata_never_index"}
 # How many files to list for one reason, before only counting them.
 LISTED = 100
+# Where files from a camera wait, one at a time.
+CAMERA = "camera"
 
 
 class Lost(UserError):
@@ -100,6 +102,7 @@ def folder_items(root):
     if not root.is_dir():
         raise UserError("That folder isn't available. If it's on a card or drive, connect it again.")
     for p, companions in pairs.together(visible_files(root, left)):
+        stop.check()
         try:
             st = p.stat()
         except OSError:
@@ -138,6 +141,7 @@ def takeout_index(entries):
     """Map (folder, photo title, copy number) to details. entries: (posix path, read function)."""
     index = {}
     for path, read in entries:
+        stop.check()
         d = takeout_details(read())
         if d:
             p = PurePosixPath(path)
@@ -246,8 +250,8 @@ class Importer:
         companions = []
         for c in item.companions:
             if self.source.managed:
-                # The JPEG of a RAW is an original too, so it's copied and compared just as carefully.
-                with open(c, "rb") as stream:
+                # The JPEG of a RAW is an original too, so it's copied and compared just as carefully. The RAW has its name by now, so there's no stopping here.
+                with stop.after(), open(c, "rb") as stream:
                     companions.append(str(files.save_stream(stream, folder, path.stem + c.suffix, c.stat().st_mtime, used=self.used)[0]))
             else:
                 companions.append(str(c))
@@ -293,6 +297,7 @@ class Importer:
 
     def wanted(self, item):
         """Whether a file is a photo or a video, by what's inside it. The person gets to see each one that isn't, and why."""
+        stop.check()
         first = None if item.left else item.head()
         item.kind, reason = (None, item.left) if item.left else formats.accept(item.name, first)
         if not item.kind:
@@ -319,12 +324,13 @@ class Importer:
 
     def from_camera(self):
         """Download over USB one file at a time, then store each like any other import."""
-        temp = settings.DATA_DIR / "camera"
+        temp = settings.DATA_DIR / CAMERA
         shutil.rmtree(temp, ignore_errors=True)
         temp.mkdir(parents=True)
         total = n = 0
+        coming = stop.arriving(helper.stream("camera-fetch", self.source.location, temp, lines=[f"{size}\t{key}" for key, size in self.origins]))
         try:
-            for out in helper.stream("camera-fetch", self.source.location, temp, lines=[f"{size}\t{key}" for key, size in self.origins]):
+            for out in coming:
                 if "total" in out:
                     total, self.notes = out["total"], {k: True for k in ("icloud", "empty") if out.get(k)}
                 if "key" not in out:
@@ -343,7 +349,27 @@ class Importer:
                         self.attempt(item)
                 path.unlink(missing_ok=True)
         finally:
+            # First, so nothing is still being saved in there.
+            coming.close()
             shutil.rmtree(temp, ignore_errors=True)
+
+
+def stopped(job, result=None):
+    """End an import because its owner asked. What arrived stays. Without a result it hadn't begun, or the app was closed before it could tell."""
+    from . import sources
+    source = Source.objects.get(id=job.params["source"])
+    if result is None:
+        added = source.media.filter(id__gt=job.params["before"]).count() if "before" in job.params else job.result.get("added", 0)
+        result = {"added": added, "duplicates": 0, "problems": []}
+    Job.objects.filter(id=job.id).update(state=Job.STOPPED, message="", result={**result, **sources.get(source.kind).left(source)})
+
+
+def clear(trip):
+    """Remove the copy an import was making when the app closed. It never got its real name, so nothing refers to it."""
+    for kind in ("photo", "video"):
+        for p in files.originals_dir(trip, kind).glob(".*.part"):
+            p.unlink(missing_ok=True)
+    shutil.rmtree(settings.DATA_DIR / CAMERA, ignore_errors=True)
 
 
 def shorten(problems):
@@ -360,16 +386,19 @@ def shorten(problems):
 def run(source, progress, only=None):
     # They describe their files with what's in here.
     from . import sources
-    kind, imp, lost = sources.get(source.kind), Importer(source, progress), None
+    kind, imp, ended = sources.get(source.kind), Importer(source, progress), None
     source.only, before = only, source.media.order_by("-id").values_list("id", flat=True).first() or 0
     try:
         kind.bring(imp)
-    except Lost as e:
-        lost = e
+    except (Lost, stop.Stopped) as e:
+        ended = e
     imp.problems = shorten(imp.problems)
     source.skipped = imp.problems
     source.save()
-    if lost:
-        raise Lost(f"{lost} {f'{imp.added:,} added so far.' if imp.added else 'Nothing was added.'} Import again to carry on.")
+    if isinstance(ended, stop.Stopped):
+        # Looking at what phones left out would only make someone wait who wants something else to happen.
+        return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems, **imp.notes}
+    if ended:
+        raise Lost(f"{ended} {f'{imp.added:,} added so far.' if imp.added else 'Nothing was added.'} Import again to carry on.")
     left_out = kind.phone and sources.lost.summary(source.trip, source.media.filter(id__gt=before), source.kind == Source.PHONE)
     return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems, **imp.notes, **({"lost": left_out} if left_out else {})}
