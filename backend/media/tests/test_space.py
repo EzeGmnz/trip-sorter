@@ -739,6 +739,28 @@ class LockTest(SorterTest):
         self.assert_freed(3)
         self.assertEqual([p for p in self.card.rglob("*") if p.is_file()], [])
 
+    def test_a_pair_on_two_cards_of_one_name(self):
+        """The camera saved the RAW on one card and its JPEG on the other. Which card is in doesn't say which one the missing file is on."""
+        raw, jpeg, note = self.pair()
+        note.unlink()
+        self.bring_in()
+        other = self.root / "OTHER" / "DCIM"
+        other.mkdir(parents=True)
+        jpeg.rename(other / jpeg.name)
+        self.finish_and_upload(*["album"] * 4)
+        for missing in (jpeg.name, raw.name):
+            with self.subTest(missing=missing):
+                there = {p for p in self.root.rglob("PAIR.*") if "ws" not in p.parts}
+                found = space.check(self.trip, quiet)
+                self.assertEqual(found["count"], 3)
+                self.assertIn({"file": raw.name, "problem": f"{missing} isn't on this card. It may be on another card, so all of it stays"}, [{k: p[k] for k in ("file", "problem")} for p in found["problems"]])
+                self.assertEqual({p for p in self.root.rglob("PAIR.*") if "ws" not in p.parts}, there)
+                if missing == jpeg.name:
+                    self.card.rename(self.root / "FIRST")
+                    (self.root / "OTHER").rename(self.card)
+                    for p in self.originals:
+                        shutil.copy2(self.root / "FIRST/DCIM" / p.name, self.card / "DCIM")
+
     def test_a_hidden_name_is_only_forgotten_once_the_file_was_seen(self):
         """The card is pulled out while a file has its hidden name, and another card of the same camera is in when the app starts."""
         self.finish_and_upload("album", "album", "album")

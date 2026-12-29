@@ -586,10 +586,15 @@ def on_card(source, items, tick):
     for m in items:
         tick(m)
         doubt = next((e for e, _, known in companions_there(m, kinds) if not known and m.source_id == source.id and len(near(m, e) or ()) > 1), None)
-        there = [f for f in files_of(m, source, kinds) if not f.missing()]
+        every = files_of(m, source, kinds)
+        there = [f for f in every if not f.missing()]
+        gone = next((f for f in every if f not in there), None)
         bad = next((f for f in there if not same_as_mac(f, root)), None)
         if doubt:
             why[m] = f"There's more than one {doubt} file next to it, and the app can't tell which one this Mac has, so all of them stay"
+        elif there and gone:
+            # Cards of one camera have the same name, and it can save a RAW on one and its JPEG on the other.
+            why[m] = f"{gone.name} isn't on this card. It may be on another card, so all of it stays"
         elif there and not bad:
             good[m] = there
         elif there:
