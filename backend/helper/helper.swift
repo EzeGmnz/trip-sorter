@@ -59,8 +59,20 @@ func vision() {
 
 // MARK: still: a photo that Python can't open, like JPEG XL or a RAW without a picture inside, as a plain one with normal colors.
 
-/// Stops a damaged file from keeping everyone waiting forever.
-func giveUp(after seconds: Double) { DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { fail("It took too long to open, so it may be damaged") } }
+/// Stops a damaged file from keeping everyone waiting forever. Calling it again gives more time.
+final class Patience: @unchecked Sendable {
+    static let shared = Patience()
+    private let lock = NSLock()
+    private var end = Date.distantFuture
+    private init() {
+        Thread.detachNewThread { while true { Thread.sleep(forTimeInterval: 1); if self.over { fail("It took too long to open, so it may be damaged") } } }
+    }
+    private var over: Bool { lock.lock(); defer { lock.unlock() }; return Date() > end }
+    func set(_ seconds: Double) { lock.lock(); end = Date().addingTimeInterval(seconds); lock.unlock() }
+}
+func giveUp(after seconds: Double) { Patience.shared.set(seconds) }
+/// Getting a video ready can take several times as long as it plays, on a busy Mac.
+func giveUp(playing seconds: Double) { giveUp(after: 300 + (seconds.isFinite ? min(max(seconds, 0), 86400) : 0) * 10) }
 
 func still(_ path: String, _ out: String, _ most: Int) {
     giveUp(after: 120)
@@ -89,11 +101,12 @@ func still(_ path: String, _ out: String, _ most: Int) {
 // MARK: video
 
 func video(_ path: String, _ folder: String, _ count: Int) async throws {
-    giveUp(after: 3600)
+    giveUp(after: 120)
     let asset = AVURLAsset(url: URL(fileURLWithPath: path))
     guard let track = try await asset.loadTracks(withMediaType: .video).first else { fail("No video track") }
     let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
     let shown = size.applying(transform), seconds = try await asset.load(.duration).seconds
+    giveUp(playing: seconds)
     var out: [String: Any] = ["duration": seconds, "width": Int(abs(shown.width)), "height": Int(abs(shown.height))]
     for item in try await asset.load(.metadata) {
         guard let id = item.identifier?.rawValue else { continue }
@@ -186,7 +199,10 @@ func videoShare(_ path: String, _ out: String) async throws {
 // A copy at full size that plays everywhere: H.264 with normal colors and no personal details to share, or HEVC that keeps HDR and everything else.
 func videoConvert(_ path: String, _ out: String, _ sharing: Bool) async throws {
     let preset = sharing ? AVAssetExportPresetHighestQuality : AVAssetExportPresetHEVCHighestQuality
-    guard let session = AVAssetExportSession(asset: AVURLAsset(url: URL(fileURLWithPath: path)), presetName: preset) else { fail("This video can't be converted") }
+    giveUp(after: 120)
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    giveUp(playing: try await asset.load(.duration).seconds)
+    guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { fail("This video can't be converted") }
     session.shouldOptimizeForNetworkUse = true
     if sharing { session.metadataItemFilter = .forSharing() }
     try await session.export(to: URL(fileURLWithPath: out), as: out.hasSuffix(".mp4") ? .mp4 : .mov)

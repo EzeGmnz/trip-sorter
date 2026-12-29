@@ -35,10 +35,7 @@ def tags(path):
         f.seek(0)
         if first.startswith(b"FUJIFILM"):
             # Its JPEG holds everything the camera recorded.
-            f.seek(84)
-            at, size = (int.from_bytes(f.read(4), "big") for _ in range(2))
-            f.seek(at)
-            return of_exif(Image.open(io.BytesIO(f.read(min(size, 100 << 20))), formats=formats.PILLOW).getexif())
+            return of_exif(Image.open(io.BytesIO(fuji(f)), formats=formats.PILLOW).getexif())
         if first[4:8] == b"ftyp":
             # Canon's newest keeps three lists of tags in boxes of their own, in one that starts with this ID.
             for start, stop in formats.inside(f, (0, formats.size_of(f)), b"moov", b"uuid"):
@@ -55,6 +52,14 @@ def tags(path):
     from .files import embedded_jpeg
     data = embedded_jpeg(path)
     return of_exif(Image.open(io.BytesIO(data), formats=formats.PILLOW).getexif()) if data else ({}, {}, {})
+
+
+def fuji(f):
+    """The JPEG in a Fuji RAW, which says where it is. Searching for it can find one in the sensor data by chance."""
+    f.seek(84)
+    at, size = (int.from_bytes(f.read(4), "big") for _ in range(2))
+    f.seek(at)
+    return f.read(min(size, 100 << 20))
 
 
 def of_exif(exif):
@@ -93,11 +98,16 @@ def look(path):
     longest, found = 0, []
     try:
         with open(path, "rb") as f:
+            first = f.read(4)
+            f.seek(0)
             tiff = as_tiff(f)
             for ifd in lists(tiff) if tiff else ():
                 width, height, kind = (one(ifd.get(t)) or 0 for t in (256, 257, 262))
                 if kind in SENSOR:
                     longest = max(longest, width, height)
+                elif kind == 0 and tiff is not f:
+                    # Panasonic has tags of its own for this.
+                    longest = max(longest, one(ifd.get(2)) or 0, one(ifd.get(3)) or 0) if first == b"IIU\0" else longest
                 elif one(ifd.get(259)) in (6, 7) and len(ifd.get(273) or ()) == 1 and ifd.get(279):
                     found.append((max(width, height), ifd[273][0], ifd[279][0]))
     except (OSError, SyntaxError, ValueError, TypeError, KeyError, IndexError):
@@ -119,9 +129,16 @@ def picture(path, min_width=0):
         with open(path, "rb") as f:
             f.seek(at)
             return f.read(size)
+    if formats.ending(path) == ".raf":
+        with open(path, "rb") as f:
+            return fuji(f)
     return embedded_jpeg(path, min_width)
 
 
 def too_small(size, path):
     """Whether a RAW's own JPEG is only a small preview. Then the photo has far more to show."""
-    return max(size) < look(path)[0] * .6
+    longest = look(path)[0]
+    if not longest and formats.ending(path) == ".cr2":
+        # Canon's older ones only say how large the photo is among the shooting details.
+        longest = max((v for v in map(tags(path)[1].get, (40962, 40963)) if isinstance(v, int)), default=0)
+    return max(size) < longest * .6

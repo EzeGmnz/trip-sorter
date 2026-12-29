@@ -1,8 +1,11 @@
 """Opens and converts any video. macOS does most of it, because it's faster and knows Apple's formats best. FFmpeg does the rest."""
 import json
 import logging
+import os
+import select
 import subprocess
 import sys
+import tempfile
 
 from django.conf import settings
 
@@ -10,8 +13,8 @@ from . import formats, helper
 from .auth import UserError
 
 logger = logging.getLogger(__name__)
-# Longer than getting a long 4K video ready takes, so only one that's stuck reaches it.
-PATIENCE = 3600
+# FFmpeg says it's still working every second or so. After this many seconds of silence it's stuck.
+PATIENCE = 120
 
 
 def read(path, folder, count):
@@ -53,14 +56,28 @@ def convert(path, out, private, created=None):
 
 
 def ffmpeg(*args):
+    with tempfile.TemporaryFile() as notes:
+        p = subprocess.Popen([sys.executable, "-m", "media.ffmpeg", *map(str, args)], cwd=settings.BASE_DIR, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=notes)
+        said = b""
+        try:
+            while True:
+                if not select.select([p.stdout], [], [], PATIENCE)[0]:
+                    raise UserError("It took too long to open, so it may be damaged")
+                if not (more := os.read(p.stdout.fileno(), 1 << 16)):
+                    break
+                said += more
+        finally:
+            if p.poll() is None and not said.strip():
+                p.kill()
+            p.stdout.close()
+            p.wait()
+        notes.seek(0)
+        reason = notes.read().decode(errors="replace").strip().splitlines()
     try:
-        r = subprocess.run([sys.executable, "-m", "media.ffmpeg", *map(str, args)], cwd=settings.BASE_DIR, capture_output=True, text=True, timeout=PATIENCE)
-        out = json.loads(r.stdout.splitlines()[-1])
-    except subprocess.TimeoutExpired:
-        raise UserError("It took too long to open, so it may be damaged")
-    except (IndexError, ValueError):
-        raise UserError("It's so damaged that it can't be opened. If the camera, card or phone still has it, copy it again.")
+        out = json.loads(said)
+    except ValueError:
+        out = {"error": "It's so damaged that it can't be opened. If the camera, card or phone still has it, copy it again."}
     if "error" in out:
-        logger.warning("FFmpeg couldn't open a video: %s", (r.stderr.strip().splitlines() or ["no reason given"])[-1])
+        logger.warning("FFmpeg couldn't open a video: %s", (reason or ["no reason given"])[-1])
         raise UserError(out["error"])
     return out

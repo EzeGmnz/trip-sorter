@@ -6,9 +6,11 @@
     python -m media.ffmpeg convert <path> <out> <options as JSON>
 """
 import json
+import os
 import re
 import sys
 import tempfile
+import time
 from fractions import Fraction
 from itertools import count as numbers
 from pathlib import Path
@@ -24,6 +26,17 @@ MOST_PIXELS = 100_000_000
 SMOOTH = 60
 CLOCK = Fraction(1, 90000)
 RATE = 48000
+
+
+LAST = 0
+
+
+def alive():
+    """Tell the app this is still getting somewhere. Without a word for a while, it stops waiting."""
+    global LAST
+    if __name__ == "__main__" and time.monotonic() - LAST > 1:
+        LAST = time.monotonic()
+        print(flush=True)
 
 
 class Video:
@@ -48,7 +61,11 @@ class Video:
     def count(self):
         """How long it is, when it doesn't say, like a recording that was interrupted."""
         self.file.seek(0)
-        return float(max((p.pts for p in self.file.demux(self.stream) if p.pts is not None), default=0) * self.stream.time_base)
+        last = 0
+        for p in self.file.demux(self.stream):
+            alive()
+            last = max(last, p.pts or 0)
+        return float(last * self.stream.time_base)
 
     def fit(self, most):
         """Its size with a longest side of at most this, in even numbers, which every player needs."""
@@ -84,6 +101,7 @@ class Video:
         """Pictures at even distances, for the strip and the cover."""
         graph, out = self.shown(self.fit(2048), temp, "rgb24"), []
         for i in range(count):
+            alive()
             at = self.seconds * (i + .5) / count
             try:
                 self.file.seek(int(at * av.time_base))
@@ -130,6 +148,7 @@ class Video:
                     made.mux(voice.encode(f))
 
             for packet in self.file.demux(streams):
+                alive()
                 try:
                     got = packet.decode()
                 except av.FFmpegError:
@@ -190,9 +209,13 @@ def convert(path, out, options):
 if __name__ == "__main__":
     command, path, target, last = sys.argv[1:]
     try:
-        av.logging.set_level(av.logging.PANIC)
+        # Its decoders report damage from threads of their own. Through Python, they and the main thread can wait for each other forever.
+        av.logging.restore_default_callback()
+        av.logging.set_libav_level(av.logging.PANIC)
         answer = video(path, target, int(last)) if command == "video" else convert(path, target, json.loads(last))
     except Exception as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         answer = {"error": str(e) if isinstance(e, formats.Unreadable) else "It's damaged, or it's a kind of video this app can't open"}
-    print(json.dumps(answer))
+    print(json.dumps(answer), flush=True)
+    # Everything's written. Closing damaged videos tidily is one more chance to get stuck.
+    os._exit(0)

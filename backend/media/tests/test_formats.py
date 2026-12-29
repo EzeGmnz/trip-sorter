@@ -163,6 +163,14 @@ class OpenTest(SorterTest):
         with mock.patch("media.helper.run", side_effect=AssertionError):
             near(self, seen(self.look("full.dng", samples.dng((1200, 800)))), CORNERS)
 
+    def test_a_phone_knows_how_it_was_held(self):
+        """Some cameras mark every photo as horizontal, so theirs is worked out. That would only turn a phone's the wrong way."""
+        for name, make in (("phone.dng", "samsung"), ("camera.dng", "NIKON")):
+            (self.card / name).parent.mkdir(exist_ok=True)
+            (self.card / name).write_bytes(samples.dng((1200, 800), make=make))
+        self.bring_in()
+        self.assertEqual({m.filename: m.orientation_source for m in Media.objects.all()}, {"phone.dng": "camera", "camera.dng": ""})
+
     def test_a_dng_under_another_name_is_still_raw(self):
         p = self.root / "a.tif"
         p.write_bytes(samples.dng((1200, 800)))
@@ -250,7 +258,7 @@ class BrokenTest(SorterTest):
         p = samples.clip(self.root / "a.mkv")
         with mock.patch("media.video.PATIENCE", .01), self.assertRaisesRegex(UserError, "too long"):
             video.read(p, self.root, 2)
-        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=-11, stdout="", stderr="")), self.assertRaisesRegex(UserError, "damaged"):
+        with mock.patch("sys.executable", "/usr/bin/false"), self.assertRaisesRegex(UserError, "damaged"):
             video.ffmpeg("video", p, self.root, 2)
 
 
@@ -276,7 +284,7 @@ class ImportTest(SorterTest):
         many = [{"file": f"{i}.txt", "problem": "no", "left": True} for i in range(130)] + [{"file": f"{i}.jpg", "problem": "bad"} for i in range(130)]
         short = importer.shorten(many)
         self.assertEqual(len(short), 100 + 130 + 1)
-        self.assertEqual(short[-1], {"file": "30 more", "problem": "no", "left": True})
+        self.assertEqual(short[-1], {"file": "30 more", "problem": "no", "left": True, "more": 30})
 
     def test_wrong_and_unknown_names(self):
         home = self.root / "in"

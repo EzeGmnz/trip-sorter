@@ -80,7 +80,7 @@ def tiff(orientation=1):
                           279: (4, im.width * im.height * 3), 34665: (4, t.tags(detail))}))
 
 
-def dng(preview=None, size=(1200, 800), orientation=1):
+def dng(preview=None, size=(1200, 800), orientation=1, make="TEST"):
     """A DNG as Android's camera saves it: plain sensor data, and maybe a small JPEG to look at. The scene is gray, with a bright left half."""
     t, (main, detail) = Tiff(), shot(orientation)
     w, h = size
@@ -92,7 +92,7 @@ def dng(preview=None, size=(1200, 800), orientation=1):
     if preview:
         data = jpeg(preview)
         subs.append(t.tags({254: (4, 1), 256: (4, preview[0]), 257: (4, preview[1]), 258: (3, (8, 8, 8)), 259: (3, 7), 262: (3, 6), 273: (4, t.blob(data)), 277: (3, 3), 278: (4, preview[1]), 279: (4, len(data))}))
-    return t.done(t.tags({**main, 254: (4, 1), 330: (4, subs), 34665: (4, t.tags(detail)), 50706: (1, (1, 4, 0, 0)), 50708: (2, "TEST CAM"), 50721: (10, (1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1)),
+    return t.done(t.tags({**main, 271: (2, make), 254: (4, 1), 330: (4, subs), 34665: (4, t.tags(detail)), 50706: (1, (1, 4, 0, 0)), 50708: (2, "TEST CAM"), 50721: (10, (1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1)),
                           50728: (5, (1, 1, 1, 1, 1, 1)), 50778: (3, 21)}))
 
 
@@ -112,10 +112,14 @@ def cr3(orientation=1):
     return box(b"ftyp", b"crx \0\0\0\1crx isom") + box(b"moov", canon) + box(b"mdat", jpeg())
 
 
+# Compressed sensor data that by chance looks like the start of a much larger JPEG. A real Fuji file had this.
+SENSOR_LIKE_JPEG = b"\xff\xd8\xff\xc0\0\x11\x08\x40\0\x60\0\x03" + bytes(400)
+
+
 def raf(orientation=1):
     """Fuji's RAW: a header that says where its JPEG is."""
     data = jpeg(exif=exif_for(orientation=orientation))
-    return (b"FUJIFILMCCD-RAW 0201".ljust(84, b"\0") + struct.pack(">II", 160, len(data))).ljust(160, b"\0") + data
+    return (b"FUJIFILMCCD-RAW 0201".ljust(84, b"\0") + struct.pack(">II", 160, len(data))).ljust(160, b"\0") + data + SENSOR_LIKE_JPEG
 
 
 def hdr(path, transfer, primaries=9, value=.5, size=(600, 400), **save):

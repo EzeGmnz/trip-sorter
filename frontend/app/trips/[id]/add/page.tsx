@@ -9,7 +9,7 @@ import { Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink } from "@/components/ui";
 import { api, type Device, type JobResult, type SourceKind } from "@/lib/api";
-import { count } from "@/lib/format";
+import { count, howMany } from "@/lib/format";
 import { isActive, useAction, useTrip, useTripId } from "@/lib/hooks";
 import styles from "./add.module.css";
 
@@ -185,12 +185,15 @@ export default function AddPage() {
 }
 
 function Result({ result, live, tripId }: { result: JobResult; live: number; tripId: number }) {
+  const left = howMany(result.problems?.filter((p) => p.left));
+  const failed = howMany(result.problems) - left;
   return (
     <div className={styles.result} role="status">
       <p>
         {result.added ? `Added ${count(result.added, "item")}.` : "Nothing new to add."}
         {!!result.duplicates && ` Left out ${count(result.duplicates, "exact copy", "exact copies")}.`}
-        {!!result.problems?.length && ` ${count(result.problems.length, "file")} had a problem.`}
+        {failed > 0 && ` ${count(failed, "file")} had a problem.`}
+        {left > 0 && ` ${count(left, "file was", "files were")} left out. You can see why under Already added.`}
         {live > 0 && ` ${count(live, "Live Photo counts", "Live Photos count")} as one each, though ${live === 1 ? "it has" : "they have"} two files.`}
       </p>
       <ButtonLink kind="primary" href={`/trips/${tripId}/sort`}>

@@ -193,7 +193,7 @@ def why(e):
         return "There wasn't enough memory to open it. Close other apps and add the same folder again."
     if any(t in text for t in ("truncated", "broken data stream", "unrecognized data stream", "end of file", "cut off", "not enough data", "extends past")):
         return "It's cut off, so part of it is missing. If the camera, card or phone still has it, copy it again."
-    if isinstance(e, (OSError, SyntaxError, struct.error, zlib.error, EOFError)) and not getattr(e, "errno", None) or "decod" in text or "invalid input" in text:
+    if isinstance(e, (OSError, SyntaxError, struct.error, zlib.error, EOFError)) and not getattr(e, "errno", None) or any(t in text for t in ("decod", "decompress", "invalid input")):
         return "It's damaged. If the camera, card or phone still has it, copy it again."
     return ""
 

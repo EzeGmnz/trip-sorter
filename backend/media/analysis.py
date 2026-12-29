@@ -153,7 +153,7 @@ def prepare(m):
     side = files.sidecar_orientation(xmp) if xmp and raw else None
     tag = exif.get("orientation", 1)
     m.live_id = exif.get("live_id", "")
-    m.orientation, m.orientation_source = (side, "sidecar") if side else (tag, "camera" if tag != 1 or not raw else "")
+    m.orientation, m.orientation_source = (side, "sidecar") if side else (tag, "camera" if tag != 1 or not raw or exif.get("phone") else "")
     with files.open_photo(m.path, 3000) as im:
         m.width, m.height = im.size
         # A JPEG can be opened at a half or a quarter of its size, which is far quicker than shrinking it afterwards.

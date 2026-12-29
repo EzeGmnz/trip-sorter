@@ -39,3 +39,6 @@ export function daysInShort(days: string[]): string {
 }
 
 export const clock = (taken: string | null) => taken?.slice(11, 16) ?? "";
+
+/** How many files a list of problems is about. */
+export const howMany = (problems: { more?: number }[] = []) => problems.reduce((sum, p) => sum + (p.more ?? 1), 0);

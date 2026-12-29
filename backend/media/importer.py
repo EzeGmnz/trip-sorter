@@ -292,7 +292,7 @@ def shorten(problems):
         count[p["problem"]] += 1
         if not p.get("left") or count[p["problem"]] <= LISTED:
             out.append(p)
-    return out + [{"file": f"{n - LISTED:,} more", "problem": reason, "left": True} for reason, n in count.items()
+    return out + [{"file": f"{n - LISTED:,} more", "problem": reason, "left": True, "more": n - LISTED} for reason, n in count.items()
                   if n > LISTED and any(p.get("left") and p["problem"] == reason for p in out)]
 
 

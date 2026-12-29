@@ -23,3 +23,18 @@ test("adding a person shows a code, a link and a QR code", async ({ page, mac })
   await expect(dialog.getByRole("img", { name: "QR code with the link" })).toBeVisible();
   expect(mac.sent("people")).toEqual([{ name: "Alex" }]);
 });
+
+test("files that were left out say why", async ({ page, mac }) => {
+  const reason = "It's a document, not a photo or a video";
+  mac.sources[0].problems = [
+    { file: "P9.jpg", problem: "It's cut off" },
+    { file: "notes.txt", problem: reason, left: true },
+    { file: "30 more", problem: reason, left: true, more: 30 },
+  ];
+  await page.goto("/trips/1/add");
+  await expect(page.getByText("1 file had a problem")).toBeVisible();
+  await expect(page.getByText(reason).first()).toBeHidden();
+  await page.getByText("31 files left out").click();
+  await expect(page.getByText(`notes.txt: ${reason}`)).toBeVisible();
+  await expect(page.getByText("P9.jpg")).toBeHidden();
+});

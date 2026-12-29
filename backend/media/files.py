@@ -23,6 +23,7 @@ register_heif_opener()
 Image.MAX_IMAGE_PIXELS = formats.MOST_PIXELS
 
 CHUNK = 4 << 20
+PHONES = ("apple", "samsung", "google", "xiaomi", "redmi", "oneplus", "huawei", "honor", "oppo", "vivo", "realme", "motorola", "nothing", "asus", "lge", "hmd")
 # How to show a photo upright, by the way its camera was held. 2, 4, 5 and 7 are also mirrored, as some front cameras do.
 ROTATE = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM, 5: Image.Transpose.TRANSPOSE,
           6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE, 8: Image.Transpose.ROTATE_90}
@@ -222,6 +223,8 @@ def read_exif(path):
     # These are already turned upright when opened.
     upright = kind in ("heif", "tiff", "jxl")
     out = {"orientation": tag if tag in ROTATE and not upright else 1, "live_id": live_id(detail.get(37500)), "camera": str(main.get(272, "")).strip("\x00 ")}
+    # Phones always record how they were held, so what one says about its RAW files needs no check.
+    out["phone"] = str(main.get(271, "")).strip("\x00 ").lower().startswith(PHONES)
     stamp = detail.get(36867) or main.get(36867) or main.get(306)
     try:
         out["taken_at"] = datetime.strptime(str(stamp)[:19], "%Y:%m:%d %H:%M:%S")
