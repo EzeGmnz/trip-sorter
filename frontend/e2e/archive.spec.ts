@@ -57,7 +57,7 @@ test("the size says if it fits, and only the album can go", async ({ page, mac }
 
 test("an archive on a drive that's away still says where it is", async ({ page, mac }) => {
   mac.archives.archives = [
-    { id: 4, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: false, whole: false, files: 12, originals: true, archived_at: "2024-03-01T10:20:00", checked_at: null, problems: [{ file: "P1.NEF", problem: "It isn't available here" }], damage: [], away: { files: 0, bytes: 0, lost: 0 } },
+    { id: 4, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: false, whole: false, files: 12, originals: true, archived_at: "2024-03-01T10:20:00", checked_at: null, problems: [{ file: "P1.NEF", problem: "It isn't available here" }], damage: [], away: { files: 0, bytes: 0, lost: 0, without: [], needed: false } },
   ];
   await page.goto("/trips/1/finish");
   await expect(page.getByText("12 files, with the originals, archived 1 Mar 2024 at 10:20. The drive isn't connected now.")).toBeVisible();
@@ -81,7 +81,7 @@ test("nothing can be archived before the folders are made, or on a server", asyn
 test("what's on the drive goes to the Trash after a check and three confirmations, and comes back", async ({ page, mac }) => {
   mac.archives.drives = [drive({ left: { album: 0, originals: 0 } })];
   mac.archives.on_camera = 3;
-  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0 } }];
+  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0, without: [], needed: false } }];
   await page.goto("/trips/1/finish");
   await page.getByText("Free up this Mac").click();
   await expect(page.getByText("3 files of this trip may still be on the camera or card.")).toBeVisible();
@@ -112,12 +112,16 @@ test("what's on the drive goes to the Trash after a check and three confirmation
 
 test("photos that only a drive has can come from the card instead, and an edited file that's lost can be let go", async ({ page, mac }) => {
   mac.archives.drives = [drive({ left: { album: 0, originals: 0 } })];
-  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 3, bytes: 8e6, lost: 1 } }];
+  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 3, bytes: 8e6, lost: 1, without: [{ file: "P1.jpg", problem: "You edited it in Album", left: true }], needed: true } }];
   await page.goto("/trips/1/finish");
   await expect(page.getByRole("button", { name: "Bring back to this Mac" })).toBeVisible();
   await expect(page.getByRole("button", { name: /instead/ })).toHaveCount(0);
-  await page.getByRole("button", { name: "Go on without 1 edited file" }).click();
+  await page.getByText("1 file you'd go on without").click();
+  await expect(page.getByText("P1.jpg: You edited it in Album")).toBeVisible();
+  await expect(page.getByText("To finish it again, bring them back first.")).toBeVisible();
+  await page.getByRole("button", { name: "Go on without 1 file" }).click();
   await expect(page.getByRole("button", { name: /Go on without/ })).toHaveCount(0);
+  await expect(page.getByText("you'd go on without")).toHaveCount(0);
 
   mac.archives.offered = { source: 1, label: "NIKON D5600" };
   // Also without the drive, because it may be the reason to ask for them.
@@ -129,10 +133,19 @@ test("photos that only a drive has can come from the card instead, and an edited
   expect(mac.sent("trips/1/archive")).toEqual([{ action: "without", archive: 1 }, { action: "instead" }]);
 });
 
+test("nothing waits for a note that only a lost drive has, and it's listed by name", async ({ page, mac }) => {
+  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: false, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 1, bytes: 2e3, lost: 1, without: [{ file: "P1.xmp", problem: "It stood next to a photo that's here", left: true }], needed: false } }];
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("The trip can be finished without it.")).toBeVisible();
+  await page.getByText("1 file you'd go on without").click();
+  await expect(page.getByText("P1.xmp: It stood next to a photo that's here")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Go on without 1 file" })).toBeEnabled();
+});
+
 test("files that the app doesn't know are named, and never pass for archived", async ({ page, mac }) => {
   mac.archives.drives = [drive({ left: { album: 0, originals: 0 } })];
   mac.archives.others = [{ file: "Album/P1-Edit.psd", problem: "The app didn't import or make it, so it isn't copied to the drive", left: true }];
-  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0 } }];
+  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0, without: [], needed: false } }];
   await page.goto("/trips/1/finish");
   await page.getByText("Not on the drive: 1 file").click();
   await expect(page.getByText("Album/P1-Edit.psd")).toBeVisible();
@@ -141,7 +154,7 @@ test("files that the app doesn't know are named, and never pass for archived", a
 
 test("originals in linked folders only go when they're included, and their folders are named", async ({ page, mac }) => {
   mac.archives.drives = [drive({ left: { album: 0, originals: 0 } })];
-  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0 } }];
+  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0, without: [], needed: false } }];
   await page.goto("/trips/1/finish");
   await page.getByText("Free up this Mac").click();
   const include = page.getByRole("checkbox", { name: "Include originals in linked folders" });
@@ -170,7 +183,7 @@ test("originals in linked folders only go when they're included, and their folde
 
 test("a check from before never leads to the Trash, and an archive of only the album doesn't either", async ({ page, mac }) => {
   mac.archives.drives = [drive()];
-  const kept = { id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 143, originals: false, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0 } };
+  const kept = { id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 143, originals: false, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0, without: [], needed: false } };
   mac.archives.archives = [kept];
   mac.job("remove-check", { files: 400, bytes: 8e9, token: "t0", problems: [] });
   await page.goto("/trips/1/finish");

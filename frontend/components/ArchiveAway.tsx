@@ -6,7 +6,7 @@ import { count, formatSize } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
 import { Dialog } from "./Dialog";
 import { Places } from "./LinkedRejects";
-import { howMany, Problems } from "./Problems";
+import { Files, howMany, Problems } from "./Problems";
 import { Button } from "./ui";
 import styles from "./ArchiveDrive.module.css";
 
@@ -18,7 +18,7 @@ const PAUSE = 900;
 
 /** What of a trip is only on this drive, and the way back. */
 export function OnlyThere({ archive: a, offered, busy, ask }: { archive: Archive; offered: Archives["offered"]; busy: boolean; ask: (body: object) => Promise<unknown> }) {
-  const { files, bytes, lost } = a.away;
+  const { files, bytes, lost, without, needed } = a.away;
   if (!files) return null;
   return (
     <>
@@ -26,7 +26,7 @@ export function OnlyThere({ archive: a, offered, busy, ask }: { archive: Archive
         <strong>
           {count(files, "file is", "files are")} only on {a.name} now.
         </strong>{" "}
-        That&apos;s {formatSize(bytes)}. You can still look through the trip and sort it here. To finish it again, bring {files === 1 ? "it" : "them"} back first{a.connected ? "" : `, with ${a.name} connected`}.
+        That&apos;s {formatSize(bytes)}. You can still look through the trip and sort it here. {needed ? `To finish it again, bring ${files === 1 ? "it" : "them"} back first${a.connected ? "" : `, with ${a.name} connected`}.` : `The trip can be finished without ${files === 1 ? "it" : "them"}.`}
       </p>
       <div className="actions">
         <Button onClick={() => void ask({ action: "back", archive: a.id })} disabled={busy || !a.connected}>
@@ -34,7 +34,7 @@ export function OnlyThere({ archive: a, offered, busy, ask }: { archive: Archive
         </Button>
         {lost > 0 && (
           <Button onClick={() => void ask({ action: "without", archive: a.id })} disabled={busy}>
-            Go on without {count(lost, "edited file")}
+            Go on without {count(lost, "file")}
           </Button>
         )}
         {offered && (
@@ -43,6 +43,7 @@ export function OnlyThere({ archive: a, offered, busy, ask }: { archive: Archive
           </Button>
         )}
       </div>
+      <Files files={without} title={(n) => `${n} you'd go on without`} left />
     </>
   );
 }

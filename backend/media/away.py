@@ -19,7 +19,7 @@ from django.conf import settings
 
 from django.core import signing
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 from . import archive, choices, drives, files, finish, helper, importer, linked, space, stop, system, tell
 from .auth import UserError
@@ -82,11 +82,18 @@ def made_again(trip):
     return [r.id for r in rows if r.copy.sha256 in known and (not r.media or os.path.exists(r.media.path))]
 
 
+def beside(trip):
+    """Files that stood next to a photo that's here itself, like notes from Lightroom. Nothing waits for those, but they're still only on a drive, so they stay
+    listed until they're back or the owner goes on without them. As ids of rows."""
+    rows = trip.away.filter(gone=True, copy__role=BESIDE).exclude(media__state=Media.AWAY).select_related("media")
+    return [r.id for r in rows if r.media.state == Media.TRASHED or os.path.exists(r.media.path)]
+
+
 def still_needed(trip, live, votes):
     """What finishing needs from a drive. A photo that's a No by now can stay there, so a drive that's lost doesn't stop everything for good. What was in
     Album for it isn't needed anymore."""
     no = [m.id for m in live if m.state == Media.AWAY and votes.get(m.still_id or m.id) == Vote.REJECT]
-    rows = trip.away.exclude(media__in=no).exclude(id__in=made_again(trip))
+    rows = trip.away.exclude(media__in=no).exclude(id__in=[*made_again(trip), *beside(trip)])
     # A title picture alone is only made again.
     return rows if not no or rows.exclude(media=None).exists() else rows.none()
 
@@ -589,17 +596,21 @@ def fetch(trip, a, held, rows, progress, out, problems):
                     out["lost"].append(r.id)
                     why += ". It's a version you edited in Album. " + ("Move the other one somewhere else first, and then bring this one back" if os.path.lexists(r.path) else
                                                                        "If it's still in the Trash, put it back from there")
+            elif r.copy.role == BESIDE and isinstance(e, (UserError, FileNotFoundError)):
+                out["lost"].append(r.id)
             problems.append({"file": Path(r.path).name, "problem": why})
 
 
 def lost(archive, connected):
-    """Edited files of Album that the last try couldn't bring back from this drive. While it isn't connected, all of those whose photo is here."""
+    """What the owner can go on without: edited files of Album, and files that stood next to a photo that's here. Those that the last try couldn't bring back
+    from this drive, and while it isn't connected all of them."""
     job = archive.trip.jobs.filter(kind="bring-back", state=Job.DONE, params__archive=archive.id).order_by("-id").first()
-    rows, ids = archive.trip.away.filter(copy__archive=archive, copy__role=ALBUM), set((job.result or {}).get("lost", []) if job else [])
-    if not connected and (here := rows.filter(gone=True).exclude(media__state=Media.AWAY)).exists():
+    near = beside(archive.trip)
+    rows, ids = archive.trip.away.filter(Q(copy__role=ALBUM) | Q(id__in=near), copy__archive=archive), set((job.result or {}).get("lost", []) if job else [])
+    if not connected and (here := rows.filter(gone=True, copy__role=ALBUM).exclude(media__state=Media.AWAY)).exists():
         known = made(archive.trip)
         ids |= {i for i, sha in here.values_list("id", "copy__sha256") if sha not in known}
-    return rows.filter(id__in=ids)
+    return rows.filter(id__in=ids if connected else ids | set(near))
 
 
 def copy_back(row, home, held, users):
@@ -647,8 +658,13 @@ def to_linked(stream, path, exact, names):
 
 def told(a, connected):
     """What's only on this archive's drive."""
-    rows = a.trip.away.filter(copy__archive=a, gone=True)
-    return {"files": rows.count(), "bytes": rows.aggregate(size=Sum("copy__size"))["size"] or 0, "lost": lost(a, connected).count()}
+    trip, rows = a.trip, a.trip.away.filter(copy__archive=a, gone=True)
+    if not rows.exists():
+        return {"files": 0, "bytes": 0, "lost": 0, "without": [], "needed": False}
+    without = [{"file": Path(r.path).name, "problem": "You edited it in Album" if r.copy.role == ALBUM else "It stood next to a photo that's here", "left": True}
+               for r in lost(a, connected).select_related("copy", "media").order_by("path")]
+    return {"files": rows.count(), "bytes": rows.aggregate(size=Sum("copy__size"))["size"] or 0, "lost": len(without), "without": importer.shorten(without),
+            "needed": still_needed(trip, trip.media.filter(state=Media.AWAY), choices.decided(trip)).filter(copy__archive=a).exists()}
 
 
 def offered(trip):

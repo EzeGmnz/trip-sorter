@@ -451,7 +451,7 @@ def lock(trip):
     again = "Finish again and upload the album, then the camera can be freed."
     if finish.made_from(trip) is None:
         return f"The app doesn't know which photos were there when the trip was finished. {again}"
-    if rows := trip.away.filter(gone=True):
+    if rows := trip.away.filter(gone=True).exclude(id__in=away.beside(trip)):
         return f"This Mac's copies are {away.where(rows)} The camera is only freed after comparing it with them here."
     missing = without_copy(trip)
     if broken := [m for m in missing if m.error]:
@@ -818,7 +818,13 @@ def on_card_hidden(trip):
 
 def recover_card(trip):
     """Settle those whose card is there, and say what became of each."""
-    for action in trip.actions.filter(kind="card", details__done=False).order_by("id"):
+    for action in trip.actions.filter(Q(details__done=False) | Q(details__formatted=True), kind="card").order_by("id"):
+        if action.details.pop("formatted", False):
+            if not os.path.lexists(action.details["hidden"]):
+                continue
+            # The owner said it's formatted, and it isn't.
+            action.details["done"] = False
+            action.save(update_fields=["details"])
         with transaction.atomic():
             left, became = settle_card(action)
             if not left:

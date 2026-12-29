@@ -4,7 +4,7 @@ import stat
 import struct
 import subprocess
 from pathlib import Path
-from unittest import mock
+from unittest import mock, skipUnless
 
 import cv2
 import numpy as np
@@ -13,12 +13,22 @@ from PIL import Image
 
 from media import analysis, files, finish, helper, space, system
 from media.auth import UserError
-from media.models import Media, Person, Source, Vote
+from media.management.commands import worker
+from media.models import Action, Media, Person, Source, Vote
 
 from .base import SorterTest, exif_for, picture, quiet, write_jpeg
 
 ID = "0A1B2C3D-0000-4000-8000-00000000000{}"
 SHADES = range(20, 230, 7)
+
+
+class Closed(BaseException):
+    """The app ends right here."""
+
+
+def home_of(path, folder):
+    """Where a file is, there or in Rejects."""
+    return path if Path(path).exists() else folder / Path(path).name
 
 
 def apple_note(live_id):
@@ -124,6 +134,118 @@ class LiveTest(SorterTest):
             self.assertEqual(space.trash_rejects(self.trip), {"trashed": 1, "problems": []})
         now()
         self.assertEqual((m.state, m.clip.state, len(list(bin_.iterdir()))), (Media.TRASHED, Media.TRASHED, 2))
+
+    def test_closed_at_every_step_while_a_live_photo_moves_to_rejects(self):
+        """The photo, the note next to it and the clip, with the app closed right before and after each step. Then it's opened, and finished and undone, undone at once, or
+        the rejects go to the Trash."""
+        self.closed_at_every_step(locks=False)
+
+    @skipUnless(system.MAC, "Only the Finder locks files")
+    def test_closed_at_every_step_while_a_live_photo_comes_back(self):
+        """The clip is locked, so the photo that moved already goes home again."""
+        self.closed_at_every_step(locks=True)
+
+    def closed_at_every_step(self, locks):
+        self.live()
+        self.live(2)
+        (self.phone / "IMG_1.xmp").write_text("<x/>")
+        self.add()
+        m, other = self.still(), self.trip.media.get(filename="IMG_2.JPG")
+        clip = m.clip
+        Vote.objects.create(person=self.owner, media=m, choice="reject")
+        Vote.objects.create(person=self.owner, media=other, choice="album")
+        self.assertEqual(len(m.companions), 1)
+        home = {p: Path(p).read_bytes() for p in (m.path, *m.companions, clip.path)}
+        sums = sorted(files.hash_file(p) for p in home)
+        folders = [files.rejects_dir(self.trip, k) for k in (Media.PHOTO, Media.VIDEO)]
+        bin_, at_home = self.root / "bin", clip.path
+
+        def trash(command, *args, lines=()):
+            for p in lines:
+                to = bin_ / Path(p).name
+                os.rename(p, to)
+                yield {"trashed": p, "to": str(to)}
+
+        def rejects():
+            return sorted(p.name for folder in folders if folder.exists() for p in folder.iterdir())
+
+        def closing(at):
+            """Everything the move writes, with the app closed at the nth moment before or after one of those."""
+            left = [at]
+
+            def tick():
+                # From then on nothing is written, also not by what tidies up after an error.
+                left[0] -= 1
+                if left[0] <= 0:
+                    raise Closed
+
+            def around(real):
+                def step(*args, **k):
+                    tick()
+                    out = real(*args, **k)
+                    tick()
+                    return out
+                return step
+            return [mock.patch(what, around(real)) for what, real in (("media.files.give_name", files.give_name), ("media.models.Action.save", Action.save), ("media.models.Media.save", Media.save), ("pathlib.Path.unlink", Path.unlink))]
+
+        def as_it_was(told):
+            for x in (m, clip):
+                x.refresh_from_db()
+            self.assertEqual(({p: Path(p).read_bytes() == b for p, b in home.items() if Path(p).exists()}, rejects(), told), (dict.fromkeys(home, True), [], []))
+            self.assertEqual(({m.path, *m.companions, clip.path}, m.state, clip.state), (set(home), Media.ACTIVE, Media.ACTIVE))
+
+        def finished():
+            self.trip.refresh_from_db()
+            return finish.finish(self.trip, quiet)["problems"]
+
+        def undone():
+            self.trip.refresh_from_db()
+            out = finish.undo_last(self.trip) or {}
+            return [*out.get("problems", []), *out.get("kept_edited", []), *out.get("stuck", [])]
+        for ending in ("finish", "undo", "trash"):
+            at, closed = 0, True
+            while closed:
+                at += 1
+                with self.subTest(ending=ending, at=at):
+                    closed = False
+                    bin_.mkdir(exist_ok=True)
+                    if locks:
+                        os.chflags(at_home, stat.UF_IMMUTABLE)
+                    patches = closing(at)
+                    try:
+                        for p in patches:
+                            p.start()
+                        finished()
+                    except Closed:
+                        closed = True
+                    finally:
+                        for p in patches:
+                            p.stop()
+                        if locks:
+                            os.chflags(home_of(at_home, folders[1]), 0)
+                    worker.recover()
+                    # Nothing is ever anywhere but in its place or in Rejects.
+                    self.assertEqual(sorted(files.hash_file(p) for folder in {*folders, *(Path(p).parent for p in home)} if folder.exists() for p in folder.iterdir() if p.stem == "IMG_1"), sums)
+                    if ending == "trash":
+                        with mock.patch("media.helper.stream", trash):
+                            out = space.trash_rejects(self.trip)
+                        for x in (m, clip):
+                            x.refresh_from_db()
+                        gone = {p.name: p for p in bin_.iterdir()}
+                        self.assertEqual((out["problems"], len(gone), m.state == Media.TRASHED, clip.state == Media.TRASHED), ([], *((3, True, True) if out["trashed"] else (0, False, False))))
+                        for p in home:
+                            if gone:
+                                gone[Path(p).name].rename(p)
+                        for x, paths in (m, [str(p) for p in home][:2]), (clip, [str(p) for p in home][2:]):
+                            if gone:
+                                Media.objects.filter(id=x.id).update(path=paths[0], companions=paths[1:], state=Media.ACTIVE)
+                    elif ending == "finish":
+                        self.assertEqual((finished(), rejects()), ([], sorted(Path(p).name for p in home)))
+                        for x in (m, clip):
+                            x.refresh_from_db()
+                            self.assertEqual((x.state, Path(x.path).parent.name, files.hash_file(x.path) == x.sha256), (Media.REJECTED, "Rejects", True))
+                    as_it_was(undone())
+            self.assertGreater(at, 15)
 
     def add(self, managed=True):
         self.bring_in(Source.FOLDER, self.phone, managed=managed, analyze=False)

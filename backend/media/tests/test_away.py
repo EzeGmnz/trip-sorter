@@ -138,7 +138,7 @@ class AwayTest(AwayCase):
         self.assertEqual(before.keys() - self.here().keys(), gone)
         self.nothing_lost(before)
         self.assertEqual(self.disk.files(), there)
-        self.assertEqual(archive.overview(self.trip)["archives"][0]["away"], {"files": 5, "bytes": sum(len(before[n]) for n in gone), "lost": 0})
+        self.assertEqual(archive.overview(self.trip)["archives"][0]["away"], {"files": 5, "bytes": sum(len(before[n]) for n in gone), "lost": 0, "without": [], "needed": True})
         # Nothing's left to do, and doing it again does nothing.
         self.assertEqual(self.remove(a)["removed"], 0)
         times = {r.path: r.changed for r in self.trip.away.all()}
@@ -574,6 +574,70 @@ class AwayTest(AwayCase):
         self.assertEqual(self.trip.media.filter(id__in=ids, source_deleted_at=None).count(), 0)
         self.disk.plug_in()
         self.asked_again()
+
+    def test_a_lost_drive_has_files_that_stood_next_to_photos(self):
+        """The card never had Lightroom's note, and a JPEG isn't on it anymore. Nothing waits for them once their photos are here, and they aren't forgotten."""
+        for p in (mock.patch("media.google.send", FakeGoogle()), mock.patch("media.google.time.sleep")):
+            p.start()
+            self.addCleanup(p.stop)
+        google.store("google-app.json", {"client_id": "id", "client_secret": "s"})
+        google.store("google-login.json", {"refresh_token": "r"})
+        originals = files.photo_dir(self.trip) / "Originals"
+        note, jpeg = originals / "DSC_0001.xmp", originals / "DSC_0000.JPG"
+        note.write_text("<edits/>")
+        was = {p: p.read_bytes() for p in (note, jpeg)}
+        a = self.archive()
+        self.remove(a)
+        self.disk.pull_out()
+        (self.card / "DCIM/DSC_0000.JPG").unlink()
+        self.again(away=True)
+
+        def listed():
+            mine, = self.client.get(f"/api/trips/{self.trip.id}/archive").json()["archives"]
+            return {p["file"] for p in mine["away"]["without"]}, mine["away"]["lost"], mine["away"]["needed"]
+        self.vote(["share", "album", "reject", "album", "album"])
+        for step in (finish.finish, None, finish.finish):
+            self.trip.refresh_from_db()
+            out = step(self.trip, quiet) if step else finish.undo_last(self.trip)
+            self.assertEqual(out.get("problems", []), [])
+            self.assertEqual(set(self.trip.away.values_list("path", flat=True)), {str(note), str(jpeg)})
+            self.assertEqual(listed(), ({note.name, jpeg.name}, 2, False))
+        self.trip.refresh_from_db()
+        self.assertEqual(google.upload(self.trip, quiet)["problems"], [])
+        self.trip.refresh_from_db()
+        self.assertEqual(space.lock(self.trip), "")
+        raw = self.trip.media.get(filename="DSC_0001.NEF")
+        found = space.check(self.trip, quiet)
+        self.assertIn(raw.id, found["ids"])
+        space.erase(self.trip, found["files"], quiet)
+        raw.refresh_from_db()
+        self.assertTrue(raw.source_deleted_at)
+        # The drive turns up after all.
+        self.disk.plug_in()
+        self.asked_again()
+        self.assertEqual(listed()[1], 0)
+        out = away.bring_back(self.trip, quiet, a)
+        self.assertEqual((out["back"], out["problems"], self.trip.away.count()), (2, [], 0))
+        self.assertEqual({p: p.read_bytes() for p in was}, was)
+
+    def test_going_on_without_a_file_that_stood_next_to_a_photo(self):
+        """Because the drive is lost, or because what's on it is damaged."""
+        note = files.photo_dir(self.trip) / "Originals/DSC_0001.xmp"
+        note.write_text("<edits/>")
+        a = self.archive()
+        self.remove(a)
+        there = self.disk.at / HOME / "Originals/DSC_0001.xmp"
+        there.write_text("damaged")
+        # While its photo is away too, there's nothing to go on without.
+        self.assertEqual(away.lost(self.trip.archives.get(), False).count(), 0)
+        self.assertEqual(self.ask(action="back", archive=a).status_code, 200)
+        job = self.work()
+        self.assertEqual([p["file"] for p in job.result["problems"]], [note.name])
+        self.assertEqual([r.path for r in away.lost(self.trip.archives.get(), True)], [str(note)])
+        self.assertEqual(self.ask(action="without", archive=a).status_code, 200)
+        self.assertEqual((self.trip.away.count(), there.read_text()), (0, "damaged"))
+        self.trip.refresh_from_db()
+        self.assertTrue(self.trip.finished_at)
 
     def test_the_drive_is_lost_and_the_card_has_only_some(self):
         """Then the rest is still offered, until the owner says No to it."""
