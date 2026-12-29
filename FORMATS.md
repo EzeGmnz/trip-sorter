@@ -115,7 +115,7 @@ isn't opened: the largest from phones have 200. FFmpeg runs as a program of its 
 `media/platforms.py` has every limit, where it was read and when. They're Meta's limits for posting through its API, because it publishes none for the app.
 
 - **Photos:** `Share/Feed` is up to 1440 x 1800 and `Share/Stories` up to 1440 x 2560, never enlarged, as the best JPEG under 8 MB. Shown at 1440 across after another save,
-  they keep more than the old 1080 files (SSIM .92 to .96 instead of .82 to .95 for the feed, five pictures). Shown at 1080, the two are about the same.
+  they keep more than the old 1080 files (SSIM .91 to .96 instead of .82 to .94 for the feed, five pictures). Shown at 1080, the two are about the same.
 - **Videos:** `Share/Reels` and `Share/Stories`, 1080 x 1920 HEVC in a MOV at up to 25 Mbps, cropped to 9:16 around the subject. A clip over a minute becomes several stories.
 - **Speed:** as shot, but steady. 120 and 240 a second become 60, or 30 in slow motion if the phone meant that or the owner says so. Slow motion has no sound.
 - **Sound:** AAC stereo at -14 LUFS, the whole clip changed by the same amount, with peaks at -1 dB or lower and never more than 12 dB louder.
@@ -132,7 +132,7 @@ at 1080 x 1920 in H.264, and compared with the original at that size (VMAF, high
 
 At exactly 3 and 5 Mbps two of these clips fell apart at every size (VMAF 12 to 21), and the order changed from one to the next. The clips are 1.2 seconds long and harder than most,
 the comparison is at 1080, which favors 1080, and nobody outside knows Instagram's own settings. So this is a likely default, not a fact.
-x265 instead of the Mac's encoder kept .3 to 3 more after the second encoding at 3 and 5 Mbps, but took 7 to 20 times as long.
+x265 instead of the Mac's encoder kept .1 to 3 more after the second encoding at 3 and 5 Mbps (once .4 less), but took 9 to 24 times as long.
 
 ## Colors
 
