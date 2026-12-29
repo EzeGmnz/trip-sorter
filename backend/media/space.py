@@ -112,7 +112,7 @@ def usage(trip):
         "album": folder_size(photo / "Album")[0], "album_files": len(photos), "titles": len(title_pictures), "share": folder_size(photo / "Share")[0],
         "previews": sum(folder_size(settings.CACHE_DIR / str(i))[0] for i in trip.media.values_list("id", flat=True)),
         "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0, "rejected_unconfirmed": unconfirmed(trip).count(),
-        "removable": removable(trip).exclude(state=Media.TRASHED).filter(source_deleted_at=None).count(), "leftovers": leftovers(trip).count(), "card_hidden": on_card_hidden(trip), "locked": lock(trip) if trip.finished_at else "", "later": removable(trip).filter(source_deleted_at=None).exclude(state=Media.TRASHED).exclude(id__in=freeable(trip).values("id")).count(),
+        "removable": removable(trip).exclude(state=Media.TRASHED).filter(source_deleted_at=None).count(), "leftovers": leftovers(trip).count(), "card_hidden": on_card_hidden(trip), "locked": lock(trip, photos) if trip.finished_at else "", "later": removable(trip).filter(source_deleted_at=None).exclude(state=Media.TRASHED).exclude(id__in=freeable(trip).values("id")).count(),
         "only_there": only_there(trip).count(), "rejects_there": rejects(trip).filter(id__in=removable(trip).values("id"), still=None).count(), "album_verified": bool(trip.album_verified_at),
         "linked_rejects": linked_places(trip),
     }
@@ -438,22 +438,26 @@ def leftovers(trip):
     return freeable(trip).exclude(source_deleted_at=None)
 
 
-def without_copy(trip):
-    """Photos chosen for the album that have no file in Album, although they need one. Google confirms every file that is there, so it's missing these."""
-    decided, there = choices.decided(trip), {files.same(p.stem) for p in finish.album_files(trip)[0]}
+def without_copy(trip, album=None):
+    """Photos chosen for the album that have no file in Album, although they need one. Google confirms every file that is there, so it's missing these.
+    `album` is what's in there, if it was just looked at."""
+    decided, there = choices.decided(trip), {files.same(p.stem) for p in (finish.album_files(trip)[0] if album is None else album)}
     have = {i for name, i in finish.album_names(trip).items() if files.same(name) in there}
-    return [m for m in trip.media.select_related("source", "lut").defer("fingerprint").filter(still=None).exclude(state=Media.TRASHED)
-            if decided.get(m.id) in choices.KEPT and m.id not in have and finish.copied(m, decided[m.id])]
+    shown = trip.media.filter(still=None).exclude(state=Media.TRASHED)
+    # Nearly all of thousands have one, so only the others are loaded.
+    ids = [i for i in shown.values_list("id", flat=True) if decided.get(i) in choices.KEPT and i not in have]
+    rows = shown.select_related("source", "lut").defer("fingerprint").in_bulk(ids)
+    return [m for m in (rows[i] for i in ids if i in rows) if finish.copied(m, decided[m.id])]
 
 
-def lock(trip):
+def lock(trip, album=None):
     """Why nothing on a card or camera may be freed, whatever Google confirmed, or an empty string. The owner reads it."""
     again = "Finish again and upload the album, then the camera can be freed."
     if finish.made_from(trip) is None:
         return f"The app doesn't know which photos were there when the trip was finished. {again}"
     if rows := trip.away.filter(gone=True).exclude(id__in=away.beside(trip)):
         return f"This Mac's copies are {away.where(rows)} The camera is only freed after comparing it with them here."
-    missing = without_copy(trip)
+    missing = without_copy(trip, album)
     if broken := [m for m in missing if m.error]:
         return f"{broken[0].filename} is chosen for the album but can't be opened, so Google Photos has no copy of it. The camera may have the only good one. Change its choice first."
     if missing:
