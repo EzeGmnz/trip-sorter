@@ -34,7 +34,7 @@ class LinuxTest(SorterTest):
 
     def test_nothing_is_deleted_without_a_trash_or_a_camera(self):
         kept = write_jpeg(self.root / "kept.jpg")
-        for command in (["trash"], ["camera-fetch", "x", "/tmp"], ["camera-check", "x", "/tmp"], ["camera-delete", "x"], ["something-new"]):
+        for command in (["trash"], ["camera-fetch", "x", "/tmp"], ["camera-check", "x", "/tmp"], ["camera-free", "x", "/tmp"], ["something-new"]):
             with self.assertRaises(UserError):
                 ask(*command, lines=[str(kept)])
         self.assertTrue(kept.exists())

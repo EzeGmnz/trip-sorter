@@ -233,13 +233,23 @@ def find_album(trip, client):
     return album
 
 
-def contents(album_id, client):
-    """{id: file name} of everything in an album that Google has finished receiving, in the order of the album."""
+class Processing(GoogleError):
+    """Everything is there, but Google hasn't made its videos playable yet. Until then it may not be able to give them back."""
+    def __init__(self, count):
+        super().__init__(f"Everything is uploaded, but Google is still processing {'1 video' if count == 1 else f'{count:,} videos'}, so the album isn't confirmed yet. Check again in a few minutes.")
+        self.count = count
+
+
+def contents(album_id, client, videos=None):
+    """{id: file name} of everything in an album that Google received, in the order of the album. `videos` gets how far Google is with each video."""
     found, page = {}, ""
     while True:
         got = client.json("POST", "mediaItems:search", {"albumId": album_id, "pageSize": 100, **({"pageToken": page} if page else {})})
         for item in got.get("mediaItems", []):
-            if item.get("mediaMetadata", {}).get("video", {}).get("status") != "FAILED":
+            video = item.get("mediaMetadata", {}).get("video")
+            if videos is not None and video is not None:
+                videos[item["id"]] = video.get("status", "")
+            if (video or {}).get("status") != "FAILED":
                 found[item["id"]] = item.get("filename", "")
         page = got.get("nextPageToken", "")
         if not page:
@@ -393,9 +403,12 @@ def upload(trip, progress, client=None):
                 album.uncover({now.get(name) for name in titles}, first)
         except GoogleError as e:
             refused.append({"file": "Order of the album", "problem": str(e)})
+    processing = 0
     if not problems:
         try:
             verify(trip, client)
+        except Processing as e:
+            processing = e.count
         except UserError as e:
             problems.append({"file": "Album", "problem": str(e)})
     # Only once the trip's own album is settled. That's the one that says what's safe, so nothing here can change it.
@@ -403,7 +416,18 @@ def upload(trip, progress, client=None):
     if refused:
         Trip.objects.filter(id=trip.id).update(parts_changed=True)
     progress(len(paths), len(paths), "")
-    return {"album_url": trip.google_album_url, "uploaded": uploaded, "already": already, "removed": removed, "count": len(photos), "titles": len(cards), "bytes": size, "problems": problems}
+    return {"album_url": trip.google_album_url, "uploaded": uploaded, "already": already, "removed": removed, "count": len(photos), "titles": len(cards), "bytes": size, "processing": processing, "problems": problems}
+
+
+def confirm(trip, progress, client=None):
+    """Ask Google about the album again, without sending anything. The rest of what the last upload said still holds."""
+    last = trip.jobs.filter(kind="upload", state="done").order_by("-id").first()
+    before = {**(last.result if last else {}), "processing": 0, "problems": []}
+    try:
+        verify(trip, client)
+    except Processing as e:
+        return {**before, "processing": e.count}
+    return before
 
 
 def part_albums(trip, client, photos):
@@ -465,7 +489,7 @@ def remove(album_id, client, ids):
 
 
 def verify(trip, client=None):
-    """Ask Google whether every file now in the Album folder is in the album. Raises UserError if not."""
+    """Ask Google whether every file now in the Album folder is in the album, and ready if it's a video. Raises UserError if not."""
     client = client or Client()
     (photos, _), saved = album_files(trip), {u.name: u for u in trip.uploads.all()}
     try:
@@ -474,9 +498,14 @@ def verify(trip, client=None):
         changed = [name for name, p in photos.items() if name not in saved or saved[name].sha256 != files.hash_file(p)]
         if changed:
             raise UserError(f"{len(changed)} files in Album changed since the upload. Upload the album again.")
-        missing = {saved[name].google_id for name in photos} - contents(trip.google_album_id, client).keys()
+        videos = {}
+        missing = {saved[name].google_id for name in photos} - contents(trip.google_album_id, client, videos).keys()
         if missing:
             raise UserError(f"{len(missing)} files are missing from the Google Photos album. Upload the album again.")
+        # Only what Google calls ready counts, so also not a video that it says nothing about.
+        unready = {i for name, p in photos.items() if ((i := saved[name].google_id) in videos or files.kind_of(p.name) == "video") and videos.get(i) != "READY"}
+        if unready:
+            raise Processing(len(unready))
     except UserError:
         forget(trip)
         raise

@@ -57,9 +57,9 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
       setUntil(Date.now() + PATIENCE);
     });
 
-  const upload = () =>
+  const upload = (check = false) =>
     run(async () => {
-      await api(`trips/${trip.id}/upload`, {});
+      await api(`trips/${trip.id}/upload`, check ? { check } : {});
       await reload();
     });
 
@@ -122,7 +122,7 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
   );
 }
 
-function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: boolean; upload: () => void }) {
+function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: boolean; upload: (check?: boolean) => void }) {
   const at = trip.jobs.findIndex((j) => j.kind === "upload" && j.state === "done");
   const finishedAfter = trip.jobs.findIndex((j) => j.kind === "finish" && j.state === "done");
   // A finish after the upload changes the files, so the old result no longer describes them.
@@ -157,7 +157,12 @@ function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: 
           </p>
         )}
         {!settled && changed && <p>The album folder changed since the last upload</p>}
-        {!settled && !changed && result && (
+        {!settled && !changed && !!result?.processing && (
+          <p>
+            Everything is uploaded, but Google is still processing {count(result.processing, "video")}. The album isn&apos;t confirmed until {result.processing === 1 ? "it's" : "they're"} ready, which can take a while.
+          </p>
+        )}
+        {!settled && !changed && result && !result.processing && (
           <p>
             {number(there)} of {count(total, "file")} are in Google Photos. The album isn&apos;t confirmed until all of them are.
           </p>
@@ -190,8 +195,13 @@ function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: 
       )}
       {settled && trip.parts_changed && <p role="status">The parts changed since the last upload.</p>}
       <div className="actions">
-        {(!settled || trip.parts_changed) && (
-          <Button kind="primary" onClick={upload} disabled={busy || active || !space.album_files}>
+        {!settled && !changed && !!result?.processing && (
+          <Button kind="primary" onClick={() => upload(true)} disabled={busy || active}>
+            Check again
+          </Button>
+        )}
+        {(!settled || trip.parts_changed) && !(result?.processing && !changed) && (
+          <Button kind="primary" onClick={() => upload()} disabled={busy || active || !space.album_files}>
             {settled ? "Update the albums" : trip.album_url || result ? "Upload again" : "Upload album"}
           </Button>
         )}

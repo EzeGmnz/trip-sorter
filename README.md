@@ -9,7 +9,10 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 5. Finish to create `Album`, `Share/Feed` and `Share/Stories`.
 6. Upload the album to Google Photos, then free up the camera.
 
-Nothing leaves your Mac except the album you choose to upload, and what an AI assistant looks at if you turn that on. Double-click `start.command` to run it. Phones must be on the same Wi-Fi.
+Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
+your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that.
+
+Double-click `start.command` to run it. Phones must be on the same Wi-Fi.
 
 ## AI assistants
 

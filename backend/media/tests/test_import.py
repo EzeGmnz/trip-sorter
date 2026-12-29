@@ -10,7 +10,7 @@ from django.conf import settings
 
 from media import files, importer
 from media.auth import UserError
-from media.models import Media, Source
+from media.models import Media, Source, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 
@@ -54,6 +54,87 @@ class ImportTest(SorterTest):
         m = Media.objects.get()
         self.assertEqual({Path(c).suffix.lower() for c in m.companions}, {".jpg", ".xmp"})
         self.assertEqual((m.orientation, m.orientation_source), (8, "sidecar"))
+
+    def test_a_jpeg_and_a_sidecar_that_come_later_join_their_raw(self):
+        for managed in (True, False):
+            with self.subTest(managed=managed):
+                folder = self.root / f"folder {managed}"
+                write_nef(folder / "A.NEF", 1 + managed)
+                add = lambda: self.bring_in(Source.FOLDER, folder, managed=managed, analyze=False)  # noqa: B023
+                add()
+                jpeg = write_jpeg(folder / "A.JPG", 1 + managed)
+                (folder / "A.xmp").write_text("<x/>")
+                self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": [], "attached": 2})
+                m = Media.objects.latest("id")
+                self.assertEqual({Path(c).suffix: Path(c).read_bytes() for c in m.companions}, {".JPG": jpeg.read_bytes(), ".xmp": b"<x/>"})
+                self.assertEqual({str(folder) in c for c in m.companions}, {not managed})
+                self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": []})
+                # Another version of the sidecar doesn't replace the one the trip has. A linked one is the file itself.
+                (folder / "A.xmp").write_text("<edited/>")
+                left = add()["problems"]
+                self.assertEqual([(p["file"], p["left"]) for p in left], [("A.xmp", True)] if managed else [])
+                # One whose copy is gone comes back.
+                if managed:
+                    (folder / "A.xmp").unlink()
+                    Path(next(c for c in m.companions if c.endswith(".JPG"))).unlink()
+                    self.assertEqual(add()["attached"], 1)
+
+    def test_a_raw_from_elsewhere_brings_its_jpeg_too(self):
+        write_nef(self.root / "a/A.NEF", 1)
+        self.bring_in(Source.FOLDER, self.root / "a")
+        write_nef(self.card / "A.NEF", 1)
+        write_jpeg(self.card / "A.JPG", 1)
+        self.assertEqual(self.bring_in(), {"added": 0, "duplicates": 1, "problems": [], "attached": 1})
+        self.assertEqual(self.bring_in()["duplicates"], 1)
+        self.assertEqual(len(Media.objects.get().companions), 1)
+
+    def test_a_file_that_isnt_whole_or_changes_meanwhile_isnt_added(self):
+        """The copy matches what was read, but that isn't what was listed."""
+        def cut(p):
+            p.write_bytes(p.read_bytes()[:-1000])
+
+        def grown(p):
+            p.write_bytes(p.read_bytes() + b"more")
+
+        def rewritten(p):
+            p.write_bytes(p.read_bytes()[:-1] + b"x")
+            os.utime(p, (1, 1))
+        for change in (cut, grown, rewritten):
+            for managed in (True, False):
+                with self.subTest(change=change.__name__, managed=managed):
+                    folder = self.root / f"{change.__name__} {managed}"
+                    p = write_jpeg(folder / "a.jpg", 1)
+                    data, at = p.read_bytes(), p.stat().st_mtime
+                    source = Source.objects.create(trip=self.trip, kind=Source.FOLDER, managed=managed, location=str(folder))
+                    items = list(importer.folder_items(folder))
+                    change(p)
+                    imp = importer.Importer(source, quiet)
+                    imp.run(items)
+                    self.assertEqual((imp.added, [x["problem"] for x in imp.problems]), (0, [importer.CHANGED]))
+                    self.assertEqual([p for p in files.originals_dir(self.trip, "photo").glob("*")], [])
+                    p.write_bytes(data)
+                    os.utime(p, (at, at))
+                    self.assertEqual(importer.run(source, quiet)["added"], 1)
+                    for m in Media.objects.all():
+                        if m.managed:
+                            Path(m.path).unlink()
+                        m.delete()
+
+    def test_a_raw_counts_when_its_sidecar_cant_be_read(self):
+        write_nef(self.card / "A.NEF", 1)
+        sidecar = self.card / "A.xmp"
+        sidecar.write_text("<x/>")
+        real = files.save_stream
+
+        def cut(stream, folder, name, *args, **more):
+            if name.endswith(".xmp"):
+                sidecar.write_text("")
+            return real(stream, folder, name, *args, **more)
+        with mock.patch("media.files.save_stream", cut):
+            result = self.bring_in(analyze=False)
+        self.assertEqual((result["added"], [p["file"] for p in result["problems"]], Media.objects.get().companions), (1, ["A.xmp"], []))
+        sidecar.write_text("<x/>")
+        self.assertEqual(self.bring_in(analyze=False)["attached"], 1)
 
     def test_bad_copy_is_reported_and_removed(self):
         self.photos(2)
@@ -157,8 +238,13 @@ class ImportTest(SorterTest):
         self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": []})
         shoot(1, 3, start + 86400)
         self.assertEqual(add()["added"], 1)
-        # Every photo that had the name is known, also one whose copy is gone.
-        Path(Media.objects.get(origin="DCIM/DSC_2.NEF").path).unlink()
+        # One whose copy is gone from the Mac is fetched again, unless it was rejected and is in the Trash.
+        gone = Media.objects.get(origin="DCIM/DSC_2.NEF")
+        Path(gone.path).unlink()
+        self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": [], "restored": 1})
+        gone.refresh_from_db()
+        Path(gone.path).unlink()
+        Media.objects.filter(id=gone.id).update(state=Media.TRASHED)
         self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": []})
 
     def test_a_phone_on_a_cable_says_what_it_keeps_back(self):
@@ -185,10 +271,79 @@ class ImportTest(SorterTest):
                 return "wrong"
             return real(path)
         with mock.patch("media.files.hash_file", corrupted):
-            self.assertEqual(self.bring_in()["problems"], [{"file": "A.NEF", "problem": "A.JPG didn't copy correctly"}])
-        self.assertEqual(self.bring_in()["added"], 1)
+            result = self.bring_in()
+        self.assertEqual((result["added"], result["problems"]), (1, [{"file": "A.JPG", "problem": "A.JPG didn't copy correctly"}]))
+        self.assertEqual(self.bring_in()["attached"], 1)
         self.assertEqual(sorted(p.name for p in files.originals_dir(self.trip, "photo").iterdir()), ["A.JPG", "A.NEF"])
         self.assertEqual(Path(Media.objects.get().companions[0]).read_bytes(), jpeg.read_bytes())
+
+    def test_a_link_is_never_taken_for_a_copy_that_was_made(self):
+        """It has the right name, size and contents, but it leads back to the card."""
+        a, b = self.photos(2)
+        folder = files.originals_dir(self.trip, "photo")
+        folder.mkdir(parents=True)
+        (folder / a.name).symlink_to(a)
+        (folder / b.name).symlink_to(self.root / "nowhere")
+        (folder / f".{b.name}.part").symlink_to(a)
+        before = a.read_bytes()
+        self.assertEqual(self.bring_in()["added"], 2)
+        for m in Media.objects.all():
+            self.assertTrue(files.own(m.path))
+            self.assertFalse(os.path.samefile(m.path, m.origin))
+        self.assertEqual(a.read_bytes(), before)
+
+    def test_a_photo_whose_copy_is_gone_comes_back(self):
+        """Moved away, damaged or replaced in Finder: the database knowing it isn't a reason to throw the good one away."""
+        def moved(p):
+            p.rename(self.root / f"{p.name} away")
+
+        def damaged(p):
+            p.write_bytes(p.read_bytes()[:-1] + b"x")
+
+        def linked(p):
+            moved(p)
+            p.symlink_to(self.root / f"{p.name} away")
+        a, *_ = self.photos(1)
+        self.bring_in()
+        m = Media.objects.get()
+        Vote.objects.create(person=self.owner, media=m, choice="share")
+        before = Path(m.path).name
+        for n, (gone, managed) in enumerate(((moved, True), (damaged, True), (linked, True), (moved, False))):
+            with self.subTest(gone=gone.__name__, managed=managed):
+                m.refresh_from_db()
+                gone(Path(m.path))
+                other = self.root / f"other{n}"
+                other.mkdir()
+                shutil.copy2(a, other / "copy.NEF")
+                self.assertEqual(self.bring_in(Source.FOLDER, other, managed=managed), {"added": 0, "duplicates": 0, "problems": [], "restored": 1})
+                m.refresh_from_db()
+                self.assertTrue(files.own(m.path))
+                self.assertEqual((files.hash_file(m.path), m.state, m.votes.get().choice), (m.sha256, Media.ACTIVE, "share"))
+                # Under its own name, if nothing else is there.
+                self.assertEqual(Path(m.path).name == before, gone is moved)
+                before = Path(m.path).name
+        self.assertEqual(self.bring_in(Source.FOLDER, other), {"added": 0, "duplicates": 1, "problems": []})
+
+    def test_one_from_a_drive_that_isnt_there_is_never_a_duplicate(self):
+        drive = self.root / "drive"
+        self.photos(1, drive)
+        self.bring_in(Source.FOLDER, drive, managed=False)
+        (self.root / "in").mkdir()
+        shutil.copy2(drive / "DSC_0000.NEF", self.root / "in")
+        drive.rename(self.root / "unplugged")
+        result = self.bring_in(Source.FOLDER, self.root / "in", analyze=False)
+        self.assertEqual((result["added"], result["duplicates"], len(result["problems"])), (0, 0, 1))
+        self.assertIn("Connect the drive", result["problems"][0]["problem"])
+        (self.root / "unplugged").rename(drive)
+        self.assertEqual(self.bring_in(Source.FOLDER, self.root / "in", analyze=False)["duplicates"], 1)
+
+    def test_rejects_in_the_trash_arent_added_again(self):
+        self.photos(2)
+        self.bring_in()
+        m = Media.objects.first()
+        Path(m.path).unlink()
+        Media.objects.filter(id=m.id).update(state=Media.TRASHED)
+        self.assertEqual(self.bring_in(), {"added": 0, "duplicates": 0, "problems": [], "rejected_before": 1})
 
     def test_new_photo_with_an_old_name_is_imported(self):
         p = self.photos(1)[0]
