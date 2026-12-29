@@ -112,6 +112,8 @@ class Unit:
 
     def __init__(self, key, name, m=None):
         self.key, self.name, self.wishes, self.linked, self.ids = key, name, [], {}, set()
+        # Notes that stay, because they can be about another photo too.
+        self.leaves = set()
         if m and not m.managed:
             # A photo that's read where it is: {file: what the app read in it}, and the photos those may belong to.
             all_of_it = [m, m.clip] if hasattr(m, "clip") else [m]
@@ -165,6 +167,10 @@ def units(trip, originals=False):
                 continue
         if key not in out:
             out[key] = Unit(key, w.source.name, None if w.role == ALBUM else photos[of[w.media]])
+        if w.unsure:
+            out[key].leaves.add(str(w.source))
+            stays.append({"file": w.source.name, "problem": "It's copied to the drive, but another photo there has the same name, so it can be about that one"})
+            continue
         out[key].wishes.append(w)
     return list(out.values()), stays + importer.shorten(archive.others(trip, every))
 
@@ -245,7 +251,7 @@ class Comparing:
         """{path: how it looked when it was read}, if nobody wrote to either copy since and the one on the drive still is on it. Nothing otherwise."""
         try:
             self.held.there()
-            if any(archive.new_sidecar(w.source, unit.paths()) for w in unit.wishes if w.role == ORIGINAL):
+            if any(archive.new_sidecar(w.source, unit.paths() | unit.leaves) for w in unit.wishes if w.role == ORIGINAL):
                 return None
             same_still = not self.refused(unit) and not self.held.shares([w.source for w, *_ in found]) and all((unit.linked or files.own(w.source)) and space.look_of(os.lstat(w.source)) == here and space.look_of(os.lstat(self.work.home / row.path)) == there
                                                         and self.held.holds(os.lstat(self.work.home / row.path)) for w, row, here, there in found)

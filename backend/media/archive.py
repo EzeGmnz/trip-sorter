@@ -40,8 +40,9 @@ def look_here(path):
 class Wish:
     """A file that should be on the drive."""
 
-    def __init__(self, role, source, folder, name, media=None, sha="", size=0, title=False):
-        self.role, self.source, self.media, self.sha, self.title = role, source, media, sha, title
+    def __init__(self, role, source, folder, name, media=None, sha="", size=0, title=False, unsure=False):
+        # `unsure` is for notes on edits that can be about another photo as well, so they're copied and also stay here.
+        self.role, self.source, self.media, self.sha, self.title, self.unsure = role, source, media, sha, title, unsure
         self.plain = self.folder, self.name = folder, name
         try:
             self.look = look_here(source)
@@ -101,9 +102,14 @@ def sidecars(path, inside):
         by_name = inside[path.parent] = defaultdict(list)
         with suppress(OSError):
             for p in path.parent.iterdir():
-                if formats.ending(p) in formats.SIDECARS and p.is_file() and not p.is_symlink():
+                if formats.kind_of(p.name) or formats.ending(p) in formats.SIDECARS and p.is_file() and not p.is_symlink():
                     by_name[pairs.stem(p)].append(p)
-    return sorted(inside[path.parent].get(same(path.stem), []))
+    return sorted(p for p in inside[path.parent].get(same(path.stem), []) if formats.ending(p) in formats.SIDECARS)
+
+
+def namesakes(path, inside, mine):
+    """Whether another photo or video in its folder has its name, so those notes don't say which one they're about. Ask `sidecars` first."""
+    return any(same(p) not in mine for p in inside[path.parent].get(same(path.stem), []) if formats.ending(p) not in formats.SIDECARS)
 
 
 def new_sidecar(path, known):
@@ -156,12 +162,14 @@ def wishes(trip, chosen, originals):
     for m in chosen:
         # A Live Photo's clip stays next to its photo, with the same name.
         folder, clip = "Originals" if m.kind == Media.PHOTO else "Videos", getattr(m, "clip", None)
+        mine = {same(p) for x in (m, clip) if x for p in (x.path, *x.companions)}
         for x in filter(None, (m, clip)):
             stem = Path(x.path).stem
             out.append(Wish(ORIGINAL, Path(x.path), folder, names[m.id] + Path(x.path).suffix, x.id, x.sha256, x.size))
             more = [p for p in sidecars(Path(x.path), inside) if same(p) not in seen]
             seen |= {same(p) for p in more}
-            out += [Wish(BESIDE, Path(c), folder, names[m.id] + tail(Path(c).name, stem), x.id) for c in (*x.companions, *more)]
+            unsure = bool(more) and namesakes(Path(x.path), inside, mine)
+            out += [Wish(BESIDE, Path(c), folder, names[m.id] + tail(Path(c).name, stem), x.id, unsure=unsure and c in more) for c in (*x.companions, *more)]
     return out
 
 

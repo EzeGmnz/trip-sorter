@@ -793,6 +793,24 @@ class AwayTest(AwayCase):
         self.trip.refresh_from_db()
         self.assertEqual((finish.finish(self.trip, quiet)["problems"], kept.exists()), ([], False))
 
+    def test_notes_that_can_be_about_another_photo_stay(self):
+        """DSC_0001.JPG isn't the NEF's: it's another photo with its name, and nobody picked it. The note next to them doesn't say whose it is."""
+        base = files.originals_dir(self.trip, "photo")
+        write_jpeg(base / "DSC_0001.JPG", 77, when=datetime(2026, 5, 2, 9))
+        note, own = base / "DSC_0001.xmp", base / "DSC_0000.xmp"
+        note.write_text("<edits/>")
+        own.write_text("<more/>")
+        a = self.archive()
+        out, keys = self.check(a)
+        self.assertIn("another photo there has the same name", self.why(out, note.name))
+        self.assertEqual(self.remove(a)["problems"], [])
+        self.assertEqual({p.name for p in base.glob("DSC_000[01].*")}, {"DSC_0001.JPG", "DSC_0001.xmp"})
+        # But the drive has it, because the photo there may need it.
+        there = self.disk.files()
+        self.assertEqual((there[f"{HOME}/Originals/DSC_0001.xmp"], there[f"{HOME}/Originals/DSC_0000.xmp"]), (b"<edits/>", b"<more/>"))
+        away.bring_back(self.trip, quiet, a)
+        self.assertEqual((note.read_text(), own.read_text()), ("<edits/>", "<more/>"))
+
     def test_an_older_version_of_an_album_photo_has_its_place(self):
         photo = files.photo_dir(self.trip) / "Album/DSC_0001.jpg"
         photo.write_bytes(b"the newer edit")
