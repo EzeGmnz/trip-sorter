@@ -267,7 +267,7 @@ export default function SortPage() {
   );
 
   return (
-    <main className={styles.screen} data-tone data-panel={filtering || undefined} style={{ ...toneStyle(tone), "--clear-top": `${insets.top}px`, "--clear-right": `${insets.right}px`, "--clear-bottom": `${insets.bottom}px` } as CSSProperties}>
+    <main className={styles.screen} data-tone data-ground="photo" data-panel={filtering || undefined} style={{ ...toneStyle(tone), "--clear-top": `${insets.top}px`, "--clear-right": `${insets.right}px`, "--clear-bottom": `${insets.bottom}px` } as CSSProperties}>
       <h1 className="visually-hidden">Sort {trip?.name}</h1>
       <header ref={top} className={styles.top}>
         <IconLink className="over" href={base} aria-label="Back to trip">
@@ -380,25 +380,27 @@ export default function SortPage() {
         <div className={styles.tools}>
           {current?.kind === "photo" && !lesson.open && <TurnButtons onTurn={(turns) => void rotate(turns)} over="together" />}
           <span />
-          {current && canFill(current, stage) && (
-            <IconButton className="over" aria-label={fill ? "Show the whole photo" : "Fill the screen"} onClick={pressed(toggleFill)}>
-              {fill ? <FitIcon /> : <FillIcon />}
-            </IconButton>
-          )}
-          {current?.kind === "video" && (
-            <IconButton
-              className="over"
-              aria-label={sound ? "Turn sound off" : "Turn sound on"}
-              aria-pressed={sound}
-              onClick={(e) => {
-                release(e);
-                setSound(!sound);
-              }}
-            >
-              <SoundIcon on={sound} />
-            </IconButton>
-          )}
-          {current && <Download item={current} />}
+          <div className="panel">
+            {current && canFill(current, stage) && (
+              <IconButton className="over" aria-label={fill ? "Show the whole photo" : "Fill the screen"} onClick={pressed(toggleFill)}>
+                {fill ? <FitIcon /> : <FillIcon />}
+              </IconButton>
+            )}
+            {current?.kind === "video" && (
+              <IconButton
+                className="over"
+                aria-label={sound ? "Turn sound off" : "Turn sound on"}
+                aria-pressed={sound}
+                onClick={(e) => {
+                  release(e);
+                  setSound(!sound);
+                }}
+              >
+                <SoundIcon on={sound} />
+              </IconButton>
+            )}
+            {current && <Download item={current} />}
+          </div>
         </div>
         <div ref={bottom} className={styles.bottom}>
           <div className={styles.back}>
@@ -485,6 +487,7 @@ function End({ base, items, me, summary, passed, total, todo, busy, owner, elsew
       </Empty>
     );
   const kept = items.filter((m) => isKept(decision(m, me)));
+  const [next, ...later] = steps;
   return (
     <div className={styles.end}>
       <Kept items={kept} me={me} className={styles.kept} />
@@ -498,18 +501,19 @@ function End({ base, items, me, summary, passed, total, todo, busy, owner, elsew
               : `You're keeping ${number(kept.length)} of ${number(total)}.`}
         </p>
         <div className={styles.steps}>
-          {steps.map(({ href, label, left }, i) =>
-            i ? (
+          {next && (
+            <NextLink href={`${base}/${next.href}`} left={next.left}>
+              {next.label}
+            </NextLink>
+          )}
+          <div className="panel column">
+            {later.map(({ href, label }) => (
               <ButtonLink key={href} href={`${base}/${href}`}>
                 {label}
               </ButtonLink>
-            ) : (
-              <NextLink key={href} href={`${base}/${href}`} left={left}>
-                {label}
-              </NextLink>
-            ),
-          )}
-          <ButtonLink href={`${base}/grid`}>See everything in the grid</ButtonLink>
+            ))}
+            <ButtonLink href={`${base}/grid`}>See everything in the grid</ButtonLink>
+          </div>
         </div>
       </div>
     </div>

@@ -9,7 +9,7 @@ import styles from "./TurnButtons.module.css";
 export function TurnButtons({ onTurn, what = "photo", over }: { onTurn: (turns: 1 | 3) => void; what?: string; over?: "corners" | "together" }) {
   const look = over && "over";
   return (
-    <div className={over === "corners" ? styles.corners : over ? styles.floating : styles.inline} role="group" aria-label={`Turn ${what}`}>
+    <div className={over === "corners" ? styles.corners : over ? "panel" : styles.inline} role="group" aria-label={`Turn ${what}`}>
       <IconButton className={look} aria-label={`Turn ${what} left`} aria-keyshortcuts="Shift+R" onClick={pressed(() => onTurn(3))}>
         <RotateLeftIcon />
       </IconButton>

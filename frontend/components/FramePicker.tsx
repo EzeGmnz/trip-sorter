@@ -76,7 +76,7 @@ export function FramePicker({ trip, item, onClose }: { trip: number; item: Item;
     <Dialog title="Choose a frame" onClose={onClose} full color={item.color}>
       <div className={styles.picker}>
         <header>
-          <IconButton onClick={onClose} aria-label="Close without changing">
+          <IconButton className="over" onClick={onClose} aria-label="Close without changing">
             <CloseIcon />
           </IconButton>
           {frames && (

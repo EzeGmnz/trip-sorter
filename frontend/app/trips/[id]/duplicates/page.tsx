@@ -377,23 +377,25 @@ export default function DuplicatesPage() {
           <SaveStatus />
         </div>
         {group && (
-          <IconButton
-            className="over"
-            aria-label={loupe ? "Compare next to each other" : "Compare with the loupe"}
-            aria-pressed={loupe}
-            onClick={pressed(() => {
-              view.set(WHOLE);
-              setOpened(undefined);
-              toggleLoupe();
-            })}
-          >
-            <LoupeIcon />
-          </IconButton>
-        )}
-        {group && !loupe && !single && (
-          <IconButton className="over" aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"} aria-pressed={zoomed} onClick={pressed(zoom)}>
-            <ZoomIcon />
-          </IconButton>
+          <div className="panel">
+            <IconButton
+              className="over"
+              aria-label={loupe ? "Compare next to each other" : "Compare with the loupe"}
+              aria-pressed={loupe}
+              onClick={pressed(() => {
+                view.set(WHOLE);
+                setOpened(undefined);
+                toggleLoupe();
+              })}
+            >
+              <LoupeIcon />
+            </IconButton>
+            {!loupe && !single && (
+              <IconButton className="over" aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"} aria-pressed={zoomed} onClick={pressed(zoom)}>
+                <ZoomIcon />
+              </IconButton>
+            )}
+          </div>
         )}
         {!visiting && (
           <Segmented
@@ -484,7 +486,7 @@ export default function DuplicatesPage() {
               {free.length > 1 && <Button onClick={() => move(startDuel(free.map((m) => m.id)))}>Compare again</Button>}
             </div>
           ) : (
-            <div className={styles.actions}>
+            <div className={`panel ${styles.pick}`}>
               {pair.length > 1 && (
                 <Button data-choice="album" onClick={pressed(() => pick("both"))}>
                   <CheckIcon />
@@ -499,8 +501,12 @@ export default function DuplicatesPage() {
           )}
           {strip}
           <div className={styles.tools}>
-            {backButton}
-            {undoButton}
+            {(backButton || undoButton) && (
+              <div className="panel">
+                {backButton}
+                {undoButton}
+              </div>
+            )}
             {over && !solo ? (
               <Button kind="primary" className={styles.confirm} disabled={!free.length || busy} onClick={() => confirm(keep)}>
                 {free.length ? describeResult(keep.length, rejected) : "Already decided"}
@@ -517,10 +523,12 @@ export default function DuplicatesPage() {
 
       {group && !single && (
         <footer className={styles.bottom} data-loupe={loupe || undefined}>
-          <div className={styles.tools}>
-            {backButton}
-            {undoButton}
-          </div>
+          {(backButton || undoButton) && (
+            <div className="panel">
+              {backButton}
+              {undoButton}
+            </div>
+          )}
           {albumOrShare}
           <Button className={styles.none} data-choice="reject" disabled={!free.length || busy} onClick={() => confirm([])}>
             <CloseIcon />

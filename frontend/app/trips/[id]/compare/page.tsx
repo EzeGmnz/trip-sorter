@@ -143,7 +143,7 @@ export default function ComparePage() {
       </div>
       {!!pair?.length && (
         <footer className={styles.bottom}>
-          <div>
+          <div className="panel">
             {!alone && (
               <Button data-choice="album" onClick={pressed(() => decide("both"))}>
                 <CheckIcon />
@@ -160,12 +160,14 @@ export default function ComparePage() {
               <UndoIcon />
             </IconButton>
             <p className="muted small">{alone ? "One left on its own. Does it go in the album?" : "Pick one. The other is a No."}</p>
-            <IconButton className="over" onClick={pressed(zoom)} aria-pressed={zoomed} aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}>
-              <ZoomIcon />
-            </IconButton>
-            <IconButton className="over" onClick={pressed(() => go(at + 1))} aria-label="Skip">
-              <NextIcon />
-            </IconButton>
+            <div className="panel">
+              <IconButton className="over" onClick={pressed(zoom)} aria-pressed={zoomed} aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}>
+                <ZoomIcon />
+              </IconButton>
+              <IconButton className="over" onClick={pressed(() => go(at + 1))} aria-label="Skip">
+                <NextIcon />
+              </IconButton>
+            </div>
           </div>
         </footer>
       )}

@@ -31,7 +31,7 @@ export function Page({ title, back, action, wide, nav, color, children }: Props)
           )}
           <h1>{title}</h1>
           <SaveStatus />
-          {action}
+          {action && <div className="panel">{action}</div>}
         </header>
         {children}
         {nav && <TripNav {...nav} />}

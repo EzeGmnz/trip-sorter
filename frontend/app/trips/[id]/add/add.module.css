@@ -16,6 +16,8 @@
   max-height: 44dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
+  --control: var(--hover);
+  --control-over: var(--band);
   background: var(--raised);
 }
 
@@ -63,16 +65,6 @@
   cursor: default;
 }
 
-@media (hover: hover) {
-  .row:hover:not(:disabled) {
-    background: var(--hover);
-  }
-
-  .folders .row:hover:not(:disabled) {
-    background: var(--hover);
-  }
-}
-
 .added h2 {
   font-family: var(--display);
   font-size: 30px;
@@ -107,23 +99,23 @@
 .option {
   display: grid;
   gap: 4px;
+  width: 100%;
   padding: 16px 20px;
   border: 0;
-  border-radius: var(--round);
-  background: var(--raised);
+  background: none;
   color: var(--text);
   text-align: left;
   cursor: pointer;
 }
 
-.option:hover {
-  background: var(--hover);
+.option + .option {
+  border-top: 1px solid var(--line);
 }
 
 .note {
   margin-bottom: 16px;
   padding: 16px 20px;
-  border-radius: var(--card);
+  border-radius: var(--round);
   background: var(--band);
 }
 
@@ -140,7 +132,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
-  border-radius: var(--card);
+  border-radius: var(--round);
   background: var(--band);
 }
 
@@ -174,7 +166,7 @@
   display: block;
   margin-top: 4px;
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: var(--inner);
   background: var(--background);
   font-size: 13px;
   line-height: 20px;

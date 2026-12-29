@@ -18,12 +18,16 @@
   --maybe: #d6d8db;
   --share: #ffcf66;
   --album: #8fe0ac;
-  --quick: 160ms;
+  /* How long a color takes to go back. Pressing never waits for it. */
+  --quick: 120ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   /* Names of trips and places, page titles and large numbers. Every iPhone and Mac has it. */
   --display: "Avenir Next Condensed", "Avenir Next", system-ui, sans-serif;
-  --round: 16px;
-  --card: 20px;
+  /* The corners of everything that stands on its own, and of what's on inside a panel. */
+  --round: 14px;
+  --inner: 10px;
+  /* The words of what can't be pressed now. */
+  --off: rgb(255 255 255 / 0.45);
   --panel: 0px;
   --sheet: 0px;
   --safe-top: env(safe-area-inset-top, 0px);
@@ -43,6 +47,23 @@
   --band: var(--tone-band);
   --muted: var(--tone-muted);
   --soft: var(--tone-soft);
+  /* A control at rest, with a pointer over it, and pressed or on inside its panel. Each is one step lighter. */
+  --control: var(--surface);
+  --control-over: var(--raised);
+  --control-down: var(--hover);
+}
+
+/* On a surface everything is a step lighter, so it still stands out. Around a photo it's darker than both. */
+:root :is(dialog, .list, [data-ground="surface"]) {
+  --control: var(--raised);
+  --control-over: var(--hover);
+  --control-down: var(--band);
+}
+
+:root :is(dialog.full, [data-ground="photo"]) {
+  --control: var(--background);
+  --control-over: var(--raised);
+  --control-down: var(--hover);
 }
 
 /* Someone who asked for more contrast gets black and white, whatever the photo is. */
@@ -59,6 +80,7 @@
     --soft: #ffffff;
     --line: rgb(255 255 255 / 0.5);
     --edge: rgb(255 255 255 / 0.7);
+    --off: rgb(255 255 255 / 0.65);
   }
 }
 
@@ -153,7 +175,7 @@ h1 {
 h2 {
   font-size: 19px;
   line-height: 24px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 strong {
@@ -242,6 +264,18 @@ button {
   }
 }
 
+/* Every control is one solid surface. It gets a step lighter under a pointer and another when it's pressed, at once and without moving. */
+.icon,
+.button,
+.chip {
+  border: 0;
+  border-radius: var(--round);
+  background: var(--control);
+  color: var(--text);
+  text-decoration: none;
+  transition: background-color var(--quick) var(--ease);
+}
+
 .icon {
   flex: none;
   display: inline-grid;
@@ -249,32 +283,23 @@ button {
   width: 48px;
   height: 48px;
   padding: 0;
-  border: 0;
-  border-radius: var(--round);
-  background: none;
-  color: var(--text);
   cursor: pointer;
 }
 
-/* For what's over a photo or stands on its own. Always solid, so it can be read over anything. */
-.over {
-  background: var(--surface);
-  color: var(--text);
+.icon:not(.over) {
+  background: none;
 }
 
-/* Its symbol fades and the rest stays, so it never looks like a hole in the photo. */
-.icon.over:disabled {
-  opacity: 1;
-}
-
-.icon.over:disabled > svg {
-  opacity: 0.4;
-}
-
-.icon.over[aria-pressed="true"],
-.icon.over[aria-expanded="true"] {
-  background: var(--soft);
-  color: var(--on-light);
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 18px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
 }
 
 /* A few words over a photo, or a small control with words. */
@@ -284,14 +309,9 @@ button {
   gap: 8px;
   min-height: 48px;
   padding: 0 14px;
-  border: 0;
-  border-radius: var(--round);
-  background: var(--surface);
-  color: var(--text);
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
-  text-decoration: none;
   white-space: nowrap;
 }
 
@@ -299,47 +319,39 @@ button.chip {
   cursor: pointer;
 }
 
-/* Every control answers a press the same way. */
-.icon,
-.button,
-.chip {
-  transition:
-    transform 90ms var(--ease),
-    background-color 90ms var(--ease);
+@media (hover: hover) {
+  .icon:hover,
+  .button:hover,
+  .chip:is(a, button):hover {
+    background: var(--control-over);
+  }
 }
 
-.icon:active:not(:disabled),
-.button:active:not(:disabled),
-button.chip:active:not(:disabled) {
-  transform: scale(0.96);
+.icon:active,
+.button:active,
+.chip:is(a, button):active {
+  background: var(--control-down);
+  transition: none;
 }
 
-.icon:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 8px 20px;
-  border: 0;
-  border-radius: var(--round);
-  background: var(--raised);
-  color: var(--text);
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-
+/* The one thing to do next. */
 .button.primary {
   background: var(--text);
   color: var(--on-light);
-  font-weight: 650;
+}
+
+@media (hover: hover) {
+  .button.primary:hover {
+    background: color-mix(in srgb, var(--text) 88%, var(--on-light));
+  }
+}
+
+.button.primary:active {
+  background: color-mix(in srgb, var(--text) 76%, var(--on-light));
+}
+
+.button.danger:not(:active, :disabled) {
+  color: var(--danger);
 }
 
 /* One that chooses: its icon has the color of the choice. */
@@ -347,29 +359,47 @@ button.chip:active:not(:disabled) {
   padding-inline: 12px;
 }
 
-.button[data-choice] > svg {
+.button[data-choice]:not(:disabled) > svg {
   color: var(--choice);
 }
 
-.button.danger {
-  background: #3a2320;
-  color: var(--danger);
+/* On. */
+.icon:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--control-down);
 }
 
-.button:disabled {
-  opacity: 0.4;
+.icon:is([aria-pressed="true"], [aria-expanded="true"]):active {
+  background: var(--control-over);
+}
+
+@media (prefers-contrast: more) {
+  .icon:is([aria-pressed="true"], [aria-expanded="true"]) {
+    box-shadow: inset 0 0 0 2px var(--text);
+  }
+}
+
+/* The surface stays and only what it says fades, so it never looks like a hole in the photo. */
+:is(.icon, .button, .chip):disabled {
+  color: var(--off);
   cursor: default;
+}
+
+:is(.button, .chip, .icon.over):disabled {
+  background: var(--control);
+}
+
+.icon:not(.over):disabled {
+  background: none;
 }
 
 .button.big {
   width: 100%;
-  min-height: 64px;
-  padding: 8px 24px;
-  border-radius: var(--card);
-  font-size: 19px;
+  min-height: 52px;
+  padding: 8px 20px;
+  font-size: 17px;
 }
 
-/* The one thing to do next, with what's left of it at the end. */
+/* With what's left of it at the end. */
 .button.next {
   justify-content: space-between;
   text-align: left;
@@ -382,25 +412,57 @@ button.chip:active:not(:disabled) {
   white-space: nowrap;
 }
 
-@media (hover: hover) {
-  .icon:hover:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]),
-  .chip:is(a, button):hover:not(:disabled) {
-    background: var(--hover);
-  }
+/* Buttons that belong together: one surface split by thin lines, rounded only on the outside, also when they need two rows. */
+.panel,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--round);
+  background: var(--control);
+}
 
-  .button:not(.primary, .danger):hover:not(:disabled) {
-    background: var(--hover);
-  }
+.panel > *,
+.actions:not(:has(> .primary)) > * {
+  flex: 1 0 auto;
+  margin: -1px 0 0 -1px;
+  border: 0 solid var(--line);
+  border-width: 1px 0 0 1px;
+  border-radius: 0;
+  background-clip: padding-box;
+}
 
-  .button.primary:hover:not(:disabled) {
-    background: var(--soft);
-  }
+.panel > .icon {
+  width: 49px;
+  height: 49px;
+}
+
+.panel :focus-visible,
+.actions:not(:has(> .primary)) > :focus-visible {
+  outline-offset: -3px;
+}
+
+/* Next to the one thing to do, the others stand apart. */
+.actions:has(> .primary) {
+  gap: 8px;
+  overflow: visible;
+  background: none;
+}
+
+/* One below the other. */
+.panel.column {
+  width: 100%;
+  flex-direction: column;
+  flex-wrap: nowrap;
 }
 
 /* A group of rows that each lead somewhere. */
 .list {
   overflow: hidden;
-  border-radius: var(--card);
+  border-radius: var(--round);
   background: var(--surface);
 }
 
@@ -412,6 +474,25 @@ button.chip:active:not(:disabled) {
   text-decoration: none;
 }
 
+.list :is(a, button):not(.button, .icon, .text-button) {
+  transition: background-color var(--quick) var(--ease);
+}
+
+@media (hover: hover) {
+  .list :is(a, button):not(.button, .icon, .text-button, :disabled):hover {
+    background: var(--control);
+  }
+}
+
+.list :is(a, button):not(.button, .icon, .text-button, :disabled):active {
+  background: var(--control-over);
+  transition: none;
+}
+
+.list :is(a, button):focus-visible {
+  outline-offset: -3px;
+}
+
 .text-button {
   min-width: 44px;
   min-height: 44px;
@@ -420,8 +501,24 @@ button.chip:active:not(:disabled) {
   background: none;
   color: var(--text);
   text-decoration: underline;
+  text-decoration-color: var(--off);
   text-underline-offset: 4px;
   cursor: pointer;
+}
+
+@media (hover: hover) {
+  .text-button:hover:not(:disabled) {
+    text-decoration-color: var(--text);
+  }
+}
+
+.text-button:active:not(:disabled) {
+  color: var(--muted);
+}
+
+.text-button:disabled {
+  color: var(--off);
+  cursor: default;
 }
 
 .muted {
@@ -457,12 +554,6 @@ button.chip:active:not(:disabled) {
   letter-spacing: -0.01em;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .rows > * {
   display: flex;
   align-items: center;
@@ -482,7 +573,7 @@ button.chip:active:not(:disabled) {
   min-height: 48px;
   padding: 8px 12px;
   border: 1px solid #8c8c8c;
-  border-radius: 14px;
+  border-radius: var(--round);
   background: var(--background);
   color: var(--text);
 }
@@ -569,7 +660,7 @@ dialog {
   max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
   padding: 0;
   border: 0;
-  border-radius: 24px;
+  border-radius: var(--round);
   background: var(--surface);
   color: var(--text);
   overscroll-behavior: contain;
@@ -625,7 +716,7 @@ dialog.full .dialog-body {
     width: 100%;
     max-width: none;
     margin: auto 0 0;
-    border-radius: 24px 24px 0 0;
+    border-radius: var(--round) var(--round) 0 0;
   }
 
   dialog:not(.full) .dialog-body {

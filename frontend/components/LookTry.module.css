@@ -46,23 +46,18 @@
   left: 50%;
   width: max-content;
   max-width: calc(100% - 24px);
-  background: var(--background);
+  --control: var(--background);
   text-align: center;
   white-space: normal;
   transform: translateX(-50%);
   pointer-events: none;
 }
 
-.step button {
-  background: var(--background);
-}
-
 .step {
+  --control: var(--background);
   position: absolute;
   right: 12px;
   bottom: 12px;
-  display: flex;
-  gap: 8px;
 }
 
 .looks {
@@ -83,12 +78,20 @@
   padding: 0;
   overflow: hidden;
   border: 0;
-  border-radius: 14px;
-  background: var(--raised);
+  border-radius: var(--inner);
+  background: var(--control);
+  color: var(--muted);
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
   cursor: pointer;
+  transition: background-color var(--quick) var(--ease);
+}
+
+@media (hover: hover) {
+  .looks button:hover {
+    background: var(--control-over);
+  }
 }
 
 .looks img {
@@ -106,17 +109,20 @@
   white-space: nowrap;
 }
 
-.looks button[data-faint] {
-  color: var(--muted);
-}
-
 .looks button[data-faint] img {
   opacity: 0.4;
 }
 
+.looks button[aria-checked="true"],
+.looks button:active {
+  background: var(--control-down);
+  color: var(--text);
+  transition: none;
+}
+
+/* A picture that's on has a white edge as well. */
 .looks button[aria-checked="true"] {
-  background: var(--soft);
-  color: var(--on-light);
+  box-shadow: 0 0 0 2px var(--text);
 }
 
 .strength {
@@ -147,9 +153,13 @@
   text-align: right;
 }
 
+.strength button {
+  color: var(--muted);
+}
+
 .strength button[aria-pressed="true"] {
-  background: var(--soft);
-  color: var(--on-light);
+  background: var(--control-down);
+  color: var(--text);
 }
 
 /* The Mac's keyboard and mouse get by with the slider. On a narrow phone the usual strengths go below it. */
@@ -162,7 +172,7 @@
     flex-basis: calc(100% - 56px);
   }
 
-  .strength button {
-    flex: 1;
+  .strength > div {
+    width: 100%;
   }
 }

@@ -16,7 +16,7 @@
   height: 58px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--inner);
   background: none;
   color: var(--muted);
   font-size: 12px;
@@ -26,6 +26,7 @@
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--quick) var(--ease);
 }
 
 /* As large as the longest number leaves room for. */
@@ -48,24 +49,27 @@
   stroke-width: 2.4;
 }
 
+/* Only what shows now is raised. Pressing another does the same at once. */
+.tabs > [aria-pressed="true"],
 .tabs > :active:not(:disabled) {
-  background: var(--raised);
-}
-
-/* Only what shows now is raised. */
-.tabs > [aria-pressed="true"] {
-  background: var(--hover) !important;
+  background: var(--control-down);
   color: var(--text);
+  transition: none;
 }
 
-.tabs > :disabled {
-  opacity: 0.45;
+.tabs > :disabled,
+.tabs > :disabled strong {
+  color: var(--off);
   cursor: default;
+}
+
+.tabs > :disabled svg {
+  opacity: 0.45;
 }
 
 .tabs > :focus-visible,
 .parts button:focus-visible {
-  outline-offset: -2px;
+  outline-offset: -3px;
 }
 
 @media (prefers-contrast: more) {
@@ -74,35 +78,41 @@
   }
 }
 
+/* One panel that goes on sideways when there's more than fits. */
 .parts {
   display: flex;
-  gap: 6px;
+  width: fit-content;
   min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
+  border-radius: var(--round);
+  background: var(--control);
   scrollbar-width: none;
+}
+
+.parts li + li {
+  border-left: 1px solid var(--line);
 }
 
 .parts button {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   max-width: 220px;
   min-height: 48px;
-  padding: 0 10px 0 14px;
+  padding: 0 12px 0 14px;
   border: 0;
-  border-radius: var(--round);
-  background: var(--surface);
+  background: none;
   font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--quick) var(--ease);
 }
 
 .parts .clear {
-  padding: 0 8px;
-  background: none;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  padding: 0 14px;
+  color: var(--soft);
 }
 
 .parts span {
@@ -114,14 +124,20 @@
   flex: none;
   width: 16px;
   height: 16px;
+  color: var(--muted);
 }
 
 @media (hover: hover) {
-  .tabs > :hover:not(:disabled, :active) {
-    background: var(--surface);
+  .tabs > :hover:not(:disabled, :active, [aria-pressed="true"]) {
+    background: var(--control);
   }
 
-  .parts button:not(.clear):hover {
-    background: var(--hover);
+  .parts button:hover {
+    background: var(--control-over);
   }
+}
+
+.parts button:active {
+  background: var(--control-down);
+  transition: none;
 }

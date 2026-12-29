@@ -1,16 +1,8 @@
 /* One quiet panel, split by thin lines. Only the icons have the colors of the choices, and what's chosen is filled with its own. */
 .bar {
-  --key: var(--surface);
-  --split: var(--raised);
   width: 100%;
   margin: 0 auto;
   color: var(--text);
-}
-
-.panel {
-  gap: 1px;
-  border-radius: var(--round);
-  background: var(--split);
 }
 
 .pad {
@@ -46,9 +38,9 @@
   gap: 5px;
   min-width: 0;
   padding: 0;
-  border: 0;
+  border: 0 solid var(--line);
   border-radius: 0;
-  background: var(--key);
+  background: var(--control);
   color: var(--text);
   font-size: 16px;
   line-height: 20px;
@@ -58,10 +50,15 @@
 }
 
 /* It fills at once and fades after, so even the shortest press is seen. */
-.choice {
+.choice,
+.undo {
   transition:
     background-color var(--quick) var(--ease),
     color var(--quick) var(--ease);
+}
+
+.choice + .choice {
+  border-left-width: 1px;
 }
 
 .choice:first-child {
@@ -82,6 +79,7 @@
 
 .pad .choice[data-choice="share"] {
   grid-area: share;
+  border-bottom-width: 1px;
 }
 
 .pad .choice[data-choice="album"] {
@@ -146,13 +144,13 @@
   outline-color: var(--on-light);
 }
 
-/* The panel stays whole and only what it says fades. */
 .bar :disabled {
+  color: var(--off);
   cursor: default;
 }
 
-.bar :disabled > * {
-  opacity: 0.4;
+.choice:disabled svg {
+  opacity: 0.45;
 }
 
 /* Who else chose this. */
@@ -167,11 +165,6 @@
 
 .undo {
   border-radius: var(--round);
-  transition: transform 90ms var(--ease);
-}
-
-.undo:active:not(:disabled) {
-  transform: scale(0.96);
 }
 
 .key {
@@ -182,8 +175,13 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .bar button:hover:not(:disabled, :active, [data-on]) {
-    background: var(--hover);
+  .undo:hover:not(:disabled) {
+    background: var(--control-over);
+  }
+
+  /* A little of its own color, far from what a chosen one has. */
+  .choice:hover:not(:disabled, :active, [data-on]) {
+    background: color-mix(in srgb, var(--choice) 14%, var(--control));
   }
 
   .key {
@@ -191,10 +189,9 @@
   }
 }
 
-@media (prefers-contrast: more) {
-  .bar {
-    --split: var(--muted);
-  }
+.undo:active:not(:disabled) {
+  background: var(--control-down);
+  transition: none;
 }
 
 /* So the longest name fits in the middle. */
@@ -244,6 +241,14 @@
 
   .pad .choice::after {
     content: none !important;
+  }
+
+  .pad .choice {
+    border-width: 0;
+  }
+
+  .pad .choice + .choice {
+    border-top-width: 1px;
   }
 
   .pad .choice:first-child {

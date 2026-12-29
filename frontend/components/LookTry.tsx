@@ -73,7 +73,7 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
           </p>
         )}
         {items.length > 1 && (
-          <div className={styles.step}>
+          <div className={`panel ${styles.step}`}>
             <IconButton className="over" aria-label="Try it on the one before" disabled={at === 0} onClick={pressed(() => setAt(at - 1))}>
               <BackIcon />
             </IconButton>
@@ -107,11 +107,13 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
             <input type="range" min={0} max={100} value={value.strength} aria-valuetext={`${value.strength}%`} onChange={(e) => onChange({ id: value.id, strength: Number(e.target.value) })} />
           </label>
           <output>{value.strength}%</output>
-          {USUAL.map((n) => (
-            <Button key={n} aria-pressed={value.strength === n} onClick={pressed(() => onChange({ id: value.id, strength: n }))}>
-              {n}%
-            </Button>
-          ))}
+          <div className="panel">
+            {USUAL.map((n) => (
+              <Button key={n} aria-pressed={value.strength === n} onClick={pressed(() => onChange({ id: value.id, strength: n }))}>
+                {n}%
+              </Button>
+            ))}
+          </div>
         </div>
       )}
       <p className="muted small">
