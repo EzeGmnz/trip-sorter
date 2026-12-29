@@ -3,11 +3,12 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from media import files, finish, space
+from media import choices, files, finish, google, space
 from media.auth import UserError
 from media.models import Job, Media, Source, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
+from .test_google import FakeGoogle
 
 
 def fake_trash(command, *args, lines=()):
@@ -31,6 +32,11 @@ class SpaceTest(SorterTest):
         self.bring_in()
 
     def verified(self):
+        """After a finish, and an upload that Google confirmed."""
+        if not finish.finishes(self.trip).exists():
+            self.vote(["album"] * 3)
+            finish.finish(self.trip, quiet)
+        self.trip.refresh_from_db()
         self.trip.album_verified_at = datetime.now()
         self.trip.save()
 
@@ -203,3 +209,148 @@ class SpaceTest(SorterTest):
             self.assertEqual(space.trash_rejects(self.trip)["trashed"], 0)
         self.assertTrue(all(Path(m.path).exists() for m in rejects))
         self.assertEqual(rejects.count(), 2)
+
+
+class LockTest(SorterTest):
+    """The camera stays locked while Google misses something the owner wants, or something nobody sorted yet."""
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch("media.google.send", FakeGoogle()), mock.patch("media.google.time.sleep")):
+            p.start()
+            self.addCleanup(p.stop)
+        google.store("google-app.json", {"client_id": "id", "client_secret": "s"})
+        google.store("google-login.json", {"refresh_token": "r"})
+        self.originals = self.photos(3)
+        self.bring_in()
+
+    def finish_and_upload(self, *votes):
+        self.vote(votes)
+        self.trip.refresh_from_db()
+        problems = finish.finish(self.trip, quiet)["problems"]
+        self.assertEqual(google.upload(self.trip, quiet)["problems"], [])
+        self.trip.refresh_from_db()
+        self.assertTrue(self.trip.album_verified_at)
+        return problems
+
+    def ids(self):
+        return list(self.trip.media.order_by("taken_at").values_list("id", flat=True))
+
+    def assert_locked(self, words):
+        """Everywhere it can be asked, and nothing leaves the card."""
+        ids, there = self.ids(), {p for p in self.card.rglob("*") if p.is_file()}
+        self.assertIn(words, space.usage(self.trip)["locked"])
+        for step in (lambda: space.check(self.trip, quiet), lambda: space.confirm(self.trip, ids, space.sign(self.trip, ids, 2), self.trip.name), lambda: space.erase(self.trip, ids, quiet)):
+            with self.assertRaisesMessage(UserError, words):
+                step()
+        self.sign_in()
+        self.assertIn(words, self.post(f"/api/trips/{self.trip.id}/cleanup", {"start": True}).json()["error"])
+        self.assertEqual({p for p in self.card.rglob("*") if p.is_file()}, there)
+
+    def assert_freed(self, count):
+        self.assertEqual(space.usage(self.trip)["locked"], "")
+        found = space.check(self.trip, quiet)
+        self.assertEqual(len(found["ids"]), count)
+        self.assertEqual(space.erase(self.trip, found["ids"], quiet), {"deleted": count, "problems": []})
+
+    def test_a_copy_that_failed_locks_it_until_it_arrives(self):
+        real = finish.save_jpeg
+
+        def fails(im, m, *a, **k):
+            if getattr(m, "filename", "") == "DSC_0001.NEF":
+                raise OSError(28, "No space left on device")
+            real(im, m, *a, **k)
+        with mock.patch("media.finish.save_jpeg", fails):
+            self.assertEqual([p["file"] for p in self.finish_and_upload("album", "album", "album")], ["DSC_0001.NEF"])
+        self.assert_locked("DSC_0001.NEF is chosen for the album but not in Google Photos yet")
+        # Only finishing isn't enough.
+        finish.finish(self.trip, quiet)
+        with self.assertRaisesMessage(UserError, "Upload the album"):
+            space.check(self.trip, quiet)
+        self.finish_and_upload("album", "album", "album")
+        self.assert_freed(3)
+
+    def test_one_that_was_chosen_later_locks_it_and_lets_go_when_its_taken_back(self):
+        self.finish_and_upload("album", "reject", None)
+        self.assertEqual(space.usage(self.trip)["locked"], "")
+        self.vote(["share", "album", "album"])
+        self.assert_locked("DSC_0001.NEF and 1 more are chosen")
+        self.vote(["share", "reject", "maybe"])
+        self.assert_freed(3)
+
+    def test_what_a_split_deck_decided_counts_too(self):
+        self.finish_and_upload("album", "reject", None)
+        choices.switch(self.trip, "split")
+        choices.save(self.friend, {self.ids()[2]: choices.read_change({"choice": "album"})})
+        self.assert_locked("DSC_0002.NEF is chosen")
+
+    def test_what_is_already_in_google_photos_locks_nothing(self):
+        write_jpeg(self.root / "takeout/a.jpg", 40, when=datetime(2026, 5, 2))
+        self.bring_in(Source.TAKEOUT, self.root / "takeout")
+        self.finish_and_upload("album", "album", "album", "album")
+        self.assertFalse((files.photo_dir(self.trip) / "Album/a.jpg").exists())
+        self.assertEqual(space.usage(self.trip)["locked"], "")
+        # A share needs a copy of its own.
+        self.vote([None, None, None, "share"])
+        self.assert_locked("a.jpg is chosen")
+        self.vote([None, None, None, "album"])
+        self.assert_freed(3)
+
+    def test_one_that_cant_be_opened_keeps_what_may_be_the_only_good_one(self):
+        self.finish_and_upload("album", "album", None)
+        Media.objects.filter(id=self.ids()[2]).update(error="It's damaged")
+        self.vote([None, None, "album"])
+        self.assert_locked("DSC_0002.NEF is chosen for the album but can't be opened")
+        self.vote([None, None, "reject"])
+        self.assert_freed(3)
+
+    def test_photos_that_came_later_wait_for_the_next_upload(self):
+        self.finish_and_upload("album", "album", "reject")
+        later = write_nef(self.card / "DCIM/DSC_0009.NEF", 9, when=datetime(2026, 5, 3))
+        self.bring_in()
+        new = Media.objects.get(filename="DSC_0009.NEF")
+        used = space.usage(self.trip)
+        self.assertEqual((used["removable"], used["later"], used["locked"]), (4, 1, ""))
+        found = space.check(self.trip, quiet)["ids"]
+        self.assertEqual((len(found), new.id in found), (3, False))
+        # Also when it's asked for by name.
+        self.assertEqual(space.erase(self.trip, [*found, new.id], quiet)["deleted"], 3)
+        self.assertEqual([p.exists() for p in (*self.originals, later)], [False, False, False, True])
+        self.assert_locked("Everything left on the camera was added after the trip was finished")
+        # Choosing it isn't enough, and neither is the upload that's there.
+        self.vote([None, None, None, "album"])
+        self.assert_locked("DSC_0009.NEF is chosen")
+        self.finish_and_upload("album", "album", "reject", "album")
+        self.assert_freed(1)
+
+    def test_rejects_that_left_for_the_trash_before_a_later_finish_can_still_go(self):
+        self.finish_and_upload("album", "album", "reject")
+        with mock.patch("media.helper.stream", fake_trash):
+            self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
+        self.finish_and_upload("album", "album")
+        self.assert_freed(3)
+
+    def test_a_finish_that_didnt_note_what_was_there_frees_nothing(self):
+        self.finish_and_upload("album", "album", "album")
+        action = finish.finishes(self.trip).first()
+        del action.details["used"]
+        action.save()
+        self.assert_locked("doesn't know which photos were there")
+
+    def test_a_choice_made_while_files_are_compared_stops_it_just_before_deleting(self):
+        self.finish_and_upload("album", "album", None)
+        ids, real = space.check(self.trip, quiet)["ids"], space.matches
+
+        def slowly(source, items, tick):
+            good = real(source, items, tick) if source.kind == Source.CARD else items
+            self.vote([None, None, "album"])
+            return good
+        for kind in (Source.CARD, Source.CAMERA):
+            Source.objects.update(kind=kind)
+            Vote.objects.filter(media=self.ids()[2]).delete()
+            with self.subTest(kind=kind), mock.patch("media.space.matches", slowly), mock.patch("media.helper.run") as asked:
+                result = space.erase(self.trip, ids, quiet)
+                self.assertEqual(result["deleted"], 0)
+                self.assertIn("DSC_0002.NEF is chosen", result["problems"][0]["problem"])
+                asked.assert_not_called()
+        self.assertTrue(all(p.exists() for p in self.originals))
+        self.assertFalse(Media.objects.exclude(source_deleted_at=None).exists())

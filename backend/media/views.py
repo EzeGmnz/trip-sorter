@@ -518,8 +518,7 @@ def trash(request, trip_id):
 def cleanup(request, trip_id):
     t = get_object_or_404(Trip, id=trip_id)
     if request.data.get("start"):
-        if not t.album_verified_at:
-            raise UserError("Confirm the Google Photos album first")
+        storage.unlocked(t)
         return queue(t, "check")
     ids = [int(i) for i in request.data.get("ids", [])]
     step, token = storage.confirm(t, ids, str(request.data.get("token", "")), str(request.data.get("answer", "")))

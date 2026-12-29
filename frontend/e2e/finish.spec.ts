@@ -90,6 +90,28 @@ test("freeing the camera takes a check and three separate confirmations", async 
   ]);
 });
 
+test("the camera says why it's locked although the album is confirmed", async ({ page, mac }) => {
+  const why = "P2.jpg is chosen for the album but not in Google Photos yet. Finish again and upload the album, then the camera can be freed.";
+  Object.assign(mac.space, { album_verified: true, locked: why });
+  await page.goto("/trips/1/finish");
+  await expect(page.getByRole("status").filter({ hasText: why })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeDisabled();
+
+  // Files that came later stay behind, and the others can go.
+  Object.assign(mac.space, { locked: "", later: 2 });
+  await page.reload();
+  await expect(page.getByText("2 files were added after the trip was finished. They stay on the camera until you finish again and upload the album.")).toBeVisible();
+  await page.getByRole("button", { name: "Check the camera or card" }).click();
+  await page.getByRole("button", { name: "Delete from camera or card" }).click();
+
+  // Someone chooses one on a phone meanwhile, so the next step says why it stops here.
+  mac.space.locked = why;
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(why);
+  await expect(dialog.getByText("Step 1 of 3")).toBeVisible();
+});
+
 test("freeing the camera says when Google only has copies with other colors", async ({ page, mac }) => {
   mac.space.album_verified = true;
   mac.trip.finished = true;
