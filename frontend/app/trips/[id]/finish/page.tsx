@@ -144,7 +144,7 @@ export default function FinishPage() {
               )}
               {divide && !active && (
                 <p role="status">
-                  {by !== division.made ? "Finish again to divide the album this way" : `The parts or collections changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
+                  {by !== division.made ? "Finish again to divide the album this way" : `The parts${trip.collections.length ? " or collections" : ""} changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
                   {space.data?.album_verified ? ", then upload the album again." : "."}
                 </p>
               )}
