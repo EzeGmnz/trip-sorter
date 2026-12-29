@@ -67,8 +67,8 @@ export default function AssistantsPage() {
               <h2>Making changes</h2>
               <p>
                 {data.changes
-                  ? "They can also name and arrange parts, turn photos, import again, and make or undo the folders."
-                  : "They can't change anything else in a trip. If you allow it, they can name and arrange parts, turn photos, import again, and make or undo the folders."}
+                  ? "They can also name and arrange parts, turn photos, start or stop imports, and make or undo the folders."
+                  : "They can't change anything else in a trip. If you allow it, they can name and arrange parts, turn photos, start or stop imports, and make or undo the folders."}
               </p>
               <Button disabled={busy} onClick={() => (data.changes ? void send({ action: "changes", allowed: false }) : setAllowing(true))}>
                 {data.changes ? "Stop changes" : "Allow changes"}

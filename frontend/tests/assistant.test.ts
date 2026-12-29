@@ -29,6 +29,7 @@ it("says what changed", () => {
   expect(describeChange(change({ action: "put", into: "Beach", count: 1 }))).toBe("Put 1 item in Beach");
   expect(describeChange(change({ action: "merge", name: "Hills", into: "Sintra" }))).toBe("Merged the part Hills into Sintra");
   expect(describeChange(change({ kind: "suggest", count: 1200 }))).toBe("Suggested choices for 1,200 items");
+  expect(describeChange(change({ kind: "stop", source: "Card" }))).toBe("Stopped importing from Card");
   expect(placeOf(change({ kind: "finish" }))).toBe("/trips/7/finish");
   expect(placeOf(change({ kind: "suggest" }))).toBe("/trips/7");
 });

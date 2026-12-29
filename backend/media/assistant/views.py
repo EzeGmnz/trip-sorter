@@ -7,7 +7,8 @@ from django.shortcuts import get_object_or_404
 from .. import analysis, choices, finish as finishing
 from .. import parts as splitting
 from ..auth import UserError, api
-from ..models import AssistantChange, Media, Trip, Vote
+from ..models import AssistantChange, Job, Media, Source, Trip, Vote
+from ..sources.views import stop_job
 from ..views import alone, queue
 from . import access, look
 
@@ -49,7 +50,7 @@ def asked(*methods, change=False):
                 # Written for the owner, so it can name a folder.
                 raise UserError(look.plain(e))
             except Http404:
-                return JsonResponse({"error": "There's no such trip or photo. It may be gone."}, status=404)
+                return JsonResponse({"error": "There's no such trip, photo or task. It may be gone."}, status=404)
         return inner
     return wrap
 
@@ -150,6 +151,17 @@ def start_import(request, trip_id):
     started = queue(t, "import", source=s.id)
     access.note(t, AssistantChange.IMPORT, source=s.label, **started)
     return {"task": started["job"]}
+
+
+@asked("POST", change=True)
+def stop_import(request, trip_id):
+    """Stops an import of this trip, whoever started it. What it added stays."""
+    t = trip_of(trip_id)
+    job = get_object_or_404(Job, id=int(request.data["task"]), trip=t, kind="import")
+    state = stop_job(id=job.id, trip=t)
+    if job.state in (Job.QUEUED, Job.RUNNING):
+        access.note(t, AssistantChange.STOP, source=Source.objects.get(id=job.params["source"]).label)
+    return {"task": job.id, "state": state}
 
 
 @asked("POST", change=True)

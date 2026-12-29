@@ -108,7 +108,7 @@ def list_trips() -> dict[str, Any]:
 
 @mcp.tool(title="Look at a trip", annotations=LOOK, description=f"""One trip: its days, parts (places and activities), sources, tasks, and what finishing it would do now.
 
-`tasks` has the latest imports and other work, with the newest first. Ask again to follow one that's queued or running.
+`tasks` has the latest imports and other work, with the newest first. Ask again to follow one that's queued, running or stopping.
 `finishing` counts what goes in the album and in the Share folders, and what moves to Rejects, going by the owner's choices. {DATA}""")
 def get_trip(trip: TripId) -> dict[str, Any]:
     return answer(f"trips/{trip}")
@@ -225,6 +225,13 @@ It starts a task that can take many minutes, and importing can't be undone here.
 Only works if the owner lets assistants change things.""")
 def import_again(trip: TripId, source: Annotated[int, Field(description="The source's id, from get_trip.")]) -> dict[str, Any]:
     return answer(f"trips/{trip}/import", body={"source": source})
+
+
+@mcp.tool(title="Stop an import", annotations=changes(destructive=False, idempotent=True), description="""Stops an import that's queued or running, whoever started it. What it already added stays in the trip, and nothing at the source changes.
+
+import_again goes on from there, except for photos sent from a phone: only the owner can carry on with those. Only works if the owner lets assistants change things.""")
+def stop_import(trip: TripId, task: Annotated[int, Field(description="The import's id, from `tasks` in get_trip.")]) -> dict[str, Any]:
+    return answer(f"trips/{trip}/stop", body={"task": task})
 
 
 @mcp.tool(title="Finish the trip", annotations=changes(), description="""Makes the folders from the owner's choices: copies into Album and Share, and moves rejected imports to Rejects. If the trip was finished before, those folders are replaced.

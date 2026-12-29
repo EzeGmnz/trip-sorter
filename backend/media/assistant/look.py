@@ -24,7 +24,7 @@ PATH = re.compile(r"(?<![\w.])(?:~|[A-Za-z]:)?[/\\]+[^\s/\\]")
 VAGUE = "Something went wrong on the Mac. The owner can see what in Trip Sorter."
 # These tasks work on chosen photos, and their problems name one.
 TELLS = ("import", "analyze", Job.PARTS)
-RESULTS = ("added", "duplicates", "analyzed", "unreadable", "album", "share", "rejected", "parts", "unnamed")
+RESULTS = ("added", "duplicates", "analyzed", "unreadable", "album", "share", "rejected", "parts", "unnamed", "waiting")
 
 
 def plain(text):
@@ -276,6 +276,8 @@ def importable(t, source_id):
         raise UserError("This trip has no such source")
     if s.kind == Source.AIRDROP:
         raise UserError("The owner picks what comes from AirDrop, in the app")
+    if s.kind == Source.PHONE and kinds.get(s.kind).paused(s):
+        raise UserError("This phone's import was stopped. Only the owner can carry on with it, in the app.")
     kinds.get(s.kind).check(s.location)
     return s
 

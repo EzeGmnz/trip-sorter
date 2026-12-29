@@ -59,6 +59,7 @@ urlpatterns = [
     path("assistant/trips/<int:trip_id>/parts", a.parts),
     path("assistant/trips/<int:trip_id>/turn", a.turn),
     path("assistant/trips/<int:trip_id>/import", a.start_import),
+    path("assistant/trips/<int:trip_id>/stop", a.stop_import),
     path("assistant/trips/<int:trip_id>/finish", a.finish),
     path("assistant/trips/<int:trip_id>/undo", a.undo),
     path("assistant/photos/<int:media_id>/picture", a.picture),

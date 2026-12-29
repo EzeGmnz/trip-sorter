@@ -3,7 +3,7 @@ import { count } from "./format";
 /** One line of what assistants changed. Which of the names it has depends on what it was. */
 export type AssistantChange = {
   id: number;
-  kind: "suggest" | "parts" | "turn" | "import" | "finish" | "undo";
+  kind: "suggest" | "parts" | "turn" | "import" | "stop" | "finish" | "undo";
   trip: { id: number; name: string };
   at: string;
   count: number;
@@ -54,6 +54,7 @@ export function describeChange({ kind, action, count: n, name, into, source }: A
   if (kind === "suggest") return `Suggested choices for ${items(n)}`;
   if (kind === "turn") return `Turned or checked ${count(n, "photo")}`;
   if (kind === "import") return `Imported again from ${source}`;
+  if (kind === "stop") return `Stopped importing from ${source}`;
   if (kind === "finish") return "Made the folders";
   if (kind === "undo") return "Undid the folders";
   if (action === "name") return name ? `Renamed the part ${name} to ${into}` : `Named a part ${into}`;
@@ -64,4 +65,4 @@ export function describeChange({ kind, action, count: n, name, into, source }: A
 }
 
 /** Where the owner can look at what changed, or correct it. */
-export const placeOf = ({ kind, trip }: AssistantChange) => `/trips/${trip.id}${{ suggest: "", turn: "/grid", import: "/add", parts: "/parts", finish: "/finish", undo: "/finish" }[kind]}`;
+export const placeOf = ({ kind, trip }: AssistantChange) => `/trips/${trip.id}${{ suggest: "", turn: "/grid", import: "/add", stop: "/add", parts: "/parts", finish: "/finish", undo: "/finish" }[kind]}`;

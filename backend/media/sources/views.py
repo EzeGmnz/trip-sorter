@@ -81,9 +81,13 @@ def invite(request, trip_id):
 
 @api("POST", owner=True)
 def stop_import(request, job_id):
-    """Stop an import, or take it out of the line. Asking again changes nothing."""
+    return {"state": stop_job(id=job_id)}
+
+
+def stop_job(**which):
+    """Stop an import, or take it out of the line. Asking again changes nothing. Says how it is then."""
     with transaction.atomic():
-        job = get_object_or_404(Job, id=job_id, kind="import")
+        job = get_object_or_404(Job, kind="import", **which)
         waiting = job.state == Job.QUEUED
         if waiting or job.state == Job.RUNNING:
             job.state, job.params = Job.STOPPING, {**job.params, "stopped": time.time()}
@@ -92,7 +96,7 @@ def stop_import(request, job_id):
             # The worker hasn't seen it, so nobody else would end it.
             importer.stopped(job)
             job.refresh_from_db()
-    return {"state": job.state}
+    return job.state
 
 
 def sender(request, trip):

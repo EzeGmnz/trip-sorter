@@ -150,7 +150,7 @@ class AccessTest(AssistantTest):
         self.assertEqual(Person.objects.get(role=Person.ASSISTANT).name, "Assistant 2")
 
     def test_changing_needs_the_second_switch(self):
-        calls = {"/parts": {"action": "put", "name": "Sintra", "photos": self.ids}, "/turn": {"photos": self.ids, "turns": 1}, "/import": {"source": self.trip.sources.get().id}, "/finish": {}, "/undo": {}}
+        calls = {"/parts": {"action": "put", "name": "Sintra", "photos": self.ids}, "/turn": {"photos": self.ids, "turns": 1}, "/import": {"source": self.trip.sources.get().id}, "/stop": {"task": 1}, "/finish": {}, "/undo": {}}
         self.vote(["album"])
         for path, data in calls.items():
             self.assertIn("only lets assistants look", self.ask(path, data, status=403)["error"])
@@ -421,6 +421,33 @@ class ChangeTest(AssistantTest):
         self.assertEqual(self.trip.media.count(), 5)
         self.assertEqual(self.ask("")["tasks"][-1]["added"], 1)
         self.assertEqual([(line["kind"], line["source"], line["can_undo"]) for line in self.settings_say()["log"]], [("import", "Test", False)])
+
+    def test_stopping_an_import(self):
+        self.photos(5)
+        s = self.trip.sources.get()
+        waiting = self.ask("/import", {"source": s.id})["task"]
+        self.assertEqual(self.ask("/stop", {"task": waiting})["state"], Job.STOPPED)
+        self.assertIsNone(worker.next_job())
+        running = Job.objects.create(trip=self.trip, kind="import", params={"source": s.id}, state=Job.RUNNING)
+        self.assertEqual(self.ask("/stop", {"task": running.id})["state"], Job.STOPPING)
+        self.assertEqual(self.ask("/stop", {"task": running.id})["state"], Job.STOPPING)
+        self.assertEqual([(t["state"]) for t in self.ask("")["tasks"]], [Job.STOPPING, Job.STOPPED])
+        self.assertIn("current task", self.ask("/import", {"source": s.id}, status=400)["error"])
+        self.assertEqual([line["kind"] for line in self.settings_say()["log"]], ["stop", "stop", "import"])
+
+    def test_it_stops_only_imports_of_that_trip(self):
+        other = Trip.objects.create(name="Other")
+        source = Source.objects.create(trip=other, kind=Source.CARD, location="x", label="X")
+        jobs = [Job.objects.create(trip=self.trip, kind="finish", state=Job.RUNNING), Job.objects.create(trip=other, kind="import", state=Job.RUNNING, params={"source": source.id})]
+        for j in jobs:
+            self.ask("/stop", {"task": j.id}, status=404)
+        self.assertEqual(set(Job.objects.values_list("state", flat=True)), {Job.RUNNING})
+        self.assertFalse(AssistantChange.objects.exists())
+
+    def test_only_the_owner_carries_on_with_a_phone_that_was_stopped(self):
+        phone = Source.objects.create(trip=self.trip, kind=Source.PHONE, location="iPhone", label="iPhone")
+        Job.objects.create(trip=self.trip, kind="import", state=Job.STOPPED, params={"source": phone.id})
+        self.assertIn("Only the owner", self.ask("/import", {"source": phone.id}, status=400)["error"])
 
     def test_it_cant_choose_where_to_import_from(self):
         elsewhere = Source.objects.create(trip=Trip.objects.create(name="Other"), kind=Source.FOLDER, location=str(self.root), label="Everything")

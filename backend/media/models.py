@@ -225,7 +225,7 @@ class Assistant(models.Model):
 
 class AssistantChange(models.Model):
     """What an assistant changed, for the owner to read and undo."""
-    SUGGEST, PARTS, TURN, IMPORT, FINISH, UNDO = "suggest", "parts", "turn", "import", "finish", "undo"
+    SUGGEST, PARTS, TURN, IMPORT, STOP, FINISH, UNDO = "suggest", "parts", "turn", "import", "stop", "finish", "undo"
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="assistant_changes")
     kind = models.CharField(max_length=10)
     details = models.JSONField(default=dict)

@@ -126,6 +126,7 @@ Use throwaway data while developing, never the real library:
 - `look.py` names everything assistants get. It leaves out what gives away one choice of the owner, like the file a task is on, `state` after finishing,
   and errors from tasks that work on chosen photos. `look.plain` drops any message with a path in it.
 - Next passes on only `/api` and `/files`, so nobody on the Wi-Fi reaches `/assistant/`. Don't add it there.
+- An assistant may stop an import, but never carries on with a phone's that was stopped.
 - An assistant's votes are only advice. `choices.reviewers()` is everyone whose choice can count: use it, not `Person.objects`, to count or list people.
 - The MCP Python SDK is version 2 (`MCPServer`, not `FastMCP`). Read its current documentation: most examples elsewhere are for version 1.
 - To add a source, write a `Kind` in `media/sources/`, or a `Cloud` if someone signs in to it. It only finds files and hands them over.
