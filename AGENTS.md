@@ -462,3 +462,4 @@ Use throwaway data while developing, never the real library:
 - `choices.left` counts what's left for one person in the list of trips, the same way as `decision` and `countChoices` do in the browser.
 - Similarity and blur limits at the top of `analysis.py` were tuned on real trips. Check them on real photos after
   changing them, not only against tests.
+  A shaky hand only blurs one way, so `least_sharpness` looks in 8. On photos shaken on purpose by 1.6% of their width it marks 53% instead of 8%, and 1 of 405 as they were.

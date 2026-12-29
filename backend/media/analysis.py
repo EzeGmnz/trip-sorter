@@ -30,6 +30,8 @@ PHONE = 1440
 BURST_GAP, SCENE_GAP = timedelta(seconds=10), timedelta(minutes=3)
 BURST_DISTANCE, SCENE_DISTANCE = 0.62, 0.42
 SOFT, DARK = 0.006, 40
+# A photo is also marked as maybe blurry when its subject has less detail than this in one of these directions, because a shaky hand only blurs one way.
+SHAKEN, WAYS = .03, np.arange(8) * math.pi / 8
 # Ways a camera is held, how common each is, and how often the next shot is held the same way.
 HOLDS, COMMON, STAY = (1, 8, 6), np.array([.3, .66, .04]), .8
 # Seconds until one shot says little about the next, and how sure a guess must be to go without a check.
@@ -66,25 +68,60 @@ def tile_means(a):
 
 
 def tile_sharpness(im):
-    """Two grids: fine detail relative to contrast (so plain skies don't count as blur), and brightness."""
+    """Grids: fine detail relative to contrast (so plain skies don't count as blur), brightness, and what `least_sharpness` needs."""
     gray = np.asarray(im.convert("L"), dtype=np.float32)
     gray = cv2.GaussianBlur(gray, (0, 0), 0.8)
-    fine = cv2.Laplacian(gray, cv2.CV_32F) ** 2
-    mean = tile_means(gray)
-    spread = tile_means(gray ** 2) - mean ** 2
-    detail = tile_means(fine)
-    return np.stack([np.where(spread > 25, detail / (spread + 40), 0), mean])
+    mean, ways = tile_means(gray), directions(gray)
+    # Squared in place, because more copies of a photo this size cost more than the sums.
+    fine = cv2.Laplacian(gray, cv2.CV_32F)
+    detail = tile_means(np.multiply(fine, fine, out=fine))
+    spread = tile_means(np.multiply(gray, gray, out=gray)) - mean ** 2
+    return np.stack([np.where(spread > 25, detail / (spread + 40), 0), mean, *ways])
+
+
+def directions(gray):
+    """Fine detail and rough edges in each tile, as sums from which both can be told for any direction."""
+    height, width = gray.shape
+    gray = np.pad(gray, [(0, max(0, 3 - n)) for n in gray.shape], "edge") if min(gray.shape) < 3 else gray
+    # One row in eight, with the rows next to it, says the same about a tile for much less work.
+    above, row, below = gray[:-2:8], gray[1:-1:8], gray[2::8]
+    beside, down, across = above + below, above + below, below - above
+    beside += 2 * row
+    down -= 2 * row
+    xx = beside[:, :-2] - 2 * beside[:, 1:-1] + beside[:, 2:]
+    yy = down[:, :-2] + 2 * down[:, 1:-1] + down[:, 2:]
+    xy = across[:, 2:] - across[:, :-2]
+    rough = cv2.resize(gray, (max(1, width // 4), max(1, height // 4)), interpolation=cv2.INTER_AREA)
+    x, y = (cv2.Sobel(rough, cv2.CV_32F, *way, ksize=3, scale=1 / 8) for way in ((1, 0), (0, 1)))
+    fine = [tile_means(a * b) / 16 for a, b in ((xx, xx), (yy, yy), (xy, xy), (xx, xy), (yy, xy), (xx, yy))]
+    return [*fine, *(tile_means(a * b) for a, b in ((x, x), (y, y), (x, y)))]
+
+
+def subject(tiles, boxes):
+    """Each grid's tiles where the subject is, or all of them without one."""
+    picks = []
+    for x, y, w, h in boxes:
+        a, b = int(max(0, y) * TILES), int(max(0, x) * TILES)
+        picks.append(tiles[:, a:max(a + 1, math.ceil((y + h) * TILES)), b:max(b + 1, math.ceil((x + w) * TILES))].reshape(len(tiles), -1))
+    return np.concatenate(picks, axis=1) if picks else tiles.reshape(len(tiles), -1)
 
 
 def subject_sharpness(tiles, boxes):
     """Sharpness and brightness of the subject, or of the whole frame without one."""
-    picks = []
-    for x, y, w, h in boxes:
-        a, b = int(max(0, y) * TILES), int(max(0, x) * TILES)
-        picks.append(tiles[:, a:max(a + 1, math.ceil((y + h) * TILES)), b:max(b + 1, math.ceil((x + w) * TILES))].reshape(2, -1))
-    detail, light = np.concatenate(picks, axis=1) if picks else tiles.reshape(2, -1)
+    detail, light = subject(tiles[:2], boxes)
     detail = detail[detail > 0]
     return (float(np.percentile(detail, 85)) if len(detail) else None), float(light.mean())
+
+
+def least_sharpness(tiles, boxes):
+    """How sharp the subject is in the direction where it's least so. Nothing when it's too plain to say, or from before this was measured."""
+    grids = subject(tiles, boxes)
+    if len(grids) == 2 or not (grids[0] > 0).any():
+        return None
+    xx, yy, xy, xx_xy, yy_xy, xx_yy, x, y, x_y = grids[2:, grids[0] > 0]
+    c, s = np.cos(WAYS)[:, None], np.sin(WAYS)[:, None]
+    fine = c ** 4 * xx + s ** 4 * yy + 4 * c * c * s * s * xy + 4 * c ** 3 * s * xx_xy + 4 * c * s ** 3 * yy_xy + 2 * c * c * s * s * xx_yy
+    return float(np.percentile(np.maximum(fine, 0) / (c * c * x + s * s * y + 2 * c * s * x_y + 1), 85, axis=1).min())
 
 
 def turn_box(b, o):
@@ -365,8 +402,11 @@ def subject_boxes(m):
 def score(m):
     tiles = folder(m.id) / "tiles.npy"
     if tiles.exists():
-        m.sharpness, light = subject_sharpness(np.load(tiles), subject_boxes(m))
-        m.soft = m.sharpness is not None and m.sharpness < SOFT and light > DARK
+        tiles, boxes = np.load(tiles), subject_boxes(m)
+        m.sharpness, light = subject_sharpness(tiles, boxes)
+        least = least_sharpness(tiles, boxes)
+        # Only the hint looks at directions. "Least sharp first" goes by the same number in every trip.
+        m.soft = m.sharpness is not None and (m.sharpness < SOFT or least is not None and least < SHAKEN) and light > DARK
 
 
 def problem(e):
