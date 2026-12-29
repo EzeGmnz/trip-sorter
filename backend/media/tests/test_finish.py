@@ -322,6 +322,31 @@ class FinishTest(SorterTest):
             self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
             Trip.objects.exclude(id=self.trip.id).delete()
 
+    def test_what_this_trip_links_to_itself_stays_too(self):
+        """Its own Album. Choosing that is refused now, but a library can have it from before."""
+        self.photos(3)
+        self.bring_in()
+        self.vote(["album", "reject", "album"])
+        finish.finish(self.trip, quiet)
+        importer.run(Source.objects.create(trip=self.trip, kind=Source.FOLDER, managed=False, location=str(self.base / "Album")), quiet)
+        linked = list(self.trip.media.filter(managed=False))
+        self.assertEqual(len(linked), 2)
+        said = finish.undo_last(self.trip)["problems"]
+        self.assertEqual({p["problem"] for p in said}, {"Another photo in this trip uses this file where it is, so it wasn't removed"})
+        self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
+
+    def test_folders_that_finishing_makes_cant_be_imported(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        finish.finish(self.trip, quiet)
+        (self.root / "way").symlink_to(self.base / "Album")
+        self.sign_in()
+        for folder, status in ((self.base / "Album", 400), (self.base / "Rejects", 400), (self.base / "Share/Feed", 400), (self.root / "way", 400), (self.base / "Originals", 200)):
+            for managed in (True, False):
+                Job.objects.all().delete()
+                self.assertEqual(self.post(f"/api/trips/{self.trip.id}/import", {"kind": "folder", "location": str(folder), "managed": managed}).status_code, status, folder)
+
     def test_what_another_trip_uses_in_the_folders_that_were_made_stays(self):
         self.photos(3)
         self.bring_in()

@@ -499,10 +499,12 @@ def finish(trip, progress, by=None, hdr=None):
     parts, given = dict(trip.parts.values_list("id", "name")), set()
     moves, created, rows, in_google, problems = action.details["moves"], action.details["created"], [], [], []
 
+    in_use = cache(InUse)
+
     def carry(path, title):
         """Bring the edited version of a file along when the album is divided in another way, instead of making another one next to it."""
         old = next((p for p, key in left.items() if key == title and (title is not None or same(Path(p).name) == same(path.name))), None)
-        if old and not path.exists():
+        if old and not path.exists() and not in_use().others(old):
             path.parent.mkdir(parents=True, exist_ok=True)
             action.details["carried"].append([old, str(path), title])
             action.save()
@@ -809,7 +811,7 @@ def undo_last(trip, aside=None, work=None):
             if at is None:
                 if os.path.lexists(new):
                     problems.append({"file": Path(new).name, "problem": "Another file has its place in Rejects, so that one stays there. The photo that was in it isn't here anymore"})
-            elif names := at == new and users.elsewhere(new, trip, m.id):
+            elif names := at == new and users.who(new, trip, m.id):
                 problems.append({"file": Path(new).name, "problem": f"{names} uses this file where it is, so it stays in Rejects"})
                 target = new
             elif at == new:
@@ -830,7 +832,7 @@ def undo_last(trip, aside=None, work=None):
         m.save(update_fields=["path", "companions", "state"])
     for c in action.details["created"]:
         p = Path(c["path"])
-        if p.exists() and (names := users.elsewhere(p, trip)):
+        if p.exists() and (names := users.who(p, trip)):
             problems.append({"file": p.name, "problem": f"{names} uses this file where it is, so it wasn't removed"})
             continue
         if p.exists() and aside is not None and set_aside(c, aside, work):

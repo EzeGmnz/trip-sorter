@@ -14,6 +14,8 @@ class Folder(Kind):
     def check(self, location):
         if not (system.may_import(location) and Path(location).exists()):
             raise UserError("That location isn't available")
+        if importer.made_here(location):
+            raise UserError("The app makes that folder, and changes what's in it. Choose the folder with the originals instead")
 
     def items(self, source):
         return nullcontext(list(importer.folder_items(source.location)))

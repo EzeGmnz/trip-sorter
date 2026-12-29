@@ -175,7 +175,7 @@ def trash_one(trip, m, sums, users):
     # Reading them takes a while, so that's done before anybody has to wait.
     before = {}
     for p in paths:
-        if names := users.elsewhere(p, trip, m.id):
+        if names := users.who(p, trip, m.id):
             return f"{names} uses {Path(p).name} where it is, so it stays in Rejects"
         if not files.own(p):
             return f"{Path(p).name} isn't in Rejects anymore, so nothing was moved"
@@ -630,7 +630,7 @@ def erase_from_card(source, items, which, kinds, progress, allowed, mark, left):
         if not {f.ending for f in good[m]} <= which[m.id]:
             left(m, "There's another file next to it since the check, so it was left alone")
             continue
-        if names := next((names for f in good[m] if (names := users.elsewhere(f.origin, m.trip, m.id))), ""):
+        if names := next((names for f in good[m] if (names := users.who(f.origin, m.trip, m.id))), ""):
             left(m, f"{names} uses this file on the card, so it was left alone")
             continue
         for f in good[m]:
