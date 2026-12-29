@@ -288,7 +288,7 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
           <p className={`muted small ${styles.path}`}>{folder}</p>
           {[
             { managed: true, title: "Copy into this trip", text: "Makes a checked copy in the trip's folder. Needs space on the Mac." },
-            { managed: false, title: "Use where they are, never moved", text: "Takes no extra space. The files are never moved, renamed or deleted." },
+            { managed: false, title: "Use where they are", text: "Takes no extra space. The files stay where they are. If they're on this Mac, you can later choose to move rejected ones to the Trash." },
           ].map((way) => (
             <button
               key={way.title}

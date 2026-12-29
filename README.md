@@ -13,6 +13,13 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 A trip with places can also become a **Journey**: a map that moves from place to place with the photos of each, as one page that opens without the app and as a
 video. It says where you were, so you choose which places and photos go in it and how exact they are.
 
+What gets removed, and only after you confirm it:
+
+- **Copies of rejects** go to the Trash on your Mac.
+- **Rejected originals in a folder you linked** can go to the Trash too, if they're on your Mac's own disk. The app lists them apart from the copies. It never touches the ones you kept or haven't decided on.
+- **The camera or card** is emptied of everything your Mac has an identical copy of, picks and rejects alike, with the JPEG and sidecar of each RAW. That needs a confirmed album in
+  Google Photos and three confirmations. Do it before you move rejects to the Trash, because what's only in the Trash stays on the camera.
+
 Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
 your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that. For the map of a
 Journey it asks Protomaps and Amazon for areas of about 15 km or more, once you say so.

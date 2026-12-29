@@ -249,6 +249,8 @@ export type Space = {
   /** Rejects that wait for the owner to say no too. */
   rejected_unconfirmed: number;
   removable: number;
+  /** RAWs that an earlier version deleted from the card without the JPEG or sidecar next to them. Those may still be there. */
+  leftovers: number;
   /** Why nothing on the camera can be freed although the album is confirmed, or nothing. */
   locked: string;
   /** Files on the camera that were added after the trip was finished, so they wait for the next upload. */
@@ -257,6 +259,8 @@ export type Space = {
   only_there: number;
   /** Rejects that would stay on the camera if they went to the Trash now. */
   rejects_there: number;
+  /** Rejected photos that are read where they are. `places` are folders on this Mac whose rejects may go to the Trash, with the service that syncs one, if any. */
+  linked_rejects: { places: { folder: string; synced: string; ids: number[]; size: number }[]; /** Those that can't, by why. */ stay: { why: string; count: number }[] };
   album_verified: boolean;
 };
 

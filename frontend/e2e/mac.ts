@@ -40,10 +40,12 @@ export class Mac {
     rejected_size: 1.5e9,
     rejected_unconfirmed: 0,
     removable: 3,
+    leftovers: 0,
     locked: "",
     later: 0,
     only_there: 0,
     rejects_there: 0,
+    linked_rejects: { places: [], stay: [] },
     album_verified: false,
   };
   google: Google = { configured: false, connected: false, account: "" };
@@ -550,16 +552,20 @@ export class Mac {
       return { kept_edited: ["/Trips/Test trip/Album/P1.jpg"] };
     }
     if (action === "trash") {
+      if (body.linked) {
+        this.space = { ...this.space, linked_rejects: { places: [], stay: [] } };
+        return { trashed: (body.linked as number[]).length, problems: [] };
+      }
       this.space = { ...this.space, rejects: 0, rejected_count: 0 };
       return { trashed: 2, problems: [] };
     }
     if (action === "cleanup") {
       if (!this.space.album_verified) return "Confirm the Google Photos album first";
       if (this.space.locked) return this.space.locked;
-      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0" }) };
+      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], count: 5, skipped: 1, bytes: 2.5e9, token: "t0" }) };
       const step = Number(String(body.token).slice(1)) + 1;
       if (body.answer !== (step === 3 ? this.trip.name : "yes")) return "Not confirmed";
-      return step === 3 ? { step, job: this.job("erase", { deleted: 3, problems: [] }) } : { step, token: `t${step}` };
+      return step === 3 ? { step, job: this.job("erase", { deleted: 5, problems: [] }) } : { step, token: `t${step}` };
     }
     return "Not found";
   }

@@ -7,6 +7,7 @@
     choose(what)          let someone pick a "folder", a "zip", a "look", a folder of "looks" or the file from "google". Returns its path, or nothing
     may_import(path)      whether files can be brought in from there
     drives()              where cards show up
+    on_own_disk(path)     whether a file is on the computer's own internal disk. If that can't be told, it isn't
     address()             where phones find the app
     open_page(url)        open a page for the person at the computer
     owner_name()          what to call the owner at first

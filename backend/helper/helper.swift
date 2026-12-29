@@ -427,6 +427,18 @@ func cameraFree(_ id: String, _ folder: String, _ wanted: Set<String>) -> Never 
     }
 }
 
+// stdin: folders. Says for each if it's in something that Finder shows as one file, like a Photos library, or if that can't be told.
+func packages() {
+    for path in lines() {
+        var at = URL(fileURLWithPath: path), inside = false
+        while at.path != "/" && !inside {
+            inside = (try? at.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? true
+            at.deleteLastPathComponent()
+        }
+        emit(["key": path, "inside": inside])
+    }
+}
+
 // stdin: files to move to the Mac's Trash. Says where each one is then, so it can be put back.
 func trash() {
     for path in lines() {
@@ -587,6 +599,7 @@ case "places": await places()
 case "map": do { try await map(a[2], Double(a[3])!, Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "journey-video": do { try await journeyVideo(a[2], a[3], Int(a[4])!, Int(a[5])!, Int(a[6])!, Int(a[7])!, Double(a[8])!, a[9]) } catch { fail(error.localizedDescription) }
 case "trash": trash()
+case "packages": packages()
 case "camera-list": cameraList()
 case "camera-fetch": let before = imported(); cameraFetch(a[2], a[3]) { !known($0, before) }
 case "camera-check": let only = lines(); cameraFetch(a[2], a[3]) { only.contains(sized($0)) }

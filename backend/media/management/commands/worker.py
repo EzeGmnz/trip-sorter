@@ -52,7 +52,7 @@ def run(job):
             # What was half made is gone already.
             return {}
     if job.kind == "erase":
-        return space.erase(job.trip, job.params["ids"], progress)
+        return space.erase(job.trip, job.params["files"], progress)
     if job.kind == "finish":
         return finish.finish(job.trip, progress, job.params.get("by"), job.params.get("hdr"))
     if job.kind == "upload" and job.params.get("check"):

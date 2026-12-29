@@ -69,7 +69,7 @@ class Source(models.Model):
     kind = models.CharField(max_length=10)
     label = models.CharField(max_length=200)
     location = models.TextField()
-    # Linked sources are read in place and their files are never moved.
+    # Linked sources are read in place. Finishing never moves their files.
     managed = models.BooleanField(default=True)
     skipped = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -109,6 +109,9 @@ class Media(models.Model):
     # Where it came from: a card path, a camera file, a Takeout member, a file in a cloud with its version, or a phone's file by its contents.
     origin = models.TextField(blank=True)
     companions = models.JSONField(default=list)
+    # What's known of each companion, by its ending in small letters: {".jpg": {"sha", "size", "source", "origin"}}, with "gone" once it was deleted from the
+    # card. The photo's own file has "gone" under "" while something of it is still there. Companions from before this was noted aren't in it.
+    beside = models.JSONField(default=dict, blank=True)
     # A Live Photo is a photo and a clip that share an ID. The clip follows its photo and is never chosen on its own.
     live_id = models.CharField(max_length=64, blank=True)
     still = models.OneToOneField("self", models.SET_NULL, null=True, blank=True, related_name="clip")
