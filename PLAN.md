@@ -95,8 +95,9 @@ each one, which helps on a real trip. A small test, on a very busy Mac. **Check 
 | Linux with a 14 MB scene model (MobileNet, tried but not in the proof) | 26 of 32 | 29 of 48 |
 
 - **Rotation:** with that model Linux gets close, but 3 of its mistakes weren't marked to check, against none on the Mac.
-- **Faces:** Linux found 70, the Mac 26, and 24 were the same. In the photos where they disagreed, most of the extra ones I looked at were
-  real people far away, and at least two were wrong (a carved figure and shop shelves). Linux missed a face in profile.
+- **Faces:** Linux found 70, the Mac 26, and 24 were the same. In the photos where they disagreed, nearly all the extra ones were real people,
+  mostly far away. At least one was wrong (a carved figure) and a few were too small to tell. The two only the Mac found were a real face
+  from the side and a painted one.
 - **Who is who:** the same models as on the Mac, so no change is expected. Not measured.
 - **Similar shots:** a slightly reframed copy counted as the same scene in 72% of cases, against 98% on the Mac. Different photos were
   almost never mixed up on either (0.25% and 0.13%, at the looser limit).
