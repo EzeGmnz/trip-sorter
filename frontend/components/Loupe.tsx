@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 import { fileUrl, type Item } from "@/lib/api";
 import { number } from "@/lib/format";
 import { useSize } from "@/lib/hooks";
-import { enlarged, inside, spotName, subjectOf } from "@/lib/loupe";
+import { enlarged, inside, spotName, startOf } from "@/lib/loupe";
 import { pictureOf } from "@/lib/picture";
 import type { Vector } from "@/lib/swipe";
 import { place, WHOLE } from "@/lib/zoom";
@@ -60,7 +60,7 @@ export function Loupe({ items, keep, open, onOpen, onKeep, onTurn, isLocked, not
   const stage = useRef<HTMLDivElement>(null);
   const room = useSize(stage);
   const wide = room.w >= 560;
-  const [start] = useState(() => inside(items[0], subjectOf(items[0])));
+  const [start] = useState(() => startOf(items));
   const spot: Spot = { x: useMotionValue(start.x), y: useMotionValue(start.y) };
   const [rested, setRested] = useState<Vector | undefined>(start);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);

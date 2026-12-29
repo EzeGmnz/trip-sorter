@@ -29,3 +29,6 @@ export const spotName = (photo: Size, spot: Vector) => {
 
 /** Starts on the subject, because that's what has to be sharp. */
 export const subjectOf = ({ face }: Pick<Item, "face">): Vector => (face ? { x: face[0] + face[2] / 2, y: face[1] + face[3] / 2 } : { x: 0.5, y: 0.5 });
+
+/** Where the loupe starts in a set. Loading that spot early has to ask for the same one. */
+export const startOf = (items: Item[]) => inside(items[0], subjectOf(items[0]));

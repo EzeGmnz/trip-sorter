@@ -5,6 +5,7 @@ import re
 import shutil
 import zipfile
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -15,6 +16,8 @@ from . import files, helper, system, titles
 from .auth import UserError
 from .models import Media, Source
 
+# Linked files are only read. Reading several at once takes under half the time.
+READERS = 4
 SKIP_DIRS = {"Rejects", "Album", "Share", "Review", "My Picks", "@eaDir", "THMBNL"}
 
 
@@ -23,6 +26,13 @@ class Item:
     def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None):
         self.name, self.origin, self.opener, self.mtime = name, origin, opener, mtime
         self.companions, self.extra, self.path, self.size = list(companions), extra or {}, path, size
+        # Being worked out ahead of time, for linked files.
+        self.sha = None
+
+    def when(self):
+        """About when it was taken, without opening it. Cameras set it on the file."""
+        taken = self.extra.get("taken_at")
+        return taken.timestamp() if taken else self.mtime if self.mtime is not None else float("inf")
 
 
 def visible_files(root):
@@ -177,7 +187,7 @@ class Importer:
                 path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, lambda s: s in self.known)
         else:
             path, size = item.path, item.size
-            sha = files.hash_file(path)
+            sha = item.sha.result() if item.sha else files.hash_file(path)
         if sha in self.known:
             self.duplicates += 1
             return
@@ -196,12 +206,20 @@ class Importer:
         self.added += 1
 
     def run(self, items):
-        items = [i for i in items if (i.origin, i.size) not in self.origins]
+        # The earliest first, because photos can be sorted while the rest are still coming in.
+        items = sorted((i for i in items if (i.origin, i.size) not in self.origins), key=Item.when)
         if self.source.managed:
             check_space(sum(i.size or 0 for i in items))
-        for n, item in enumerate(items):
-            self.progress(n, len(items), item.name)
-            self.attempt(item)
+        with ThreadPoolExecutor(READERS) as pool:
+            try:
+                if not self.source.managed:
+                    for item in items:
+                        item.sha = pool.submit(files.hash_file, item.path)
+                for n, item in enumerate(items):
+                    self.progress(n, len(items), item.name)
+                    self.attempt(item)
+            finally:
+                pool.shutdown(cancel_futures=True)
         self.progress(len(items), len(items), "")
 
     def attempt(self, item):

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { enlarged, inside, SPOT, spotName, subjectOf } from "@/lib/loupe";
+import { enlarged, inside, SPOT, spotName, startOf, subjectOf } from "@/lib/loupe";
 
 const photo = { w: 6000, h: 4000 };
 
@@ -21,4 +21,10 @@ test("the spot is in the middle of the circle, and the square around it fills it
 test("spots are named in thousandths", () => {
   expect(spotName(photo, { x: 0.41234, y: 0.36 })).toBe("spot-412-360");
   expect(subjectOf({ face: [0.4, 0.4, 0.1, 0.2] })).toEqual({ x: 0.45, y: 0.5 });
+});
+
+test("a set starts on the subject of its first shot, moved inside the photo", () => {
+  const shot = (face: number[] | null) => ({ w: 6000, h: 4000, face }) as Parameters<typeof startOf>[0][number];
+  expect(startOf([shot([0.4, 0.4, 0.1, 0.2]), shot(null)])).toEqual({ x: 0.45, y: 0.5 });
+  expect(startOf([shot([0, 0, 0.02, 0.02])])).toEqual({ x: 0.06, y: 0.09 });
 });

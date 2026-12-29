@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import zipfile
 from datetime import datetime
@@ -79,6 +80,27 @@ class ImportTest(SorterTest):
         shutil.rmtree(settings.WORKSPACE)
         self.photos(1)
         self.assertEqual(self.bring_in(analyze=False)["added"], 1)
+
+    def test_one_linked_file_that_cannot_be_read_does_not_stop_the_rest(self):
+        folder = self.root / "library"
+        paths, real = self.photos(4, folder), files.hash_file
+
+        def hash_file(path):
+            if Path(path) == paths[1]:
+                raise OSError("Lost connection")
+            return real(path)
+        with mock.patch("media.files.hash_file", hash_file):
+            result = self.bring_in(Source.FOLDER, folder, managed=False)
+        self.assertEqual((result["added"], result["problems"]), (3, [{"file": "DSC_0001.NEF", "problem": "Lost connection"}]))
+        self.assertEqual({m.sha256 for m in Media.objects.all()}, {real(p) for i, p in enumerate(paths) if i != 1})
+        self.assertEqual(self.bring_in(Source.FOLDER, folder, managed=False)["added"], 1)
+
+    def test_the_earliest_photos_come_in_first(self):
+        """Sorting starts on the ones that are in, so two cameras shouldn't come one after the other."""
+        for i, name in enumerate(("A/1.NEF", "B/2.NEF", "A/3.NEF", "B/4.NEF")):
+            os.utime(write_nef(self.card / name, i), (1777630000 + i * 60,) * 2)
+        self.bring_in()
+        self.assertEqual(list(Media.objects.order_by("id").values_list("filename", flat=True)), ["1.NEF", "2.NEF", "3.NEF", "4.NEF"])
 
     def test_stops_before_filling_the_disk(self):
         self.photos(1)
