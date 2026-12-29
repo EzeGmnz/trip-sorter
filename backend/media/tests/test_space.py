@@ -1,3 +1,4 @@
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -328,6 +329,22 @@ class LockTest(SorterTest):
             self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
         self.finish_and_upload("album", "album")
         self.assert_freed(3)
+
+    def test_the_macs_copy_has_to_be_a_file_of_its_own(self):
+        """A link to the card, a hard link, and a folder that leads there all read the same as a copy."""
+        self.finish_and_upload("album", "album", "album")
+        a, b, c = Media.objects.order_by("taken_at")
+        for m, link in ((a, os.symlink), (b, os.link)):
+            Path(m.path).unlink()
+            link(m.origin, m.path)
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        Path(c.path).rename(elsewhere / "c.NEF")
+        (Path(c.path).parent / "linked").symlink_to(elsewhere)
+        Media.objects.filter(id=c.id).update(path=str(Path(c.path).parent / "linked/c.NEF"))
+        self.assertEqual(space.check(self.trip, quiet)["ids"], [])
+        self.assertEqual(space.erase(self.trip, self.ids(), quiet)["deleted"], 0)
+        self.assertTrue(all(p.exists() for p in self.originals))
 
     def test_a_finish_that_didnt_note_what_was_there_frees_nothing(self):
         self.finish_and_upload("album", "album", "album")

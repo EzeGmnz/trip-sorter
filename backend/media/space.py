@@ -137,10 +137,20 @@ def camera_line(m):
 
 
 def on_mac(m):
-    """A kept photo must still have its exact original on this Mac. Rejects already in the Trash don't."""
+    """A kept photo must still have its exact original on this Mac, as a file of its own. Rejects already in the Trash don't."""
     if m.state == Media.TRASHED:
         return True
-    return Path(m.path).exists() and files.hash_file(m.path) == m.sha256
+    return files.own(m.path) and files.hash_file(m.path) == m.sha256
+
+
+def apart(m, root):
+    """Whether the card's file is a real one on that card, and the Mac's copy is another one somewhere else."""
+    here, there = Path(m.path), Path(m.origin)
+    try:
+        return (not there.is_symlink() and there.resolve(strict=True).is_relative_to(root)
+                and (m.state == Media.TRASHED or not here.resolve().is_relative_to(root) and not os.path.samefile(here, there)))
+    except OSError:
+        return False
 
 
 def digest(ids):
@@ -154,8 +164,7 @@ def matches(source, items, tick):
         root = Path(source.location).resolve()
         for m in items:
             tick(m)
-            p = Path(m.origin)
-            if p.exists() and p.resolve().is_relative_to(root) and files.hash_file(p) == m.sha256 and on_mac(m):
+            if apart(m, root) and files.hash_file(m.origin) == m.sha256 and on_mac(m):
                 good.append(m)
         return good
     # A camera can use a name again, so several photos may have had the same one. Only the one that's there now matches.

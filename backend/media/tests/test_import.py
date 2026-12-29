@@ -190,6 +190,21 @@ class ImportTest(SorterTest):
         self.assertEqual(sorted(p.name for p in files.originals_dir(self.trip, "photo").iterdir()), ["A.JPG", "A.NEF"])
         self.assertEqual(Path(Media.objects.get().companions[0]).read_bytes(), jpeg.read_bytes())
 
+    def test_a_link_is_never_taken_for_a_copy_that_was_made(self):
+        """It has the right name, size and contents, but it leads back to the card."""
+        a, b = self.photos(2)
+        folder = files.originals_dir(self.trip, "photo")
+        folder.mkdir(parents=True)
+        (folder / a.name).symlink_to(a)
+        (folder / b.name).symlink_to(self.root / "nowhere")
+        (folder / f".{b.name}.part").symlink_to(a)
+        before = a.read_bytes()
+        self.assertEqual(self.bring_in()["added"], 2)
+        for m in Media.objects.all():
+            self.assertTrue(files.own(m.path))
+            self.assertFalse(os.path.samefile(m.path, m.origin))
+        self.assertEqual(a.read_bytes(), before)
+
     def test_new_photo_with_an_old_name_is_imported(self):
         p = self.photos(1)[0]
         self.bring_in()
