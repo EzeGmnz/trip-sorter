@@ -6,7 +6,7 @@ import { Confirm, Dialog } from "@/components/Dialog";
 import { Page } from "@/components/Page";
 import { QrCode } from "@/components/QrCode";
 import { ErrorNote, Loading } from "@/components/States";
-import { Button } from "@/components/ui";
+import { Button, ButtonLink } from "@/components/ui";
 import { api, type Person, type PersonRow } from "@/lib/api";
 import { count, showCode } from "@/lib/format";
 import { useAction, useLoadWhenVisible, useStore } from "@/lib/hooks";
@@ -84,6 +84,12 @@ export default function PeoplePage() {
           ))}
         </ul>
         <p className="muted small">You both sort on your own. Other people see your choice for a photo only after making theirs.</p>
+      </section>
+
+      <section className="section stack">
+        <h2>AI assistants</h2>
+        <p>Let Claude, Devin or another assistant look at your trips and suggest choices.</p>
+        <ButtonLink href="/assistants">Assistants</ButtonLink>
       </section>
 
       {invite && (
