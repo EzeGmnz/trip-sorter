@@ -305,3 +305,42 @@ test("what someone else would have chosen differently is one tap away", async ({
   await expect(page.getByText("1 item", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Photo P1.jpg, Album, Alex: No" })).toBeVisible();
 });
+
+test("a large trip only draws what's near the screen, in the same places", async ({ page, mac, isMobile }) => {
+  // Two days, and shapes that make rows of all kinds.
+  const shapes = [[6000, 4000], [4000, 6000], [4000, 3000], [9000, 3000], [3000, 4000]];
+  mac.items = Array.from({ length: 1500 }, (_, i) => mac.item(i + 1, { w: shapes[i % 5][0], h: shapes[i % 5][1], taken: `2026-05-0${i < 700 ? 1 : 2}T10:00:00.${String(i).padStart(6, "0")}` }));
+  await page.goto("/trips/1/grid");
+  await expect(tile(page, 1)).toBeVisible();
+  await expect(page.getByText("1,500 items")).toBeAttached();
+  const drawn = () => page.locator("li[data-id]").count();
+  expect(await drawn()).toBeLessThan(400);
+  // What a piece has inside ends exactly where the piece does, or photos would jump while scrolling.
+  const off = () =>
+    page.evaluate(() =>
+      Math.max(...[...document.querySelectorAll("ul:has(> li[data-id])")].map((ul) => Math.abs(ul.getBoundingClientRect().bottom - Math.max(...[...ul.children].map((li) => li.getBoundingClientRect().bottom))))),
+    );
+  expect(await off()).toBeLessThan(0.5);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(tile(page, 1500)).toBeInViewport();
+  expect(await off()).toBeLessThan(0.5);
+  expect(await drawn()).toBeLessThan(400);
+
+  // Closing one far from here lands on it.
+  await page.goto("/trips/1/grid?photo=690");
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await expect(tile(page, 690)).toBeFocused();
+  await expect(tile(page, 690)).toBeInViewport();
+  if (isMobile) return;
+  // The keys go on from there, also after scrolling away and over the end of the day.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(tile(page, 1)).toBeInViewport();
+  for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowRight");
+  await expect(tile(page, 702)).toBeFocused();
+  await expect(tile(page, 702)).toBeInViewport();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  const at = await page.evaluate(() => Number(document.activeElement!.closest("li")!.dataset.id));
+  expect(at).toBeLessThan(700);
+  expect(at).toBeGreaterThan(660);
+});

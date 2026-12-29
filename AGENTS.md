@@ -340,7 +340,8 @@ Use throwaway data while developing, never the real library:
 - Phones load `phone` (1440 px) and larger screens `view` (2048 px), chosen with `srcset` in `lib/picture.ts`. `phone` is made
   when first asked for. In Chrome with a slowed CPU, at 12 Mbps, going from 763 KB to 186 KB a swipe took quick swiping (350 ms
   each) from 15 blank cards in 25 to none, and the first photo from 3.4 s to 0.7 s. It hasn't been measured on a real phone.
-- Next already compresses the photo list, and Grid scrolls 1,100 tiles smoothly, so neither needs more work.
+- Next already compresses the photo list. Grid only draws rows near the screen: `piecesOf` in `lib/grid.ts` works out where rows break as the style sheet does, so
+  change both together. All 10,000 tiles of a trip at once made a slowed phone show 6 pictures a second.
 - Downloads take the `full` JPEG and add the date without encoding it again. An iPhone can't save a download to Photos over HTTP,
   so it shows the photo to press and hold. Don't use HEAD requests: waitress answers them with a body, which breaks Next's proxy.
 - `Person` is someone who uses the app, and `Lookalike` is someone found in photos. `Media.faces` comes from Apple Vision and only
