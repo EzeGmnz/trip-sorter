@@ -219,6 +219,16 @@ export type Space = {
   album_verified: boolean;
 };
 
+/** What finishing makes for Instagram. `says` is what's wrong with the length of a clip, and `changed` counts what would come out differently now. */
+export type InstagramPlan = {
+  hdr: boolean;
+  photos: number;
+  feed: [number, number];
+  story: [number, number];
+  clips: { id: number; file: string; /** As it plays. */ seconds: number; size: [number, number]; hdr: boolean; can_hdr: boolean; /** Recorded fast enough for slow motion. */ fast: boolean; slow: boolean; says: string[] }[];
+  changed: number;
+};
+
 /** How the album is divided: not at all, by part of the trip or by day. */
 export type Division = "" | "parts" | "days";
 /** `made` is how the folders are divided now, if there are any. `changed` counts photos whose part changed since. */

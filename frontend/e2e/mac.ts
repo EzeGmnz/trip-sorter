@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, InstagramPlan, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -58,6 +58,7 @@ export class Mac {
       { folder: "02 Saturday 2 May", count: 1 },
     ],
   };
+  instagram: InstagramPlan = { hdr: true, photos: 0, feed: [1440, 1800], story: [1440, 2560], clips: [], changed: 0 };
   dropbox: Account = { configured: true, connected: false, name: "", callback: "http://localhost:3000/api/sources/dropbox/callback" };
   /** Folders in Dropbox by their ID. Nothing is the top. */
   cloud: Record<string, Folder> = {
@@ -476,6 +477,10 @@ export class Mac {
       }
       this.groups[gid] = true;
       return { undo: before, kept };
+    }
+    if (action === "instagram") {
+      if (method === "POST") Object.assign(this.instagram.clips.find((c) => c.id === body.id)!, { slow: body.slow });
+      return structuredClone(this.instagram);
     }
     if (action === "finish" && method === "GET") return this.division;
     if (action === "finish") {
