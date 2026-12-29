@@ -116,6 +116,8 @@ class Phone(Kind):
             raise UserError("Offer this file first")
         if self.paused(source):
             raise Paused("The import was stopped")
+        # Each file fit when it was offered, but maybe not all of them together.
+        importer.check_space(len(data))
         return waiting.add(at, total, data)
 
     # Importing
@@ -283,7 +285,8 @@ def origin(key):
 
 def clean(name):
     """A name that's safe to save under. It comes from outside."""
-    name = PurePosixPath(name.replace("\\", "/")).name
+    # Half of an emoji can be sent, but neither a disk nor the database takes it.
+    name = PurePosixPath(name.replace("\\", "/")).name.encode(errors="replace").decode()
     stem, suffix = os.path.splitext(name)
     return f"{files.safe_name(stem.lstrip('.') or 'Photo')[:100]}{suffix.lower() if len(suffix) > 5 else suffix}"
 

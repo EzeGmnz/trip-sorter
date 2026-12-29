@@ -79,8 +79,10 @@ def people(request):
 
 @api("DELETE", owner=True)
 def person(request, person_id):
-    """Sign out all of a person's devices. Their votes stay."""
-    get_object_or_404(Person, id=person_id).devices.all().delete()
+    """Sign out all of a person's devices, also ones that have a code and didn't use it yet. Their votes stay."""
+    p = get_object_or_404(Person, id=person_id)
+    p.paircode_set.all().delete()
+    p.devices.all().delete()
     return {"ok": True}
 
 

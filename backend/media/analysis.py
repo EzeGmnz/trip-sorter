@@ -174,6 +174,16 @@ def add_colors(limit=200):
     return len(found) == limit
 
 
+def forget_places():
+    """Take out where a video was made from small copies that still say it. New ones don't, and everyone who sorts gets them."""
+    for p in settings.CACHE_DIR.glob("*/play.mp4"):
+        with open(p, "r+b") as f:
+            for start, stop in formats.inside(f, (0, formats.size_of(f)), b"moov", b"udta"):
+                # Emptied and not cut out, because the copy says where each frame is by counting from its start.
+                f.seek(start - 4)
+                f.write(b"free" + bytes(stop - start))
+
+
 def write_views(m):
     """Make the rotated thumbnail and screen-size view from the stored base image, and see what color it is."""
     with Image.open(base_path(m)) as base:

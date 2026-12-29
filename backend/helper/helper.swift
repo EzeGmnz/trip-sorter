@@ -148,9 +148,17 @@ func still(_ path: String, _ out: String, _ most: Int) {
 
 // MARK: video
 
+// A movie can say that its picture or sound is in another file. One from someone else could then show any video on this Mac, so those aren't opened.
+// The option alone isn't enough: exporting goes to the other file all the same.
+func opened(_ path: String) async throws -> AVURLAsset {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+    for track in try await asset.load(.tracks) where !(try await track.load(.isSelfContained)) { fail("Its picture or sound is in another file") }
+    return asset
+}
+
 func video(_ path: String, _ folder: String, _ count: Int) async throws {
     giveUp(after: 120)
-    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    let asset = try await opened(path)
     guard let track = try await asset.loadTracks(withMediaType: .video).first else { fail("No video track") }
     let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
     let shown = size.applying(transform), seconds = try await asset.load(.duration).seconds
@@ -186,6 +194,8 @@ func video(_ path: String, _ folder: String, _ count: Int) async throws {
     try? FileManager.default.removeItem(at: proxy)
     if let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) {
         session.shouldOptimizeForNetworkUse = true
+        // Everyone who sorts gets this copy, and only the owner may know where it was made.
+        session.metadataItemFilter = .forSharing()
         do { try await session.export(to: proxy, as: .mp4); out["proxy"] = true } catch { out["proxy"] = false }
     }
     emit(out)
@@ -193,8 +203,8 @@ func video(_ path: String, _ folder: String, _ count: Int) async throws {
 
 // MARK: Live Photos
 
-func exactFrames(_ path: String) -> AVAssetImageGenerator {
-    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: path)))
+func exactFrames(_ path: String) async throws -> AVAssetImageGenerator {
+    let generator = AVAssetImageGenerator(asset: try await opened(path))
     generator.appliesPreferredTrackTransform = true
     // The frame that was picked, not the nearest one that's quick to read.
     generator.requestedTimeToleranceBefore = .zero
@@ -203,7 +213,7 @@ func exactFrames(_ path: String) -> AVAssetImageGenerator {
 }
 
 func moments(_ path: String, _ folder: String, _ count: Int) async throws {
-    let generator = exactFrames(path), seconds = try await generator.asset.load(.duration).seconds
+    let generator = try await exactFrames(path), seconds = try await generator.asset.load(.duration).seconds
     guard let track = try await generator.asset.loadTracks(withMediaType: .video).first else { fail("This clip has no picture") }
     let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
     let shown = size.applying(transform)
@@ -229,7 +239,7 @@ func moment(_ path: String, _ out: String, _ seconds: Double) async throws {
 
 // Copies the picture and sound without re-encoding, leaving out location and other personal details.
 func videoShare(_ path: String, _ out: String) async throws {
-    let asset = AVURLAsset(url: URL(fileURLWithPath: path)), clean = AVMutableComposition()
+    let asset = try await opened(path), clean = AVMutableComposition()
     let range = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
     for type in [AVMediaType.video, .audio] {
         for track in try await asset.loadTracks(withMediaType: type) {
@@ -248,7 +258,7 @@ func videoShare(_ path: String, _ out: String) async throws {
 func videoConvert(_ path: String, _ out: String, _ sharing: Bool) async throws {
     let preset = sharing ? AVAssetExportPresetHighestQuality : AVAssetExportPresetHEVCHighestQuality
     giveUp(after: 120)
-    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    let asset = try await opened(path)
     giveUp(playing: try await asset.load(.duration).seconds)
     guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { fail("This video can't be converted") }
     session.shouldOptimizeForNetworkUse = true
