@@ -301,7 +301,7 @@ def clear(trip):
         if not folder.is_dir():
             continue
         # The first finish with this folder is the one the files were set aside from.
-        for details in finishes(trip).filter(details__making=name).order_by("id").values_list("details", flat=True):
+        for details in (a.details for a in finishes(trip).filter(details__making=name).order_by("id")):
             for c in [*details["created"], *details.get("stayed", [])]:
                 known.setdefault(c.get("of"), (c, details))
                 known.setdefault(leaving(c), (c, details))
@@ -496,7 +496,7 @@ def divisions(trip):
 def made_in_album(trip):
     """Every file the app ever put in Album, as {path: the section it's the title picture of, or None for a photo}."""
     out, seen, album = {}, set(), same(files.photo_dir(trip) / "Album") + "/"
-    for details in finishes(trip).values_list("details", flat=True):
+    for details in (a.details for a in finishes(trip)):
         for path, key in [(c["path"], c.get("title")) for c in details["created"]] + [(new, key) for _, new, key in details.get("carried", [])]:
             # The latest finish counts, because a photo can be where a title picture was before. Also when only the capitals differ.
             if same(path).startswith(album) and same(path) not in seen:
@@ -507,7 +507,7 @@ def made_in_album(trip):
 
 def section_folders(trip):
     """Folders the app made in Album, now or for an earlier finish."""
-    return sorted({f for d in finishes(trip).values_list("details", flat=True) for f in d.get("folders", [])})
+    return sorted({f for a in finishes(trip) for f in a.details.get("folders", [])})
 
 
 def listed(folder):
@@ -530,7 +530,7 @@ def left_in_share(trip):
         # From before files said what they show. Each had the name of its photo.
         i = names.get(same(Path(path).stem))
         return i and f"{arrange.FEED if Path(path).parent.name == 'Feed' else platforms.REEL if Path(path).parent.name == 'Reels' else arrange.STORY}:{i}"
-    for details in finishes(trip).values_list("details", flat=True):
+    for details in (a.details for a in finishes(trip)):
         names = {same(name): i for i, name in details.get("names", {}).items()}
         for path, key in [(new, key) for _, new, key in details.get("carried", [])] + [(c["path"], c.get("share") or before(c["path"], names)) for c in details["created"]]:
             if same(path).startswith(top) and key:
@@ -762,12 +762,12 @@ def finish(trip, progress, by=None, hdr=None):
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written. Saved each time, because one that's
             # forgotten in an interruption would look edited, and never be removed or updated.
             created.append({"path": str(path), "sha256": sha, **({} if title is None else {"title": title}), **known})
-            action.save()
+            action.add("created")
             try:
                 files.give_name(temp, path)
             except OSError as e:
                 created.pop()
-                action.save()
+                action.add("created")
                 raise (taken if isinstance(e, FileExistsError) else e) from None
         return str(path)
 
@@ -959,7 +959,7 @@ def finish(trip, progress, by=None, hdr=None):
                     entry.setdefault("looks", {})[str(target)] = look
                     if sha:
                         entry.setdefault("sums", {})[str(target)] = sha
-                    action.save()
+                    action.add("moves")
                 try:
                     files.give_free_name(p, folder, Path(p).name, users.taken, note)
                 except OSError as e:

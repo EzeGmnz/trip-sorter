@@ -10,7 +10,8 @@ from PIL import Image
 
 from media import analysis, files, finish, importer, space
 from media.auth import UserError
-from media.models import Job, Media, Source, Trip, Vote
+from media.inuse import InUse
+from media.models import Action, Job, Media, Source, Trip, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 
@@ -466,11 +467,60 @@ class FinishTest(SorterTest):
         known = []
 
         def progress(done, total, name):
-            known.append({Path(c["path"]).name for a in finish.Action.objects.all() for c in a.details["created"]})
+            known.append({Path(c["path"]).name for a in finish.finishes(self.trip) for c in a.details["created"]})
             if done == 2:
                 self.assertEqual(self.names("Album"), ["DSC_0000.jpg", "DSC_0001.jpg"])
         finish.finish(self.trip, progress)
         self.assertEqual(known[1:3], [{"DSC_0000.jpg"}, {"DSC_0000.jpg", "DSC_0001.jpg"}])
+
+    def test_the_log_is_whole_at_any_moment_and_saved_in_small_pieces(self):
+        """Megabytes for each of thousands of files were more than half of a finish. Whoever loads the log gets all of it, also when the app closes right then."""
+        self.photos(9)
+        self.bring_in()
+        self.vote(["share", "album", "album", "album", "album", "reject", "reject", "reject", "reject"])
+        give, log, sizes = files.give_name, [], []
+
+        def named(a, b):
+            action = finish.finishes(self.trip).first()
+            # This file is in it already, and so is everything before.
+            log.append((str(b), [c["path"] for c in action.details["created"]], [new for e in action.details["moves"] for _, new in e["files"]]))
+            sizes.append(action.steps().count())
+            give(a, b)
+        with mock.patch.object(Action, "MOST", 4), mock.patch("media.files.give_name", named), mock.patch("media.finish.files.give_name", named):
+            finish.finish(self.trip, quiet)
+        for n, (path, created, moved) in enumerate(log):
+            self.assertIn(path, created[-1:] + moved[-1:])
+            self.assertEqual(sorted(created + moved), sorted(p for p, _, _ in log[:n + 1]))
+        self.assertGreater(len(log), 10)
+        self.assertEqual((max(sizes), Action.objects.filter(kind__startswith=Action.STEP).count()), (4, 0))
+
+    def test_the_log_after_the_app_closed(self):
+        self.photos(4)
+        self.bring_in()
+        self.vote(["album", "album", "reject", "reject"])
+        real = Action.save
+        for cut in range(3, 7):
+            with self.subTest(cut=cut):
+                n = []
+
+                def save(action, *args, **more):
+                    n.append(1)
+                    if len(n) > cut:
+                        raise KeyboardInterrupt
+                    real(action, *args, **more)
+                with mock.patch.object(Action, "save", save), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
+                    finish.finish(self.trip, quiet)
+                self.assertGreater(Action.objects.filter(kind__startswith=Action.STEP).count(), 0)
+                action, moved = finish.finishes(self.trip).first(), {str(self.base / "Rejects" / name) for name in self.names("Rejects")}
+                self.assertLessEqual({str(self.base / "Album" / name) for name in self.names("Album")}, {c["path"] for c in action.details["created"]})
+                self.assertLessEqual(moved, {p for e in action.details["moves"] for _, p in e["files"]})
+                self.assertLessEqual(set(map(files.same, moved)), InUse().moving)
+                # Saving it puts the pieces in their place, and everything goes on as always.
+                before = action.details
+                action.save()
+                self.assertEqual((Action.objects.get(id=action.id).details, Action.objects.filter(kind__startswith=Action.STEP).count()), (before, 0))
+                finish.undo_last(self.trip)
+                self.assertEqual((self.names("Album"), self.names("Rejects"), len(self.names("Originals"))), ([], [], 4))
 
     def test_what_was_half_made_goes_away(self):
         self.photos(1)
@@ -512,7 +562,8 @@ class FinishTest(SorterTest):
         for where in ("Album/DSC_0001.jpg", "Share/Stories/DSC_0000.jpg", "Review/Picks.csv"):
             def save(action, *args, **more):
                 # The last moment before it gets its name: it's in the log already.
-                if action.details["created"] and action.details["created"][-1]["path"].endswith(where) and not (self.base / where).exists():
+                made = action.details.get("rows") or action.details.get("created")
+                if made and made[-1].get("path", "").endswith(where) and not (self.base / where).exists():
                     (self.base / where).write_bytes(b"from the editor")
                 real(action, *args, **more)
             with self.subTest(where=where):

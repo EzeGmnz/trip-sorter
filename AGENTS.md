@@ -267,6 +267,7 @@ Use throwaway data while developing, never the real library:
   Google listing an album in its order, which its documentation doesn't promise. Albums that were never divided are never put in order.
 - In `finish`, a file is made in a hidden folder and logged with its hash before it gets its place and name, so one that can be seen is always known.
   Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
+- The log is megabytes for thousands of files, so `Action.add` saves only the new end of a list, in a row of its own, and loading a finish puts it in place. Never read `details` of a finish with `values`.
 - That hidden folder is new for each finish, `.making-` and a random name, and it's in the log (`making`) before it exists. Only folders named there are ever
   cleared. Never remove a file because of how its name starts: it could be the owner's.
 - An editor can still have a file open that was set aside in that folder, and save it. So `finish.clear` compares each with the log just before removing it,

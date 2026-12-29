@@ -185,6 +185,14 @@ class DrawTest(SorterTest):
         return False
 
     def test_stopping_at_every_step(self):
+        self.stop_at_every_step()
+
+    def test_stopping_at_every_step_while_the_log_is_put_together(self):
+        """It's saved in small pieces, and as a whole again after some."""
+        with mock.patch.object(Action, "MOST", 2):
+            self.stop_at_every_step()
+
+    def stop_at_every_step(self):
         self.trip_of(["share", "album", "reject", "album", "share", "reject"])
         originals = {files.hash_file(m.path) for m in self.trip.media.all()}
         self.finish()
