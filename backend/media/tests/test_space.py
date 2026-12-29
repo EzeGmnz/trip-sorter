@@ -23,17 +23,30 @@ def fake_trash(command, *args, lines=()):
 
 
 class FakeCamera:
-    """Answers `camera-free` like the helper: it hands over a file, waits, and deletes that very one. Files are (name, size, contents)."""
+    """Answers `camera-check` and `camera-free` like the helper: the first only hands files over, the second waits after each and deletes that very one. Files are
+    (name, size, contents), without contents for one that can't be read."""
     def __init__(self, files, unplugged_after=None, meanwhile=lambda key: None):
         self.files, self.after, self.meanwhile = list(files), unplugged_after, meanwhile
 
     def __enter__(self):
-        self.mock = mock.patch("media.helper.talk", self.talk)
+        self.mock = mock.patch.multiple("media.helper", talk=self.talk, stream=self.stream)
         self.mock.start()
         return self
 
     def __exit__(self, *args):
         self.mock.stop()
+
+    def stream(self, command, device, folder, lines=()):
+        assert command == "camera-check"
+        wanted = set(lines)
+        yield {"total": len(self.files), "icloud": False, "empty": not self.files}
+        for n, (key, size, data) in enumerate(self.files):
+            if f"{size}\t{key}" in wanted:
+                p = Path(folder) / f"{n}-{Path(key).name}"
+                if data is not None:
+                    p.write_bytes(data)
+                yield {"key": key, "name": Path(key).name, "size": size, **({"error": "It can't be read"} if data is None else {"path": str(p)})}
+        yield {"finished": True}
 
     def talk(self, command, device, folder, lines=()):
         assert command == "camera-free"
@@ -309,6 +322,24 @@ class SpaceTest(SorterTest):
             result = erase(self.trip, [m.id for m in items], quiet)
         self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]]), (2, [items[0].filename]))
         self.assertEqual([key for key, *_ in camera.files], [items[0].origin])
+
+    def test_the_check_only_offers_what_is_the_same_on_a_usb_camera(self):
+        """The owner confirms this list three times, so nothing may be on it that isn't safely on the Mac."""
+        self.verified()
+        Source.objects.update(kind=Source.CAMERA)
+        items = list(Media.objects.all())
+        there = [(m.origin, m.size, Path(m.path).read_bytes()) for m in items]
+        changed, unread, twice = (there[0][0], there[0][1], b"new"), (*there[0][:2], None), (*there[0][:2], b"another card")
+        for name, here, ids in (("all the same", there, [m.id for m in items]), ("a new photo with that name", [changed, *there[1:]], [m.id for m in items[1:]]), ("can't be read", [unread, *there[1:]], [m.id for m in items[1:]]),
+                                ("two with one name", [*there, twice], [m.id for m in items[1:]]), ("not there anymore", there[1:], [m.id for m in items[1:]])):
+            with self.subTest(name), FakeCamera(here) as camera:
+                found = space.check(self.trip, quiet)
+                self.assertEqual((found["ids"], found["count"], found["skipped"]), (ids, len(ids), 3 - len(ids)))
+                self.assertEqual(camera.files, here)
+        # The Mac's copy is what makes it safe.
+        Path(items[1].path).write_bytes(b"damaged")
+        with FakeCamera(there):
+            self.assertNotIn(items[1].id, space.check(self.trip, quiet)["ids"])
 
     def test_only_the_photo_that_is_on_the_camera_now_is_freed(self):
         """Two photos can have the same name and size there, one after the other. Or at once, on two cards: then neither is touched."""
