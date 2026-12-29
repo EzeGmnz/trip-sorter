@@ -303,7 +303,7 @@ class Cloud(Kind):
                 for p in here:
                     p.unlink(missing_ok=True)
         same = (lambda path: self.digest(path) == file.digest) if file.digest else None
-        item = Item(file.path.name, file.origin, None, file.mtime, size=file.size, fetch=fetch, same=same)
+        item = Item(file.path.name, file.origin, None, file.mtime, size=file.size, fetch=fetch, same=same, beside=[(c.path.suffix, c.size) for c in companions])
         return item
 
     def download(self, file, path):

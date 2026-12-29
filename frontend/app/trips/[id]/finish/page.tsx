@@ -38,6 +38,8 @@ export default function FinishPage() {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState(false);
   const [keptEdited, setKeptEdited] = useState<string[]>([]);
+  /** Files that undoing left where they were, and why. */
+  const [stayed, setStayed] = useState<Problem[]>([]);
   const [trashed, setTrashed] = useState<{ trashed: number; problems: Problem[] }>();
   const [trashing, setTrashing] = useState(false);
   const store = spaceStore(id);
@@ -94,6 +96,7 @@ export default function FinishPage() {
     run(async () => {
       if (!(await queue.flush())) return notify("Some choices aren't saved yet. Try again in a moment.");
       setKeptEdited([]);
+      setStayed([]);
       setTrashed(undefined);
       await api(`trips/${id}/finish`, { by, hdr: colors });
       await reload();
@@ -101,9 +104,10 @@ export default function FinishPage() {
 
   const undo = () =>
     run(async () => {
-      const { kept_edited } = await api<{ kept_edited: string[] }>(`trips/${id}/undo`, {});
+      const { kept_edited, problems = [] } = await api<{ kept_edited: string[]; problems?: Problem[] }>(`trips/${id}/undo`, {});
       setUndoing(false);
       setKeptEdited(kept_edited);
+      setStayed(problems);
       await Promise.all([reload(), reloadMedia(), store.load(), divisions.load(), instagram.load()]);
     });
 
@@ -119,6 +123,13 @@ export default function FinishPage() {
       <div className={styles.page}>
         <Kept className={styles.kept} items={kept} me={me.id} />
         <div className={styles.side}>
+          {trip.shares_folder.length > 0 && (
+            <Message role="status">
+              <p>
+                <strong>This trip and {trip.shares_folder.join(", ")} have the same folder on this Mac.</strong> An earlier version of the app allowed that. All photos are still there, but whose file is whose can&apos;t be told, so the app won&apos;t move or remove anything in it. To go on, add a trip with another name and import the photos into that one.
+              </p>
+            </Message>
+          )}
           <section className={styles.big}>
             <JobProgress jobs={trip.jobs} kinds={["import", "analyze"]} />
             <p className={`display ${styles.number}`}>{number(kept.length)}</p>
@@ -130,6 +141,7 @@ export default function FinishPage() {
             <Stop title="The trip is finished" state={again && !finishing ? "now" : "done"}>
               <JobProgress jobs={trip.jobs} kinds={["finish"]} />
               {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
+              {stayed.length > 0 && <Problems problems={stayed} />}
               {result && <Result result={result} />}
               {changed > 0 ? (
                 <Message role="status">
@@ -165,6 +177,7 @@ export default function FinishPage() {
           ) : (
             <Stop title="Make the folders" state="now">
               {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
+              {stayed.length > 0 && <Problems problems={stayed} />}
               <JobProgress jobs={trip.jobs} kinds={["finish"]} />
               {!finishing && (
                 <>
@@ -264,6 +277,11 @@ export default function FinishPage() {
           <p>
             {count(space.data.rejected_count, "item")} ({formatSize(space.data.rejected_size)}) will move to the Trash on this Mac. You can still get them back until you empty the Trash.
           </p>
+          {space.data.rejects_there > 0 && (
+            <p>
+              <strong>{count(space.data.rejects_there, "of these is", "of these are")} still on the camera or card and will stay there</strong>, because only files with a copy on this Mac are ever deleted from it. To free that space too, free up the camera first.
+            </p>
+          )}
         </Confirm>
       )}
     </Page>
@@ -275,7 +293,7 @@ function Unseen({ trip, n, split }: { trip: number; n: number; split: boolean })
   return (
     <Message>
       <p>
-        {split ? `Someone else rejected ${count(n, "photo")} you haven't looked at.` : `Someone else kept ${count(n, "photo")} you said no to.`} {n === 1 ? "It" : "They"} can&apos;t go to the Trash until you look and say no too.
+        {split ? `${count(n, "reject was", "rejects were")} decided or kept by someone else.` : `Someone else kept ${count(n, "photo")} you said no to.`} {n === 1 ? "It" : "They"} can&apos;t go to the Trash until you look and say no too.
       </p>
       <div className="actions">
         <ButtonLink href={reviewLink(trip, "sort", split ? "theirno" : "theypicked")}>Review {n === 1 ? "it" : "them"}</ButtonLink>

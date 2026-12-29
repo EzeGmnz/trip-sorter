@@ -7,6 +7,7 @@ import io
 import os
 import re
 import shutil
+import stat
 import struct
 import sys
 import unicodedata
@@ -63,6 +64,16 @@ def video_dir(trip):
     return settings.VIDEO_TRIPS / safe_name(trip.name)
 
 
+def one_folder(a, b):
+    """Whether two trips have the same folder on this disk: by name, or because one leads to the other."""
+    def one(p, q):
+        try:
+            return same(p) == same(q) or os.path.samefile(p, q)
+        except OSError:
+            return False
+    return one(photo_dir(a), photo_dir(b)) or one(video_dir(a), video_dir(b))
+
+
 def originals_dir(trip, kind):
     return photo_dir(trip) / "Originals" if kind == "photo" else video_dir(trip) / "Video" / "Media"
 
@@ -71,11 +82,21 @@ def rejects_dir(trip, kind):
     return (photo_dir(trip) if kind == "photo" else video_dir(trip)) / "Rejects"
 
 
-def free_path(folder, name):
-    """A path in folder that doesn't exist yet, keeping the name when possible."""
+def own(path):
+    """Whether this is a real file in a trip's folders, or among the app's own. A link, or a file behind a linked folder, can be somewhere else, even on the card it came from."""
+    p = Path(path)
+    top = next((t for t in (settings.PHOTO_TRIPS, settings.VIDEO_TRIPS, settings.DATA_DIR) if p.is_relative_to(t)), None)
+    try:
+        return bool(top) and stat.S_ISREG(p.lstat().st_mode) and p.resolve(strict=True) == top.resolve() / p.relative_to(top)
+    except OSError:
+        return False
+
+
+def free_path(folder, name, taken=os.path.lexists):
+    """A path in folder that doesn't exist yet, keeping the name when possible. A link that leads nowhere is there too. `taken` knows more names, as `InUse.taken`."""
     stem, ext = os.path.splitext(name)
     out, n = folder / name, 2
-    while out.exists():
+    while taken(out):
         # Names have at most 255 letters, so a very long one makes room for the number.
         out, n = folder / f"{stem[:240]}-{n}{ext}", n + 1
     return out
@@ -94,22 +115,40 @@ def give_name(temp, path):
         os.rename(temp, path)
 
 
+def give_free_name(temp, folder, name, taken=os.path.lexists, before=lambda path: None):
+    """Rename a file to a name that's free in this folder, and never over one that shows up in between. `before` hears each name just before it's tried."""
+    while True:
+        path = free_path(folder, name, taken)
+        before(path)
+        try:
+            give_name(temp, path)
+            return path
+        except FileExistsError:
+            continue
+
+
 def hash_file(path):
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        while b := f.read(CHUNK):
-            h.update(b)
-            stop.check()
+        return hash_open(f)
+
+
+def hash_open(f):
+    h = hashlib.sha256()
+    while b := f.read(CHUNK):
+        h.update(b)
+        stop.check()
     return h.hexdigest()
 
 
-def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=()):
-    """Copy a stream to folder and re-read it from disk to verify. `used` are the files that belong to a photo, by `same`. Returns (path or None if known, sha, size)."""
+def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=None, whole=lambda size: None):
+    """Copy a stream to folder and re-read it from disk to verify. `used` knows which files belong to a photo, as an `InUse`. `whole` gets how much was
+    copied and raises if that isn't all of it: comparing the copy only proves that it's what was read. Returns (path or None if known, sha, size)."""
     folder.mkdir(parents=True, exist_ok=True)
     part = folder / f".{name[:240]}.part"
     h, size = hashlib.sha256(), 0
     try:
-        with open(part, "wb") as out:
+        part.unlink(missing_ok=True)
+        with open(part, "xb") as out:
             while b := stream.read(CHUNK):
                 h.update(b)
                 out.write(b)
@@ -117,6 +156,7 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=
                 stop.check()
             out.flush()
             os.fsync(out.fileno())
+        whole(size)
         sha = h.hexdigest()
         if known(sha):
             return None, sha, size
@@ -125,11 +165,10 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=
         if mtime:
             os.utime(part, (mtime, mtime))
         final = folder / name
-        if same(final) not in used and final.is_file() and final.stat().st_size == size and hash_file(final) == sha:
+        if not (used and (used.claimed(final) or used.others(final))) and own(final) and final.stat().st_size == size and hash_file(final) == sha:
             # Left by an import that was interrupted before it was recorded.
             return final, sha, size
-        final = free_path(folder, name)
-        os.rename(part, final)
+        final = give_free_name(part, folder, name, used.taken if used else os.path.lexists)
         sync_folder(folder)
         return final, sha, size
     finally:

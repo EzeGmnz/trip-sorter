@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import threading
+from contextlib import contextmanager
 
 from django.conf import settings
 
@@ -29,27 +30,51 @@ def build():
         note.write_text(wanted)
 
 
+@contextmanager
+def started(*args):
+    build()
+    p = subprocess.Popen([str(BINARY), *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        yield p
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+
+
+def said(p):
+    for line in p.stdout:
+        out = json.loads(line)
+        if "error" in out and "key" not in out:
+            raise UserError(out["error"])
+        yield out
+    if p.wait():
+        raise UserError("The Mac helper stopped unexpectedly")
+
+
 def stream(*args, lines=()):
     """Yield one dict per JSON line. Raises UserError if the helper reports a problem."""
     if not system.MAC:
         yield from system.stream(*args, lines=lines)
         return
-    build()
-    p = subprocess.Popen([str(BINARY), *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    try:
+    with started(*args) as p:
         p.stdin.write("".join(f"{l}\n" for l in lines))
         p.stdin.close()
-        for line in p.stdout:
-            out = json.loads(line)
-            if "error" in out and "key" not in out:
-                raise UserError(out["error"])
-            yield out
-        if p.wait():
-            raise UserError("The Mac helper stopped unexpectedly")
-    finally:
-        if p.poll() is None:
-            p.kill()
-        p.wait()
+        yield from said(p)
+
+
+def talk(*args, lines=()):
+    """Like stream, for a command that waits for answers. Yields (dict, function that answers). An empty line ends what it's given first."""
+    if not system.MAC:
+        yield from ((out, lambda text: None) for out in system.stream(*args, lines=lines))
+        return
+    with started(*args) as p:
+        def answer(text):
+            p.stdin.write(f"{text}\n")
+            p.stdin.flush()
+        answer("".join(f"{l}\n" for l in lines))
+        for out in said(p):
+            yield out, answer
 
 
 def run(*args, lines=()):
