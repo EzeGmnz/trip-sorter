@@ -91,6 +91,7 @@ describe("vote queue", () => {
     before.queue.stop();
 
     const { queue, calls, sent } = setup();
+    expect(queue.state().pending).toBe(3);
     expect([...queue.pending()].map(([id, c]) => [id, c.choice])).toEqual([
       [5, "share"],
       [3, "maybe"],
@@ -166,6 +167,21 @@ describe("vote queue", () => {
       [2, "album"],
     ]);
     expect(queue.state().pending).toBe(0);
+  });
+
+  it("never puts an older choice back over one made while the Mac was failing", async () => {
+    for (const status of [404, 500]) {
+      const { queue, calls } = setup();
+      queue.push(status, { choice: "reject" });
+      queue.push(status, { choice: "album" });
+      calls[0].fail(status);
+      await settle();
+      expect(queue.pending().get(status)?.choice).toBe("album");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(calls[1].choice).toBe("album");
+      calls[1].ok();
+      await settle();
+    }
   });
 
   it("doesn't let one item the Mac can't handle block the others", async () => {
@@ -278,7 +294,28 @@ describe("vote queue", () => {
     calls[0].ok();
     await settle();
     expect(queue.state().pending).toBe(0);
+    expect(calls).toHaveLength(1);
+    // There's room again, so the newer one is stored. The older one must not come back from memory.
+    queue.push(2, { choice: "album" });
+    calls[1].fail();
+    await settle();
     blocked.mockRestore();
+    queue.push(2, { choice: "reject" });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls[2].choice).toBe("reject");
+  });
+
+  it("sends nothing more once someone else signed in here, and keeps the rest", async () => {
+    const { queue, calls } = setup();
+    queue.push(1, { choice: "album" });
+    queue.push(2, { choice: "share" });
+    queue.stop();
+    calls[0].ok();
+    await settle();
+    queue.kick();
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(setup().queue.pending().get(2)?.choice).toBe("share");
   });
 
   describe("in a split deck", () => {
@@ -304,9 +341,11 @@ describe("vote queue", () => {
       // The Mac already has t1 by the time it hears of the undo, or of what came after it.
       queue.push(1, { choice: null, seen: ["t1"], undo: true });
       queue.push(1, { choice: "reject", tag: "t2" });
+      // And somebody else's, which it saw and changes on purpose.
+      queue.push(1, { choice: "share", tag: "t3", seen: ["o1"] });
       calls[0].ok();
       await settle();
-      expect(calls[1].change).toEqual({ choice: "reject", tag: "t2", seen: ["t1"] });
+      expect(calls[1].change).toEqual({ choice: "share", tag: "t3", seen: ["t1", "t2", "o1"] });
     });
 
     it("says what there was before choices that an undo takes back while they still wait", async () => {
@@ -330,7 +369,7 @@ describe("vote queue", () => {
 
   describe("several at once", () => {
     function many(late: Record<string, SavedVote["split"]> = {}) {
-      const calls: { ids: number[]; ok: (votes?: Record<string, Votes>) => void; fail: (status?: number) => void }[] = [];
+      const calls: { ids: number[]; votes: object[]; ok: (votes?: Record<string, Votes>) => void; fail: (status?: number) => void }[] = [];
       const single = vi.fn(async (_: number, { choice }: Change): Promise<SavedVote> => ({ votes: choice ? { 1: choice } : {} }));
       const queue = new VoteQueue({
         person: 1,
@@ -344,6 +383,7 @@ describe("vote queue", () => {
             for (const v of votes) all[v.id] = v.choice ? { 1: v.choice } : {};
             calls.push({
               ids: votes.map((v) => v.id),
+              votes,
               ok: (answer = all) => resolve(Object.fromEntries(Object.entries(answer).map(([id, votes]) => [id, { votes, split: stood[id] }]))),
               fail: (status = 0) => reject(new ApiError(status, "No")),
             });
@@ -357,11 +397,14 @@ describe("vote queue", () => {
       const { queue, calls, single } = many();
       queue.pushAll(votes(250));
       expect(calls[0].ids).toHaveLength(200);
+      expect(calls[0].votes[0]).toEqual({ id: 1, choice: "album" });
       queue.push(1, { choice: "reject" });
       calls[0].ok();
       await settle();
       expect(queue.state().pending).toBe(51);
-      expect(calls[1].ids).toContain(1);
+      expect(calls[1].votes).toContainEqual({ id: 1, choice: "reject" });
+      // A list that was asked for before all this may not have them yet.
+      expect(queue.newerThan(0).size).toBe(250);
       calls[1].ok();
       await settle();
       expect(stored()).toBe(0);
@@ -391,12 +434,22 @@ describe("vote queue", () => {
     });
 
     it("tries one at a time when the Mac can't handle the group", async () => {
+      for (const status of [400, 500]) {
+        const { queue, calls, single } = many();
+        queue.pushAll(votes(3));
+        calls[0].fail(status);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(single).toHaveBeenCalledTimes(3);
+        expect(queue.state()).toEqual({ pending: 0, failing: false });
+      }
+    });
+
+    it("keeps everything when the device is signed out", async () => {
       const { queue, calls, single } = many();
       queue.pushAll(votes(3));
-      calls[0].fail(500);
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(single).toHaveBeenCalledTimes(3);
-      expect(queue.state()).toEqual({ pending: 0, failing: false });
+      calls[0].fail(401);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect([calls.length, single.mock.calls.length, stored()]).toEqual([1, 0, 3]);
     });
 
     it("drops items that no longer exist", async () => {

@@ -75,18 +75,25 @@ describe("counts beside the options", () => {
   });
 
   it("match what choosing the option gives", () => {
-    const filter = { ...EVERYTHING, choice: ["maybe" as const], day: ["2026-05-01"] };
-    const counts = facetCounts(items, filter, viewer);
-    expect(counts.day.get("2026-05-02")).toBe(applyFilter(items, { ...filter, day: ["2026-05-02"] }, viewer).length);
-    expect(counts.flags.similar).toBe(applyFilter(items, { ...filter, similar: true }, viewer).length);
+    const all = [...items, make(16, { h: 9000, votes: { 1: "maybe" }, who: [1], in: [5], part: 3 }), make(17, { who: [1, 2], in: [5, 6], part: 4, soft: true })];
+    for (const filter of [EVERYTHING, { ...EVERYTHING, choice: ["maybe" as const], day: ["2026-05-01"] }, { ...EVERYTHING, who: [1], people: true }, { ...EVERYTHING, set: [5], shape: ["horizontal" as const], part: [3, 4] }]) {
+      const { total, flags, ...facets } = facetCounts(all, filter, viewer);
+      const shown = (changes: Partial<Filter>) => applyFilter(all, { ...filter, ...changes }, viewer).filter((m) => !m.error).length;
+      expect(total).toBe(shown({}));
+      for (const [facet, options] of Object.entries(facets)) {
+        expect(options.size, facet).toBeGreaterThan(0);
+        for (const [option, n] of options) expect(n, `${facet} ${option}`).toBe(shown({ [facet]: [option] }));
+      }
+      for (const [flag, n] of Object.entries(flags)) if (flag !== "broken") expect(n, flag).toBe(shown({ [flag]: true }));
+    }
   });
 });
 
 describe("address", () => {
   it("is readable and comes back the same", () => {
-    const filter: Filter = { ...EVERYTHING, choice: ["todo", "maybe"], type: ["video"], day: ["2026-05-05"], source: [2], shape: ["vertical"], people: true, order: "newest" };
+    const filter: Filter = { ...EVERYTHING, choice: ["todo", "maybe"], type: ["video"], day: ["2026-05-05"], source: [2], shape: ["vertical"], people: true, who: [1, 7], part: [0, 3], set: [4], find: "red boat", more: 2, order: "newest" };
     const query = filterQuery(filter, EVERYTHING);
-    expect(query).toBe("choice=todo,maybe&type=video&shape=vertical&people=1&day=2026-05-05&source=2&order=newest");
+    expect(query).toBe("choice=todo,maybe&type=video&shape=vertical&people=1&day=2026-05-05&source=2&who=1,7&part=0,3&set=4&find=red+boat&more=2&order=newest");
     expect(parseFilter(query, EVERYTHING)).toEqual(filter);
   });
 
@@ -149,6 +156,7 @@ describe("looking at each other's choices", () => {
       make(4, { votes: { 1: "album", 2: "album" } }),
       make(5, { votes: { 2: "share" } }),
       make(6, { votes: { 1: "maybe" } }),
+      make(7, { votes: { 1: "reject", 2: "reject" } }),
     ];
     expect(listed(items, "theypicked")).toEqual([1]);
     expect(listed(items, "ipicked")).toEqual([2]);

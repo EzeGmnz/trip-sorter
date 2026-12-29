@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Choice, Decided, Item } from "@/lib/api";
 import { choose, deal, holding, newDeck, type Deck } from "@/lib/deck";
 import { applyFilter, similarGroups, TO_SORT } from "@/lib/filter";
-import { byTime, changedSince, choosing, countChoices, decision, differs, finishPlan, groupsOf, opinions, undoing, untouched, withChange } from "@/lib/media";
+import { byTime, changedSince, choosing, countChoices, decision, differs, finishPlan, groupsOf, opinions, reuseItems, swipesSaved, undoing, untouched, withChange } from "@/lib/media";
 import { make } from "./make";
 
 const ME = 1;
@@ -83,6 +83,29 @@ describe("a choice in a split deck", () => {
     expect(withChange(open(1), ME, change, true).stuck).toBe(false);
     expect(withChange(open(1, { votes: { 2: "maybe" } }), ME, change, true).stuck).toBe(true);
   });
+});
+
+it("no again to a photo someone else kept counts, although nothing else changes", () => {
+  const item = open(1, { votes: { [ME]: "reject", [OTHER]: "album" }, decided: by(ME, "reject"), rescued: true });
+  expect([differs(item, ME, "reject"), differs({ ...item, rescued: false }, ME, "reject")]).toEqual([true, false]);
+  expect(withChange(item, ME, { choice: "reject" }, true).rescued).toBe(false);
+  // Keeping it says nothing against whoever kept it, and only the owner ever hears of this.
+  expect(withChange(item, ME, { choice: "album" }, true).rescued).toBe(true);
+  expect(withChange(item, OTHER, { choice: "reject" }, false).rescued).toBe(true);
+});
+
+it("a set in a split deck is only done once each photo is decided, whatever was settled before", () => {
+  const items = [open(1, { group: 4, decided: by(OTHER, "album") }), open(2, { group: 4 })];
+  const groups = groupsOf(items, { 4: true }, ME, true);
+  expect([groups[0].resolved, swipesSaved(groups, ME)]).toEqual([false, 0]);
+  // Two kept isn't the owner's to look at again: each was somebody's choice.
+  items[1] = { ...items[1], decided: by(ME, "share") };
+  expect(groupsOf(items, {}, ME, true)[0].resolved).toBe(true);
+});
+
+it("going back to everyone's own choices forgets who decided", () => {
+  const before = [open(1, { decided: by(OTHER, "album") })];
+  expect(reuseItems(before, [make(1)])).toEqual([make(1)]);
 });
 
 describe("dealing a split deck", () => {

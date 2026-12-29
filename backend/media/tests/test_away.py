@@ -180,6 +180,31 @@ class AwayTest(AwayCase):
         self.assertIn("changed since", self.why(out, "DSC_0000.NEF"))
         self.nothing_lost({**before, "Originals/DSC_0000.JPG": side.read_bytes()})
 
+    def test_one_that_cannot_be_opened_stays(self):
+        """It's archived, but the copy on the drive may be just as bad, and nobody could tell which of the two to keep."""
+        m = self.trip.media.get(filename="DSC_0001.NEF")
+        a = self.archive()
+        agreed = away.check(self.trip, quiet, a)[1]
+        self.trip.media.filter(id=m.id).update(error="Damaged")
+        out, now = away.check(self.trip, quiet, a)
+        self.assertIn("can't be opened", self.why(out, m.filename))
+        self.assertNotIn(f"photo:{m.id}", now)
+        # Also if it was found out after the owner said yes.
+        self.assertIn(f"photo:{m.id}", agreed)
+        self.remove(a, agreed)
+        self.assertTrue(self.trashed)
+        self.assertNotIn(m.path, self.trashed)
+        self.assertTrue(Path(m.path).exists())
+
+    def test_an_original_that_was_changed_stays_and_archiving_again_is_no_way_around_it(self):
+        m = self.trip.media.get(filename="DSC_0001.NEF")
+        p = Path(m.path)
+        p.write_bytes(p.read_bytes()[:-1] + b"x")
+        a = archive.archive(self.trip, quiet, self.id_of(), "Trip archive", True)["archive"]
+        out, agreed = away.check(self.trip, quiet, a)
+        self.assertNotIn(f"photo:{m.id}", agreed)
+        self.assertIn("isn't the file that was imported anymore", self.why(out, m.filename))
+
     def test_edited_album_files_stay(self):
         a, album = self.archive(), files.photo_dir(self.trip) / "Album"
         (album / "DSC_0001.jpg").write_bytes(b"edited")

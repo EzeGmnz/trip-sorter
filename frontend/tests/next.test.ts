@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { countChoices } from "@/lib/media";
-import { nextSteps } from "@/lib/next";
+import { nextSteps, stateOf } from "@/lib/next";
+import type { Trip } from "@/lib/api";
 import { make } from "./make";
 
 const me = 1;
@@ -27,6 +28,13 @@ describe("the next step of a trip", () => {
     expect(first({ trip: trip(true, true) })).toEqual(["sort?choice=all", "Look through your choices", "3"]);
   });
 
+  it("never offers someone else what only the owner can do", () => {
+    for (const state of [trip(), trip(true), { ...trip(true), share_changed: true }]) expect(first({ owner: false, changed: 3, trip: state })[0]).toBe("sort?choice=all");
+    expect(first({ owner: false, sets: 1, trip: trip(true) })[0]).toBe("duplicates");
+    // The trip isn't here yet.
+    expect(first({ trip: undefined })[0]).toBe("sort?choice=all");
+  });
+
   it("puts the upload before what was left open on purpose when finishing", () => {
     const steps = nextSteps({ counts: counts("album"), sets: 2, unsure: 1, changed: 0, owner: true, trip: trip(true) });
     expect(steps.map((s) => s.href)).toEqual(["finish", "duplicates", "compare", "sort?choice=all"]);
@@ -36,4 +44,25 @@ describe("the next step of a trip", () => {
     const steps = nextSteps({ counts: counts("album"), sets: 0, unsure: 0, changed: 2, owner: false, trip: trip(true) });
     expect(steps.map((s) => s.href)).toEqual(["sort?choice=all"]);
   });
+});
+
+it("knows where a trip stands from what a page has", () => {
+  const whole = { finished: true, album_verified: false, sources: [{ id: 1, kind: "card", label: "", managed: true, count: 0, problems: [] }] } as unknown as Trip;
+  const album = { [me]: "album" } as const;
+  const items = [
+    make(1, { group: 1, votes: album }),
+    make(2, { group: 1 }),
+    make(3, { group: 2, votes: album }),
+    make(4, { group: 2, votes: { [me]: "reject" } }),
+    make(5, { votes: { [me]: "maybe" } }),
+    make(6, { votes: album, made: ["reject", 1, null, ""] }),
+    make(7, { votes: album, made: ["reject", 1, null, ""], error: "Damaged" }),
+  ];
+  const state = (changes = {}) => stateOf({ items, groups: { 1: false, 2: false }, me, owner: true, split: false, trip: whole, ...changes });
+  expect(state()).toMatchObject({ sets: 1, unsure: 1, changed: 1, owner: true });
+  expect(state({ trip: undefined }).changed).toBe(0);
+  expect(state({ owner: false }).changed).toBe(0);
+  // In a split deck only the owner is asked about those that two people weren't sure of.
+  const split = [make(1, { decided: null, stuck: true }), make(2, { decided: null, stuck: false, votes: { [me]: "maybe" } }), make(3, { decided: null, stuck: true, error: "Damaged" })];
+  expect([true, false].map((owner) => state({ items: split, split: true, owner }).unsure)).toEqual([1, 0]);
 });

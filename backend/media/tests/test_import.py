@@ -150,6 +150,22 @@ class ImportTest(SorterTest):
         self.assertEqual(len(list(folder.iterdir())), 1)
         self.assertEqual(self.bring_in()["added"], 1)
 
+    def test_a_file_that_is_already_there_only_counts_if_it_is_the_same(self):
+        """A copy that an interruption left is used. Another file with its name and size is somebody's own, and the photo goes next to it."""
+        same, other = self.photos(2)
+        os.utime(other, (1e9, 1e9))
+        folder = files.originals_dir(self.trip, "photo")
+        folder.mkdir(parents=True)
+        shutil.copy2(same, folder)
+        mine = other.read_bytes()[:-1] + b"x"
+        (folder / other.name).write_bytes(mine)
+        self.assertEqual(self.bring_in()["added"], 2)
+        self.assertEqual((folder / other.name).read_bytes(), mine)
+        paths = {Path(m.origin): Path(m.path) for m in Media.objects.all()}
+        self.assertEqual(paths, {same: folder / same.name, other: folder / f"{other.stem}-2{other.suffix}"})
+        self.assertEqual(paths[other].read_bytes(), other.read_bytes())
+        self.assertEqual(paths[other].stat().st_mtime, 1e9)
+
     def test_linked_folder_is_not_copied(self):
         folder = self.root / "library"
         self.photos(2, folder)

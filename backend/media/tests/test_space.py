@@ -23,17 +23,30 @@ def fake_trash(command, *args, lines=()):
 
 
 class FakeCamera:
-    """Answers `camera-free` like the helper: it hands over a file, waits, and deletes that very one. Files are (name, size, contents)."""
+    """Answers `camera-check` and `camera-free` like the helper: the first only hands files over, the second waits after each and deletes that very one. Files are
+    (name, size, contents), without contents for one that can't be read."""
     def __init__(self, files, unplugged_after=None, meanwhile=lambda key: None):
         self.files, self.after, self.meanwhile = list(files), unplugged_after, meanwhile
 
     def __enter__(self):
-        self.mock = mock.patch("media.helper.talk", self.talk)
+        self.mock = mock.patch.multiple("media.helper", talk=self.talk, stream=self.stream)
         self.mock.start()
         return self
 
     def __exit__(self, *args):
         self.mock.stop()
+
+    def stream(self, command, device, folder, lines=()):
+        assert command == "camera-check"
+        wanted = set(lines)
+        yield {"total": len(self.files), "icloud": False, "empty": not self.files}
+        for n, (key, size, data) in enumerate(self.files):
+            if f"{size}\t{key}" in wanted:
+                p = Path(folder) / f"{n}-{Path(key).name}"
+                if data is not None:
+                    p.write_bytes(data)
+                yield {"key": key, "name": Path(key).name, "size": size, **({"error": "It can't be read"} if data is None else {"path": str(p)})}
+        yield {"finished": True}
 
     def talk(self, command, device, folder, lines=()):
         assert command == "camera-free"
@@ -309,6 +322,24 @@ class SpaceTest(SorterTest):
             result = erase(self.trip, [m.id for m in items], quiet)
         self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]]), (2, [items[0].filename]))
         self.assertEqual([key for key, *_ in camera.files], [items[0].origin])
+
+    def test_the_check_only_offers_what_is_the_same_on_a_usb_camera(self):
+        """The owner confirms this list three times, so nothing may be on it that isn't safely on the Mac."""
+        self.verified()
+        Source.objects.update(kind=Source.CAMERA)
+        items = list(Media.objects.all())
+        there = [(m.origin, m.size, Path(m.path).read_bytes()) for m in items]
+        changed, unread, twice = (there[0][0], there[0][1], b"new"), (*there[0][:2], None), (*there[0][:2], b"another card")
+        for name, here, ids in (("all the same", there, [m.id for m in items]), ("a new photo with that name", [changed, *there[1:]], [m.id for m in items[1:]]), ("can't be read", [unread, *there[1:]], [m.id for m in items[1:]]),
+                                ("two with one name", [*there, twice], [m.id for m in items[1:]]), ("not there anymore", there[1:], [m.id for m in items[1:]])):
+            with self.subTest(name), FakeCamera(here) as camera:
+                found = space.check(self.trip, quiet)
+                self.assertEqual((found["ids"], found["count"], found["skipped"]), (ids, len(ids), 3 - len(ids)))
+                self.assertEqual(camera.files, here)
+        # The Mac's copy is what makes it safe.
+        Path(items[1].path).write_bytes(b"damaged")
+        with FakeCamera(there):
+            self.assertNotIn(items[1].id, space.check(self.trip, quiet)["ids"])
 
     def test_only_the_photo_that_is_on_the_camera_now_is_freed(self):
         """Two photos can have the same name and size there, one after the other. Or at once, on two cards: then neither is touched."""
@@ -879,6 +910,22 @@ class LockTest(SorterTest):
         self.assert_freed(6)
         self.assertEqual([p.name for p in second.iterdir()], ["PAIR.NEF"])
 
+    def test_a_jpeg_that_came_from_a_folder_is_no_reason_to_keep_the_raw_on_the_card(self):
+        """Nothing in a folder is ever freed. Only what's on the card counts, and once that's gone the photo is done."""
+        raw, jpeg, note = self.pair()
+        folder = self.root / "folder"
+        folder.mkdir()
+        jpeg.rename(folder / jpeg.name)
+        note.unlink()
+        self.bring_in()
+        shutil.copy2(raw, folder)
+        self.bring_in(Source.FOLDER, folder)
+        self.finish_and_upload(*["album"] * 4)
+        self.assertEqual(self.trip.media.get(filename="PAIR.NEF").beside[".jpg"]["source"], self.trip.sources.get(kind=Source.FOLDER).id)
+        self.assert_freed(4)
+        self.assertEqual({p.name for p in folder.iterdir()}, {"PAIR.NEF", "PAIR.JPG"})
+        self.assertFalse(space.removable(self.trip).exists())
+
     def test_the_macs_copy_has_to_be_a_file_of_its_own(self):
         """A link to the card, a hard link, and a folder that leads there all read the same as a copy."""
         self.finish_and_upload("album", "album", "album")
@@ -944,7 +991,15 @@ class LockTest(SorterTest):
 
         def copy_lost():
             copy.rename(self.root / "copy.NEF")
-        for change in (replaced, rewritten, linked, copy_lost):
+
+        def copy_went_bad():
+            # Like on a disk that's failing: the size and the time still are what they were.
+            was = copy.stat()
+            with open(copy, "r+b") as f:
+                f.seek(-1, os.SEEK_END)
+                f.write(b"x")
+            os.utime(copy, ns=(was.st_atime_ns, was.st_mtime_ns))
+        for change in (replaced, rewritten, linked, copy_lost, copy_went_bad):
             def then(*args, change=change):
                 good = real(*args)
                 change()
@@ -957,7 +1012,46 @@ class LockTest(SorterTest):
                 (self.root / "copy.NEF").rename(copy)
             a.unlink()
             a.write_bytes(data)
+            copy.write_bytes(data)
         self.assert_freed(3)
+
+    def test_nothing_goes_once_google_no_longer_has_a_confirmed_album(self):
+        self.finish_and_upload("album", "album", "album")
+        ids, real = space.check(self.trip, quiet)["ids"], space.on_card
+
+        def then(*args):
+            Trip.objects.filter(id=self.trip.id).update(album_verified_at=None)
+            return real(*args)
+        with mock.patch("media.space.on_card", then):
+            result = erase(self.trip, ids, quiet)
+        self.assertEqual((result["deleted"], result["problems"][-1]["problem"]), (0, "Confirm the Google Photos album first"))
+        self.assertTrue(all(p.exists() for p in self.originals))
+
+    def test_a_raw_on_a_camera_and_its_jpeg_on_a_card_go_whole_or_not_at_all(self):
+        raw, jpeg, note = self.pair()
+        self.bring_in()
+        m = Media.objects.get(filename=raw.name)
+        camera = Source.objects.create(trip=self.trip, kind=Source.CAMERA, location="usb", label="Nikon")
+        Media.objects.filter(id=m.id).update(source=camera)
+        raw.unlink()
+        self.finish_and_upload(*["album"] * 4)
+        data, real = jpeg.read_bytes(), space.on_card
+
+        def then(*args):
+            good = real(*args)
+            jpeg.write_bytes(data[:-1] + b"x")
+            return good
+        with FakeCamera([(m.origin, m.size, Path(m.path).read_bytes())]) as usb:
+            # Everything was the same, and then the JPEG changes before it's its turn.
+            with mock.patch("media.space.on_card", then):
+                result = erase(self.trip, [m.id], quiet)
+            self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]], len(usb.files)), (0, [raw.name], 1))
+            self.assertTrue(jpeg.exists() and note.exists())
+            jpeg.write_bytes(data)
+            self.assertEqual(erase(self.trip, [m.id], quiet), {"deleted": 3, "problems": []})
+            self.assertEqual(usb.files, [])
+        self.assertFalse(jpeg.exists() or note.exists())
+        self.assertIsNotNone(Media.objects.get(id=m.id).source_deleted_at)
 
     def test_what_changes_while_a_file_is_compared_for_the_last_time_stays(self):
         self.finish_and_upload("album", "album", "album")
