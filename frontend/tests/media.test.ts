@@ -48,8 +48,10 @@ it("hides others' votes again when someone other than the owner takes theirs bac
 });
 
 it("sorts by capture time, then name", () => {
-  const items = [make(3, { taken: null }), make(2, { taken: "2026-05-02T09:00:00" }), make(1, { taken: "2026-05-02T09:00:00" })];
-  expect(items.sort(byTime).map((m) => m.id)).toEqual([3, 1, 2]);
+  // A burst: the camera numbers them, and they have the same second.
+  const at = "2026-05-02T09:00:00";
+  const items = [make(4, { taken: at, file: "B.jpg" }), make(3, { taken: null }), make(2, { taken: at, file: "C.jpg" }), make(1, { taken: at, file: "B.jpg" }), make(5, { taken: at, file: "A.jpg" })];
+  expect(items.sort(byTime).map((m) => m.id)).toEqual([3, 5, 1, 4, 2]);
 });
 
 describe("similar shots", () => {
