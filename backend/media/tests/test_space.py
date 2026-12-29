@@ -111,6 +111,22 @@ class SpaceTest(SorterTest):
         """An earlier version of the importer let them."""
         self.raw_rejected_jpeg_kept(shared=True)
 
+    def test_folders_made_again_after_the_trash_was_interrupted(self):
+        """The part that empties Rejects died and the rest of the app went on, so nothing was settled by starting again."""
+        def dies(command, *args, lines=()):
+            for p in lines:
+                Path(p).unlink()
+            raise KeyboardInterrupt
+            yield
+        for again in (lambda: finish.finish(self.trip, quiet), lambda: finish.undo_last(self.trip)):
+            m = self.in_rejects(*("album" if x.state == Media.TRASHED or n == 0 else "reject" for n, x in enumerate(Media.objects.order_by("taken_at"))))[0]
+            with mock.patch("media.helper.stream", dies), self.assertRaises(KeyboardInterrupt):
+                space.trash_rejects(self.trip)
+            again()
+            m.refresh_from_db()
+            self.assertEqual(m.state, Media.TRASHED)
+            self.assertTrue(all(Path(x.path).exists() for x in Media.objects.exclude(state=Media.TRASHED)))
+
     def in_rejects(self, *votes):
         self.vote(votes)
         finish.finish(self.trip, quiet)

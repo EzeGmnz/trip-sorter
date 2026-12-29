@@ -342,8 +342,15 @@ def tidy(trip):
             folder.rmdir()
 
 
-def finish(trip, progress, by=None):
+def ready_to_move(trip):
+    """Before files move: the folder is this trip's alone, and what an interruption left on its way to the Trash is settled."""
+    from . import space
     on_its_own(trip)
+    return space.recover(trip)
+
+
+def finish(trip, progress, by=None):
+    ready_to_move(trip)
     by = division(trip) if by is None else by
     votes = choices.decided(trip)
 
@@ -666,12 +673,12 @@ def undo_last(trip, aside=None, work=None):
 
     With `aside`, those go in the hidden folder `work` instead and are listed there by what they're made from, so finishing again can put them back.
     """
-    on_its_own(trip)
+    unsettled = ready_to_move(trip)
     clear(trip)
     action = trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
     if not action:
         return None
-    kept, problems, album, moves, users = [], [], files.photo_dir(trip) / "Album", None, InUse()
+    kept, problems, album, moves, users = [], unsettled, files.photo_dir(trip) / "Album", None, InUse()
     work = work or workshop(trip)
     action.details["making"] = work.name
     action.save()
