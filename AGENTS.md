@@ -7,7 +7,11 @@ It runs on one Mac. There is no cloud server.
 ## Layout
 
 - `backend/` - Django API. Listens on `127.0.0.1:8000` only.
-  - `media/files.py` - copying, hashing, moving and RAW previews. All file writes start here.
+  - `media/files.py` - copying, hashing, moving and photo details. All file writes start here.
+  - `media/formats.py` - what a file really is, why one is left out, and what Album can take as it is. `FORMATS.md` has the whole table.
+  - `media/still.py`, `media/raw.py` and `media/color.py` - open any photo, find the picture in a RAW, and give HDR and log normal colors.
+  - `media/video.py` - opens and converts videos with macOS, or with FFmpeg (`media/ffmpeg.py`, a program of its own) when that can't.
+  - `media/pairs.py` - which files in a folder belong together.
   - `media/importer.py` - folders, cards, USB cameras and Takeout.
   - `media/analysis.py` - previews, orientation, sharpness and similar-shot groups.
   - `media/choices.py` - saves votes and says what was decided for each photo, in both ways of reviewing.
@@ -142,7 +146,15 @@ Use throwaway data while developing, never the real library:
   five of them doesn't load five whole photos.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
   other task is waiting. The limits at the top of `faces.py` are strict on purpose. They still have to be checked on real photos.
-- NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data.
+- NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data. Some other RAWs only hold a
+  small one, like Sony's and Android's. macOS develops those, which takes about a second of work each.
+- What's inside a file decides what it is, never its name. `files.kind_of` only knows the name, so use `formats.accept` or `formats.what`.
+- A RAW and a JPEG count as one photo only when they have the same name, camera and second. Every file that's left out is listed with the reason.
+- `files.open_photo` holds a share of the memory until its `with` ends, so never open one photo inside another. Pictures over 250 megapixels
+  are refused by their stated size, before decoding.
+- `formats.py`, `color.py` and `ffmpeg.py` don't use Django, because `ffmpeg.py` runs on its own. It has to write something every second or so, or
+  `video.py` stops it. Damaged videos have made it wait forever.
+- Never show or share HDR or log pictures as they are. PyAV and OpenCV both contain FFmpeg, so only `ffmpeg.py` and tests import `av`.
 - Previews are made in batches, in time order, and each batch shows as soon as it's done. Speed matters here: someone is
   waiting. Read RAW files whole and open JPEGs at a reduced size (`draft`). On 1,107 real files the first photos took
   3 s and all of them 62 s. Measure on files that aren't cached, because reading them is easily the slowest part.
