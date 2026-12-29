@@ -215,6 +215,44 @@ test("on a Mac the choices stand at the side and a wide photo gets the rest", as
   for (const name of ["No", "Not sure", "Share", "Album", "Undo", "Turn photo left", "Download photo"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
 });
 
+test("a button gets a step lighter under a pointer and another when pressed, without moving, and what's on is raised", async ({ page, mac, isMobile }) => {
+  test.skip(isMobile, "Only a mouse hovers");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  mac.change(1, { color: [0.5, 0.12, 250] });
+  await page.goto("/trips/1/sort");
+  const filters = page.getByRole("button", { name: "Filters" });
+  const look = () => filters.evaluate((e) => ({ light: getComputedStyle(e).backgroundColor.match(/\d+/g)!.reduce((sum, v) => sum + Number(v), 0), words: getComputedStyle(e).color, moved: getComputedStyle(e).transform, box: JSON.stringify(e.getBoundingClientRect()) }));
+  await expect(card(page)).toBeVisible();
+  const rest = await look();
+  await filters.hover();
+  await expect.poll(async () => (await look()).light).toBeGreaterThan(rest.light);
+  const over = await look();
+  await page.mouse.down();
+  const pressed = await look();
+  expect(pressed.light).toBeGreaterThan(over.light);
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  await expect(filters).toHaveAttribute("aria-expanded", "true");
+  const on = await look();
+  expect(on.light).toBeGreaterThan(over.light);
+  for (const { words, moved } of [rest, over, pressed, on]) expect([words, moved]).toEqual(["rgb(255, 255, 255)", "none"]);
+  expect([over.box, pressed.box]).toEqual([rest.box, rest.box]);
+});
+
+test("buttons that belong together are one panel that never runs off a small phone", async ({ page, mac }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  mac.trip.finished = true;
+  for (const path of ["/people", "/trips/1/finish", "/trips/1/sort", "/trips/1/grid", "/trips/1/duplicates", "/trips/1/compare"]) {
+    await page.goto(path);
+    await expect(page.locator(".loading")).toHaveCount(0);
+    for (const box of await page.locator(".panel > *, .actions > *").filter({ visible: true }).evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON()))) {
+      expect(box.left, path).toBeGreaterThanOrEqual(-1);
+      expect(box.right, path).toBeLessThanOrEqual(320);
+      expect(Math.min(box.width, box.height), path).toBeGreaterThanOrEqual(44);
+    }
+  }
+});
+
 test("the trip's one large button is always the next step", async ({ page, mac }) => {
   const next = page.getByRole("main").locator("a.primary");
   for (const id of [1, 2, 3, 4, 5, 6]) mac.change(id, { votes: { 1: id === 1 ? "maybe" : "album" } });

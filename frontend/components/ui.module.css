@@ -38,6 +38,7 @@
 
 .segmented button:active {
   background: var(--control-down);
+  color: var(--text);
   transition: none;
 }
 

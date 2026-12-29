@@ -29,6 +29,14 @@ describe("text on a color taken from a photo", () => {
     for (const name of ["share", "album", "reject", "maybe", "accent"]) expect(contrast(INK, read(token(name)))).toBeGreaterThanOrEqual(ENOUGH);
   });
 
+  it("and white on a choice with a pointer over it, which shows a little of its color", () => {
+    const share = Number(readFileSync("components/ChoiceBar.module.css", "utf8").match(/var\(--choice\) (\d+)%, var\(--control\)/)![1]) / 100;
+    for (const color of every) {
+      const { background, surface, raised } = tonesOf(color);
+      for (const name of ["share", "album", "reject", "maybe"]) for (const under of [background, surface, raised]) expect(contrast(WHITE, under.map((v, i) => v + (read(token(name))[i] - v) * share) as [number, number, number]), `${name} of ${color}`).toBeGreaterThanOrEqual(ENOUGH);
+    }
+  });
+
   it("stays gray for gray photos and fog, whose hue is only noise", () => {
     for (const hue of [0, 90, 200, 300]) {
       const { surface, band } = tonesOf([0.6, 0.002, hue]);

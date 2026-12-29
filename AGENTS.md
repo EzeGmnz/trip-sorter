@@ -92,11 +92,21 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
   the rest. `useBeside` and the style sheets ask for that the same way. Turning is at least 40 px away from choosing.
 - In Sort a tall photo fills a phone's screen, and one button shows it whole. That choice stays on the device (`lib/fit.ts`). A wide
   photo always shows whole. `lib/zoom.ts` knows the room the controls take, so zooming starts from what's on screen.
-- White is for the one thing to do next, and `nextSteps` in `lib/next.ts` says what that is. The trip page and the end of sorting both ask it.
+- White is for the one thing to do next, and `nextSteps` in `lib/next.ts` says what that is. The trip page and the end of sorting both ask it. It's
+  never for what's on.
+- Every other button is a solid dark surface with white words, and color only in a small icon. `globals.css` has all of it: `--control` at rest,
+  `--control-over` under a pointer and `--control-down` when pressed, each one step lighter. On a surface add `data-ground="surface"`, and around a photo
+  `data-ground="photo"`, and everything in it moves along. Never set a hover of your own, and nothing grows, lifts, glows or changes color.
+  - Together: buttons that belong together go in `.panel` (`.actions` is one unless it has a white button), split by `--line` and rounded only outside.
+  - Corners: `--round` for what stands on its own, `--inner` for what's in a bar or a small picture. Sizes: 48 px, and 52 px for the one next step.
+  - Pressed: at once. Only going back takes `--quick`, and nothing with reduced motion. It's the same on a phone.
+  - On: raised with `--control-down` and white words, while the others in its bar have `--muted` ones. A picture that's on has a white edge too.
+  - Focus: the accent as an outline, inside when it's in a panel. Disabled: the surface stays and what it says gets `--off`.
+  - A choice under a pointer shows 14% of its own color. A place or a trip, which has its own color already, underlines its name.
 - Design for a phone in portrait first, then the Mac. Everything that's pressed is at least 44 px, and 48 px or more for
   what's used while sorting. What's used most is nearest to a thumb.
-- Everything is a filled surface, not an outline. What's over a photo has `.over` or `.chip`, and is always solid. One accent marks focus and what's
-  selected. Spacing is on a 4 px grid, with 3 px between photos.
+- Everything is a filled surface, not an outline. What's over a photo has `.over` or `.chip`, and is always solid. One accent marks focus and
+  selected photos. Spacing is on a 4 px grid, with 3 px between photos.
 - Every page has the same header from `Page`. Use the parts in `components/ui.tsx`, `Dialog`, `Stop` and `TurnButtons` instead of styling a button,
   switch, sheet, step or message again.
 - Photos show whole, in rows of one height (`shapeOf`). Where one has to be cut, `keepInView` keeps the face or the subject.
