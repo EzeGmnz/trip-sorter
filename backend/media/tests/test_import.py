@@ -55,6 +55,39 @@ class ImportTest(SorterTest):
         self.assertEqual({Path(c).suffix.lower() for c in m.companions}, {".jpg", ".xmp"})
         self.assertEqual((m.orientation, m.orientation_source), (8, "sidecar"))
 
+    def test_a_jpeg_and_a_sidecar_that_come_later_join_their_raw(self):
+        for managed in (True, False):
+            with self.subTest(managed=managed):
+                folder = self.root / f"folder {managed}"
+                write_nef(folder / "A.NEF", 1 + managed)
+                add = lambda: self.bring_in(Source.FOLDER, folder, managed=managed, analyze=False)  # noqa: B023
+                add()
+                jpeg = write_jpeg(folder / "A.JPG", 1 + managed)
+                (folder / "A.xmp").write_text("<x/>")
+                self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": [], "attached": 2})
+                m = Media.objects.latest("id")
+                self.assertEqual({Path(c).suffix: Path(c).read_bytes() for c in m.companions}, {".JPG": jpeg.read_bytes(), ".xmp": b"<x/>"})
+                self.assertEqual({str(folder) in c for c in m.companions}, {not managed})
+                self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": []})
+                # Another version of the sidecar doesn't replace the one the trip has. A linked one is the file itself.
+                (folder / "A.xmp").write_text("<edited/>")
+                left = add()["problems"]
+                self.assertEqual([(p["file"], p["left"]) for p in left], [("A.xmp", True)] if managed else [])
+                # One whose copy is gone comes back.
+                if managed:
+                    (folder / "A.xmp").unlink()
+                    Path(next(c for c in m.companions if c.endswith(".JPG"))).unlink()
+                    self.assertEqual(add()["attached"], 1)
+
+    def test_a_raw_from_elsewhere_brings_its_jpeg_too(self):
+        write_nef(self.root / "a/A.NEF", 1)
+        self.bring_in(Source.FOLDER, self.root / "a")
+        write_nef(self.card / "A.NEF", 1)
+        write_jpeg(self.card / "A.JPG", 1)
+        self.assertEqual(self.bring_in(), {"added": 0, "duplicates": 1, "problems": [], "attached": 1})
+        self.assertEqual(self.bring_in()["duplicates"], 1)
+        self.assertEqual(len(Media.objects.get().companions), 1)
+
     def test_bad_copy_is_reported_and_removed(self):
         self.photos(2)
         real, calls = files.hash_file, []

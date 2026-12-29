@@ -90,6 +90,7 @@ export type JobResult = {
   added?: number;
   duplicates?: number;
   /** Photos whose copy was gone from the Mac and is back. */ restored?: number;
+  /** Files that came later than the photo they belong to, like a RAW's JPEG. */ attached?: number;
   /** Rejects that went to the Trash before, so they weren't added again. */ rejected_before?: number;
   problems?: Problem[];
   analyzed?: number;

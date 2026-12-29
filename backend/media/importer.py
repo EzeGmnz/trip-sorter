@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 from django.conf import settings
 
@@ -39,13 +40,15 @@ class Lost(UserError):
 
 class Item:
     """One photo or video waiting to be imported."""
-    def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None, fetch=nullcontext, same=None, left="", leave=None):
+    def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None, fetch=nullcontext, same=None, left="", leave=None, beside=()):
         self.name, self.origin, self.opener, self.mtime = name, origin, opener, mtime
         self.companions, self.extra, self.path, self.size = list(companions), extra or {}, path, size
         # Being worked out ahead of time, for linked files.
         self.sha = None
         # For a source that isn't here: brings the file and its companions over while they're copied, and tells if a file here is the same one.
         self.fetch, self.same = fetch, same
+        # For such a source: (ending, size) of the files that belong to it, which aren't here to look at either.
+        self.beside = beside
         # Why it's left out, and what it is once somebody looked inside.
         self.left, self.kind = left, None
         # Tells the source that it stays out, and why, so it isn't offered again and again.
@@ -228,19 +231,30 @@ def saved(path):
         return []
 
 
+def like(path, st):
+    """Whether a copy here is most likely the file with these details, without reading either. Copies keep the time, which a cloud doesn't tell."""
+    try:
+        here = os.stat(path)
+    except OSError:
+        return False
+    return here.st_size == st.st_size and (st.st_mtime is None or abs(here.st_mtime - st.st_mtime) <= 2)
+
+
 class Importer:
     def __init__(self, source, progress):
         self.source, self.trip, self.progress = source, source.trip, progress
         self.known = set(self.trip.media.values_list("sha256", flat=True))
         self.used = InUse()
-        # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken)]}.
+        # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken, photo)]}.
         self.origins = {}
-        for origin, size, path, taken, state in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at", "state"):
+        for origin, size, path, taken, state, media in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at", "state", "id"):
             # Without the copy, when it was taken still says which photo it was. One that's gone without having been rejected is fetched again.
-            self.origins.setdefault((origin, size), []).append((path, taken if state == Media.TRASHED or Path(path).exists() else None))
+            self.origins.setdefault((origin, size), []).append((path, taken if state == Media.TRASHED or Path(path).exists() else None, media))
         self.added, self.duplicates, self.problems = 0, 0, []
         # Photos whose copy was gone and is back, and rejects in the Trash that were left out.
         self.restored, self.rejected = 0, 0
+        # Files that came later than the photo they belong to, like the JPEG of a RAW.
+        self.attached = 0
         # Anything else worth telling about where the files came from.
         self.notes = {}
 
@@ -261,10 +275,11 @@ class Importer:
         if sha in self.known:
             m = self.trip.media.get(sha256=sha)
             if (path is None or not self.source.managed) and self.held(sha):
-                self.duplicates += m.state != Media.TRASHED
+                self.duplicates += m.state != Media.TRASHED and not self.here(item)
                 self.rejected += m.state == Media.TRASHED
             else:
                 self.bring_back(m, item, path)
+            self.attach(m, item.companions)
             return
         companions = []
         for c in item.companions:
@@ -310,14 +325,53 @@ class Importer:
         choices.touch(self.trip.id, [m.id])
         self.restored += 1
 
+    def attach(self, m, companions):
+        """Add the files next to a photo that came later than the photo itself. A different one with the same ending is left out, and said so."""
+        for c in map(Path, companions):
+            if m.state == Media.TRASHED:
+                return
+            st = c.stat()
+            near = [p for p in m.companions if Path(p).suffix.lower() == c.suffix.lower() and Path(p).is_file()]
+            if any(like(p, st) or files.hash_file(p) == files.hash_file(c) for p in near):
+                continue
+            if near or m.managed != self.source.managed:
+                why = "the trip already has another version of it, and keeps that one" if near else f"the trip reads that photo where it is, in {m.source.label}" if not m.managed else "the trip has its own copy of that photo. Add this folder as copies to get this file too"
+                self.problems.append({"file": c.name, "problem": f"It belongs to a photo that's here, but {why}", "left": True})
+                continue
+            path = str(c)
+            if m.managed:
+                with stop.after(), open(c, "rb") as stream:
+                    path = str(files.save_stream(stream, files.originals_dir(self.trip, m.kind), Path(m.path).stem + c.suffix, st.st_mtime, used=self.used)[0])
+            # In place of one with that ending that's gone.
+            m.companions = [p for p in m.companions if Path(p).suffix.lower() != c.suffix.lower()] + [path]
+            m.save(update_fields=["companions"])
+            self.used.add(path, m.id, self.trip.id)
+            self.attached += 1
+
+    def beside(self, media, item):
+        """Whether something belongs to a photo that was imported before, and came since. Only a quick look: `attach` compares."""
+        found = [(c.suffix, c.stat()) for c in item.companions] or [(ending, SimpleNamespace(st_size=size, st_mtime=None)) for ending, size in item.beside]
+        if not found:
+            return False
+        near = self.trip.media.exclude(state=Media.TRASHED).filter(id=media).values_list("companions", flat=True).first()
+        return near is not None and not all(any(Path(p).suffix.lower() == ending.lower() and like(p, st) for p in near) for ending, st in found)
+
     def told(self):
         """What the owner hears about it."""
         return {"added": self.added, "duplicates": self.duplicates, "problems": self.problems, **self.notes,
-                **{k: n for k, n in (("restored", self.restored), ("rejected_before", self.rejected)) if n}}
+                **{k: n for k, n in (("restored", self.restored), ("rejected_before", self.rejected), ("attached", self.attached)) if n}}
 
     def run(self, items):
         # The earliest first, because photos can be sorted while the rest are still coming in.
-        items = sorted((i for i in items if not self.here(i) and self.wanted(i)), key=Item.when)
+        new, late = [], []
+        for i in items:
+            known = self.here(i)
+            if known and i.path and self.beside(known, i):
+                late.append((known, i))
+            # Files in a cloud come together, so the photo is fetched once more too.
+            elif (not known or self.beside(known, i)) and self.wanted(i):
+                new.append(i)
+        items = sorted(new, key=Item.when)
         if self.source.managed:
             check_space(sum(i.size or 0 for i in items))
         with ThreadPoolExecutor(READERS) as pool:
@@ -330,19 +384,22 @@ class Importer:
                     self.attempt(item)
             finally:
                 pool.shutdown(cancel_futures=True)
+            for known, item in late:
+                try:
+                    self.attach(self.trip.media.select_related("source").get(id=known), item.companions)
+                except Exception as e:
+                    self.problems.append({"file": item.name, "problem": str(e) or type(e).__name__})
         self.progress(len(items), len(items), "")
 
     def here(self, item):
-        """Whether this very file was imported before. RAW files can all have one size, so a file on a disk needs the same time too, or it's compared by its contents."""
+        """The photo that this very file was imported as before, or nothing. RAW files can all have one size, so a file on a disk needs the same time too, or it's compared by its contents."""
         known = self.origins.get((item.origin, item.size), [])
-        if not item.path or any(item.path == Path(path) for path, _ in known):
-            return bool(known)
         # Cards keep times in steps of two seconds.
-        return any(abs(t - item.mtime) <= 2 for path, _ in known for t in saved(path))
+        return next((media for path, _, media in known if not item.path or item.path == Path(path) or any(abs(t - item.mtime) <= 2 for t in saved(path))), None)
 
     def on_camera(self):
         """What the helper needs to leave out what was imported, as "size, name, times"."""
-        times = {k: [str(t) for path, taken in known for t in [*saved(path), *([taken.timestamp()] if taken else [])]] for k, known in self.origins.items()}
+        times = {k: [str(t) for path, taken, _ in known for t in [*saved(path), *([taken.timestamp()] if taken else [])]] for k, known in self.origins.items()}
         return [f"{size}\t{key}\t{','.join(at)}" for (key, size), at in times.items() if at]
 
     def have(self, item):
@@ -367,7 +424,7 @@ class Importer:
 
     def attempt(self, item):
         try:
-            if self.have(item):
+            if self.have(item) and not item.beside:
                 self.duplicates += 1
                 return
             with item.fetch():
