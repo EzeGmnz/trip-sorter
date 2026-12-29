@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byDay, byTime, changedSince, countChoices, coverOf, finishPlan, groupsOf, highlights, reuseItems, sharpest, spread, swipesSaved, withChange } from "@/lib/media";
+import { byDay, byTime, changedSince, countChoices, coverOf, finishPlan, groupsOf, highlights, photoName, reuseItems, sharpest, spread, swipesSaved, withChange } from "@/lib/media";
 import type { Source } from "@/lib/api";
 import { keepInView } from "@/lib/picture";
 import { make } from "./make";
@@ -215,4 +215,12 @@ it("spreads photos so the first few come from all over, and loses none", () => {
   const all = Array.from({ length: 16 }, (_, i) => i);
   expect(spread(all).slice(0, 4)).toEqual([0, 8, 4, 12]);
   expect([...spread(all)].sort((a, b) => a - b)).toEqual(all);
+});
+
+it("names a photo for someone who can't see it, by what it says first and its file last", () => {
+  const trip = { parts: [{ id: 3, name: "Harbor" }], who: [{ id: 7, name: "Ana" }, { id: 8, name: "Leo" }] } as unknown as Parameters<typeof photoName>[1];
+  const item = make(1, { taken: "2026-05-01T09:30:00", part: 3, who: [7] });
+  expect(photoName(item, trip)).toBe(`Photo, Fri 1 May 09:30, Harbor, with Ana, ${item.file}`);
+  expect(photoName(item, trip, false)).toBe("Photo, Fri 1 May 09:30, Harbor, with Ana");
+  expect(photoName(make(2, { kind: "video", taken: null }))).toBe(`Video, ${make(2).file}`);
 });

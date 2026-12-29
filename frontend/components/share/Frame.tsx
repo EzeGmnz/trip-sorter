@@ -9,7 +9,7 @@ import { Picture } from "../Photo";
 import styles from "./share.module.css";
 
 /** What every picture here needs to know. */
-export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number> };
+export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** What a photo is called for someone who can't see it. */ nameOf: (id: number) => string; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number> };
 const ShownContext = createContext<Shown | null>(null);
 export const ShownProvider = ({ value, children }: { value: Shown; children: ReactNode }) => <ShownContext value={value}>{children}</ShownContext>;
 export const useShown = () => useContext(ShownContext)!;
@@ -49,13 +49,14 @@ type FrameProps = {
   crop?: Crop;
   /** How wide the frame is, as a length in CSS, so only as much is loaded as shows. */ width: string;
   lazy?: boolean;
+  /** For where the picture is all there is. In a button, that says it. */ alt?: string;
   /** Moved directly while a finger drags it. */ layer?: Ref<HTMLSpanElement>;
   play?: Playing;
   onReady?: () => void;
 };
 
 /** One photo or video as its frame cuts it. */
-export function Frame({ item, target, crop, width, lazy, layer, play, onReady }: FrameProps) {
+export function Frame({ item, target, crop, width, lazy, alt = "", layer, play, onReady }: FrameProps) {
   const { share, looks } = useShown();
   const about = share.about[item.id];
   const spot = spotOf([item.w || 1, item.h || 1], target, about?.subject ?? null, crop);
@@ -63,7 +64,7 @@ export function Frame({ item, target, crop, width, lazy, layer, play, onReady }:
   return (
     <span className={styles.frame} style={{ background: isWhole(crop) ? about?.around : undefined }}>
       <span ref={layer} className={styles.layer} style={placeAt(spot)}>
-        <Picture {...sourceAt(item, `calc(${width} * ${spot.width.toFixed(3)})`)} alt="" lazy={lazy} onReady={onReady} />
+        <Picture {...sourceAt(item, `calc(${width} * ${spot.width.toFixed(3)})`)} alt={alt} lazy={lazy} onReady={onReady} />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {look && <img src={tryUrl(item, look, lazy)} alt="" draggable={false} loading={lazy ? "lazy" : undefined} data-testid="look" style={{ opacity: item.look!.strength / 100 }} onError={(e) => (e.currentTarget.hidden = true)} />}
         {play && item.kind === "video" && <Clip item={item} {...play} />}
@@ -133,9 +134,9 @@ export function StoryPicture({ story, width, lazy, play, onReady }: StoryProps) 
 export const isReel = (post: number[], itemOf: Shown["itemOf"]) => itemOf(post[0])?.kind === "video";
 export const postSize = (post: number[], { share, itemOf }: Shown) => (isReel(post, itemOf) ? share.sizes.story : share.sizes.feed);
 
-type PostProps = { id: number; post: number[]; /** The shape it's seen in. The middle of the copy fills it, as Instagram does. */ shape: Size; width: string; lazy?: boolean; play?: Playing };
+type PostProps = { id: number; post: number[]; /** The shape it's seen in. The middle of the copy fills it, as Instagram does. */ shape: Size; width: string; lazy?: boolean; alt?: string; play?: Playing };
 
-export function PostPicture({ id, post, shape, width, lazy, play }: PostProps) {
+export function PostPicture({ id, post, shape, width, lazy, alt, play }: PostProps) {
   const shown = useShown();
   const item = shown.itemOf(id);
   const target = postSize(post, shown);
@@ -144,7 +145,7 @@ export function PostPicture({ id, post, shape, width, lazy, play }: PostProps) {
   return (
     <span className={styles.frame}>
       <span className={styles.part} style={placeAt(spot)}>
-        {item && <Frame item={item} target={target} crop={shown.share.crops.feed[id]} width={`calc(${width} * ${spot.width.toFixed(3)})`} lazy={lazy} play={play} />}
+        {item && <Frame item={item} target={target} crop={shown.share.crops.feed[id]} width={`calc(${width} * ${spot.width.toFixed(3)})`} lazy={lazy} alt={alt} play={play} />}
       </span>
     </span>
   );

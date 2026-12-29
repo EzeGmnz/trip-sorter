@@ -20,6 +20,7 @@ import { useShare } from "@/lib/arrange";
 import { count, duration, number } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore } from "@/lib/looks";
+import { photoName } from "@/lib/media";
 import { joinPosts, joinStories, moved, suggestions, type Where } from "@/lib/share";
 
 type Open = { what: "play"; at: number } | { what: "browse"; view: "feed" | "profile" } | { what: "edit"; id: number } | { what: "pick"; now?: number[] };
@@ -83,7 +84,8 @@ export default function SharePage() {
     );
 
   const itemOf = (one: number) => byId.get(one);
-  const shown: Shown = { share, itemOf, looks: known?.looks, clips, bright };
+  const calledOf = (one: number) => (itemOf(one) ? photoName(itemOf(one)!, trip) : "");
+  const shown: Shown = { share, itemOf, nameOf: calledOf, looks: known?.looks, clips, bright };
   const { stories, posts, sizes } = share;
   const story = where === "story";
   const close = () => setOpen(undefined);
@@ -98,13 +100,13 @@ export default function SharePage() {
   const tiles = story
     ? stories.map((s, i) => ({
         key: s.photos.join(),
-        label: `Story ${i + 1}, ${extra(s.photos) || itemOf(s.photos[0])?.file}`,
+        label: `Story ${i + 1}, ${extra(s.photos) || calledOf(s.photos[0])}`,
         note: partsOf(s, share).some((p) => cutsFace(shown, p.id, p.target, "story")) ? "Check crop" : pieces(s.photos[0]) > 1 ? `${pieces(s.photos[0])} stories` : extra(s.photos),
         picture: <StoryPicture story={s} width="min(33vw, 160px)" lazy />,
       }))
     : posts.map((post, i) => ({
         key: post.join(),
-        label: `Post ${i + 1}, ${extra(post) || itemOf(post[0])?.file}`,
+        label: `Post ${i + 1}, ${extra(post) || calledOf(post[0])}`,
         note: post.some((one) => cutsFace(shown, one, postSize(post, shown), "feed")) ? "Check crop" : isReel(post, itemOf) ? "Reel" : extra(post),
         picture: (
           <>
