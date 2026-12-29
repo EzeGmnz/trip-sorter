@@ -671,6 +671,7 @@ function Detail({ trip, look, owner, mappable, item, choice, others, place, onTu
               Confirm rotation
             </Button>
           )}{" "}
+          {item.state === "away" && "Its original is only on a drive now. The Finish page says which one. "}
           {item.state === "rejected"
             ? choice === "reject"
               ? "This one is in the Rejects folder. Change your choice and finish again to bring it back."

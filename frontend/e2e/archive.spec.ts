@@ -15,7 +15,7 @@ test("a trip goes to a drive once one is connected, and can be checked there", a
 
   // Nobody has to reload the page for it.
   mac.archives.drives = [drive(), drive({ id: "B", name: "Backups", why: "Time Machine uses it for backups" })];
-  const start = page.getByRole("button", { name: "Archive on Old photos" });
+  const start = page.getByRole("button", { name: "Archive on Old photos", exact: true });
   await expect(start).toBeEnabled();
   await expect(page.getByText("420 files, 9.0 GB. That fits on Old photos.")).toBeVisible();
   await expect(page.getByText("Time Machine uses it for backups.")).toBeVisible();
@@ -33,7 +33,7 @@ test("a trip goes to a drive once one is connected, and can be checked there", a
   await expect(start).toBeHidden();
   await page.getByText("Archive again, or on another drive").click();
   await expect(start).toBeVisible();
-  await expect(page.getByText("Everything is on Old photos.")).toHaveCount(0);
+  await expect(page.getByText("Everything is on Old photos.")).toBeVisible();
 
   await page.getByRole("button", { name: "Show the archive on Old photos in Finder" }).click();
   await page.getByRole("button", { name: "Check the archive on Old photos" }).click();
@@ -56,7 +56,7 @@ test("the size says if it fits, and only the album can go", async ({ page, mac }
 
 test("an archive on a drive that's away still says where it is", async ({ page, mac }) => {
   mac.archives.archives = [
-    { id: 4, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: false, whole: false, files: 12, originals: true, archived_at: "2024-03-01T10:20:00", checked_at: null, problems: [{ file: "P1.NEF", problem: "It isn't available here" }], damage: [] },
+    { id: 4, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: false, whole: false, files: 12, originals: true, archived_at: "2024-03-01T10:20:00", checked_at: null, problems: [{ file: "P1.NEF", problem: "It isn't available here" }], damage: [], away: { files: 0, bytes: 0 } },
   ];
   await page.goto("/trips/1/finish");
   await expect(page.getByText("12 files, with the originals, archived 1 Mar 2024 at 10:20. The drive isn't connected now.")).toBeVisible();
@@ -75,4 +75,51 @@ test("nothing can be archived before the folders are made, or on a server", asyn
   mac.archives = { ...mac.archives, drives: [], cant: "This server can't archive on a drive yet." };
   await page.reload();
   await expect(step.getByText("This server can't archive on a drive yet.")).toBeVisible();
+});
+
+test("what's on the drive goes to the Trash after a check and three confirmations, and comes back", async ({ page, mac }) => {
+  mac.archives.drives = [drive({ left: { album: 0, originals: 0 } })];
+  mac.archives.on_camera = 3;
+  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0 } }];
+  await page.goto("/trips/1/finish");
+  await page.getByText("Free up this Mac").click();
+  await expect(page.getByText("3 files of this trip may still be on the camera or card.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Move to the Trash" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Check what can go" }).click();
+  await expect(page.getByText("400 files (8.0 GB) are the same on Old photos, and can go to the Trash. 1 file stays here.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Move to the Trash" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Move 400 files (8.0 GB) to the Trash?");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog).toHaveAccessibleName("Old photos will have the only originals");
+  await expect(dialog.getByText("Make a second backup first")).toBeVisible();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  const move = dialog.getByRole("button", { name: "Move 400 files" });
+  await dialog.getByRole("textbox").fill("Test");
+  await expect(move).toBeDisabled();
+  await dialog.getByRole("textbox").fill("Test trip");
+  await move.click();
+  await expect(page.getByText("Moved 400 files to the Trash. Their space is only free once you empty it.")).toBeVisible();
+  await expect(page.getByText("400 files are only on Old photos now.")).toBeVisible();
+  await expect(page.getByText("Archive again, or on another drive")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Bring back to this Mac" }).click();
+  await expect(page.getByText("400 files are only on Old photos now.")).toHaveCount(0);
+  expect(mac.sent("trips/1/archive").map((b) => (b as { action: string }).action)).toEqual(["remove", "confirm", "confirm", "confirm", "back"]);
+});
+
+test("a check from before never leads to the Trash, and an archive of only the album doesn't either", async ({ page, mac }) => {
+  mac.archives.drives = [drive()];
+  const kept = { id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 143, originals: false, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0 } };
+  mac.archives.archives = [kept];
+  mac.job("remove-check", { files: 400, bytes: 8e9, token: "t0", problems: [] });
+  await page.goto("/trips/1/finish");
+  await expect(page.getByRole("heading", { name: "On Old photos" })).toBeVisible();
+  await expect(page.getByText("Free up this Mac")).toHaveCount(0);
+  kept.originals = true;
+  await page.reload();
+  await page.getByText("Free up this Mac").click();
+  await expect(page.getByRole("button", { name: "Check what can go" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Move to the Trash" })).toHaveCount(0);
 });

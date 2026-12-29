@@ -29,9 +29,10 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/maps.py` - maps of the parts and of where photos were, drawn by the helper, with the pins in pixels.
   - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
-  - `media/space.py` - the only code that removes a user's files.
+  - `media/space.py` - frees the camera and moves rejects to the Trash. Only this and `away.py` remove a user's files.
   - `media/drives.py` - external drives: which ones can hold an archive and why not, and one held open so it can't be swapped.
   - `media/archive.py` - copies a finished trip to an external drive, and checks it there later. `archive_views.py` has its address.
+  - `media/away.py` - moves archived photos from this Mac to its Trash, and brings them back from the drive.
   - `media/assistant/` - what AI assistants may see and do, and the owner's switches and log. `access.py`, `look.py` and `views.py` say more at the top.
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
@@ -53,8 +54,8 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
    How much was read has to be what the source listed too, and the source must not have changed meanwhile.
 2. Linked sources (`managed=False`) are read in place. Never move, rename or delete their files.
    That goes for every trip: a file that any other trip uses stays where it is, also when it gets there through a link.
-3. Only `space.py` removes a user's files. On the Mac it can only move rejected imports to the Trash, and only
-   those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
+3. Only `space.py` and `away.py` remove a user's files. `away.py` does only what rule 12 says. On the Mac `space.py` can only move rejected imports to
+   the Trash, and only those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
    So it's one photo at a time, with the choice asked again inside the transaction that votes wait for, and only if each file is still the one the app put
    there. It's written down first, and `space.recover` settles what an interruption left.
 4. A camera or card file can be deleted only after all of these: Google confirms every file in the album, the Mac's
@@ -82,6 +83,15 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 10. Anything that moves or removes trip files runs in the worker or inside `files.exclusive()`, never alongside a task.
     Nothing is moved or removed in a folder that two trips share.
 11. Google and device tokens stay in private files in `data/`. Never log them or send them to the browser.
+12. What's archived on an external drive with its originals can go from this Mac to its Trash, never further, and only when the owner asks. It takes a check
+    that moves nothing and three separate confirmations, the last one with the trip's name. The drive has to be one that an archive can be on (`drives.why_not`), and is held
+    open until the end. Then, right before each photo, all of this has to be true again: that very drive is still there. Both copies were just read, the drive's past what the Mac
+    remembers of it, and they're the same, and an original is still what was imported. Nobody wrote to either since. It's an import in a file of its own that no
+    other photo of any trip uses, it can be opened, and the owner still keeps it. If anything's off, the file stays and the owner hears why.
+    What the drive doesn't have always stays: rejects, not sure, unsorted, and files in Album that changed or that somebody added.
+    Each file is in `Away` before it moves. A photo goes with its clip and the files next to it, or not at all. `away.recover` settles what an interruption left.
+    A drive's copy never counts as the Mac's for freeing a camera. Bringing back copies like an import, and never replaces a file.
+    Nothing on the drive is changed or removed by any of this. Files that are only linked stay until `space.py` has a rule for those: `away.why_stays`.
 
 ## Design
 
@@ -284,6 +294,13 @@ Use throwaway data while developing, never the real library:
   older one with `-2`, and one that was edited there stays. So each new list of checksums is a file of its own too, and `shasum -a 256 -c` reads it.
 - Every file is read back from the drive and not from memory (`system.past_cache`). exFAT and FAT have no exclusive rename, keep times in steps of up to 2 s, and give
   accents back in another form, so copies are compared by contents and names with `files.same`.
+- A photo that only a drive has is `Media.AWAY`, with a row in `Away` for each of its files. It's shown, sorted and searched like any other, because previews stay.
+  So leave out `TRASHED` to get what the owner sees, and ask for `ACTIVE` only to open files. Anything new that needs an original calls `away.needed`.
+- Finishing, undoing and uploading refuse while files they need are away, before touching anything: to them those files would look deleted. A photo that
+  became a No can stay away, so a drive that's lost for good doesn't block a trip forever.
+- An import passes over a photo that's away, and doesn't bring it back: only the owner does, on the Finish page or with Put Back in the Trash, which `recover` notices.
+- `SORTER_RANDOM=60 uv run python manage.py test media.tests.test_away.RandomTest` archives, changes, removes and brings back for a minute, while the app closes and the
+  drive is pulled out at random. It prints its seed, and `SORTER_SEED` repeats one. Run it after changing `archive.py`, `away.py` or how files move.
 - `mac.VOLUMES` and `mac.IMAGES` let tests use disk images. Only a test can set them: no setting, address or environment variable does.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
   other task is waiting. It only reads previews: cutting small faces from the originals instead barely helped (86% of pairs against 84%).

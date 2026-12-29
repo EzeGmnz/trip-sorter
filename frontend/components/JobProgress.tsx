@@ -18,6 +18,9 @@ const DOING: Record<Job["kind"], string> = {
   parts: "Finding the parts of the trip",
   archive: "Copying to the drive",
   "archive-check": "Reading the archive",
+  "remove-check": "Comparing this Mac with the drive",
+  remove: "Moving to the Trash",
+  "bring-back": "Copying back to this Mac",
 };
 
 /** What stopping does, for the tasks that can be stopped. */
@@ -25,11 +28,18 @@ const STOPPING: Partial<Record<Job["kind"], [what: string, name: string]>> = {
   import: ["Stopping keeps what's already here. Importing again carries on from there.", "Stop adding photos"],
   archive: ["Stopping keeps what's already on the drive. Archiving again carries on from there.", "Stop copying to the drive"],
   "archive-check": ["Stopping changes nothing on the drive.", "Stop the check"],
+  "remove-check": ["Stopping changes nothing.", "Stop the check"],
+  remove: ["What's in the Trash already stays there. Everything else stays here.", "Stop moving to the Trash"],
+  "bring-back": ["Stopping keeps what's already back. Bringing back again carries on from there.", "Stop copying back"],
 };
 
-/** What to say when archiving or a check was stopped. */
-const stoppedArchive = ({ kind, result: { copied = 0 } }: Job) =>
-  kind === "archive" ? `Stopped. ${count(copied, "file was", "files were")} copied and ${copied === 1 ? "stays" : "stay"} on the drive. Archive again to go on.` : "The check was stopped.";
+/** What to say when something with a drive was stopped. */
+function stoppedArchive({ kind, result: { copied = 0, removed = 0, back = 0 } }: Job) {
+  if (kind === "archive") return `Stopped. ${count(copied, "file was", "files were")} copied and ${copied === 1 ? "stays" : "stay"} on the drive. Archive again to go on.`;
+  if (kind === "remove") return `Stopped. ${count(removed, "file")} went to the Trash.`;
+  if (kind === "bring-back") return `Stopped. ${count(back, "file is", "files are")} back. Bring back again to go on.`;
+  return "The check was stopped.";
+}
 
 const FAILED: Record<Job["kind"], string> = {
   import: "Adding photos stopped",
@@ -42,6 +52,9 @@ const FAILED: Record<Job["kind"], string> = {
   parts: "Finding the parts of the trip stopped",
   archive: "Copying to the drive stopped",
   "archive-check": "The check stopped",
+  "remove-check": "The check stopped",
+  remove: "Moving to the Trash stopped",
+  "bring-back": "Copying back stopped",
 };
 
 /** These follow an import by themselves, so they don't make it old news. */

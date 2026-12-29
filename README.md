@@ -9,6 +9,7 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 5. Finish to create `Album`, `Share/Feed` and `Share/Stories`.
 6. Upload the album to Google Photos, then free up the camera.
 7. Archive the album and the originals on an external drive, and check them there whenever you like.
+8. To free up the Mac, move what's on the drive to the Trash. You can still look through the trip, and bring the photos back later.
 
 Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
 your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that.

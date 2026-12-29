@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, type Archive, type ArchiveDrive as Drive, type Archives, type Trip } from "@/lib/api";
 import { arrival, count, formatSize, inWords, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useReloadAfterJobs, useStore } from "@/lib/hooks";
 import { Store } from "@/lib/store";
+import { FreeMac, OnlyThere } from "./ArchiveAway";
 import { JobProgress } from "./JobProgress";
 import { Problems } from "./Problems";
 import { ErrorNote, Loading } from "./States";
@@ -63,7 +64,8 @@ export function ArchiveDrive({ trip, changed, reload }: { trip: Trip; changed: b
 
   // When its drive is away, what was there is all that's known.
   const left = (a: Archive) => usable.find((d) => d.id === a.drive)?.left[a.originals ? "originals" : "album"];
-  const done = !changed && !!data?.archives.some((a) => a.whole && !a.damage.length && !left(a));
+  const away = !!data?.archives.some((a) => a.away.files);
+  const done = away || (!changed && !!data?.archives.some((a) => a.whole && !a.damage.length && !left(a)));
   const choice = drive && data && (
     <div className={styles.choice}>
       <h3>What to copy</h3>
@@ -95,10 +97,13 @@ export function ArchiveDrive({ trip, changed, reload }: { trip: Trip; changed: b
   return (
     // It's optional, so it only gets the color of the trip once the album is safe in Google Photos.
     <Stop title="Archive on a drive" state={trip.finished && done ? "done" : trip.finished && drive && trip.album_verified ? "now" : "later"}>
-      <JobProgress jobs={trip.jobs} kinds={["archive", "archive-check"]} />
+      <JobProgress jobs={trip.jobs} kinds={["archive", "archive-check", "remove-check", "remove", "bring-back"]} />
       {!data && trip.finished && (error ? <ErrorNote error={error} retry={store.load} /> : <Loading label="Looking for drives" />)}
       {data?.archives.map((a) => (
-        <Kept key={a.id} archive={a} busy={busy || active} ask={ask} />
+        <Kept key={a.id} archive={a} busy={busy || active} ask={ask}>
+          {/* Not while the folders are out of date, because then part of it was never archived. */}
+          {a.connected && a.originals && a.archived_at && !changed && <FreeMac trip={trip} archive={a} onCamera={data.on_camera} reload={reload} />}
+        </Kept>
       ))}
       {!trip.finished ? (
         <p className="muted">An external drive can have a copy too, after the folders are made.</p>
@@ -106,7 +111,7 @@ export function ArchiveDrive({ trip, changed, reload }: { trip: Trip; changed: b
         data &&
         (data.cant ? (
           <p className="muted">{data.cant}</p>
-        ) : done ? (
+        ) : away ? null : done ? (
           <details className={styles.more}>
             <summary>Archive again, or on another drive</summary>
             {drives}
@@ -187,7 +192,7 @@ function Drives({ drives, value, onChange }: { drives: Drive[]; value?: string; 
 }
 
 /** One place the trip was archived. */
-function Kept({ archive: a, busy, ask }: { archive: Archive; busy: boolean; ask: (body: object) => Promise<unknown> }) {
+function Kept({ archive: a, busy, ask, children }: { archive: Archive; busy: boolean; ask: (body: object) => Promise<unknown>; children: ReactNode }) {
   return (
     <div className={styles.archive}>
       <h3>On {a.name}</h3>
@@ -221,6 +226,8 @@ function Kept({ archive: a, busy, ask }: { archive: Archive; busy: boolean; ask:
           </Button>
         </div>
       )}
+      <OnlyThere archive={a} busy={busy} ask={ask} />
+      {children}
     </div>
   );
 }
