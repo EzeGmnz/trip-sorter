@@ -10,7 +10,7 @@ from django.conf import settings
 
 from media import files, importer
 from media.auth import UserError
-from media.models import Media, Source
+from media.models import Media, Source, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 
@@ -157,8 +157,13 @@ class ImportTest(SorterTest):
         self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": []})
         shoot(1, 3, start + 86400)
         self.assertEqual(add()["added"], 1)
-        # Every photo that had the name is known, also one whose copy is gone.
-        Path(Media.objects.get(origin="DCIM/DSC_2.NEF").path).unlink()
+        # One whose copy is gone from the Mac is fetched again, unless it was rejected and is in the Trash.
+        gone = Media.objects.get(origin="DCIM/DSC_2.NEF")
+        Path(gone.path).unlink()
+        self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": [], "restored": 1})
+        gone.refresh_from_db()
+        Path(gone.path).unlink()
+        Media.objects.filter(id=gone.id).update(state=Media.TRASHED)
         self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": []})
 
     def test_a_phone_on_a_cable_says_what_it_keeps_back(self):
@@ -204,6 +209,55 @@ class ImportTest(SorterTest):
             self.assertTrue(files.own(m.path))
             self.assertFalse(os.path.samefile(m.path, m.origin))
         self.assertEqual(a.read_bytes(), before)
+
+    def test_a_photo_whose_copy_is_gone_comes_back(self):
+        """Moved away, damaged or replaced in Finder: the database knowing it isn't a reason to throw the good one away."""
+        def moved(p):
+            p.rename(self.root / f"{p.name} away")
+
+        def damaged(p):
+            p.write_bytes(p.read_bytes()[:-1] + b"x")
+
+        def linked(p):
+            moved(p)
+            p.symlink_to(self.root / f"{p.name} away")
+        a, *_ = self.photos(1)
+        self.bring_in()
+        m = Media.objects.get()
+        Vote.objects.create(person=self.owner, media=m, choice="share")
+        for n, (gone, managed) in enumerate(((moved, True), (damaged, True), (linked, True), (moved, False))):
+            with self.subTest(gone=gone.__name__, managed=managed):
+                m.refresh_from_db()
+                gone(Path(m.path))
+                other = self.root / f"other{n}"
+                other.mkdir()
+                shutil.copy2(a, other / "copy.NEF")
+                self.assertEqual(self.bring_in(Source.FOLDER, other, managed=managed), {"added": 0, "duplicates": 0, "problems": [], "restored": 1})
+                m.refresh_from_db()
+                self.assertTrue(files.own(m.path))
+                self.assertEqual((files.hash_file(m.path), m.state, m.votes.get().choice), (m.sha256, Media.ACTIVE, "share"))
+        self.assertEqual(self.bring_in(Source.FOLDER, other), {"added": 0, "duplicates": 1, "problems": []})
+
+    def test_one_from_a_drive_that_isnt_there_is_never_a_duplicate(self):
+        drive = self.root / "drive"
+        self.photos(1, drive)
+        self.bring_in(Source.FOLDER, drive, managed=False)
+        (self.root / "in").mkdir()
+        shutil.copy2(drive / "DSC_0000.NEF", self.root / "in")
+        drive.rename(self.root / "unplugged")
+        result = self.bring_in(Source.FOLDER, self.root / "in", analyze=False)
+        self.assertEqual((result["added"], result["duplicates"], len(result["problems"])), (0, 0, 1))
+        self.assertIn("Connect that and try again", result["problems"][0]["problem"])
+        (self.root / "unplugged").rename(drive)
+        self.assertEqual(self.bring_in(Source.FOLDER, self.root / "in", analyze=False)["duplicates"], 1)
+
+    def test_rejects_in_the_trash_arent_added_again(self):
+        self.photos(2)
+        self.bring_in()
+        m = Media.objects.first()
+        Path(m.path).unlink()
+        Media.objects.filter(id=m.id).update(state=Media.TRASHED)
+        self.assertEqual(self.bring_in(), {"added": 0, "duplicates": 0, "problems": [], "rejected_before": 1})
 
     def test_new_photo_with_an_old_name_is_imported(self):
         p = self.photos(1)[0]

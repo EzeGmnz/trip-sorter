@@ -89,6 +89,8 @@ export type Problem = { file: string; problem: string; left?: boolean; more?: nu
 export type JobResult = {
   added?: number;
   duplicates?: number;
+  /** Photos whose copy was gone from the Mac and is back. */ restored?: number;
+  /** Rejects that went to the Trash before, so they weren't added again. */ rejected_before?: number;
   problems?: Problem[];
   analyzed?: number;
   unreadable?: number;

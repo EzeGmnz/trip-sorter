@@ -64,7 +64,7 @@ def prepare(job):
 def together(before, now):
     """What a phone sent so far. Other imports run once, so for them there's nothing before."""
     lost = {k: before.get("lost", {}).get(k, 0) + now.get("lost", {}).get(k, 0) for k in {**before.get("lost", {}), **now.get("lost", {})}}
-    return {**now, **{k: before.get(k, 0) + now[k] for k in ("added", "duplicates")}, "problems": now["problems"], **({"lost": lost} if lost else {})}
+    return {**now, **{k: n for k in ("added", "duplicates", "restored", "rejected_before") if (n := before.get(k, 0) + now.get(k, 0)) or k in now}, "problems": now["problems"], **({"lost": lost} if lost else {})}
 
 
 def start(job):

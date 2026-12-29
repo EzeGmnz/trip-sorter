@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 
-from . import files, formats, helper, pairs, stop, system, titles
+from . import choices, files, formats, helper, pairs, stop, system, titles
 from .auth import UserError
 from .inuse import InUse
 from .models import Job, Media, Source
@@ -235,9 +235,12 @@ class Importer:
         self.used = InUse()
         # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken)]}.
         self.origins = {}
-        for origin, size, *known in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at"):
-            self.origins.setdefault((origin, size), []).append(known)
+        for origin, size, path, taken, state in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at", "state"):
+            # Without the copy, when it was taken still says which photo it was. One that's gone without having been rejected is fetched again.
+            self.origins.setdefault((origin, size), []).append((path, taken if state == Media.TRASHED or Path(path).exists() else None))
         self.added, self.duplicates, self.problems = 0, 0, []
+        # Photos whose copy was gone and is back, and rejects in the Trash that were left out.
+        self.restored, self.rejected = 0, 0
         # Anything else worth telling about where the files came from.
         self.notes = {}
 
@@ -251,12 +254,17 @@ class Importer:
         if self.source.managed:
             folder = files.originals_dir(self.trip, kind)
             with item.opener() as stream:
-                path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, lambda s: s in self.known, self.used)
+                path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, self.held, self.used)
         else:
             path, size = item.path, item.size
             sha = item.sha.result() if item.sha else files.hash_file(path)
         if sha in self.known:
-            self.duplicates += 1
+            m = self.trip.media.get(sha256=sha)
+            if (path is None or not self.source.managed) and self.held(sha):
+                self.duplicates += m.state != Media.TRASHED
+                self.rejected += m.state == Media.TRASHED
+            else:
+                self.bring_back(m, item, path)
             return
         companions = []
         for c in item.companions:
@@ -273,6 +281,39 @@ class Importer:
         for p in (path, *companions):
             self.used.add(p, m.id, self.trip.id)
         self.added += 1
+
+    def held(self, sha):
+        """Whether a file with these contents can be left out, because the trip has it. The database saying so isn't enough: its copy has to be here and still be the same."""
+        if sha not in self.known:
+            return False
+        m = self.trip.media.get(sha256=sha)
+        if m.state == Media.TRASHED:
+            # The owner didn't want it, and it's still where this came from. What a phone sent is only here, so that comes back instead of being thrown away.
+            return self.source.kind != Source.PHONE
+        try:
+            if (files.own(m.path) if m.managed else Path(m.path).is_file()) and os.path.getsize(m.path) == m.size and files.hash_file(m.path) == sha:
+                return True
+        except OSError:
+            pass
+        if not m.managed:
+            raise UserError(f"The trip already has this one from {m.source.label}, where it can't be read now. Connect that and try again, so nothing gets lost")
+        return False
+
+    def bring_back(self, m, item, path):
+        """Give a photo whose copy is gone from this Mac its file again. Its choices and everything else about it stay."""
+        if not self.source.managed:
+            with open(item.path, "rb") as stream:
+                path = files.save_stream(stream, files.originals_dir(self.trip, m.kind), item.name, item.mtime, used=self.used)[0]
+        m.path, m.state = str(path), Media.ACTIVE
+        m.save(update_fields=["path", "state"])
+        self.used.add(path, m.id, self.trip.id)
+        choices.touch(self.trip.id, [m.id])
+        self.restored += 1
+
+    def told(self):
+        """What the owner hears about it."""
+        return {"added": self.added, "duplicates": self.duplicates, "problems": self.problems, **self.notes,
+                **{k: n for k, n in (("restored", self.restored), ("rejected_before", self.rejected)) if n}}
 
     def run(self, items):
         # The earliest first, because photos can be sorted while the rest are still coming in.
@@ -300,9 +341,9 @@ class Importer:
         return any(abs(t - item.mtime) <= 2 for path, _ in known for t in saved(path))
 
     def on_camera(self):
-        """What the helper needs to leave out what was imported, as "size, name, times". Without the copy, when it was taken still says which photo it was."""
-        return [f"{size}\t{key}\t{','.join(str(t) for path, taken in known for t in [*saved(path), *([taken.timestamp()] if taken else [])])}"
-                for (key, size), known in self.origins.items()]
+        """What the helper needs to leave out what was imported, as "size, name, times"."""
+        times = {k: [str(t) for path, taken in known for t in [*saved(path), *([taken.timestamp()] if taken else [])]] for k, known in self.origins.items()}
+        return [f"{size}\t{key}\t{','.join(at)}" for (key, size), at in times.items() if at]
 
     def have(self, item):
         """Whether the trip already has this exact file, for a source that can tell without sending it."""
@@ -411,8 +452,8 @@ def run(source, progress, only=None):
     source.save()
     if isinstance(ended, stop.Stopped):
         # Looking at what phones left out would only make someone wait who wants something else to happen.
-        return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems, **imp.notes}
+        return imp.told()
     if ended:
         raise Lost(f"{ended} {f'{imp.added:,} added so far.' if imp.added else 'Nothing was added.'} Import again to carry on.")
     left_out = kind.phone and sources.lost.summary(source.trip, source.media.filter(id__gt=before), source.kind == Source.PHONE)
-    return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems, **imp.notes, **({"lost": left_out} if left_out else {})}
+    return {**imp.told(), **({"lost": left_out} if left_out else {})}

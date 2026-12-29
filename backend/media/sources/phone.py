@@ -90,7 +90,8 @@ class Phone(Kind):
                 out[key] = {"have": 0, "state": "problem", "problem": "Only photos and videos can be sent"}
                 continue
             waiting = Waiting(self.folder(source), key) if source else None
-            if waiting and waiting.info:
+            # What became of it only counts while the trip still has it.
+            if waiting and waiting.info and (waiting.info["state"] not in ("added", "there") or waiting.info.get("skipped") or self.known(trip, key, size)):
                 out[key] = waiting.about(trip)
             elif self.known(trip, key, size):
                 out[key] = {"have": size, "state": "there"}
@@ -104,8 +105,8 @@ class Phone(Kind):
         return {"stopped": paused, "files": out}
 
     def known(self, trip, key, size):
-        same = trip.media.filter(size=size)
-        return same.filter(origin=origin(key)).exists() or any(Path(p).exists() and fingerprint(p) == key for p in same.values_list("path", flat=True))
+        """Whether the trip has this file, by looking at it."""
+        return any(Path(p).is_file() and os.path.getsize(p) == size and fingerprint(p) == key for p in trip.media.filter(size=size).values_list("path", flat=True))
 
     def receive(self, trip, label, key, at, total, data):
         """Add a piece. Returns how much of the file is here, which is where the phone goes on."""
@@ -157,7 +158,7 @@ class Phone(Kind):
         self.tidy(folder)
         ready = []
         for w in self.ready(source):
-            if source.trip.media.filter(origin=origin(w.key)).exists():
+            if source.trip.media.filter(origin=origin(w.key)).exists() and self.known(source.trip, w.key, w.info["size"]):
                 # The app was closed right after it was added.
                 w.note(state="added")
                 w.drop()
@@ -180,7 +181,8 @@ class Phone(Kind):
             except Exception as e:
                 waiting.note(state="problem", problem=str(e))
                 raise
-            waiting.note(state="added" if trip.media.filter(origin=origin(key)).exists() else "there", lost=missing)
+            # One of the app's own title pictures is left out on purpose, so there's no use in sending it again.
+            waiting.note(state="added" if trip.media.filter(origin=origin(key)).exists() else "there", lost=missing, skipped=not self.known(trip, key, info["size"]))
             waiting.drop()
         return importer.Item(info["name"], origin(key), lambda: open(waiting.part, "rb"), info["modified"] or None, size=info["size"], fetch=fetch,
                              leave=lambda why: waiting.note(state="problem", problem=why))
