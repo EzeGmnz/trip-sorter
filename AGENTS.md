@@ -208,7 +208,17 @@ Use throwaway data while developing, never the real library:
 - The loupe cuts the same square (`SPOT`, in `analysis.py` and `lib/loupe.ts`) out of every similar shot at full size, so comparing
   five of them doesn't load five whole photos. The next set's squares are asked for early, because each takes a full-size photo to make.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
-  other task is waiting. The limits at the top of `faces.py` are strict on purpose. They still have to be checked on real photos.
+  other task is waiting. It only reads previews: cutting small faces from the originals instead barely helped (86% of pairs against 84%).
+- Apple Vision looks for faces in the whole preview and in 9 overlapping parts of it, and YuNet looks as well. A face counts once YuNet sees it
+  in a closer, upright look. SFace then describes it together with its mirror image. On Linux there's only YuNet, with stricter limits.
+- The limits at the top of `faces.py` are strict on purpose. On 1,101 real photos from one trip, with no corrections to check against yet, it finds
+  613 faces instead of 459 and puts about 350 in groups instead of 337: most of the new ones are strangers. A second recognizer (AuraFace, only
+  used to measure) called 1 of 7,819 pairs within groups different. The 3 most alike pairs of different people sharing a photo, all above `SAME`,
+  were unclear faces, which is what `CAUTION` is for. Without it 20 more were grouped, and the second recognizer doubted 6 instead of 2.
+  With `JOIN` at .5 it called 26 pairs different. Averaging several cuts of a face made strangers more alike too.
+  Bump `METHOD` when results change. It lets go of groups nobody named or corrected and keeps the rest.
+- One person often ends up in a few groups, with sunglasses or from the side. `people_in` says who a group may be as well (`maybe`), and the owner
+  joins them. It never does that on its own.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data. Some other RAWs only hold a
   small one, like Sony's and Android's. macOS develops those, which takes about a second of work each.
 - What's inside a file decides what it is, never its name. `files.kind_of` only knows the name, so use `formats.accept` or `formats.what`.

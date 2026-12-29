@@ -171,6 +171,8 @@ class Face(models.Model):
     box = models.JSONField()
     # What the face looks like, as 128 numbers. Never logged or sent anywhere.
     vector = models.BinaryField()
+    # How well the face shows, from 0 to 1, as Apple Vision judges it.
+    quality = models.FloatField(default=0)
     who = models.ForeignKey(Lookalike, models.SET_NULL, null=True, related_name="faces")
     # The owner said who this is, or who it isn't.
     fixed = models.BooleanField(default=False)
