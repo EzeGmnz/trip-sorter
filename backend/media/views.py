@@ -10,7 +10,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, choices, deal, faces, files, google, helper, importer
+from . import analysis, auth, choices, deal, faces, files, google, helper, importer, maps
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
@@ -285,14 +285,35 @@ def parts(request, trip_id):
     if request.method == "POST":
         action = request.data.get("action")
         if action == "find":
-            queue(t, Job.PARTS)
+            # Asked for by hand, so parts nobody changed start over too.
+            queue(t, Job.PARTS, again=True)
             Trip.objects.filter(id=t.id).update(find_parts=True)
         else:
             splitting.correct(t, action, request.data)
         t.refresh_from_db()
     job = t.jobs.filter(kind=Job.PARTS).order_by("-id").first()
     return {"on": t.find_parts, "parts": splitting.parts_in(t), "left": splitting.usable(t).filter(part=None).count(),
-            "places": splitting.usable(t).exclude(latitude=None).exists(), "job": job and {"state": job.state, "error": job.error}}
+            "places": splitting.usable(t).exclude(latitude=None).exists(), "clocks": job.result.get("clocks", []) if job else [],
+            "job": job and {"state": job.state, "error": job.error}}
+
+
+@api("GET", owner=True)
+def trip_map(request, trip_id):
+    """A map of the parts, of the photos in one, or of a single photo. Coordinates stay here."""
+    t, width = get_object_or_404(Trip, id=trip_id), int(request.GET.get("wide", 600))
+    if "photo" in request.GET:
+        return maps.of_photo(t, int(request.GET["photo"]), width)
+    if "part" in request.GET:
+        return maps.of_part(t, int(request.GET["part"]), width)
+    return maps.of_parts(t, width, [int(i) for i in request.GET.get("only", "").split(",") if i])
+
+
+@api("GET", owner=True)
+def map_picture(request, trip_id, key):
+    picture = maps.path(get_object_or_404(Trip, id=trip_id), key)
+    if not picture.exists():
+        return HttpResponse(status=404)
+    return HttpResponse(picture.read_bytes(), content_type="image/jpeg")
 
 
 @api("DELETE", owner=True)
