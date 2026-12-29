@@ -65,7 +65,7 @@ class Source(models.Model):
     kind = models.CharField(max_length=10)
     label = models.CharField(max_length=200)
     location = models.TextField()
-    # Linked sources are read in place and their files are never moved.
+    # Linked sources are read in place. Finishing never moves their files.
     managed = models.BooleanField(default=True)
     skipped = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)

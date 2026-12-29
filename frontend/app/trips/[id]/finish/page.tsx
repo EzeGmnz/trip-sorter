@@ -211,7 +211,7 @@ export default function FinishPage() {
                   <p>
                     Nothing is deleted.
                     {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already in Google Photos, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied.`}
-                    {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place, because linked files never move.`}
+                    {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place. After finishing, you can choose to move the ones on this Mac to the Trash.`}
                   </p>
                   {(counts.todo > 0 || counts.maybe > 0) && (
                     <Message>
