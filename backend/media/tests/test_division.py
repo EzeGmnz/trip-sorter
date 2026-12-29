@@ -164,6 +164,12 @@ class DivisionTest(SorterTest):
         self.assertEqual([Path(p).name for p in finish.undo_last(self.trip)["kept_edited"]], ["00 Other photos.jpg"])
         self.assertEqual(self.tree(), {"02 Other photos": ["00 Other photos.jpg", "notes.txt"]})
 
+    def test_undo_finds_a_title_picture_that_was_moved(self):
+        self.finish("days")
+        (self.album / "01 Friday 1 May/00 Friday 1 May.jpg").rename(self.album / "02 Saturday 2 May/00 Friday 1 May.jpg")
+        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertEqual(self.tree(), {})
+
     def test_a_folder_the_owner_made_is_never_removed(self):
         self.album.mkdir(parents=True)
         (self.album / "01 Friday 1 May").mkdir()

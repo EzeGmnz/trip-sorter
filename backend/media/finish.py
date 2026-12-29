@@ -465,14 +465,14 @@ def undo_last(trip):
                 p.unlink()
             else:
                 kept.append(str(p))
-        elif c.get("title") is None and p.is_relative_to(album):
+        elif p.is_relative_to(album):
             # Put in another section by hand. Unless it was edited too, it's still the app's.
             if moves is None:
                 moves = [q for folder in [album, *section_folders(trip)] for q in listed(folder)]
             for moved in (q for q in moves if q.name == p.name and q.exists()):
                 if files.hash_file(moved) == c["sha256"]:
                     moved.unlink()
-                else:
+                elif c.get("title") is None:
                     kept.append(str(moved))
     tidy(trip)
     action.undone_at = datetime.now()
