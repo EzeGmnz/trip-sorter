@@ -9,7 +9,6 @@ import hashlib
 import html
 import io
 import json
-import os
 import re
 import tempfile
 from datetime import datetime
@@ -19,6 +18,7 @@ from PIL import Image
 
 from .. import analysis, files, helper, looks, stop, system, video
 from ..auth import UserError
+from ..inuse import InUse
 from ..models import Job, Media
 from . import land, paint, story
 
@@ -28,7 +28,7 @@ KINDS = {PAGE: ".html", TALL: ", upright.mp4", WIDE: ", wide.mp4"}
 SHAPES = {TALL: (360, 640, 3), WIDE: (640, 360, 3)}
 # Says in the file that the app made it.
 MARK = "Trip Sorter journey"
-MAKING = ".making"
+MAKING, EARLIER = ".making", ".earlier "
 HERE = Path(__file__).parent
 # The longest side of the photos and how much detail they keep. In a video they can be a little better, because nobody has to send them.
 LARGE, SMALL, BETTER = (1280, 76), (520, 66), (1600, 88)
@@ -158,16 +158,35 @@ def log(trip):
     return [c for a in trip.actions.filter(kind="journey").order_by("-id") for c in reversed(a.details["created"])]
 
 
-def ours(trip, path, entries=None):
-    """Whether a file is exactly as the app made it, now or earlier."""
-    sums = {c["sha256"] for c in (entries or log(trip)) if files.same(c["path"]) == files.same(path)}
+def ours(trip, path, at=None):
+    """Whether a file is exactly as the app made it, now or earlier. `at` is the name it had, when it's set aside."""
+    sums = {c["sha256"] for c in log(trip) if files.same(c["path"]) == files.same(at or path)}
     return bool(sums) and files.hash_file(path) in sums
 
 
 def clear(trip):
-    """Remove what an interruption left half made. It never got its real name."""
-    for p in folder(trip).glob(f"{MAKING}*"):
+    """Tidy up after an interruption. What was half made never got its real name, and the file it would have replaced gets its own back."""
+    base = folder(trip)
+    for p in base.glob(f"{MAKING}*"):
         p.unlink(missing_ok=True)
+    for p in base.glob(f"{EARLIER}*"):
+        path = base / p.name.removeprefix(EARLIER)
+        if path.exists() and ours(trip, p, at=path):
+            p.unlink()
+        else:
+            files.give_free_name(p, base, path.name, InUse().taken)
+
+
+def set_aside(trip, path):
+    """Take the app's own file out of the way under a hidden name. One that somebody edited stays, also if that was only just now. Says whether it's gone."""
+    if not files.own(path) or InUse().others(path) or not ours(trip, path):
+        return False
+    hidden = path.with_name(EARLIER + path.name)
+    files.give_name(path, hidden)
+    if ours(trip, hidden, at=path):
+        return True
+    files.give_free_name(hidden, path.parent, path.name, InUse().taken)
+    return False
 
 
 def put(trip, what, write, of):
@@ -181,21 +200,28 @@ def put(trip, what, write, of):
         with stop.after():
             name = files.safe_name(trip.name) + KINDS[what]
             path = next((Path(c["path"]) for c in log(trip) if c["what"] == what and Path(c["path"]).parent == base), base / name)
-            if path.exists() and not ours(trip, path):
-                # Somebody edited it, or put it there. It stays, and the new one goes next to it.
-                path = files.free_path(base, name)
-            made = {"what": what, "path": str(path), "sha256": files.hash_file(temp), "size": temp.stat().st_size, "of": of, "at": datetime.now().isoformat(), **about}
-            trip.actions.create(kind="journey", details={"created": [made]})
-            os.replace(temp, path)
+            made = {"what": what, "path": "", "sha256": files.hash_file(temp), "size": temp.stat().st_size, "of": of, "at": datetime.now().isoformat(), **about}
+            action = trip.actions.create(kind="journey", details={"created": []})
+
+            def note(path):
+                """In the log before it has the name, so a file that can be seen is never unknown."""
+                action.details["created"] = [{**made, "path": str(path)}]
+                action.save(update_fields=["details"])
+            # One that was edited stays, and the new one goes next to it.
+            if path.exists() and set_aside(trip, path):
+                name = path.name
+            path = files.give_free_name(temp, base, name, InUse().taken, before=note)
             files.sync_folder(base)
+            (base / f"{EARLIER}{path.name}").unlink(missing_ok=True)
     finally:
         temp.unlink(missing_ok=True)
+        clear(trip)
         try:
             base.rmdir()
         except OSError:
             # Something's in it, as it should be.
             pass
-    return made
+    return action.details["created"][0]
 
 
 def film_of(told, what, out, progress):
@@ -275,9 +301,10 @@ def remove(trip, what):
     path = file_of(trip, what)
     if not path:
         return
-    if not ours(trip, path):
-        raise UserError(f"{path.name} was edited after it was made, so it stays. You can delete it in Finder.")
-    path.unlink()
+    clear(trip)
+    if not set_aside(trip, path):
+        raise UserError(f"{path.name} was edited after it was made, or a trip uses it, so it stays. You can delete it in Finder.")
+    path.with_name(EARLIER + path.name).unlink()
     try:
         folder(trip).rmdir()
     except OSError:

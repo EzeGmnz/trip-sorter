@@ -1,7 +1,15 @@
+import os
+import subprocess
+import sys
+import tempfile
 from datetime import datetime, timedelta
 from unittest import mock
 
-from media import auth, choices, files, finish
+from django.conf import settings
+from django.test import SimpleTestCase
+
+from media import auth, choices, files, finish, space
+from media.auth import UserError
 from media.models import Device, Group, Media, PairCode, Person, Trip, Vote
 
 from .base import SorterTest, quiet
@@ -318,3 +326,76 @@ class ApiTest(SorterTest):
     def test_the_trip_says_how_many_photos_are_ready(self):
         self.sign_in()
         self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}").json()["ready"], 3)
+
+
+TOGETHER = """
+import os, sys, time
+from concurrent.futures import ThreadPoolExecutor
+import django
+django.setup()
+from django.core.management import call_command
+from django.db import connections
+from django.test import Client, override_settings
+from media import auth
+from media.models import Person, Trip
+call_command("migrate", verbosity=0)
+owner, real = Person.objects.create(name="Owner", role="owner"), Trip.save
+codes = [auth.redeem(auth.new_code(owner), "test")[1] for _ in range(2)]
+def slowly(trip, *args, **more):
+    time.sleep(.4)
+    real(trip, *args, **more)
+Trip.save = slowly
+def add(name, code):
+    client = Client()
+    client.cookies[auth.COOKIE] = code
+    try:
+        return client.post("/api/trips", {"name": name}, content_type="application/json").status_code
+    finally:
+        connections.close_all()
+with override_settings(ALLOWED_HOSTS=["testserver"]), ThreadPoolExecutor(2) as pool:
+    print(sorted(pool.map(add, ["Journey", "JOURNEY"], codes)), Trip.objects.count())
+"""
+
+
+class TogetherTest(SimpleTestCase):
+    def test_two_people_adding_a_trip_at_once_get_one_folder_each(self):
+        """In a program of its own with a real database file, because the one that tests have has no lock to wait for."""
+        with tempfile.TemporaryDirectory() as d:
+            more = {"SORTER_DATA": f"{d}/data", "SORTER_WORKSPACE": f"{d}/ws", "DJANGO_SETTINGS_MODULE": "config.settings"}
+            out = subprocess.run([sys.executable, "-c", TOGETHER], cwd=settings.BASE_DIR, env={**os.environ, **more}, capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "[200, 400] 1", out.stderr[-800:])
+
+
+class SharedFolderTest(SorterTest):
+    """Trips from before names were compared the way the disk does."""
+    def setUp(self):
+        super().setUp()
+        self.photos(3)
+        self.bring_in()
+        self.vote(["album", "reject", "album"])
+
+    def refused(self):
+        self.assertEqual(finish.sharing(self.trip), ["LISBON"])
+        for act in (lambda: finish.finish(self.trip, quiet), lambda: finish.undo_last(self.trip), lambda: space.trash_rejects(self.trip), lambda: space.unlocked(self.trip)):
+            with self.assertRaisesMessage(UserError, "This trip and LISBON have the same folder"):
+                act()
+        self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
+
+    def test_nothing_in_a_shared_folder_is_moved_or_removed(self):
+        other = Trip.objects.create(name="LISBON")
+        self.refused()
+        self.sign_in()
+        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}").json()["shares_folder"], ["LISBON"])
+        self.assertEqual({t.name for t in Trip.objects.all()}, {"Lisbon", other.name})
+
+    def test_also_when_it_starts_after_finishing(self):
+        finish.finish(self.trip, quiet)
+        Trip.objects.create(name="LISBON")
+        self.refused()
+
+    def test_also_when_one_folder_leads_to_the_other(self):
+        other = Trip.objects.create(name="Porto")
+        self.assertEqual(finish.sharing(self.trip), [])
+        files.photo_dir(other).symlink_to(files.photo_dir(self.trip))
+        with self.assertRaisesMessage(UserError, "This trip and Porto"):
+            finish.finish(self.trip, quiet)

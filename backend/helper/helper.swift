@@ -347,6 +347,8 @@ func cameraList() {
     }])
 }
 
+// Lines up to an empty one, for a command that also listens later.
+func first() -> Set<String> { var s = Set<String>(); while let l = readLine(), !l.isEmpty { s.insert(l) }; return s }
 func lines() -> Set<String> { var s = Set<String>(); while let l = readLine() { s.insert(l) }; return s }
 // Camera files are matched by size and path, and what's deleted was compared by its contents first.
 func sized(_ f: ICCameraFile) -> String { "\(f.fileSize)\t\(Camera.key(f))" }
@@ -388,22 +390,48 @@ func cameraFetch(_ id: String, _ folder: String, _ wanted: @escaping (ICCameraFi
     }
 }
 
-func cameraDelete(_ id: String, _ keys: Set<String>) -> Never {
+// Hands over each file, waits for "delete" or anything else, and then deletes exactly the file it handed over. All in one session,
+// so nothing is ever looked up again by its name. stdin: the files, an empty line, and then an answer for each one with a path.
+func cameraFree(_ id: String, _ folder: String, _ wanted: Set<String>) -> Never {
     open(id) { camera in
         guard camera.capabilities.contains(ICDeviceCapability.cameraDeviceCanDeleteOneFile.rawValue) else { fail("This camera doesn't allow deleting over USB. Use its card instead.") }
-        let files = Camera.files(camera).filter { keys.contains(sized($0)) }
-        _ = camera.requestDeleteFiles(files, deleteFailed: { _ in }) { result, error in
-            let gone = (result[.successful] ?? []).compactMap { $0 as? ICCameraFile }.map(Camera.key)
-            emit(["deleted": gone, "problem": error?.localizedDescription ?? ""])
-            exit(0)
+        let files = Camera.files(camera).filter { wanted.contains(sized($0)) }
+        let named = Dictionary(grouping: files, by: sized)
+        func next(_ i: Int) {
+            guard i < files.count else { emit(["finished": true]); exit(0) }
+            let f = files[i], name = "\(i)-\(f.name ?? "file")"
+            func tell(_ more: [String: Any]) { emit(["key": Camera.key(f), "size": Int(f.fileSize)].merging(more) { $1 }) }
+            func goOn() { DispatchQueue.main.async { next(i + 1) } }
+            // As on two cards. Which is which can't be told by name.
+            guard named[sized(f)]!.count == 1 else { tell(["twice": true]); return goOn() }
+            f.requestDownload(options: [.downloadsDirectoryURL: URL(fileURLWithPath: folder), .saveAsFilename: name, .overwrite: true]) { saved, error in
+                if let error { tell(["error": error.localizedDescription]); return goOn() }
+                tell(["path": "\(folder)/\(saved ?? name)"])
+                // Not on the main thread, which has to notice when the camera goes away.
+                DispatchQueue.global().async {
+                    let answer = readLine()
+                    DispatchQueue.main.async {
+                        guard let answer else { exit(0) }
+                        guard answer == "delete" else { return goOn() }
+                        guard Camera.files(camera).contains(where: { $0 === f }) else { tell(["error": "It isn't on the camera anymore"]); return goOn() }
+                        _ = camera.requestDeleteFiles([f], deleteFailed: { _ in }) { result, error in
+                            let gone = (result[.successful] ?? []).contains { $0 === f }
+                            tell(gone ? ["deleted": true] : ["error": error?.localizedDescription ?? "The camera didn't delete it"])
+                            goOn()
+                        }
+                    }
+                }
+            }
         }
+        next(0)
     }
 }
 
-// stdin: files to move to the Mac's Trash
+// stdin: files to move to the Mac's Trash. Says where each one is then, so it can be put back.
 func trash() {
     for path in lines() {
-        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil); emit(["trashed": path]) }
+        var there: NSURL?
+        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: &there); emit(["trashed": path, "to": there?.path ?? ""]) }
         catch { emit(["key": path, "error": error.localizedDescription]) }
     }
 }
@@ -562,6 +590,6 @@ case "trash": trash()
 case "camera-list": cameraList()
 case "camera-fetch": let before = imported(); cameraFetch(a[2], a[3]) { !known($0, before) }
 case "camera-check": let only = lines(); cameraFetch(a[2], a[3]) { only.contains(sized($0)) }
-case "camera-delete": let keys = lines(); cameraDelete(a[2], keys)
+case "camera-free": let keys = first(); cameraFree(a[2], a[3], keys)
 default: fail("Unknown command")
 }

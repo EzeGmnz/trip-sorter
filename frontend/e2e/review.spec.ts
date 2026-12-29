@@ -48,7 +48,7 @@ test("in a split deck, the other person's rejections are rescued or confirmed", 
   for (const id of [1, 2]) mac.decide(id, FRIEND, "reject");
   mac.decide(3, FRIEND, "album");
   await page.goto("/trips/1/finish");
-  await expect(page.getByText("Someone else rejected 2 photos you haven't looked at.")).toBeVisible();
+  await expect(page.getByText("2 rejects were decided or kept by someone else. They can't go to the Trash until you look and say no too.")).toBeVisible();
   await page.getByRole("link", { name: "Review them" }).click();
   await shows(page, 1);
   await expect(page.getByText("Alex: No")).toBeVisible();
@@ -76,6 +76,15 @@ test("a photo that leaves a list because of someone else stays on screen", async
   mac.change(1, { votes: { 1: "reject", 2: "reject" } });
   await expect(page.getByText("Alex: No")).toBeVisible();
   await shows(page, 1);
+});
+
+test("one that someone kept and then let go of can be found, and a new no settles it", async ({ page, mac }) => {
+  mac.change(1, { votes: { 1: "reject", 2: "maybe" }, rescued: true });
+  await page.goto("/trips/1/sort?choice=all&theypicked=1");
+  await shows(page, 1);
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(() => mac.requests.filter((r) => r.path.endsWith("/vote")).length).toBe(1);
+  await expect(page.getByText("That's everything with these filters")).toBeVisible();
 });
 
 test("Finish says which rejects can't go to the Trash yet", async ({ page, mac }) => {

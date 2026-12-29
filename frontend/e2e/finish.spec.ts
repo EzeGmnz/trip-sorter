@@ -134,6 +134,12 @@ test("freeing the camera says when Google only has copies with other colors", as
   await expect(page.getByText("has a look")).toBeHidden();
 });
 
+test("a trip that has its folder together with another one says so", async ({ page, mac }) => {
+  mac.sharesFolder = ["JOURNEY"];
+  await page.goto("/trips/1/finish");
+  await expect(page.getByRole("status").filter({ hasText: "This trip and JOURNEY have the same folder on this Mac." })).toBeVisible();
+});
+
 test("only the owner can finish", async ({ page, mac }) => {
   mac.me = { id: 2, name: "Alex", role: "voter" };
   await page.goto("/trips/1");
@@ -141,20 +147,16 @@ test("only the owner can finish", async ({ page, mac }) => {
   await expect(page.getByRole("link", { name: /Finish|Add photos/ })).toHaveCount(0);
 });
 
-test("the camera steps say plainly when rejects are only in the Trash", async ({ page, mac }) => {
-  mac.space.album_verified = true;
-  mac.trashed = 2;
+test("rejects in the Trash stay on the camera, and the page says so before and after", async ({ page, mac }) => {
+  Object.assign(mac.space, { album_verified: true, rejects_there: 2 });
+  mac.trip.finished = true;
   await page.goto("/trips/1/finish");
-  await page.getByRole("button", { name: "Check the camera or card" }).click();
-  await page.getByRole("button", { name: "Delete from camera or card" }).click();
-  const dialog = page.getByRole("dialog");
-  const warning = dialog.getByText("2 of these are rejects you moved to the Trash. After this they can only be recovered from there, and not at all once the Trash is emptied.");
-  await expect(warning).toBeVisible();
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await expect(dialog.getByText("Step 2 of 3")).toBeVisible();
-  await expect(warning).toBeVisible();
-  await expect(dialog.getByText("The other 1 original stays on this Mac.")).toBeVisible();
-  await expect(dialog.getByText("The originals stay on this Mac.")).toBeHidden();
+  await page.getByRole("button", { name: "Move rejects to Trash" }).click();
+  await expect(page.getByRole("dialog").getByText("2 of these are still on the camera or card and will stay there")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  Object.assign(mac.space, { rejects_there: 0, only_there: 2 });
+  await page.reload();
+  await expect(page.getByText("2 rejects went to the Trash, so this Mac may have no copy of them anymore. They stay on the camera.")).toBeVisible();
 });
 
 test("Google Photos: set up once, sign in, upload and confirm", async ({ page, mac }) => {
@@ -269,4 +271,19 @@ test("a task that's running shows how far it is", async ({ page, mac }) => {
   const bar = page.getByRole("progressbar").first();
   await expect(bar).toBeVisible();
   expect((await bar.boundingBox())!.width).toBeGreaterThan(100);
+});
+
+test("a video that Google is still processing can be checked again without uploading", async ({ page, mac }) => {
+  Object.assign(mac.trip, { finished: true });
+  Object.assign(mac.google, { configured: true, connected: true });
+  mac.uploadResult = { ...mac.uploadResult, processing: 1 };
+  await page.goto("/trips/1/finish");
+  await page.getByRole("button", { name: "Upload album" }).click();
+  await expect(page.getByText("Everything is uploaded, but Google is still processing 1 video.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Upload again" })).toBeHidden();
+  mac.uploadResult = { ...mac.uploadResult, processing: 0 };
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByText("Album confirmed in Google Photos")).toBeVisible();
+  expect(mac.sent("trips/1/upload")).toEqual([{}, { check: true }]);
 });

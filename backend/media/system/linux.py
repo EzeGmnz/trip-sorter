@@ -295,4 +295,4 @@ def no_trash(lines):
 
 COMMANDS = {"vision": vision, "faces": faces, "video": video, "moments": moments, "moment": moment, "video-share": video_share, "places": places, "trash": no_trash,
             "still": no_still, "journey-video": no_journey, "video-convert": no_convert,
-            "camera-list": camera_list, "camera-fetch": no_camera, "camera-check": no_camera, "camera-delete": no_camera}
+            "camera-list": camera_list, "camera-fetch": no_camera, "camera-check": no_camera, "camera-free": no_camera}

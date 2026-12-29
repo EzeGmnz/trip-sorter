@@ -380,11 +380,41 @@ class MakeTest(JourneyTest):
         old = first.read_text()
         story.change(self.trip, {"near": story.EXACT})
         self.with_land()
-        with mock.patch.object(make.os, "replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        with mock.patch.object(make.files, "give_free_name", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.made_page()
+        self.assertFalse(first.exists())
+        # Making it again, or opening the app, gives the old one its name back.
+        make.clear(self.trip)
         self.assertEqual(first.read_text(), old)
-        self.assertTrue(make.ours(self.trip, first))
         self.assertEqual(self.made_page(), first)
+        self.assertEqual(list(first.parent.iterdir()), [first])
+
+    def test_one_that_an_editor_saves_at_the_last_moment_stays(self):
+        first = self.made_page()
+        story.change(self.trip, {"near": story.EXACT})
+        self.with_land()
+        real = make.files.give_name
+
+        def saved(temp, path):
+            real(temp, path)
+            if path.name.startswith(make.EARLIER):
+                first.write_text("Saved just now")
+        with mock.patch.object(make.files, "give_name", saved):
+            second = self.made_page()
+        self.assertNotEqual(first, second)
+        self.assertEqual(first.read_text(), "Saved just now")
+
+    def test_a_file_that_a_trip_uses_is_never_replaced_or_removed(self):
+        page = self.made_page()
+        m = self.photo(None, choice=None)
+        Media.objects.filter(id=m.id).update(path=str(page))
+        with self.assertRaisesMessage(UserError, "a trip uses it"):
+            make.remove(self.trip, make.PAGE)
+        story.change(self.trip, {"near": story.EXACT})
+        self.with_land()
+        old = page.read_text()
+        self.assertNotEqual(self.made_page(), page)
+        self.assertEqual(page.read_text(), old)
 
     def test_it_says_when_the_trip_changed(self):
         self.made_page()
