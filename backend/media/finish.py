@@ -5,7 +5,6 @@ Album can be divided into numbered folders, one for each part of the trip or eac
 import csv
 import json
 import os
-import unicodedata
 from bisect import bisect_left
 from collections import Counter
 from datetime import datetime
@@ -16,6 +15,7 @@ from PIL import Image
 from . import analysis, choices, files, formats, helper, titles, video
 from . import parts as splitting
 from .auth import UserError
+from .files import same
 from .models import Action, Media, Source, Vote
 
 FEED, STORY = (1080, 1350), (1080, 1920)
@@ -186,11 +186,6 @@ def divisions(trip):
             **{way: [{"folder": s["folder"], "count": len(s["ids"])} for s in found] for way, found in plan.items()}}
 
 
-def same(path):
-    """Disks here ignore capitals and how accents are written, so paths are compared without them."""
-    return unicodedata.normalize("NFC", str(path)).casefold()
-
-
 def made_in_album(trip):
     """Every file the app ever put in Album, as {path: the section it's the title picture of, or None for a photo}."""
     out, album = {}, same(files.photo_dir(trip) / "Album") + "/"
@@ -345,7 +340,7 @@ def finish(trip, progress, by=None):
 
     # A Live Photo's clip goes wherever its photo goes.
     rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed]
-    total = len(chosen) + len(rejected)
+    total, users = len(chosen) + len(rejected), Counter(map(same, trip.paths()))
     try:
         for n, m in enumerate(chosen):
             progress(n, total, m.filename)
@@ -354,12 +349,12 @@ def finish(trip, progress, by=None):
                    "share": share, "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
                 ext = formats.travels(m.path, m.kind)
-                same = bool(ext) and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
-                image = None if m.kind == Media.VIDEO or (same and not share) else upright(m)
+                as_is = bool(ext) and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
+                image = None if m.kind == Media.VIDEO or (as_is and not share) else upright(m)
                 if not copied(m, votes[m.id]):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
-                elif same:
+                elif as_is:
                     row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p))
                 elif m.kind == Media.VIDEO:
                     row["album_file"] = put(m, f"{name}.mp4", lambda p: album_video(m, p))
@@ -389,7 +384,8 @@ def finish(trip, progress, by=None):
             entry = {"media": m.id, "files": []}
             moves.append(entry)
             for p in [m.path, *m.companions]:
-                if Path(p).exists():
+                # A file that another photo uses too stays. The importer once let two share one.
+                if users[same(p)] == 1 and Path(p).exists():
                     # Written down before it happens, so an interruption at any point can be undone.
                     target = str(files.free_path(folder, Path(p).name))
                     entry["files"].append([p, target])

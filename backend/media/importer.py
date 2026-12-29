@@ -219,6 +219,7 @@ class Importer:
     def __init__(self, source, progress):
         self.source, self.trip, self.progress = source, source.trip, progress
         self.known = set(self.trip.media.values_list("sha256", flat=True))
+        self.used = set(map(files.same, self.trip.paths()))
         # Cameras can reuse a name after a card is formatted, so the size has to match too.
         self.origins = set(self.trip.media.filter(source__location=source.location).values_list("origin", "size"))
         self.added, self.duplicates, self.problems = 0, 0, []
@@ -235,7 +236,7 @@ class Importer:
         if self.source.managed:
             folder = files.originals_dir(self.trip, kind)
             with item.opener() as stream:
-                path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, lambda s: s in self.known)
+                path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, lambda s: s in self.known, self.used)
         else:
             path, size = item.path, item.size
             sha = item.sha.result() if item.sha else files.hash_file(path)
@@ -254,6 +255,7 @@ class Importer:
         Media.objects.create(trip=self.trip, source=self.source, kind=kind, managed=self.source.managed, filename=path.name, path=str(path),
                              origin=item.origin, companions=companions, size=size, sha256=sha, **extra)
         self.known.add(sha)
+        self.used.update(map(files.same, (path, *companions)))
         self.added += 1
 
     def run(self, items):

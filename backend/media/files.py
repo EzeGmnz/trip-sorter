@@ -8,6 +8,7 @@ import re
 import shutil
 import struct
 import sys
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -48,6 +49,11 @@ def safe_name(name):
     return name[:120] or "Trip"
 
 
+def same(path):
+    """Disks here ignore capitals and how accents are written, so paths are compared without them."""
+    return unicodedata.normalize("NFC", str(path)).casefold()
+
+
 def photo_dir(trip):
     return settings.PHOTO_TRIPS / safe_name(trip.name)
 
@@ -81,8 +87,8 @@ def hash_file(path):
     return h.hexdigest()
 
 
-def save_stream(stream, folder, name, mtime=None, known=lambda sha: False):
-    """Copy a stream to folder and re-read it from disk to verify. Returns (path or None if known, sha, size)."""
+def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=()):
+    """Copy a stream to folder and re-read it from disk to verify. `used` are the files that belong to a photo, by `same`. Returns (path or None if known, sha, size)."""
     folder.mkdir(parents=True, exist_ok=True)
     part = folder / f".{name}.part"
     h, size = hashlib.sha256(), 0
@@ -102,7 +108,7 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False):
         if mtime:
             os.utime(part, (mtime, mtime))
         final = folder / name
-        if final.is_file() and final.stat().st_size == size and hash_file(final) == sha:
+        if same(final) not in used and final.is_file() and final.stat().st_size == size and hash_file(final) == sha:
             # Left by an import that was interrupted before it was recorded.
             return final, sha, size
         final = free_path(folder, name)
