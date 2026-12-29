@@ -215,11 +215,13 @@ def divisions(trip):
 
 def made_in_album(trip):
     """Every file the app ever put in Album, as {path: the section it's the title picture of, or None for a photo}."""
-    out, album = {}, same(files.photo_dir(trip) / "Album") + "/"
+    out, seen, album = {}, set(), same(files.photo_dir(trip) / "Album") + "/"
     for details in finishes(trip).values_list("details", flat=True):
         for path, key in [(c["path"], c.get("title")) for c in details["created"]] + [(new, key) for _, new, key in details.get("carried", [])]:
-            if same(path).startswith(album):
-                out.setdefault(path, key)
+            # The latest finish counts, because a photo can be where a title picture was before. Also when only the capitals differ.
+            if same(path).startswith(album) and same(path) not in seen:
+                seen.add(same(path))
+                out[path] = key
     return out
 
 
