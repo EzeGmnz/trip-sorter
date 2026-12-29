@@ -6,7 +6,8 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Case, Count, F, IntegerField, OuterRef, Q, Subquery, Value, When
+from django.db.models import Case, Count, F, FilteredRelation, IntegerField, Q, Value, When, Window
+from django.db.models.functions import RowNumber
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
@@ -150,24 +151,25 @@ def trips(request):
         return {"id": new.id}
     # Files that can't be opened aren't counted anywhere else either.
     rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None, media__error=""))).order_by("-id")
-    shown = covers(request.person, rows)
-    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at), "uploaded": bool(t.album_verified_at),
+    shown, left = covers(request.person, rows), choices.left_in(request.person, rows)
+    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": left[t.id], "finished": bool(t.finished_at), "uploaded": bool(t.album_verified_at),
                        "cover": view_json(shown[t.id]) if t.id in shown else None} for t in rows]}
 
 
 def covers(person, some):
     """The photo that stands for each of these trips, as one person sees it."""
     # Their own favorites come first, and photos they said no to only when there's nothing else.
-    mine = Vote.objects.filter(person=person, media=OuterRef("pk")).values("choice")[:1]
-    liking = Case(*[When(own=c, then=Value(n)) for n, c in enumerate((Vote.SHARE, Vote.ALBUM, None, Vote.MAYBE, Vote.REJECT)) if c],
+    mine = FilteredRelation("votes", condition=Q(votes__person=person))
+    liking = Case(*[When(own__choice=c, then=Value(n)) for n, c in enumerate((Vote.SHARE, Vote.ALBUM, None, Vote.MAYBE, Vote.REJECT)) if c],
                   default=Value(2), output_field=IntegerField())
     # A cover is wide, and a tall photo would lose most of itself.
     tall = Q(orientation__lt=5, height__gt=F("width")) | Q(orientation__gte=5, width__gt=F("height"))
-    best = (Media.objects.filter(trip=OuterRef("pk"), still=None, analyzed=True, error="").exclude(state=Media.TRASHED)
-            .annotate(own=Subquery(mine), liking=liking, tall=tall).order_by("liking", "kind", "tall", "taken_at", "id"))
-    chosen = dict(some.annotate(cover=Subquery(best.values("id")[:1])).values_list("id", "cover"))
-    found = Media.objects.defer("fingerprint").in_bulk([c for c in chosen.values() if c])
-    return {i: found[c] for i, c in chosen.items() if c in found}
+    # All trips in one go. One by one, each would go through the whole library.
+    first = Window(RowNumber(), partition_by="trip", order_by=("liking", "kind", "tall", "taken_at", "id"))
+    best = (Media.objects.filter(trip__in=[t.id for t in some], still=None, analyzed=True, error="").exclude(state=Media.TRASHED)
+            .annotate(own=mine, liking=liking, tall=tall, place=first).filter(place=1))
+    found = Media.objects.defer("fingerprint").in_bulk(best.values_list("id", flat=True))
+    return {m.trip_id: m for m in found.values()}
 
 
 @api("GET")
@@ -177,7 +179,7 @@ def trip(request, trip_id):
     # Errors and problems can name folders on the Mac, so only the owner sees them.
     jobs = [{"id": j.id, "kind": j.kind, "state": j.state, "done": j.done, "total": j.total, "message": j.message if owner else "",
              "error": j.error if owner or not j.error else "Something went wrong on the Mac", "result": j.result if owner else {}} for j in t.jobs.order_by("-id")[:12]]
-    cover = covers(request.person, Trip.objects.filter(id=t.id)).get(t.id)
+    cover = covers(request.person, [t]).get(t.id)
     return {"id": t.id, "name": t.name, "mode": t.mode, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
             "color": cover.color or None if cover else None,
             "parts": [{"id": i, "name": name} for i, name in splitting.named(t).items()],
