@@ -82,6 +82,10 @@ export default function JourneyPage() {
   const looking = data.places.find((p) => p.id === finding);
   const near = NEAR.find((n) => n.value === data.near)!;
   const wait = busy || running || working;
+  const files = FILES.filter((f) => f.what === "page" || data.video);
+  const madeOf = (what: JourneyFile) => data.made.find((m) => m.what === what);
+  /** The one thing to do next. */
+  const next = files.find((f) => !madeOf(f.what) || madeOf(f.what)?.changed)?.what;
   return (
     <Page title="Journey" back={back} wide="medium" color={trip?.color}>
       <div className={styles.page}>
@@ -156,8 +160,8 @@ export default function JourneyPage() {
             <section aria-labelledby="files">
               <h2 id="files">Keep or send</h2>
               <ul className={styles.files}>
-                {FILES.filter((f) => f.what === "page" || data.video).map((f) => (
-                  <File key={f.what} trip={id} file={f} made={data.made.find((m) => m.what === f.what)} seconds={data.seconds} disabled={wait || !ready} onMake={() => void send({ action: "make", what: f.what })} onRemove={() => void send({ action: "remove", what: f.what })} />
+                {files.map((f) => (
+                  <File key={f.what} trip={id} file={f} next={f.what === next} made={madeOf(f.what)} seconds={data.seconds} disabled={wait || !ready} onMake={() => void send({ action: "make", what: f.what })} onRemove={() => void send({ action: "remove", what: f.what })} />
                 ))}
               </ul>
               {!data.video && <p className="muted small">The video can only be made on a Mac for now.</p>}
@@ -219,9 +223,9 @@ function Progress({ job, busy, onStop }: { job: NonNullable<Journey["job"]>; bus
   );
 }
 
-type FileProps = { trip: number; file: (typeof FILES)[number]; made?: MadeFile; seconds: number | null; disabled: boolean; onMake: () => void; onRemove: () => void };
+type FileProps = { trip: number; file: (typeof FILES)[number]; next: boolean; made?: MadeFile; seconds: number | null; disabled: boolean; onMake: () => void; onRemove: () => void };
 
-function File({ trip, file, made, seconds, disabled, onMake, onRemove }: FileProps) {
+function File({ trip, file, next, made, seconds, disabled, onMake, onRemove }: FileProps) {
   return (
     <li>
       <div>
@@ -244,7 +248,7 @@ function File({ trip, file, made, seconds, disabled, onMake, onRemove }: FilePro
           </a>
         )}
         {(!made || made.changed || made.edited) && (
-          <Button kind="primary" disabled={disabled} onClick={onMake} aria-label={made ? `Make the ${file.name.toLowerCase()} again` : file.make}>
+          <Button kind={next ? "primary" : "plain"} disabled={disabled} onClick={onMake} aria-label={made ? `Make the ${file.name.toLowerCase()} again` : file.make}>
             {made ? "Make again" : file.make}
           </Button>
         )}
@@ -310,7 +314,7 @@ function PlaceDialog({ place, busy, change, onFind, onClose }: PlaceProps) {
         </>
       )}
       <div className="dialog-actions">
-        <Button data-autofocus onClick={onClose}>
+        <Button onClick={onClose}>
           Done
         </Button>
       </div>
