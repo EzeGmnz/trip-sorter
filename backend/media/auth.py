@@ -93,7 +93,7 @@ def api(*methods, owner=False, public=False, assistant=False):
                 result = view(request, *args, **kwargs)
             except UserError as e:
                 return JsonResponse({"error": str(e)}, status=400)
-            except (TypeError, ValueError, AttributeError, KeyError):
+            except (TypeError, ValueError, AttributeError, KeyError, OverflowError):
                 logger.exception("Bad request to %s", request.path)
                 return JsonResponse({"error": "That request didn't make sense"}, status=400)
             return JsonResponse(result) if isinstance(result, dict) else result

@@ -331,6 +331,10 @@ class SuggestTest(AssistantTest):
         self.ask(f"/assistant/trips/{other.id}/suggest", {"suggestions": [{"photo": self.ids[0], "choice": "album"}]}, status=400)
         self.assertFalse(Vote.objects.exists() or AssistantChange.objects.exists())
 
+    def test_numbers_that_are_too_big_are_refused_like_other_nonsense(self):
+        for huge in (10 ** 30, 1e308):
+            self.ask("/suggest", {"suggestions": [{"photo": huge, "choice": "album"}]}, status=400)
+
     def test_never_in_a_split_deck(self):
         choices.switch(self.trip, Trip.SPLIT)
         self.assertIn("split deck", self.ask("/suggest", {"suggestions": [{"photo": self.ids[0], "choice": "album"}]}, status=400)["error"])
