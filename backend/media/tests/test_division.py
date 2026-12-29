@@ -226,6 +226,11 @@ class DivisionTest(SorterTest):
     def test_an_interruption_at_any_point_loses_and_duplicates_nothing(self):
         self.split(Sintra=[1, 2], Belém=[3])
         self.vote(["share", "album", "album", "album", "album"])
+        # Small crops, because this makes the folders many times.
+        for name in ("FEED", "STORY"):
+            p = mock.patch(f"media.finish.{name}", (54, 96))
+            p.start()
+            self.addCleanup(p.stop)
         for at in range(1, 30):
             if at > 1 and not cut:
                 break
@@ -470,8 +475,8 @@ class DivisionTest(SorterTest):
         self.sign_in(self.friend)
         self.assertEqual((self.client.get(url).status_code, self.post(url, {"by": "days"}).status_code), (403, 403))
         self.sign_in()
-        plan = {"parts": [{"title": "Sintra", "count": 2}, {"title": "Other photos", "count": 3}],
-                "days": [{"title": "Friday 1 May", "count": 2}, {"title": "Saturday 2 May", "count": 2}, {"title": "Sunday 3 May", "count": 1}]}
+        plan = {"parts": [{"folder": "01 Sintra", "count": 2}, {"folder": "02 Other photos", "count": 3}],
+                "days": [{"folder": "01 Friday 1 May", "count": 2}, {"folder": "02 Saturday 2 May", "count": 2}, {"folder": "03 Sunday 3 May", "count": 1}]}
         self.assertEqual(self.client.get(url).json(), {"by": "", "made": None, "changed": 0, **plan})
         self.assertEqual(self.post(url, {"by": "weeks"}).status_code, 400)
         self.assertEqual(self.post(url, {"by": "parts"}).status_code, 200)

@@ -167,7 +167,7 @@ def divisions(trip):
     details = action.details if action else {}
     made, now = places(details.get("sections", [])), places(plan.get(by, []))
     return {"by": by, "made": by if action else None, "changed": sum(made.get(m.id) != now.get(m.id) for m in photos if str(m.id) in details.get("names", {})),
-            **{way: [{"title": s["title"], "count": len(s["ids"])} for s in found] for way, found in plan.items()}}
+            **{way: [{"folder": s["folder"], "count": len(s["ids"])} for s in found] for way, found in plan.items()}}
 
 
 def same(path):
