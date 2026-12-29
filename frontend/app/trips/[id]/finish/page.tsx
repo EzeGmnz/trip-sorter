@@ -95,7 +95,7 @@ export default function FinishPage() {
       if (!(await queue.flush())) return notify("Some choices aren't saved yet. Try again in a moment.");
       setKeptEdited([]);
       setTrashed(undefined);
-      await api(`trips/${id}/finish`, { by, hdr });
+      await api(`trips/${id}/finish`, { by, hdr: colors });
       await reload();
     });
 
