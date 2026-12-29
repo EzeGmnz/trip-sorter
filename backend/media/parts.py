@@ -377,8 +377,8 @@ def base(group):
 
 
 def untouched(trip):
-    """Parts that were only found: the owner changed nothing about them, and Google Photos has no album of them, which an app couldn't delete."""
-    return trip.parts.filter(google_album_id="").exclude(id__in=trip.media.filter(part_fixed=True).exclude(part=None).values("part"))
+    """Parts that were only found: the owner changed nothing about them, not even on the map, and Google Photos has no album of them, which an app couldn't delete."""
+    return trip.parts.filter(google_album_id="", spot=None).exclude(id__in=trip.media.filter(part_fixed=True).exclude(part=None).values("part"))
 
 
 def find(trip, progress, again=False):
@@ -513,6 +513,9 @@ def correct(trip, action, data):
             if old.google_album_id and not into.google_album_id:
                 into.google_album_id, into.google_album_url = old.google_album_id, old.google_album_url
                 into.save()
+            if old.spot and not into.spot:
+                into.spot = old.spot
+                into.save(update_fields=["spot"])
             old.delete()
 
         photos = Media.objects.filter(trip=trip, id__in=[int(i) for i in data.get("media", [])], still=None)

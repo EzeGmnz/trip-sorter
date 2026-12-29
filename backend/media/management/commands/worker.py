@@ -7,6 +7,7 @@ from django.db import transaction
 
 from media import analysis, faces, files, finish, google, helper, importer, parts, sources, space, stop
 from media.auth import UserError
+from media.journey import make as journey
 from media.models import Job, Media, Source
 
 
@@ -42,6 +43,13 @@ def run(job):
         return result
     if job.kind == Job.PARTS:
         return parts.find(job.trip, progress, again=job.params.get("again", False))
+    if job.kind in (Job.LAND, Job.JOURNEY):
+        try:
+            with stop.watching(lambda: asked(job)):
+                return journey.run(job, progress)
+        except stop.Stopped:
+            # What was half made is gone already.
+            return {}
     if job.kind == "erase":
         return space.erase(job.trip, job.params["ids"], progress)
     if job.kind == "finish":
@@ -77,7 +85,10 @@ def end(job, **how):
     """Note how a task ended. An import that was asked to stop ends as stopped, also when it was done or failed just before it noticed."""
     with transaction.atomic():
         job.refresh_from_db()
-        if job.state == Job.STOPPING:
+        if job.state == Job.STOPPING and job.kind != "import":
+            # One that was over before it noticed is simply done.
+            Job.objects.filter(id=job.id).update(**(how if how.get("result") else {"state": Job.STOPPED, "message": ""}))
+        elif job.state == Job.STOPPING:
             importer.stopped(job, how.get("result"))
             if "result" not in how and not job.trip.jobs.filter(kind="analyze", state=Job.QUEUED).exists():
                 prepare(job)
@@ -95,6 +106,9 @@ def recover():
                 sources.get(source.kind).clear(source)
                 importer.stopped(job)
                 prepare(job)
+        for job in Job.objects.filter(kind=Job.JOURNEY, state__in=[Job.RUNNING, Job.STOPPING]):
+            journey.clear(job.trip)
+    Job.objects.filter(kind__in=(Job.LAND, Job.JOURNEY), state=Job.STOPPING).update(state=Job.STOPPED, message="")
     # Nothing is lost when finding people is interrupted, so it just goes on.
     Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
     Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")

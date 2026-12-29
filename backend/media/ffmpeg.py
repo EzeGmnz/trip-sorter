@@ -4,6 +4,7 @@
 
     python -m media.ffmpeg video <path> <folder> <how many frames>
     python -m media.ffmpeg convert <path> <out> <options as JSON: what to say "about" it, and a "look" with its path, what it takes and its strength>
+    python -m media.ffmpeg smaller <path> <out> <the longest side it may have>
     python -m media.ffmpeg frame <path> <out> <where, as a share of its length>
 """
 import json
@@ -222,6 +223,13 @@ def convert(path, out, options):
     return {"ok": True}
 
 
+def smaller(path, out, most):
+    """A copy with fewer pixels, for a page that somebody sends."""
+    with tempfile.TemporaryDirectory() as temp:
+        Video(path).write(out, most, 24, temp)
+    return {"ok": True}
+
+
 def frame(path, out, share):
     """One frame with its values as they're stored, in 16 bits, and how it holds its colors. Looks are tried on it."""
     v = Video(path)
@@ -241,7 +249,8 @@ if __name__ == "__main__":
         # Its decoders report damage from threads of their own. Through Python, they and the main thread can wait for each other forever.
         av.logging.restore_default_callback()
         av.logging.set_libav_level(av.logging.PANIC)
-        answer = {"video": lambda: video(path, target, int(last)), "convert": lambda: convert(path, target, json.loads(last)), "frame": lambda: frame(path, target, float(last))}[command]()
+        answer = {"video": lambda: video(path, target, int(last)), "convert": lambda: convert(path, target, json.loads(last)), "smaller": lambda: smaller(path, target, int(last)),
+                  "frame": lambda: frame(path, target, float(last))}[command]()
     except Exception as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         answer = {"error": str(e) if isinstance(e, formats.Unreadable) else "It's damaged, or it's a kind of video this app can't open"}

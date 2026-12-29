@@ -277,10 +277,14 @@ def no_convert(*args, lines):
     raise UserError("This server converts videos with FFmpeg")
 
 
+def no_journey(*args, lines):
+    raise UserError("The video of a journey can only be made on a Mac for now. The page works here.")
+
+
 def no_trash(lines):
     raise UserError("This server has no Trash, so rejected photos stay in the trip's Rejects folder.")
 
 
 COMMANDS = {"vision": vision, "faces": faces, "video": video, "moments": moments, "moment": moment, "video-share": video_share, "places": places, "trash": no_trash,
-            "still": no_still, "video-convert": no_convert,
+            "still": no_still, "journey-video": no_journey, "video-convert": no_convert,
             "camera-list": camera_list, "camera-fetch": no_camera, "camera-check": no_camera, "camera-delete": no_camera}
