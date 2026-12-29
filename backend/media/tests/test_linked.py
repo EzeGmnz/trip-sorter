@@ -157,7 +157,10 @@ class LinkedTest(SorterTest):
         moves.assert_called_once()
         # From before it was noted what's in it.
         Media.objects.update(beside={})
-        self.assertIn("never noted", self.let_go()["problems"][0]["problem"])
+        found = space.usage(self.trip)["linked_rejects"]
+        self.assertEqual((found["places"], [s["count"] for s in found["stay"]]), ([], [1]))
+        self.assertIn("Import the folder again", found["stay"][0]["why"])
+        self.assertIn("never noted", self.let_go(self.all_ids())["problems"][0]["problem"])
         self.link()
         jpeg.write_bytes(jpeg.read_bytes() + b"x")
         self.assertEqual((self.let_go()["trashed"], self.here()), (0, everything))

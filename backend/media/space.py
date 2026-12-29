@@ -63,14 +63,18 @@ def linked_places(trip):
     """Rejected originals that could go to the Trash from where they are, by folder, for the owner to read. And how many have to stay, by why."""
     users, others, places, stay = InUse(), linked.folders_of_others(trip), {}, {}
     for m, all_of_it in units(linked_rejects(trip)):
-        why = next((w for p in linked_files(all_of_it) if (w := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others))), "")
+        known = linked_files(all_of_it)
+        why = next((w for p in known if (w := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others))), "")
+        if not why and not all(known.values()):
+            # From before that was noted. Better said here than for each photo after the owner said yes.
+            why = "has a JPEG or sidecar that the app hasn't read yet. Import the folder again to change that"
         if why:
             stay[why] = stay.get(why, 0) + 1
             continue
         folder = str(Path(m.path).parent)
         at = places.setdefault(folder, {"folder": folder, "synced": linked.synced(folder), "ids": [], "size": 0})
         at["ids"].append(m.id)
-        at["size"] += sum(os.path.getsize(p) for p in linked_files(all_of_it))
+        at["size"] += sum(map(os.path.getsize, known))
     return {"places": list(places.values()), "stay": [{"why": w, "count": n} for w, n in stay.items()]}
 
 
