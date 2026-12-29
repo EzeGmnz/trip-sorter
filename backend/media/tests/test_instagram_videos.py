@@ -197,7 +197,7 @@ class ShareTest(SimpleTestCase):
             samples.clip(p, seconds=4, sound="aac")
             quiet_ = self.root / "b.mov"
             with av.open(str(p)) as a, av.open(str(quiet_), "w") as b:
-                v, s = b.add_stream_from_template(a.streams.video[0]), b.add_stream("aac", rate=48000)
+                v, s = b.add_stream_from_template(a.streams.video[0]), b.add_stream("pcm_f32le", rate=48000)
                 s.codec_context.layout = "stereo"
                 n = 0
                 for packet in a.demux(a.streams.video[0]):
@@ -213,8 +213,8 @@ class ShareTest(SimpleTestCase):
                 b.mux(s.encode())
             # A tone at 997 Hz on both sides is as loud as its level, by how the standard is made.
             loud, peak = ffmpeg.loudness(quiet_)
-            self.assertAlmostEqual(loud, 20 * np.log10(volume), delta=.7)
-            self.assertAlmostEqual(peak, 20 * np.log10(volume), delta=.7)
+            self.assertAlmostEqual(loud, 20 * np.log10(volume), delta=.1)
+            self.assertAlmostEqual(peak, 20 * np.log10(volume), delta=.1)
             _, _, said, _ = self.share(quiet_)
             after, top = ffmpeg.loudness(self.root / "out.mov")
             self.assertAlmostEqual(after, -14 if target == "quieter" else loud + ffmpeg.MOST_GAIN, delta=.7)
