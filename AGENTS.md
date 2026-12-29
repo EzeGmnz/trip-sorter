@@ -354,7 +354,8 @@ Use throwaway data while developing, never the real library:
   place are one moment, where "close" follows the pace of that moment, and moments around one spot are one activity, also days later.
   Only a break of 3 to 6 hours in one spot on one day makes two of it. Those two can't share a name, so the owner names them.
 - Cameras without GPS borrow the place of a phone photo taken close in time. If a camera's photos only line up with the phone's some
-  half hours later or earlier, its clock is taken to be off by that much, and the page says so. `taken_at` never changes for that.
+  half hours later or earlier, its clock is taken to be off by that much, and the page says so. `taken_at` never changes for that. The same goes for a wrong date, if it
+  has photos from 3 days. On 1,800 made-up trips 75% of wrong dates were found, and none of 800 cameras that were right was moved.
 - `tests/made_up.py` has made-up trips with known activities, and `test_activities.py` prints how well they're found. Look at those
   numbers after changing anything in `parts.py`. They're made up, so also check real trips. The only real trip so far has no GPS.
 - "Look again" starts over with parts the owner never changed, unless they have an album in Google Photos. An import never does.
@@ -416,6 +417,8 @@ Use throwaway data while developing, never the real library:
   used to measure) called 1 of 7,819 pairs within groups different. The 3 most alike pairs of different people sharing a photo, all above `SAME`,
   were unclear faces, which is what `CAUTION` is for. Without it 20 more were grouped, and the second recognizer doubted 6 instead of 2.
   With `JOIN` at .5 it called 26 pairs different. Averaging several cuts of a face made strangers more alike too.
+  Small groups have to be more alike (`FEW`), because helmets, caps and sunglasses made strangers one person. In 193 photos of a triathlon that let go
+  of 10 of 12 mixed groups and none of the 16 right ones.
   Bump `METHOD` when results change. It lets go of groups nobody named or corrected and keeps the rest.
 - One person often ends up in a few groups, with sunglasses or from the side. `people_in` says who a group may be as well (`maybe`), and the owner
   joins them. It never does that on its own.
@@ -465,3 +468,4 @@ Use throwaway data while developing, never the real library:
 - `choices.left` counts what's left for one person in the list of trips, the same way as `decision` and `countChoices` do in the browser.
 - Similarity and blur limits at the top of `analysis.py` were tuned on real trips. Check them on real photos after
   changing them, not only against tests.
+  A shaky hand only blurs one way, so `least_sharpness` looks in 8. On photos shaken on purpose by 1.6% of their width it marks 53% instead of 8%, and 1 of 405 as they were.

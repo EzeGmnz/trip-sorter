@@ -4,7 +4,7 @@ Nothing starts until the owner asks. Photos are grouped on this Mac. Only the mi
 Apple, to ask what it's called. A part without a name is a suggestion. What the owner changes stays, and a part never makes a choice.
 
 How it works, in order:
-1. A camera whose photos only line up with the phone's a few hours later or earlier has its clock off by that much (`clocks`).
+1. A camera whose photos only line up with the phone's a few hours or some days later or earlier has its clock off by that much (`clocks`).
 2. A photo without a place gets the one of a photo taken around the same time (`borrow`).
 3. Photos close in both time and place are one moment. What counts as close follows how that moment was going: a hike goes on
    where a museum visit has ended (`moments`). What moves fast, or was over at once, was on the way.
@@ -13,7 +13,7 @@ How it works, in order:
 """
 import math
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 from statistics import median
 
 import numpy as np
@@ -44,6 +44,9 @@ ENOUGH, SHORT, MANY = 3, timedelta(minutes=10), 12
 NIGHT = timedelta(hours=4)
 # Clocks are compared in steps of half an hour, which every time zone is a number of, and photos within ALIKE of each other line up.
 STEPS, ALIKE = [timedelta(minutes=30 * n) for n in range(-28, 29)], timedelta(minutes=20)
+# A camera can also have a wrong date. Then every time in steps of this size is tried, and it needs photos from this many days and to stand out by this much.
+# Of 600 made-up cameras that were right but used on other days, 19 in 20 stood out by less than .1. With only two days of photos some did by .2.
+FINE, DAYS, CLEAR = timedelta(minutes=10), 3, .2
 # Apple only answers so many questions a minute.
 MOST = 40
 LONGEST = 80
@@ -113,30 +116,44 @@ def clocks(shots):
         return {}
     # Phones set their own clock and know where they are, so the camera with the most places is right.
     right = max(cameras, key=lambda c: (sum(1 for s in cameras[c] if s.spot), len(cameras[c])))
-    seconds = lambda s: s.at.timestamp()
+    # Counted from a day, because `timestamp` would take an hour off in summer.
+    seconds = lambda s: (s.at - datetime(2000, 1, 1)).total_seconds()
     phone, out = sorted(cameras.pop(right), key=seconds), {}
     times = np.array([seconds(s) for s in phone])
     for camera, own in cameras.items():
         # One for each few minutes, so a burst doesn't count more than the rest of the day.
         some = list({int(seconds(s) // 300): s for s in own}.values())
-        if len(some) < 8 or len({day_of(s.at) for s in some}) < 2:
+        days, with_place = len({day_of(s.at) for s in some}), [(n, s.spot) for n, s in enumerate(some) if s.spot]
+        if len(some) < 8 or days < 2:
             continue
-        lined = []
-        for step in STEPS:
-            at = np.array([seconds(s) for s in some]) + step.total_seconds()
+
+        at_first = np.array([seconds(s) for s in some])
+
+        def lines_up(step):
+            """How well its photos go with the phone's when its clock is this far behind: 1 when each was taken right next to one."""
+            at = at_first + step.total_seconds()
             i = np.searchsorted(times, at).clip(1, len(times) - 1) if len(times) > 1 else np.zeros(len(at), int)
             i = np.where(abs(times[i - 1] - at) < abs(times[i] - at), i - 1, i)
             close = np.maximum(0, 1 - abs(times[i] - at) / ALIKE.total_seconds())
-            for n, s in enumerate(some):
-                other = phone[i[n]]
-                if s.spot and other.spot and apart(s.spot, other.spot) > 1:
+            for n, spot in with_place:
+                if phone[i[n]].spot and apart(spot, phone[i[n]].spot) > 1:
                     close[n] = 0
-            lined.append(close.mean())
-        best = int(np.argmax(lined))
-        others = [v for step, v in zip(STEPS, lined) if abs(step - STEPS[best]) > timedelta(hours=1)]
-        # Only when it stands out from leaving the clock alone and from every other time.
-        if STEPS[best] and lined[best] > .5 and lined[best] - lined[STEPS.index(timedelta(0))] > .2 and lined[best] - max(others) > .1:
-            out[camera] = STEPS[best]
+            return close.mean()
+
+        def best_of(steps, clear):
+            """The step that stands out from leaving the clock alone and from every other time."""
+            lined = [lines_up(step) for step in steps]
+            best = int(np.argmax(lined))
+            others = [v for step, v in zip(steps, lined) if abs(step - steps[best]) > timedelta(hours=1)]
+            if lined[best] > .5 and lined[best] - lines_up(timedelta(0)) > .2 and lined[best] - max(others, default=0) > clear:
+                return steps[best]
+
+        found = best_of(STEPS, .1)
+        if not found and days >= DAYS and any(s.spot for s in phone):
+            first, last = times[0] - at_first.max(), times[-1] - at_first.min()
+            found = best_of([timedelta(seconds=float(s)) for s in np.arange(first, last, FINE.total_seconds())], CLEAR)
+        if found:
+            out[camera] = found
     return out
 
 

@@ -26,6 +26,52 @@ class AnalysisTest(SorterTest):
         self.assertLess(soft * 5, sharp)
         self.assertLess(soft, analysis.SOFT)
 
+    def test_a_shaky_hand_shows_although_it_only_blurs_one_way(self):
+        for turn in (0, 30, 90, 135):
+            along = cv2.warpAffine(np.outer(np.arange(41) == 20, np.hanning(41)).astype(np.float32), cv2.getRotationMatrix2D((20, 20), turn, 1), (41, 41))
+            shaken = Image.fromarray(cv2.filter2D(np.asarray(picture(1)), -1, along / along.sum()))
+            self.assertLess(analysis.least_sharpness(analysis.tile_sharpness(shaken), []), analysis.SHAKEN, turn)
+        for seed in range(4):
+            self.assertGreater(analysis.least_sharpness(analysis.tile_sharpness(picture(seed)), []), 5 * analysis.SHAKEN)
+        # Nothing to judge by.
+        self.assertIsNone(analysis.least_sharpness(analysis.tile_sharpness(Image.new("RGB", (900, 600), "gray")), []))
+
+    def test_a_shaken_photo_is_only_marked_and_keeps_its_number(self):
+        for shaken in (False, True):
+            im = np.asarray(picture(1))
+            im = cv2.filter2D(im, -1, np.hanning(41)[None].astype(np.float32) / 20) if shaken else im
+            m = Media(id=1 + shaken, faces=[], focus=[], orientation=1)
+            analysis.folder(m.id).mkdir(parents=True, exist_ok=True)
+            tiles = analysis.tile_sharpness(Image.fromarray(im))
+            np.save(analysis.folder(m.id) / "tiles.npy", tiles)
+            analysis.score(m)
+            self.assertEqual(m.soft, shaken)
+            self.assertEqual(m.sharpness, analysis.subject_sharpness(tiles, [])[0])
+            self.assertGreater(m.sharpness, analysis.SOFT)
+
+    def test_photos_from_before_directions_keep_their_hint(self):
+        """Their grids only have detail and brightness, and are read again when a photo is turned."""
+        for blur in (0, 6):
+            m = Media(id=5, faces=[], focus=[], orientation=1)
+            analysis.folder(m.id).mkdir(parents=True, exist_ok=True)
+            np.save(analysis.folder(m.id) / "tiles.npy", analysis.tile_sharpness(picture(1, blur=blur))[:2])
+            analysis.score(m)
+            self.assertEqual(m.soft, bool(blur))
+
+    def test_tiny_pictures_have_grids_too(self):
+        for size in ((1, 1), (2, 3), (3, 2), (5, 400)):
+            tiles = analysis.tile_sharpness(Image.new("RGB", size, "red"))
+            self.assertTrue(np.isfinite(tiles).all())
+
+    def test_only_the_subject_has_to_be_sharp(self):
+        """Following something with the camera blurs what's behind it on purpose."""
+        im, along = np.asarray(picture(1)).copy(), np.hanning(41)[None].astype(np.float32) / 20
+        moving = cv2.filter2D(im, -1, along)
+        moving[200:400, 300:600] = im[200:400, 300:600]
+        tiles = analysis.tile_sharpness(Image.fromarray(moving))
+        self.assertGreater(analysis.least_sharpness(tiles, [[1 / 3, 1 / 3, 1 / 3, 1 / 3]]), analysis.SHAKEN)
+        self.assertLess(analysis.least_sharpness(tiles, [[0, 0, .25, 1]]), analysis.SHAKEN)
+
     def test_tiles_are_averaged_the_way_the_limits_were_set(self):
         """The limits for blur were tuned on OpenCV's area resize, so this has to give the same numbers."""
         for shape in ((2000, 3000), (2999, 2003), (240, 24)):

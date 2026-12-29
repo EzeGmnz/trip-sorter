@@ -24,7 +24,7 @@ MODELS = {
     "sface": (f"{ZOO}/face_recognition_sface/face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
 }
 # Changing the models, the search or the limits below starts over with every photo, except for what the owner corrected.
-METHOD = "2"
+METHOD = "3"
 # How sure the closer look must be when Apple Vision found the face too, and when it didn't. Without Vision it also has to be LARGE.
 SURE, ALONE, LARGE = .7, .9, 48
 # The least size of a face, in the 2048 px view. Smaller ones say too little about who it is.
@@ -40,8 +40,8 @@ SAME, JOIN, APART = .5, .6, .07
 UNCLEAR, CAUTION = .2, .1
 # Two groups at least this alike, seen as a whole, are shown to the owner as maybe one person. They're never joined for them.
 MAYBE = .6
-# A group needs this many photos before it's suggested.
-ENOUGH = 3
+# A group needs this many photos before it's suggested. Until it has MANY, its faces also have to be this much alike on average.
+ENOUGH, MANY, FEW = 3, 6, .62
 # How much two boxes overlap to be the same face after looking again.
 OVERLAP = .5
 # Photos given to Vision at a time. What it did is lost when something else has to run.
@@ -271,7 +271,7 @@ def suggest(trip):
         loose = [i for i, f in enumerate(faces) if not f.who_id and not f.ignored]
         for members in cluster(looks[loose], [faces[i].media_id for i in loose], caution([faces[i] for i in loose])):
             group = [faces[loose[k]] for k in members]
-            if len({f.media_id for f in group}) >= ENOUGH:
+            if len({f.media_id for f in group}) >= ENOUGH and (len(group) >= MANY or together(looks[[loose[k] for k in members]]) >= FEW):
                 who = trip.lookalikes.create()
                 for f in group:
                     f.who_id = who.id
@@ -282,6 +282,12 @@ def suggest(trip):
         Face.objects.bulk_update(passed, ["ignored"])
         if joined:
             choices.touch(trip.id, {f.media_id for f in joined})
+
+
+def together(looks):
+    """How alike some faces are on average, each with each."""
+    n = len(looks)
+    return float((np.sum(looks.sum(0) ** 2) - n) / (n * (n - 1)))
 
 
 def caution(faces):

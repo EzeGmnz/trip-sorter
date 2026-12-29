@@ -102,11 +102,28 @@ class FacesTest(SorterTest):
 
     def test_a_face_that_shows_badly_has_to_be_more_alike(self):
         def shown(quality):
-            return {i: [face(1, seed=i, alike=.55, quality=quality)] for i in self.ids[:3]}
+            return {i: [face(1, seed=i, alike=.55, quality=quality)] for i in self.ids}
         self.shown = shown(.1)
         self.find()
         self.assertEqual(self.groups(), [])
         self.shown = shown(.5)
+        Look.objects.all().delete()
+        self.find()
+        self.assertEqual(self.groups(), [self.ids])
+
+    def test_a_few_faces_have_to_be_more_alike_than_many(self):
+        """Among hundreds of strangers with sunglasses or a helmet, three look somewhat alike by chance."""
+        self.shown = {i: [face(1, seed=i, alike=.58)] for i in self.ids[:3]}
+        self.find()
+        self.assertEqual(self.groups(), [])
+        # More photos of them make it less likely to be chance.
+        self.shown = {i: [face(1, seed=i, alike=.58)] for i in self.ids}
+        Look.objects.all().delete()
+        self.find()
+        self.assertEqual(self.groups(), [self.ids])
+        # And three that are clearly alike are enough.
+        Lookalike.objects.all().delete()
+        self.shown = {i: [face(1, seed=i, alike=.68)] for i in self.ids[:3]}
         Look.objects.all().delete()
         self.find()
         self.assertEqual(self.groups(), [self.ids[:3]])

@@ -40,6 +40,8 @@ it.each([
 
 it("how far off a clock is", () => {
   expect([120, -60, 90, -30].map(behind)).toEqual(["2 h behind", "1 h ahead", "1 h 30 min behind", "30 min ahead"]);
+  // A camera with the wrong date.
+  expect([1445, -4400, 1440 * 640, 1440 * 4138].map(behind)).toEqual(["about 1 day behind", "about 3 days ahead", "about 640 days behind", "about 11 years behind"]);
 });
 
 it("says when something arrived", () => {
