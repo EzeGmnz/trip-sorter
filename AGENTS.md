@@ -395,7 +395,7 @@ Use throwaway data while developing, never the real library:
 - An import that offers photos only a drive has doesn't count them as copies: it says `on_drive`. Then the Finish page offers to take them from there, which is an import with
   `away`, and brings back only the very same contents. What a phone sends is always kept, so that photo is back.
 - An edited photo of Album that can't be brought back stays in `Away` until the owner goes on without it. One the app made is forgotten, because finishing makes it again
-  (`away.made_again`). Once nothing else is needed from a drive, the trip isn't finished anymore (`let_go`), or an upload would take those photos out of Google's album.
+  (`away.made_again`). A file that stood next to a photo that's here again holds nothing up either, but stays listed (`away.beside`). Once nothing else is needed from a drive, the trip isn't finished anymore (`let_go`), or an upload would take those photos out of Google's album.
 - Notes on edits next to two photos with one name can be about either. The drive gets them, and they stay on the Mac too (`Wish.unsure`).
 - A Live Photo and its clip go to `Rejects` and to the Trash as one, or not at all. Finishing brings home what an undo had to leave in `Rejects`.
 - `mac.VOLUMES` and `mac.IMAGES` let tests use disk images. Only a test can set them: no setting, address or environment variable does.
