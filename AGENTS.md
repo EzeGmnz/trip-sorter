@@ -194,6 +194,8 @@ Use throwaway data while developing, never the real library:
 
     export SORTER_DATA=/tmp/ts-data SORTER_WORKSPACE=/tmp/ts-ws
 
+- The browser tests talk to a stand-in, `frontend/e2e/mac.ts`. `tests/answers.json` holds what the real backend says to the same questions. After changing an
+  answer, run `STAND_IN=1 uv run python manage.py test media.tests.test_stand_in` and make the stand-in follow until `tests/mac.test.ts` passes.
 - Tests must use generated images and temporary folders. Never commit a real photo, name, location or path.
 - Any change to importing, finishing, undo or deleting needs a test for the failure case as well as the normal one.
 - After changing `models.py`, run `uv run python manage.py makemigrations media`.
