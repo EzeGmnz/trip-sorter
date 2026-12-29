@@ -146,6 +146,36 @@ class SpaceTest(SorterTest):
             self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 2)
         self.assertEqual(deleted, [f"{m.size}\t{m.origin}" for m in items[1:]])
 
+    def test_only_the_photo_that_is_on_the_camera_now_is_freed(self):
+        """Two photos can have the same name and size there, one after the other. Or at once, on two cards: then neither is touched."""
+        self.verified()
+        Source.objects.update(kind=Source.CAMERA)
+        Media.objects.update(origin="DCIM/DSC_1.NEF", size=5)
+        items, deleted = list(Media.objects.all()), []
+
+        def on_camera(*contents):
+            def stream(command, device, temp, lines=()):
+                for i, data in enumerate(contents):
+                    p = Path(temp) / str(i)
+                    p.write_bytes(data)
+                    yield {"key": "DCIM/DSC_1.NEF", "name": "DSC_1.NEF", "path": str(p)}
+            return mock.patch("media.helper.stream", stream)
+
+        def run(command, device, lines=()):
+            deleted.extend(lines)
+            return [{"deleted": ["DCIM/DSC_1.NEF"], "problem": ""}]
+        with mock.patch("media.helper.run", run):
+            for here in ([b"new"], [Path(items[2].path).read_bytes(), b"new"], [Path(m.path).read_bytes() for m in items[1:]]):
+                with on_camera(*here):
+                    self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 0)
+            self.assertEqual(deleted, [])
+            for m in items[:2]:
+                with on_camera(Path(m.path).read_bytes()):
+                    self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 1)
+                m.refresh_from_db()
+                self.assertIsNotNone(m.source_deleted_at)
+        self.assertEqual(deleted, ["5\tDCIM/DSC_1.NEF"] * 2)
+
     def test_through_the_api(self):
         self.sign_in()
         url = f"/api/trips/{self.trip.id}/cleanup"

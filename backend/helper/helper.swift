@@ -337,12 +337,28 @@ func cameraList() {
 }
 
 func lines() -> Set<String> { var s = Set<String>(); while let l = readLine() { s.insert(l) }; return s }
-// Camera files are matched by size and path, so a new photo with an old name is never taken for the old one.
+// Camera files are matched by size and path, and what's deleted was compared by its contents first.
 func sized(_ f: ICCameraFile) -> String { "\(f.fileSize)\t\(Camera.key(f))" }
 
-func cameraFetch(_ id: String, _ folder: String, only: Set<String>?, skip: Set<String>) -> Never {
+// A formatted card starts over with the same names, and many cameras make every RAW the same size. So a file was only imported before if one of its times is known too.
+func known(_ f: ICCameraFile, _ imported: [String: [Double]]) -> Bool {
+    let times = [f.creationDate, f.exifCreationDate, f.fileCreationDate, f.modificationDate, f.fileModificationDate].compactMap { $0?.timeIntervalSince1970 }
+    return (imported[sized(f)] ?? []).contains { t in times.contains { abs($0 - t) <= 2 } }
+}
+
+// "size<tab>name<tab>time,time" on stdin
+func imported() -> [String: [Double]] {
+    var out: [String: [Double]] = [:]
+    for line in lines() {
+        let parts = line.components(separatedBy: "\t")
+        out[parts.dropLast().joined(separator: "\t"), default: []] += parts.last!.split(separator: ",").compactMap { Double($0) }
+    }
+    return out
+}
+
+func cameraFetch(_ id: String, _ folder: String, _ wanted: @escaping (ICCameraFile) -> Bool) -> Never {
     open(id) { camera in
-        let files = Camera.files(camera).filter { only?.contains(sized($0)) ?? !skip.contains(sized($0)) }
+        let files = Camera.files(camera).filter(wanted)
         // Originals an iPhone keeps only in iCloud aren't listed. An Android phone lists nothing until it's told to act as a camera.
         emit(["total": files.count, "icloud": camera.iCloudPhotosEnabled, "empty": Camera.files(camera).isEmpty])
         func next(_ i: Int) {
@@ -451,8 +467,8 @@ case "places": await places()
 case "map": do { try await map(a[2], Double(a[3])!, Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "trash": trash()
 case "camera-list": cameraList()
-case "camera-fetch": let skip = lines(); cameraFetch(a[2], a[3], only: nil, skip: skip)
-case "camera-check": let only = lines(); cameraFetch(a[2], a[3], only: only, skip: [])
+case "camera-fetch": let before = imported(); cameraFetch(a[2], a[3]) { !known($0, before) }
+case "camera-check": let only = lines(); cameraFetch(a[2], a[3]) { only.contains(sized($0)) }
 case "camera-delete": let keys = lines(); cameraDelete(a[2], keys)
 default: fail("Unknown command")
 }
