@@ -17,7 +17,7 @@ test("a name and what a photo shows are found together, and can be sorted and op
   await look(page, "ana beach");
   await expect.poll(() => tiles(page)).toEqual([5, 2]);
   expect(query(page)).toBe("?who=7&find=beach");
-  await expect(page.getByText("Best match first. Some of them won't match.")).toBeVisible();
+  await expect(page.getByText("Best match first. Some won't match.")).toBeVisible();
   await page.reload();
   await expect.poll(() => tiles(page)).toEqual([5, 2]);
   await page.getByRole("link", { name: "Sort these" }).click();

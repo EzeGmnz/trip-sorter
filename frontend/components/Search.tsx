@@ -68,7 +68,7 @@ export function Search({ trip, items, filter, change, reload, onClose }: Props) 
         {offers.map((o) => (
           <Offer key={`${o.facet}-${o.value}`} name={o.rest ? `${o.name}, ${o.rest}` : o.name} kind={o.kind} onPick={() => look(o.rest, o)} />
         ))}
-        {owner && words && words === typed && words.split(" ").length < 4 && <Offer name={`Someone called ${words}`} kind="Say who it is" onPick={() => setNaming(true)} />}
+        {owner && words && words === typed && !offers.length && words.split(" ").length < 4 && <Offer name={`Someone called ${words}`} kind="Say who it is" onPick={() => setNaming(true)} />}
       </ul>
       {owner && <Status trip={trip.id} />}
     </Dialog>

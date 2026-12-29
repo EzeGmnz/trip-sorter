@@ -460,7 +460,7 @@ export default function GridPage() {
                 key={`${day}-${i}`}
                 day={day}
                 title={title || partsOf(shots) || shortDay(day, true)}
-                about={title ? (filter.order === "best" ? "Best match first. Some of them won't match." : "Every day together") : `${partsOf(shots) ? shortDay(day, true) : dayName(day)}, ${number(shots.length)}`}
+                about={title ? (filter.order === "best" ? "Best match first. Some won't match." : "Every day together") : `${partsOf(shots) ? shortDay(day, true) : dayName(day)}, ${number(shots.length)}`}
                 items={shots}
                 me={me.id}
                 review={review}
