@@ -43,30 +43,13 @@ export default function PeoplePage() {
 
   return (
     <Page title="People" back={{ href: "/", label: "trips" }}>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (name.trim()) void connect(name.trim());
-        }}
-      >
-        <label className="field">
-          Add a person
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Their name" maxLength={60} autoComplete="off" />
-        </label>
-        <Button kind="primary" disabled={busy || !name.trim()}>
-          Get a code
-        </Button>
-      </form>
-
-      <section className="section" style={{ marginTop: 24 }}>
-        <h2>Who can sort</h2>
+      <section className={styles.who} aria-label="Who can sort">
         {!data && (error ? <ErrorNote error={error} retry={store.load} /> : <Loading label="Loading people" />)}
-        <ul className="rows">
+        <ul>
           {data?.people.map((p) => (
             <li key={p.id} className={styles.person}>
               <span>
-                <strong>{p.name}</strong> {p.id === me.id && <span className="muted">(you)</span>}
+                <strong className="display">{p.name}</strong> {p.id === me.id && <span className="muted">(you)</span>}
                 <br />
                 <span className="muted small">{p.devices ? count(p.devices, "device") : "Not connected yet"}</span>
               </span>
@@ -85,6 +68,23 @@ export default function PeoplePage() {
         </ul>
         <p className="muted small">You both sort on your own. Other people see your choice for a photo only after making theirs.</p>
       </section>
+
+      <form
+        className={styles.add}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) void connect(name.trim());
+        }}
+      >
+        <label className="field">
+          <span className="display">Add a person</span>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Their name" maxLength={60} autoComplete="off" />
+        </label>
+        <Button kind="primary" disabled={busy || !name.trim()}>
+          Get a code
+        </Button>
+      </form>
+
 
       {invite && (
         <InviteDialog

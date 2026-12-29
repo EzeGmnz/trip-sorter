@@ -39,7 +39,7 @@ export function Download({ item }: { item: Item }) {
 
   return (
     <>
-      <IconButton className={`glass ${styles.button}`} aria-label={busy === item.id ? "Getting the full-size photo" : "Download photo"} aria-busy={busy === item.id} disabled={busy !== undefined} onClick={pressed(() => void save())}>
+      <IconButton className={`over ${styles.button}`} aria-label={busy === item.id ? "Getting the full-size photo" : "Download photo"} aria-busy={busy === item.id} disabled={busy !== undefined} onClick={pressed(() => void save())}>
         {busy === item.id ? <span className={styles.wait} /> : <DownloadIcon />}
       </IconButton>
       {showing && <HoldToSave item={showing} onClose={() => setShowing(undefined)} />}
@@ -50,7 +50,7 @@ export function Download({ item }: { item: Item }) {
 function HoldToSave({ item, onClose }: { item: Item; onClose: () => void }) {
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   return (
-    <Dialog title="Save photo" onClose={onClose} full>
+    <Dialog title="Save photo" onClose={onClose} full color={item.color}>
       <div className={styles.hold}>
         <header>
           <p role="status">{state === "ready" ? "Press and hold the photo, then tap Save to Photos." : state === "loading" ? "Loading the full-size photo" : "The photo didn't load. Close this and try again."}</p>

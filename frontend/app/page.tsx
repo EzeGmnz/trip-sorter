@@ -8,9 +8,11 @@ import { Dialog } from "@/components/Dialog";
 import { Picture } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink } from "@/components/ui";
-import { api, type TripRow } from "@/lib/api";
-import { count } from "@/lib/format";
+import { api, fileUrl, type TripRow } from "@/lib/api";
+import { toneStyle } from "@/lib/color";
+import { count, number } from "@/lib/format";
 import { useAction, useLoadWhenVisible, useStore } from "@/lib/hooks";
+import { keepInView } from "@/lib/picture";
 import { Store } from "@/lib/store";
 import styles from "./trips.module.css";
 
@@ -23,42 +25,54 @@ export default function TripsPage() {
   useLoadWhenVisible(store.load);
 
   const add = owner && <Button onClick={() => setAdding(true)}>Add a trip</Button>;
+  // What's still to do comes first. Each part keeps the newest on top.
+  const trips = data && [...data.trips].sort((a, b) => Number(a.finished) - Number(b.finished));
 
   return (
-    <main className="page wide">
-      <header className="page-header">
-        <h1>Trips</h1>
-        <SaveStatus />
-        {owner && <ButtonLink href="/people">People</ButtonLink>}
-        {!!data?.trips.length && add}
-      </header>
-      {!data && error && <ErrorNote error={error} retry={store.load} />}
-      {!data && !error && <Loading label="Loading trips" />}
-      {data?.trips.length === 0 && (
-        <Empty title="No trips yet">
-          <p className="muted">{owner ? "Add your first trip, then bring in its photos and videos." : "Trips show up here once the owner adds one."}</p>
-          {add}
-        </Empty>
-      )}
-      <ul className={styles.trips}>
-        {data?.trips.map((trip) => (
-          <li key={trip.id}>
-            <Link href={`/trips/${trip.id}`}>
-              <span className={styles.cover}>{trip.cover !== null && <Picture src={`/files/${trip.cover}/view?v=${trip.cover_v}`} alt="" lazy />}</span>
-              <span className={styles.name}>
-                <strong>{trip.name}</strong>
-                <span className="muted small">
-                  {trip.total ? count(trip.total, "item") : "Nothing added yet"}
-                  {trip.finished && ", finished"}
+    <div className="ground">
+      <main className="page wide">
+        <header className="page-header">
+          <h1>Trips</h1>
+          <SaveStatus />
+          {owner && <ButtonLink href="/people">People</ButtonLink>}
+          {!!trips?.length && add}
+        </header>
+        {!data && error && <ErrorNote error={error} retry={store.load} />}
+        {!data && !error && <Loading label="Loading trips" />}
+        {trips?.length === 0 && (
+          <Empty title="No trips yet">
+            <p className="muted">{owner ? "Add your first trip, then bring in its photos and videos." : "Trips show up here once the owner adds one."}</p>
+            {owner && (
+              <Button kind="primary" big onClick={() => setAdding(true)}>
+                Add a trip
+              </Button>
+            )}
+          </Empty>
+        )}
+        <ul className={styles.trips}>
+          {trips?.map((trip) => (
+            <li key={trip.id} data-tone style={toneStyle(trip.cover?.color)}>
+              <Link href={`/trips/${trip.id}`}>
+                <span className={styles.cover}>{trip.cover && <Picture src={fileUrl(trip.cover, "view")} alt="" lazy style={{ objectPosition: keepInView(trip.cover) }} />}</span>
+                <span className={styles.words}>
+                  <strong className="display">{trip.name}</strong>
+                  <span>{said(trip)}</span>
                 </span>
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {adding && <AddTrip onClose={() => setAdding(false)} />}
-    </main>
+              </Link>
+            </li>
+          ))}
+        </ul>
+        {adding && <AddTrip onClose={() => setAdding(false)} />}
+      </main>
+    </div>
   );
+}
+
+/** How far along a trip is, in a few words. */
+function said({ total, left, finished }: TripRow) {
+  if (!total) return "Nothing added yet";
+  if (left) return `${number(left)} of ${number(total)} left to sort`;
+  return `${count(total, "item")}, ${finished ? "finished" : "all sorted"}`;
 }
 
 function AddTrip({ onClose }: { onClose: () => void }) {

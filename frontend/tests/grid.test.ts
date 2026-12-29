@@ -1,16 +1,32 @@
 import { expect, it } from "vitest";
-import { neighbor } from "@/lib/grid";
+import { neighbor, shapeOf, type Tile } from "@/lib/grid";
 
-// Three columns: day one has 5 tiles, day two 2, day three 4.
-//  0 1 2
-//  3 4
-//  5 6
-//  7 8 9
-//  10
-const go = (from: number, key: string) => neighbor([5, 2, 4], from, `Arrow${key}`, 3);
+// Rows of photos in their own shapes. A new day starts after 4 and after 6.
+//  0-------- 1---- 2--------
+//  3---- 4--------
+//  5-------- 6----
+//  7---- 8---- 9---------- 10
+const rows: [y: number, widths: number[]][] = [
+  [0, [150, 75, 150]],
+  [100.4, [75, 150]],
+  [260, [150, 75]],
+  [400, [75, 75, 200, 25]],
+];
+const tiles = rows.flatMap(([y, widths]) => widths.map((w, i): Tile => ({ x: widths.slice(0, i).reduce((a, b) => a + b, 0), y: y + i * 0.3, w })));
+const go = (from: number, key: string) => neighbor(tiles, from, `Arrow${key}`);
 
-it("moves between tiles across uneven days", () => {
+it("moves along the photos, across rows and days", () => {
   expect([go(0, "Right"), go(4, "Right"), go(10, "Right"), go(0, "Left"), go(5, "Left")]).toEqual([1, 5, 10, 0, 4]);
-  expect([go(0, "Down"), go(2, "Down"), go(4, "Down"), go(6, "Down"), go(9, "Down"), go(10, "Down")]).toEqual([3, 4, 6, 8, 10, 10]);
-  expect([go(10, "Up"), go(9, "Up"), go(6, "Up"), go(3, "Up"), go(1, "Up")]).toEqual([7, 6, 4, 0, 1]);
+});
+
+it("goes up and down to the photo that's nearest, and stops at the ends", () => {
+  expect([go(0, "Down"), go(1, "Down"), go(2, "Down"), go(3, "Down"), go(4, "Down"), go(6, "Down")]).toEqual([3, 4, 4, 5, 6, 9]);
+  expect([go(9, "Up"), go(7, "Up"), go(6, "Up"), go(5, "Up"), go(4, "Up")]).toEqual([6, 5, 4, 3, 1]);
+  expect([go(0, "Up"), go(2, "Up"), go(8, "Down"), go(10, "Down")]).toEqual([0, 2, 8, 10]);
+});
+
+it("keeps a photo's shape, within reason", () => {
+  expect(shapeOf({ w: 6000, h: 4000, error: "" })).toBe(1.5);
+  expect(shapeOf({ w: 12000, h: 2000, error: "" })).toBe(2.4);
+  expect([shapeOf({ w: 0, h: 0, error: "" }), shapeOf({ w: 6000, h: 4000, error: "Damaged" })]).toEqual([1, 1]);
 });

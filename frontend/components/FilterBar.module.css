@@ -1,64 +1,77 @@
+/* The choices, each as wide as there are photos of it. What's a filter in the grid is a way there on the trip page. */
 .tabs {
   display: flex;
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 3px;
+  width: 100%;
 }
 
-.tabs button {
-  flex: none;
-  min-height: 44px;
-  padding: 0 14px;
+.tabs > * {
+  flex: 1 1 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 1px;
+  min-width: 54px;
+  height: 58px;
+  padding: 0;
   border: 0;
-  border-radius: 22px;
-  background: none;
-  font-size: 14px;
-  font-weight: 500;
+  border-radius: 14px;
+  background: var(--choice, var(--surface));
+  color: var(--text);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
 
-/* All six fit a phone, with the count below the name. */
-@media (max-width: 559px) {
-  .tabs button {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 48px;
-    padding: 0;
-    font-size: 12px;
-    line-height: 16px;
-  }
-
-  .tabs button > span {
-    display: block;
-    margin: 0;
-    font-size: 12px;
-  }
+.tabs > [data-choice] {
+  color: var(--on-light);
 }
 
-.tabs button:disabled {
-  opacity: 0.5;
+.tabs > [data-choice="todo"],
+.tabs > [data-choice="all"] {
+  color: var(--text);
+}
+
+.tabs > [data-choice="all"] {
+  flex: 0 0 48px;
+  min-width: 48px;
+}
+
+.tabs strong {
+  order: -1;
+  font-size: 17px;
+  line-height: 20px;
+  font-weight: 750;
+}
+
+.tabs > :disabled {
+  opacity: 0.45;
   cursor: default;
 }
 
-.tabs button[aria-pressed="true"] {
-  background: var(--glass-on);
-  font-weight: 600;
+/* With one on, only that one keeps its color. */
+.tabs[data-some] > :not([aria-pressed="true"]) {
+  background: var(--surface);
+  color: var(--text);
 }
 
-.tabs button:focus-visible,
+.tabs > [aria-pressed="true"]:is([data-choice="todo"], [data-choice="all"]) {
+  background: var(--soft);
+  color: var(--on-light);
+}
+
+.tabs > :focus-visible,
 .parts button:focus-visible {
   outline-offset: -2px;
 }
 
-.tabs span {
-  margin-left: 4px;
-  font-size: 13px;
-  font-weight: 400;
-}
-
 .parts {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -69,18 +82,19 @@
   align-items: center;
   gap: 4px;
   max-width: 220px;
-  min-height: 44px;
-  padding: 0 8px 0 12px;
+  min-height: 48px;
+  padding: 0 10px 0 14px;
   border: 0;
-  border-radius: 22px;
+  border-radius: var(--round);
   background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .parts .clear {
-  padding: 0 4px;
-  border: 0;
+  padding: 0 8px;
   background: none;
   text-decoration: underline;
   text-underline-offset: 4px;
@@ -95,15 +109,14 @@
   flex: none;
   width: 16px;
   height: 16px;
-  color: var(--muted);
 }
 
 @media (hover: hover) {
-  .tabs button:not([aria-pressed="true"]):hover:not(:disabled) {
-    background: rgb(255 255 255 / 0.08);
+  .tabs > :hover:not(:disabled) {
+    filter: brightness(1.1);
   }
 
   .parts button:not(.clear):hover {
-    background: var(--raised);
+    background: var(--hover);
   }
 }

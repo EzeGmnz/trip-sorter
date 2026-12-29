@@ -1,27 +1,48 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useSession } from "@/components/App";
 import { ContactStrip } from "@/components/ContactStrip";
-import { ChoiceIcon, NextIcon, PlaceIcon, PlusIcon } from "@/components/Icons";
+import { ChoiceLinks } from "@/components/FilterBar";
+import { BackIcon, NextIcon, PlaceIcon, PlusIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
+import { Picture } from "@/components/Photo";
 import { ReviewLists } from "@/components/ReviewLists";
 import { ReviewMode } from "@/components/ReviewMode";
-import { Picture } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { ButtonLink, IconLink } from "@/components/ui";
-import { fileUrl, type Item } from "@/lib/api";
-import { count, number, shortDay } from "@/lib/format";
+import { TripNav } from "@/components/TripNav";
+import { ButtonLink, IconLink, NextLink } from "@/components/ui";
+import type { Item } from "@/lib/api";
+import { toneStyle } from "@/lib/color";
+import { NO_PART, NO_PART_NAME } from "@/lib/filter";
+import { count, daysInShort, number, shortDay } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useTrip, useTripId } from "@/lib/hooks";
-import { byDay, changedSince, CHOICES, countChoices, groupsOf, highlights, swipesSaved } from "@/lib/media";
-import { pictureOf } from "@/lib/picture";
+import { byDay, changedSince, countChoices, coverOf, dayOf, groupsOf, swipesSaved } from "@/lib/media";
+import { nextSteps } from "@/lib/next";
+import { keepInView, pictureOf } from "@/lib/picture";
 import styles from "./home.module.css";
 
-const SHOWN = ["share", "album", "maybe", "reject"] as const;
 const NOTHING: Item[] = [];
 const back = { href: "/", label: "trips" };
+
+/** A place, or a day of a trip that has no places yet. */
+type Band = { key: string; name: string; about: string; shots: Item[]; query: string };
+
+const UPRIGHT = "(max-width: 759px)";
+const watch = (changed: () => void) => {
+  const query = window.matchMedia(UPRIGHT);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+};
+/** Whether the cover is shown tall, as on a phone. */
+const useUpright = () =>
+  useSyncExternalStore(
+    watch,
+    () => window.matchMedia(UPRIGHT).matches,
+    () => true,
+  );
 
 export default function TripPage() {
   const id = useTripId();
@@ -29,10 +50,21 @@ export default function TripPage() {
   const { trip, error, busy, reload } = useTrip(id);
   const { items, groups, split, error: mediaError, reload: reloadMedia } = useMedia(id);
   useReloadAfterJobs(trip, reloadMedia);
+  const upright = useUpright();
 
   const readable = useMemo(() => (items ?? NOTHING).filter((m) => !m.error), [items]);
-  const days = useMemo(() => byDay(readable), [readable]);
-  const best = useMemo(() => highlights(readable, me.id, 1)[0] ?? readable[0], [readable, me.id]);
+  const cover = useMemo(() => coverOf(readable, me.id, upright), [readable, me.id, upright]);
+  const parts = trip?.parts;
+  const bands = useMemo((): Band[] => {
+    const days = byDay(readable);
+    const inParts = (parts ?? []).map((p) => ({ ...p, shots: readable.filter((m) => m.part === p.id) })).filter((p) => p.shots.length);
+    if (!inParts.length) return days.map(({ day, items: shots }) => ({ key: day, name: shortDay(day, true), about: "", shots, query: day && `day=${day}` }));
+    const rest = readable.filter((m) => !inParts.some((p) => p.id === m.part));
+    return [
+      ...inParts.map((p) => ({ key: `part-${p.id}`, name: p.name, about: daysInShort([...new Set(p.shots.map(dayOf))]), shots: p.shots, query: `part=${p.id}` })),
+      ...(rest.length ? [{ key: "rest", name: "Everything else", about: NO_PART_NAME, shots: rest, query: `part=${NO_PART}` }] : []),
+    ];
+  }, [readable, parts]);
 
   const failed = (!trip && error) || (!items && mediaError);
   if (failed)
@@ -43,7 +75,7 @@ export default function TripPage() {
     );
   if (!trip || !items || !groups)
     return (
-      <Page title={trip?.name ?? ""} back={back}>
+      <Page title={trip?.name ?? ""} back={back} color={trip?.color}>
         <Loading label="Loading trip" />
       </Page>
     );
@@ -56,16 +88,15 @@ export default function TripPage() {
   const guesses = readable.filter((m) => m.unsure).length;
   const changed = owner ? changedSince(readable, trip.sources, me.id).length : 0;
   const unsure = split ? (owner ? readable.filter((m) => m.stuck).length : 0) : counts.maybe;
-  const longest = Math.max(...days.map((d) => d.items.length), 1);
 
   if (!counts.total)
     return (
       <Page title={trip.name} back={back}>
         <JobProgress jobs={trip.jobs} />
         <Empty title={busy ? "Getting your photos ready" : "No photos yet"}>
-          <p className="muted">{busy ? "You can start sorting in a moment, while the rest are made." : owner ? "Bring in photos from a camera, card, folder or Google Takeout." : "Photos show up here once the owner adds them."}</p>
+          <p className="muted">{busy ? "You can start sorting in a moment, while the rest are made." : owner ? "Bring in photos from a phone, a camera, a folder or the cloud." : "Photos show up here once the owner adds them."}</p>
           {owner && !busy && (
-            <ButtonLink kind="primary" href={`${base}/add`}>
+            <ButtonLink kind="primary" big href={`${base}/add`}>
               Add photos
             </ButtonLink>
           )}
@@ -73,74 +104,81 @@ export default function TripPage() {
       </Page>
     );
 
-  const add = owner && (
-    <IconLink className="glass" href={`${base}/add`} aria-label="Add photos">
-      <PlusIcon />
-    </IconLink>
-  );
-  const parts = trip.parts.map((p) => ({ ...p, shots: readable.filter((m) => m.part === p.id) })).filter((p) => p.shots.length);
+  const [next] = nextSteps({ counts, sets: open, unsure, changed, owner, trip });
+  const named = bands.some((b) => b.key.startsWith("part-"));
   return (
-    <Page
-      title={trip.name}
-      back={back}
-      nav={{ trip: id, on: "Trip" }}
-      action={add}
-      cover={
-        <Link className={styles.cover} href={`${base}/grid`} aria-label="See all photos">
-          {best && <Picture {...pictureOf(best)} alt="" />}
-        </Link>
-      }
-    >
-      <div className={styles.sheet}>
-        <section className={styles.start}>
-          <h1>{trip.name}</h1>
-          <JobProgress jobs={trip.jobs} />
-          <ContactStrip className={styles.strip} items={readable} me={me.id} />
-          <p className="muted">{counts.todo ? `${number(counts.todo)} of ${number(counts.total)} left to sort` : `All ${number(counts.total)} sorted`}</p>
-          <ButtonLink kind="primary" big href={`${base}/sort${counts.todo ? "" : "?choice=all"}`}>
-            {counts.todo === counts.total ? "Start sorting" : counts.todo ? "Keep sorting" : "Look through your choices"}
-          </ButtonLink>
-          {saved > 1 && counts.todo > counts.total / 2 && (
-            <p className="muted small">
-              <Link href={`${base}/duplicates`}>Choose between similar shots first</Link>, it saves about {number(saved)} swipes
-            </p>
+    <div className="ground" data-tone style={toneStyle(cover?.color ?? trip.color)}>
+      <main className={styles.trip}>
+        <div className={styles.top}>
+          <IconLink className="over" href={back.href} aria-label="Back to trips">
+            <BackIcon />
+          </IconLink>
+          {owner && (
+            <IconLink className="over" href={`${base}/add`} aria-label="Add photos">
+              <PlusIcon />
+            </IconLink>
           )}
-          <ul className={styles.choices}>
-            {SHOWN.map((choice) => (
-              <li key={choice} data-choice={choice}>
-                <Link href={`${base}/grid?choice=${choice}`}>
-                  <ChoiceIcon choice={choice} />
-                  {CHOICES[choice].label} <span>{number(counts[choice])}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+        </div>
+
+        <section className={styles.hero}>
+          <Link className={styles.cover} href={`${base}/grid`} aria-label="See all photos">
+            {cover && <Picture {...pictureOf(cover)} alt="" style={{ objectPosition: keepInView(cover) }} />}
+          </Link>
+          <div className={styles.start}>
+            <h1>{trip.name}</h1>
+            <div className={styles.strip}>
+              <ContactStrip items={readable} me={me.id} />
+              <p>
+                <span>{daysInShort(byDay(readable).flatMap(({ day }) => day || []))}</span>
+                <span>{counts.todo ? `${number(counts.todo)} of ${number(counts.total)} left to sort` : `All ${number(counts.total)} sorted`}</span>
+              </p>
+            </div>
+            <div className={styles.go}>
+              <JobProgress jobs={trip.jobs} />
+              <NextLink href={`${base}/${next.href}`} left={next.left}>
+                {next.label}
+              </NextLink>
+              {saved > 1 && counts.todo > counts.total / 2 && (
+                <p className="small">
+                  <Link href={`${base}/duplicates`}>Choose between similar shots first</Link>, it saves about {number(saved)} swipes
+                </p>
+              )}
+            </div>
+          </div>
         </section>
 
-        {(parts.length > 0 || owner) && (
-          <section className={styles.parts} aria-labelledby="parts">
-            <header>
-              <h2 id="parts">Parts of the trip</h2>
-              {owner && parts.length > 0 && <Link href={`${base}/parts`}>Edit parts</Link>}
-            </header>
-            {parts.length > 0 ? (
-              <ul>
-                {parts.map(({ id: part, name, shots }) => {
-                  const left = countChoices(shots, me.id).todo;
-                  const shown = highlights(shots, me.id, 1)[0] ?? shots[0];
-                  return (
-                    <li key={part}>
-                      <Link href={`${base}/${left ? "sort" : "grid"}?part=${part}`}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={fileUrl(shown, "thumb")} alt="" loading="lazy" draggable={false} />
-                        <strong>{name}</strong>
-                        <span className="muted small">{left ? `${number(left)} left` : `${count(shots.length, "item")}, sorted`}</span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
+        <ul className={styles.bands} aria-label={named ? "Parts of the trip" : "Days"}>
+          {bands.map(({ key, name, about, shots, query }) => {
+            const left = countChoices(shots, me.id).todo;
+            const shown = coverOf(shots, me.id, !upright && bands.length > 2) ?? shots[0];
+            const said = left ? `${number(left)} left` : `${number(shots.length)} sorted`;
+            return (
+              <li key={key} data-tone style={toneStyle(shown.color)}>
+                <Link href={`${base}/${left ? "sort" : "grid"}${query && `?${query}`}`}>
+                  <span className={styles.words}>
+                    <strong className="display">{name}</strong>
+                    <span className={styles.about}>
+                      {about && `${about}, `}
+                      <span data-left={left > 0 || undefined}>{said}</span>
+                    </span>
+                    <ContactStrip items={shots} me={me.id} />
+                  </span>
+                  <span className={styles.shot}>
+                    <Picture {...pictureOf(shown)} sizes={SMALL} alt="" lazy style={{ objectPosition: keepInView(shown) }} />
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+
+        <div className={styles.rest}>
+          <section aria-labelledby="open">
+            <h2 id="open" className="display">
+              Around this trip
+            </h2>
+            <ChoiceLinks counts={counts} href={`${base}/grid`} />
+            {!trip.parts.length && owner && (
               <Link className={styles.find} href={`${base}/parts`}>
                 <PlaceIcon />
                 <span>
@@ -150,67 +188,57 @@ export default function TripPage() {
                 <NextIcon />
               </Link>
             )}
+            <nav className="list" aria-label="Trip">
+              <Row href={`${base}/duplicates`} name="Similar shots">
+                {open ? `${count(open, "set")} to choose from` : "Nothing left to choose"}
+              </Row>
+              {(!split || owner) && (
+                <Row href={`${base}/compare`} name="Compare">
+                  {unsure ? `${number(unsure)} not sure` : split ? "Nothing nobody was sure of" : "Nothing marked not sure"}
+                </Row>
+              )}
+              {guesses > 0 && (
+                <Row href={`${base}/grid?unsure=1`} name="Rotation">
+                  {number(guesses)} to check
+                </Row>
+              )}
+              {owner && trip.parts.length > 0 && (
+                <Row href={`${base}/parts`} name="Edit parts">
+                  {count(trip.parts.length, "part")}, and a map
+                </Row>
+              )}
+              {owner && (
+                <Row href={`${base}/who`} name="People in photos">
+                  {trip.who.length ? count(trip.who.length, "person", "people") : "Filter by who's in them"}
+                </Row>
+              )}
+              {owner && (
+                <Row href={`${base}/finish`} name="Finish">
+                  {!trip.finished ? "Make the folders" : changed ? `${count(changed, "change")} not in the folders` : "Finished"}
+                </Row>
+              )}
+            </nav>
+            {counts.unreadable > 0 && (
+              <p className="muted small">
+                {count(counts.unreadable, "file")} couldn&apos;t be opened. <Link href={`${base}/grid?broken=1`}>See {counts.unreadable === 1 ? "why" : "which"}</Link>
+              </p>
+            )}
           </section>
-        )}
-
-        <section className={styles.days} aria-labelledby="days">
-          <h2 id="days">Days</h2>
-          <ul className="list">
-            {days.map(({ day, items: shots }, i) => {
-              const left = countChoices(shots, me.id).todo;
-              return (
-                <li key={`${day}-${i}`}>
-                  <Link href={day ? `${base}/${left ? "sort" : "grid"}?day=${day}` : `${base}/grid`}>
-                    <span className={styles.day}>{shortDay(day, true)}</span>
-                    <span className={styles.ticks}>
-                      <span style={{ width: `${(shots.length / longest) * 100}%` }}>
-                        <ContactStrip items={shots} me={me.id} />
-                      </span>
-                    </span>
-                    <span className={styles.left}>
-                      {left ? `${number(left)} left` : "Sorted"}
-                      <span className="visually-hidden">, {count(shots.length, "item")}</span>
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-
-        <nav className={`list ${styles.links}`} aria-label="Trip">
-          <Link href={`${base}/duplicates`}>
-            Similar shots <span>{open ? `${count(open, "set")} to choose from` : "Nothing left to choose"}</span>
-          </Link>
-          {(!split || owner) && (
-            <Link href={`${base}/compare`}>
-              Compare <span>{unsure ? `${number(unsure)} not sure` : split ? "Nothing nobody was sure of" : "Nothing marked not sure"}</span>
-            </Link>
-          )}
-          {guesses > 0 && (
-            <Link href={`${base}/grid?unsure=1`}>
-              Rotation <span>{number(guesses)} to check</span>
-            </Link>
-          )}
-          {owner && (
-            <Link href={`${base}/who`}>
-              People in photos <span>{trip.who.length ? count(trip.who.length, "person", "people") : "Filter by who's in them"}</span>
-            </Link>
-          )}
-          {owner && (
-            <Link href={`${base}/finish`}>
-              Finish <span>{!trip.finished ? "Make the folders" : changed ? `${count(changed, "change")} not in the folders` : "Finished"}</span>
-            </Link>
-          )}
-        </nav>
-        <ReviewLists trip={id} items={readable} me={me.id} split={split} people={trip.people} />
-        <ReviewMode trip={id} mode={split ? "split" : "everyone"} reload={() => Promise.all([reload(), reloadMedia()])} />
-        {counts.unreadable > 0 && (
-          <p className="muted small">
-            {count(counts.unreadable, "file")} couldn&apos;t be opened. <Link href={`${base}/grid?broken=1`}>See {counts.unreadable === 1 ? "why" : "which"}</Link>
-          </p>
-        )}
-      </div>
-    </Page>
+          <ReviewLists trip={id} items={readable} me={me.id} split={split} people={trip.people} />
+          <ReviewMode trip={id} mode={split ? "split" : "everyone"} reload={() => Promise.all([reload(), reloadMedia()])} />
+        </div>
+        <TripNav trip={id} on="Trip" />
+      </main>
+    </div>
   );
 }
+
+/** These are small on a phone, and a column of the screen on a Mac. */
+const SMALL = "(max-width: 759px) 160px, 30vw";
+
+const Row = ({ href, name, children }: { href: string; name: string; children: ReactNode }) => (
+  <Link className={styles.row} href={href}>
+    {name} <span>{children}</span>
+  </Link>
+);
+

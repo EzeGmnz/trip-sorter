@@ -1,51 +1,106 @@
 .bar {
-  composes: glass from global;
-  display: flex;
-  justify-content: center;
+  /* What a choice stands on when it doesn't have its color. */
+  --key: var(--surface);
+  color: var(--text);
+}
+
+/* Each choice where its swipe goes: No on the left, Album on the right, Share above and Not sure below. */
+.pad {
+  display: grid;
+  grid-template: "reject share album" 1fr "reject maybe album" 1fr / 1fr 1.06fr 1fr;
+  gap: 6px;
   width: 100%;
   max-width: 560px;
+  height: clamp(112px, 15dvh, 128px);
   margin: 0 auto;
-  padding: 6px;
-  border-radius: 28px;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
 }
 
 .choice {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 64px;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
+  min-width: 0;
   padding: 0;
   border: 0;
-  border-radius: 22px;
-  background: none;
-  color: var(--text);
-  font-size: 13px;
+  border-radius: var(--round);
+  background: var(--choice, var(--key));
+  color: var(--on-light);
+  font-size: 16px;
   line-height: 20px;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
   transition:
     transform 90ms var(--ease),
-    background-color 90ms var(--ease);
+    opacity 90ms var(--ease);
+}
+
+.pad .choice {
+  border-radius: 18px;
+}
+
+.pad .choice[data-choice="reject"] {
+  grid-area: reject;
+}
+
+.pad .choice[data-choice="maybe"] {
+  grid-area: maybe;
+}
+
+.pad .choice[data-choice="share"] {
+  grid-area: share;
+}
+
+.pad .choice[data-choice="album"] {
+  grid-area: album;
+}
+
+.pad .choice:is([data-choice="maybe"], [data-choice="share"]) {
+  flex-direction: row;
+  gap: 8px;
+}
+
+.row .choice {
+  flex: 1 1 0;
+  min-height: 60px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.choice svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
 }
 
 .choice:active:not(:disabled) {
-  background: var(--glass-on);
-  transform: scale(0.95);
+  transform: scale(0.96);
 }
 
-/* Filled with its color, so what was chosen reads at a glance. */
-.choice[aria-pressed="true"],
-.choice[aria-pressed="true"]:active:not(:disabled) {
-  background: var(--choice);
-  color: var(--on-light);
+/* Once one is chosen, only that one keeps its color. */
+.bar[data-chosen] .choice[data-choice]:not([aria-pressed="true"]) {
+  background: var(--key);
+  color: var(--text);
 }
 
-.choice[aria-pressed="true"] span {
-  font-weight: 600;
+.bar[data-chosen] .choice[data-choice]:not([aria-pressed="true"]) svg {
+  color: var(--choice);
+}
+
+/* While a photo is dragged, the choice it's heading for stands out. */
+.bar[data-hint] .choice:not([data-hinted]) {
+  opacity: 0.35;
 }
 
 .choice:disabled {
@@ -53,22 +108,71 @@
   cursor: default;
 }
 
+/* Who else chose this. */
+.said {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
 .undo {
-  flex: 0.8 1 0;
+  color: var(--text);
 }
 
 .key {
   display: none;
   margin-left: 4px;
   font: inherit;
+  font-weight: 500;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .choice:hover:not(:disabled, [aria-pressed="true"]) {
-    background: var(--glass-on);
+  .choice:hover:not(:disabled) {
+    filter: brightness(1.08);
   }
 
   .key {
     display: inline;
+  }
+}
+
+/* On a Mac they stand beside the photo, dark until one is chosen, so no bright color sits next to what's being judged. */
+@media (min-width: 900px) and (min-height: 561px) {
+  .pad {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+
+  .pad .choice {
+    flex: 0 1 88px;
+    flex-direction: column !important;
+    gap: 6px !important;
+    min-height: 56px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .pad .choice[data-choice]:not([aria-pressed="true"], [data-hinted]) {
+    background: var(--key);
+    color: var(--text);
+  }
+
+  .pad .choice[data-choice]:not([aria-pressed="true"], [data-hinted]) svg {
+    color: var(--choice);
+  }
+
+  .pad .choice[data-choice]:hover:not(:disabled, [aria-pressed="true"], [data-hinted]) {
+    background: var(--hover);
+    filter: none;
+  }
+
+  .pad .choice[data-choice]:active:not(:disabled) {
+    background: var(--choice);
+    color: var(--on-light);
+  }
+
+  .pad .choice[data-choice]:active:not(:disabled) svg {
+    color: inherit;
   }
 }

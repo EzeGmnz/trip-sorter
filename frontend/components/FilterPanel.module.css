@@ -19,8 +19,9 @@
   width: 100%;
   padding: 0 0 4px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
+  font-weight: 600;
 }
 
 .facet > div {
@@ -31,7 +32,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 40px;
+  min-height: 44px;
   cursor: pointer;
 }
 

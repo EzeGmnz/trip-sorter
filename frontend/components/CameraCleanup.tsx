@@ -5,7 +5,9 @@ import { api, messageOf, type Space, type Trip } from "@/lib/api";
 import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
 import { Dialog } from "./Dialog";
+import { JobProgress } from "./JobProgress";
 import { Problems } from "./Problems";
+import { Stop } from "./Stop";
 import { Button } from "./ui";
 
 type Step = { step: 1 | 2 | 3; token: string };
@@ -47,8 +49,8 @@ export function CameraCleanup({ trip, space, reload }: { trip: Trip; space: Spac
   }
 
   return (
-    <section className="section stack">
-      <h2>Free up the camera</h2>
+    <Stop title="Free up the camera" state={!space.album_verified ? "later" : erase?.state === "done" || !space.removable ? "done" : "now"}>
+      <JobProgress jobs={trip.jobs} kinds={["check", "erase"]} />
       {!space.album_verified ? (
         <>
           <p>Available after the album is confirmed in Google Photos. Google keeps JPEGs only, so your original RAW files must stay on this Mac.</p>
@@ -98,7 +100,7 @@ export function CameraCleanup({ trip, space, reload }: { trip: Trip; space: Spac
           onClose={() => setConfirming(undefined)}
         />
       )}
-    </section>
+    </Stop>
   );
 }
 

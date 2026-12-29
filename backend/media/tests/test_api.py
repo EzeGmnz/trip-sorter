@@ -239,6 +239,7 @@ class ApiTest(SorterTest):
 
     def test_a_photo_brings_its_color(self):
         self.sign_in()
+        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}").json()["color"], Media.objects.first().color)
         first = self.client.get(f"/api/trips/{self.trip.id}/media").json()["media"][0]
         self.assertEqual(len(first["color"]), 3)
         # Neither one that isn't known yet nor one that can't be is anything to paint with.

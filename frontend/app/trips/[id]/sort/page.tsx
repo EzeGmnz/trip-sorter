@@ -4,7 +4,6 @@ import Link from "next/link";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { SaveStatus, tellStood, useSession } from "@/components/App";
-import { Backdrop } from "@/components/Backdrop";
 import { ChoiceBar, pressed, release } from "@/components/ChoiceBar";
 import { ContactStrip } from "@/components/ContactStrip";
 import { Download } from "@/components/Download";
@@ -13,17 +12,21 @@ import { FramePicker } from "@/components/FramePicker";
 import { BackIcon, ChoiceIcon, CloseIcon, FillIcon, FilterIcon, FitIcon, SoundIcon, UndoIcon } from "@/components/Icons";
 import { Lesson, useLesson } from "@/components/Lesson";
 import { toggleZoom } from "@/components/Photo";
+import { Kept } from "@/components/Kept";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { EXIT_TIME, SwipeCard, togglePlay } from "@/components/SwipeCard";
 import { TurnButtons } from "@/components/TurnButtons";
-import { Button, ButtonLink, IconButton, IconLink } from "@/components/ui";
+import { Ground } from "@/components/Ground";
+import { Button, ButtonLink, IconButton, IconLink, NextLink } from "@/components/ui";
 import { api, fileUrl, type Choice, type Item } from "@/lib/api";
+import { toneStyle } from "@/lib/color";
 import * as decks from "@/lib/deck";
 import { applyFilter, describeFilter, filterQuery, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
 import { count, number, shortDay } from "@/lib/format";
-import { useFill } from "@/lib/fit";
+import { useBeside, useFill } from "@/lib/fit";
 import { hasModifier, isUndo, nameOf, useFilter, useKeys, useMedia, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { changedSince, CHOICES, choosing, countChoices, dayOf, decision, groupsOf, opinions, undoing, untouched, type Step as Made } from "@/lib/media";
+import { changedSince, CHOICES, choosing, countChoices, dayOf, decision, groupsOf, isKept, opinions, undoing, untouched, type Step as Made } from "@/lib/media";
+import { nextSteps, type Step as Next } from "@/lib/next";
 import { pictureOf } from "@/lib/picture";
 import { Preloader, type Want } from "@/lib/preload";
 import { collectSettled, type Settled } from "@/lib/sets";
@@ -36,6 +39,8 @@ const AHEAD = 6;
 const THUMBS_AHEAD = 12;
 /** Between a whole photo and the controls. */
 const GAP = 8;
+/** Below a photo on a Mac, for the strip. */
+const STRIP = 36;
 const NOTHING: Item[] = [];
 const NONE: number[] = [];
 
@@ -88,11 +93,11 @@ export default function SortPage() {
   const [framing, setFraming] = useState<number>();
   const lesson = useLesson();
   const [fill, toggleFill] = useFill();
-  const [screen, top, bottom] = [useRef<HTMLDivElement>(null), useRef<HTMLElement>(null), useRef<HTMLElement>(null)];
-  const [stage, above, below] = [useSize(screen), useSize(top), useSize(bottom)];
-  // On a phone on its side the controls sit beside the photo. Upright, only the round buttons are over a whole photo's corners.
-  const beside = above.w > 0 && above.w < stage.w * 0.6;
-  const insets = beside ? { top: 0, right: above.w + 2 * GAP, bottom: 0, left: 0 } : { top: above.h && above.h + GAP, right: 0, bottom: below.h && below.h + GAP, left: 0 };
+  const [screen, top, side, bottom] = [useRef<HTMLDivElement>(null), useRef<HTMLElement>(null), useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
+  const [stage, above, column, below] = [useSize(screen), useSize(top), useSize(side), useSize(bottom)];
+  // Upright, the photo sits between what's above and the choices, and only the round buttons are over its corners. Otherwise the controls stand beside it.
+  const beside = useBeside();
+  const insets = beside ? { top: 0, right: column.w, bottom: beside === "mac" ? STRIP : 0, left: 0 } : { top: above.h && above.h + GAP, right: 0, bottom: below.h && below.h + GAP, left: 0 };
   const fills = (item: Item) => fill && canFill(item, stage);
   // Whatever comes on screen starts whole.
   useLayoutEffect(() => view.set(WHOLE), [current?.id, view]);
@@ -224,26 +229,63 @@ export default function SortPage() {
   const summary = key.replace(/&?order=\w+/, "") ? describeFilter(filter, trip?.sources, trip?.who, trip?.parts) || "Everything" : "";
   const part = current && trip?.parts.find((p) => p.id === current.part)?.name;
 
+  // The lesson comes first, and someone else's choice shouldn't be the first thing a new person sees.
+  const said = current && !overtaken && !lesson.open ? opinions(current, me.id).map(([person, choice]) => ({ name: nameOf(person), choice })) : [];
+  /** Nothing to choose for, so the choices go away. */
+  const done = items ? !!deck && !current : !!error;
+  const notes = current && !lesson.open && (
+    <div className={styles.notes}>
+      {offerFix && (
+        <button className="chip" onClick={() => void fixNext(turned)}>
+          {filter.order === "newest" ? "Also fix the ones before it" : "Also fix the next photos"}
+        </button>
+      )}
+      {!offerFix && current.unsure && (
+        <button className="chip" onClick={pressed(() => void turn([current.id], 0))}>
+          Confirm rotation
+        </button>
+      )}
+      {!offerFix && current.soft && <span className="chip">May be blurry</span>}
+      {!offerFix && similar > 1 && (
+        <Link className="chip" href={`${base}/duplicates?group=${current.group}&from=sort`} prefetch={false} onClick={() => write([key, `at=${current.id}`].filter(Boolean).join("&"))}>
+          {similar} similar
+        </Link>
+      )}
+      {!offerFix && owner && current.live && (
+        <button className="chip" onClick={pressed(() => setFraming(current.id))}>
+          Choose frame
+        </button>
+      )}
+      {said.map(({ name, choice }) => (
+        <p key={name} className="visually-hidden">
+          {name}: {CHOICES[choice].label}
+        </p>
+      ))}
+    </div>
+  );
+
   return (
-    <main className={styles.screen} data-panel={filtering || undefined} style={{ "--clear-top": `${insets.top}px`, "--clear-right": `${insets.right}px`, "--clear-bottom": `${insets.bottom}px` } as CSSProperties}>
+    <main className={styles.screen} data-tone data-panel={filtering || undefined} style={{ ...toneStyle(current?.color ?? trip?.color), "--clear-top": `${insets.top}px`, "--clear-right": `${insets.right}px`, "--clear-bottom": `${insets.bottom}px` } as CSSProperties}>
       <h1 className="visually-hidden">Sort {trip?.name}</h1>
       <header ref={top} className={styles.top}>
-        <IconLink className="glass" href={base} aria-label="Back to trip">
+        <IconLink className="over" href={base} aria-label="Back to trip">
           <BackIcon />
         </IconLink>
-        <div className={`glass ${styles.progress}`}>
+        <div className={styles.where}>
           <div className={styles.said}>
             {summary ? (
               <>
-                <p className={styles.summary}>{summary}</p>
+                <p>{summary}</p>
                 <p>{number(cards.length)} left</p>
               </>
             ) : (
               items && (
-                <p>
-                  {part && `${part}, `}
-                  {number(counts.total - counts.todo)} of {number(counts.total)} sorted
-                </p>
+                <>
+                  <p>{part ?? (current && shortDay(dayOf(current), true))}</p>
+                  <p>
+                    {number(counts.total - counts.todo)} of {number(counts.total)} sorted
+                  </p>
+                </>
               )
             )}
             <SaveStatus />
@@ -265,13 +307,24 @@ export default function SortPage() {
             />
           )}
         </div>
-        <IconButton className="glass" aria-label="Undo" aria-keyshortcuts="z" disabled={!history.length} onClick={pressed(undo)}>
-          <UndoIcon />
+        {beside === "mac" && notes}
+        <IconButton
+          className={`over ${styles.filter}`}
+          aria-label="Filters"
+          aria-expanded={filtering}
+          aria-keyshortcuts="f"
+          onClick={(e) => {
+            release(e);
+            setFiltering(!filtering);
+          }}
+        >
+          <FilterIcon />
         </IconButton>
       </header>
 
       <div ref={screen} className={styles.stage}>
-        {current && !fills(current) && <Backdrop item={current} />}
+        <Ground color={current?.color ?? trip?.color} />
+        <span className={styles.wash} data-choice={(!overtaken && hint) || undefined} aria-hidden="true" />
         {stack.map(({ item, role, toward }) => (
           <SwipeCard key={item.id} item={item} role={role} toward={toward} view={view} stage={stage} insets={insets} fill={fills(item)} sound={sound} onSound={setSound} onChoose={choose} onHint={setHint} onZoom={zoomOrLearn} />
         ))}
@@ -297,35 +350,42 @@ export default function SortPage() {
         {items && deck && !current && (
           <End
             base={base}
+            items={readable}
+            me={me.id}
             summary={summary}
             passed={deck.passed.size}
             total={counts.total}
             todo={counts.todo}
             busy={busy}
             owner={owner}
-            maybe={split ? (owner ? readable.filter((m) => m.stuck).length : 0) : counts.maybe}
             elsewhere={split && !summary ? readable.filter((m) => !m.decided && !(owner && m.stuck)).length : 0}
-            changed={owner && trip ? changedSince(readable, trip.sources, me.id).length : 0}
-            finished={trip?.finished ?? false}
-            groups={groupsOf(readable, groups!, me.id, owner).filter((g) => !g.resolved).length}
+            steps={nextSteps({
+              counts: { ...counts, todo: 0 },
+              sets: groupsOf(readable, groups!, me.id, owner).filter((g) => !g.resolved).length,
+              unsure: split ? (owner ? readable.filter((m) => m.stuck).length : 0) : counts.maybe,
+              changed: owner && trip ? changedSince(readable, trip.sources, me.id).length : 0,
+              owner,
+              trip,
+            })}
             onClear={clear}
             onAgain={() => setDeck({ filter: key, passed: new Set() })}
           />
         )}
       </div>
 
-      <div className={styles.under}>
+      {/* From the top down: what's rarely needed, then undo, then the choices, which are always the nearest to a thumb. */}
+      <div ref={side} className={styles.controls} data-done={done || undefined}>
         <div className={styles.tools}>
           {current?.kind === "photo" && !lesson.open && <TurnButtons onTurn={(turns) => void rotate(turns)} over="together" />}
           <span />
           {current && canFill(current, stage) && (
-            <IconButton className="glass" aria-label={fill ? "Show the whole photo" : "Fill the screen"} onClick={pressed(toggleFill)}>
+            <IconButton className="over" aria-label={fill ? "Show the whole photo" : "Fill the screen"} onClick={pressed(toggleFill)}>
               {fill ? <FitIcon /> : <FillIcon />}
             </IconButton>
           )}
           {current?.kind === "video" && (
             <IconButton
-              className="glass"
+              className="over"
               aria-label={sound ? "Turn sound off" : "Turn sound on"}
               aria-pressed={sound}
               onClick={(e) => {
@@ -337,53 +397,17 @@ export default function SortPage() {
             </IconButton>
           )}
           {current && <Download item={current} />}
-          <IconButton
-            className="glass"
-            aria-label="Filters"
-            aria-expanded={filtering}
-            aria-keyshortcuts="f"
-            onClick={(e) => {
-              release(e);
-              setFiltering(!filtering);
-            }}
-          >
-            <FilterIcon />
-          </IconButton>
         </div>
-        <div className={styles.info}>
-          {offerFix && (
-            <Button kind="text" className="glass" onClick={() => void fixNext(turned)}>
-              {filter.order === "newest" ? "Also fix the ones before it" : "Also fix the next photos"}
-            </Button>
-          )}
-          {!offerFix && current?.unsure && (
-            <Button kind="text" className="glass" onClick={pressed(() => void turn([current.id], 0))}>
-              Confirm rotation
-            </Button>
-          )}
-          {!offerFix && current?.soft && <span className="glass">May be blurry</span>}
-          {!offerFix && current && similar > 1 && (
-            <Link className="glass" href={`${base}/duplicates?group=${current.group}&from=sort`} prefetch={false} onClick={() => write([key, `at=${current.id}`].filter(Boolean).join("&"))}>
-              {similar} similar
-            </Link>
-          )}
-          {!offerFix && owner && current?.live && (
-            <Button kind="text" className="glass" onClick={pressed(() => setFraming(current.id))}>
-              Choose frame
-            </Button>
-          )}
-          {!offerFix &&
-            current &&
-            !overtaken &&
-            opinions(current, me.id).map(([person, choice]) => (
-              <span key={person} className="glass">
-                {nameOf(person)}: {CHOICES[choice].label}
-              </span>
-            ))}
+        <div ref={bottom} className={styles.bottom}>
+          <div className={styles.back}>
+            <button className={`chip ${styles.undo}`} aria-keyshortcuts="z" disabled={!history.length} onClick={pressed(undo)}>
+              <UndoIcon />
+              Undo
+            </button>
+            {beside !== "mac" && notes}
+          </div>
+          {!done && <ChoiceBar pad value={current ? decision(current, me.id) : null} onChoose={choose} disabled={!current} keys="arrows" hint={overtaken ? null : hint} others={said} />}
         </div>
-        <footer ref={bottom} className={styles.bottom}>
-          <ChoiceBar value={current ? decision(current, me.id) : null} onChoose={choose} disabled={!current} keys="arrows" />
-        </footer>
       </div>
 
       {framing !== undefined && byId.has(framing) && <FramePicker trip={id} item={byId.get(framing)!} onClose={() => setFraming(undefined)} />}
@@ -412,29 +436,28 @@ export default function SortPage() {
 
 type EndProps = {
   base: string;
+  items: Item[];
+  me: number;
   summary: string;
   passed: number;
   total: number;
   todo: number;
   busy: boolean;
   owner: boolean;
-  maybe: number;
   /** Photos of a split deck that wait for someone else. */
   elsewhere: number;
-  groups: number;
-  finished: boolean;
-  changed: number;
+  steps: Next[];
   onClear: () => void;
   onAgain: () => void;
 };
 
-function End({ base, summary, passed, total, todo, busy, owner, maybe, elsewhere, groups, finished, changed, onClear, onAgain }: EndProps) {
+function End({ base, items, me, summary, passed, total, todo, busy, owner, elsewhere, steps, onClear, onAgain }: EndProps) {
   if (!total)
     return (
       <Empty title={busy ? "Getting your photos ready" : "No photos yet"}>
         <p className="muted">{busy ? "The first ones show up here in a moment." : "Photos show up here once they're added to the trip."}</p>
         {owner && !busy && (
-          <ButtonLink kind="primary" href={`${base}/add`}>
+          <ButtonLink kind="primary" big href={`${base}/add`}>
             Add photos
           </ButtonLink>
         )}
@@ -444,7 +467,7 @@ function End({ base, summary, passed, total, todo, busy, owner, maybe, elsewhere
     return (
       <Empty title="Nothing matches these filters">
         <p className="muted">{summary}</p>
-        <Button kind="primary" onClick={onClear}>
+        <Button kind="primary" big onClick={onClear}>
           Clear filters
         </Button>
       </Empty>
@@ -453,27 +476,40 @@ function End({ base, summary, passed, total, todo, busy, owner, maybe, elsewhere
     return (
       <Empty title="That's everything with these filters">
         <p className="muted">{summary}</p>
-        <Button kind="primary" onClick={onClear}>
+        <Button kind="primary" big onClick={onClear}>
           {todo ? `Go to the ${number(todo)} left to sort` : "Clear filters"}
         </Button>
         <Button onClick={onAgain}>Go through them again</Button>
       </Empty>
     );
-  const steps = [
-    groups > 0 && { href: "duplicates", label: `Choose between similar shots (${number(groups)})` },
-    maybe > 0 && { href: "compare", label: `Compare the ones you weren't sure about (${number(maybe)})` },
-    owner && !finished && { href: "finish", label: "Finish the trip" },
-    changed > 0 && { href: "finish", label: `Update the folders (${number(changed)} changed)` },
-    { href: "grid", label: "See everything in the grid" },
-  ].filter((s) => !!s);
+  const kept = items.filter((m) => isKept(decision(m, me)));
   return (
-    <Empty title={elsewhere ? "Nothing left for you right now" : "All sorted"}>
-      <p className="muted">{elsewhere ? `${count(elsewhere, "photo is", "photos are")} with someone else. Any they let go of show up here.` : busy ? "More photos are still being added." : "Here's what you can do next."}</p>
-      {steps.map((step, i) => (
-        <ButtonLink key={step.href} kind={i ? "plain" : "primary"} href={`${base}/${step.href}`}>
-          {step.label}
-        </ButtonLink>
-      ))}
-    </Empty>
+    <div className={styles.end}>
+      <Kept items={kept} me={me} className={styles.kept} />
+      <div>
+        <h2 className="display">{elsewhere ? "Nothing left for you right now" : "All sorted"}</h2>
+        <p>
+          {elsewhere
+            ? `${count(elsewhere, "photo is", "photos are")} with someone else. Any they let go of show up here.`
+            : busy
+              ? "More photos are still being added."
+              : `You're keeping ${number(kept.length)} of ${number(total)}.`}
+        </p>
+        <div className={styles.steps}>
+          {steps.map(({ href, label, left }, i) =>
+            i ? (
+              <ButtonLink key={href} href={`${base}/${href}`}>
+                {label}
+              </ButtonLink>
+            ) : (
+              <NextLink key={href} href={`${base}/${href}`} left={left}>
+                {label}
+              </NextLink>
+            ),
+          )}
+          <ButtonLink href={`${base}/grid`}>See everything in the grid</ButtonLink>
+        </div>
+      </div>
+    </div>
   );
 }

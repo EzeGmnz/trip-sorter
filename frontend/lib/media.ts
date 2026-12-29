@@ -180,6 +180,24 @@ export function highlights(items: Item[], me: number, wanted: number): Item[] {
   return chosen.sort(byTime);
 }
 
+/** The photo that stands for some of the trip: a favorite, and one of the shape it's shown in if there is any, so little of it is cut off. */
+export function coverOf(items: Item[], me: number, tall = false): Item | undefined {
+  const best = highlights(items, me, 12);
+  const liked = (m: Item) => ["share", "album"].indexOf(decision(m, me) ?? "") + 1 || 3;
+  return best.sort((a, b) => liked(a) - liked(b) || Number(a.h > a.w !== tall) - Number(b.h > b.w !== tall))[0] ?? items[0];
+}
+
+/** An order where any first few come from all over, because a phone only has room for a few. */
+export function spread<T>(all: T[]): T[] {
+  // Half way first, then the quarters, then what's between those.
+  const place = (i: number) => {
+    let at = 0;
+    for (let n = i, part = 0.5; n; n >>= 1, part /= 2) if (n & 1) at += part;
+    return at;
+  };
+  return all.map((one, i) => ({ one, at: place(i) })).sort((a, b) => a.at - b.at).map(({ one }) => one);
+}
+
 export function sharpest(items: Item[]): number | null {
   const rated = items.filter((i) => i.sharp !== null).sort((a, b) => b.sharp! - a.sharp!);
   return rated.length > 1 && rated[0].sharp! > rated[1].sharp! ? rated[0].id : null;

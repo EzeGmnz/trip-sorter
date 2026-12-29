@@ -1,3 +1,5 @@
+import type { Color } from "./color";
+
 export type Choice = "share" | "album" | "maybe" | "reject";
 export type Votes = Record<string, Choice>;
 export type Box = [number, number, number, number];
@@ -49,12 +51,14 @@ export type Item = {
   live: boolean;
   /** Seconds into its clip, when a frame was picked over the photo itself. */
   frame: number | null;
+  /** What color it is. Nothing while that isn't known. */
+  color: Color | null;
   /** The choice, rotation and frame the folders were made from. Nothing if the trip isn't finished or it isn't known. */
   made: [Choice | "", number, number | null] | null;
 };
 
 /** What turning a photo or picking a frame can change. */
-export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "faces" | "soft" | "guessed" | "unsure" | "frame">;
+export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "faces" | "soft" | "guessed" | "unsure" | "frame" | "color">;
 /** A Live Photo's frames, by their seconds into the clip. */
 export type Frames = { at: number[]; size: [number, number]; main: [number, number]; frame: number | null };
 
@@ -121,12 +125,13 @@ export type Folder = { folders: { id: string; name: string }[]; /** Directly in 
 /** What AirDrop brought together that isn't in a trip yet. */
 export type Delivery = { from: number; to: number; at: string; count: number };
 export type AirDrop = { folder: string; deliveries: Delivery[] };
-export type TripRow = { id: number; name: string; total: number; cover: number | null; cover_v: number; finished: boolean };
+export type TripRow = { id: number; name: string; total: number; /** How many this person still has to look at. */ left: number; cover: Turned | null; finished: boolean };
 export type Trip = {
   id: number;
   name: string;
   mode: Mode;
   finished: boolean;
+  /** The color of its cover, for every page of the trip. */ color: Color | null;
   album_url: string;
   album_verified: boolean;
   /** Photos and videos that can be sorted by now. */ ready: number;
@@ -142,7 +147,7 @@ export type Named = { id: number; name: string };
 export type Found = Named & { media: number; faces: number[] };
 export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<Job, "state" | "done" | "total" | "error"> | null };
 /** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
-export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; /** What Apple calls where it was. */ near: string; /** Why these are together, by the way they were found. */ why: "" | "place" | "days" | "break" | "base" | "time"; photos: { id: number; v: number }[] };
+export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; /** What Apple calls where it was. */ near: string; /** Why these are together, by the way they were found. */ why: "" | "place" | "days" | "break" | "base" | "time"; photos: { id: number; v: number; color: Color | null }[] };
 export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; /** Cameras whose clock was off, by how many minutes behind. */ clocks: { camera: string; minutes: number }[]; job: Pick<Job, "state" | "error"> | null };
 /** A spot on a map in pixels from its top left corner. `lent` of its photos borrowed their place from another. */
 export type MapPin = { x: number; y: number; parts: number[]; count: number; lent: number };

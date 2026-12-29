@@ -1,5 +1,8 @@
 import { fileUrl, type Item } from "./api";
 
+/** Where to cut a photo that has to fill a space of another shape, so the face or the subject stays in view. */
+export const keepInView = ({ face }: Pick<Item, "face">) => (face ? `${Math.round((face[0] + face[2] / 2) * 100)}% ${Math.round((face[1] + face[3] / 2) * 100)}%` : undefined);
+
 /** The longest side of each size the Mac makes. */
 const LARGE = 2048;
 export const PHONE = 1440;

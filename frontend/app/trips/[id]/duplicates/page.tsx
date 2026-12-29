@@ -12,6 +12,7 @@ import { Empty, ErrorNote, Loading } from "@/components/States";
 import { TurnButtons } from "@/components/TurnButtons";
 import { Button, ButtonLink, IconButton, IconLink, Segmented } from "@/components/ui";
 import { api, fileUrl, type Item, type SetUndo } from "@/lib/api";
+import { toneStyle } from "@/lib/color";
 import type { Outcome } from "@/lib/compare";
 import { describeResult, isOver, keptIn, mark, play, startDuel, type Duel } from "@/lib/duel";
 import { useLoupe } from "@/lib/fit";
@@ -307,17 +308,17 @@ export default function DuplicatesPage() {
   );
   const steps = single && place.past.length > 0;
   const undoButton = (!visiting || steps) && (
-    <IconButton aria-label={steps ? "Undo the last pick" : "Undo the last set"} aria-keyshortcuts="z" disabled={(!history.length && !steps) || busy} onClick={pressed(undo)}>
+    <IconButton className="over" aria-label={steps ? "Undo the last pick" : "Undo the last set"} aria-keyshortcuts="z" disabled={(!history.length && !steps) || busy} onClick={pressed(undo)}>
       <UndoIcon />
     </IconButton>
   );
   const backButton = !visiting && (
-    <IconButton aria-label="Previous set" disabled={at === 0} onClick={() => go(at - 1)}>
+    <IconButton className="over" aria-label="Previous set" disabled={at === 0} onClick={() => go(at - 1)}>
       <BackIcon />
     </IconButton>
   );
   const nextButton = !visiting && group && (
-    <IconButton aria-label={group.resolved ? "Next set" : "Skip this set"} onClick={() => go(at + 1)}>
+    <IconButton className="over" aria-label={group.resolved ? "Next set" : "Skip this set"} onClick={() => go(at + 1)}>
       <NextIcon />
     </IconButton>
   );
@@ -355,27 +356,29 @@ export default function DuplicatesPage() {
   );
 
   return (
-    <main className={styles.screen}>
+    <main className={styles.screen} data-tone style={toneStyle((group?.items[0] ?? trip)?.color)}>
       <header className={styles.top}>
         {visiting ? (
-          <IconButton className="glass" onClick={leave} aria-label="Back to sorting">
+          <IconButton className="over" onClick={leave} aria-label="Back to sorting">
             <BackIcon />
           </IconButton>
         ) : (
-          <IconLink className="glass" href={`/trips/${id}`} aria-label="Back to trip">
+          <IconLink className="over" href={`/trips/${id}`} aria-label="Back to trip">
             <BackIcon />
           </IconLink>
         )}
-        <h1>Similar</h1>
-        <SaveStatus />
-        {!visiting && !!list?.length && at < list.length && (
-          <span className={styles.progress}>
-            {number(at + 1)} of {number(list.length)}
-          </span>
-        )}
+        <div className={styles.title}>
+          <h1>Similar</h1>
+          {!visiting && !!list?.length && at < list.length && (
+            <span className={styles.progress}>
+              {number(at + 1)} of {number(list.length)}
+            </span>
+          )}
+          <SaveStatus />
+        </div>
         {group && (
           <IconButton
-            className="glass"
+            className="over"
             aria-label={loupe ? "Compare next to each other" : "Compare with the loupe"}
             aria-pressed={loupe}
             onClick={pressed(() => {
@@ -388,7 +391,7 @@ export default function DuplicatesPage() {
           </IconButton>
         )}
         {group && !loupe && !single && (
-          <IconButton className="glass" aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"} aria-pressed={zoomed} onClick={pressed(zoom)}>
+          <IconButton className="over" aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"} aria-pressed={zoomed} onClick={pressed(zoom)}>
             <ZoomIcon />
           </IconButton>
         )}
@@ -415,7 +418,7 @@ export default function DuplicatesPage() {
                 Undo the last set
               </Button>
             )}
-            <ButtonLink kind="primary" href={`/trips/${id}`}>
+            <ButtonLink kind="primary" big href={`/trips/${id}`}>
               Back to trip
             </ButtonLink>
           </Empty>
@@ -515,7 +518,7 @@ export default function DuplicatesPage() {
             Reject all
           </Button>
           <Button kind="primary" className={styles.confirm} disabled={!keep.length || busy} onClick={() => confirm(keep)}>
-            {keep.length ? describeResult(keep.length, rejected) : "Choose what to keep"}
+            {keep.length ? describeResult(keep.length, rejected) : "Press the ones to keep"}
           </Button>
           {nextButton}
         </footer>

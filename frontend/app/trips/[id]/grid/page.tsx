@@ -2,30 +2,32 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type CSSProperties, type ReactNode } from "react";
 import { useSession } from "@/components/App";
 import { ChoiceBar, numberChoice, pressed, release } from "@/components/ChoiceBar";
 import { Dialog } from "@/components/Dialog";
 import { Download } from "@/components/Download";
 import { ChoiceTabs, FilterParts } from "@/components/FilterBar";
-import { FilterPanel } from "@/components/FilterPanel";
+import { Facet, FilterPanel } from "@/components/FilterPanel";
 import { FramePicker } from "@/components/FramePicker";
 import { PartPicker } from "@/components/PartPicker";
 import { PhotoMap } from "@/components/PhotoMap";
-import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SmallerIcon, UndoIcon, WholeIcon } from "@/components/Icons";
+import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SelectIcon, SmallerIcon, UndoIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
 import { ItemPicture, Shot, toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { TurnButtons } from "@/components/TurnButtons";
-import { Button, IconButton } from "@/components/ui";
+import { ContactStrip } from "@/components/ContactStrip";
+import { Button, IconButton, Segmented } from "@/components/ui";
 import { fileUrl, type Choice, type Item } from "@/lib/api";
 import { applyFilter, describeFilter, EVERYTHING, filterQuery, reviewFlags, similarGroups, TO_SORT, type ReviewFlag } from "@/lib/filter";
-import { clock, count, dayName, duration, number } from "@/lib/format";
-import { ARROWS, neighbor, SIZES, useTiles } from "@/lib/grid";
+import { toneStyle } from "@/lib/color";
+import { clock, count, dayName, duration, number, shortDay } from "@/lib/format";
+import { ARROWS, neighbor, shapeOf, SIZES, useTiles } from "@/lib/grid";
 import { GLIDE } from "@/lib/motion";
 import { poster } from "@/lib/picture";
 import { hasModifier, isUndo, nameOf, useFilter, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { byDay, CHOICES, decision, differs, isKept, opinions, ORDERS, ownVote, undoing, untouched, type Step } from "@/lib/media";
+import { byDay, CHOICES, coverOf, decision, differs, isKept, opinions, ORDERS, ownVote, undoing, untouched, type Step } from "@/lib/media";
 import { useLiveView } from "@/lib/view";
 import { WHOLE } from "@/lib/zoom";
 import styles from "./grid.module.css";
@@ -57,7 +59,7 @@ const Tile = memo(function Tile({ item, choice, note, selected, focusable }: Til
     <button aria-label={label} aria-pressed={selected} tabIndex={focusable ? 0 : -1} data-choice={choice ?? undefined}>
       {item.error ? <span className={styles.broken}>{item.file}</span> : <ItemPicture item={item} name="thumb" alt="" lazy />}
       {choice && (
-        <span className={styles.badge} data-choice={choice}>
+        <span className={styles.tag} data-choice={choice}>
           <ChoiceIcon choice={choice} />
         </span>
       )}
@@ -73,8 +75,8 @@ const Tile = memo(function Tile({ item, choice, note, selected, focusable }: Til
 });
 
 type DayProps = {
-  title: string;
-  /** The parts of the trip these are from. */ parts: string;
+  /** The parts of the trip these are from, or the day itself. */ title: string;
+  about: string;
   items: Item[];
   me: number;
   /** Which review list this is, to say what others chose. */ review?: ReviewFlag;
@@ -86,7 +88,7 @@ type DayProps = {
 
 const sameDay = (a: DayProps, b: DayProps) =>
   a.title === b.title &&
-  a.parts === b.parts &&
+  a.about === b.about &&
   a.me === b.me &&
   a.review === b.review &&
   a.selecting === b.selecting &&
@@ -97,32 +99,35 @@ const sameDay = (a: DayProps, b: DayProps) =>
   a.items.every((m, i) => m === b.items[i]);
 
 /** Draws again only when something in it changed, which keeps thousands of photos quick to sort. */
-const Day = memo(function Day({ title, parts, items, me, review, selecting, selected, focusId, moving }: DayProps) {
+const Day = memo(function Day({ title, about, items, me, review, selecting, selected, focusId, moving }: DayProps) {
   const chosen = new Set(selected.split(",").map(Number));
   const usable = items.filter((m) => !m.error);
   return (
-    <section className={styles.day}>
+    <section className={styles.day} data-tone style={toneStyle(coverOf(usable, me)?.color)}>
       <header>
-        <h2>
-          {title}
-          {parts && <span className="muted">{parts}</span>}
-        </h2>
-        {selecting && usable.length > 0 && (
-          <Button kind="text" data-day={usable.map((m) => m.id).join()}>
-            {usable.every((m) => chosen.has(m.id)) ? "Deselect" : "Select"} {title === ORDERS.soft ? "all" : "day"}
-          </Button>
-        )}
+        <div>
+          <h2 className="display">{title}</h2>
+          <p>
+            {about}
+            {selecting && usable.length > 0 && (
+              <Button kind="text" data-day={usable.map((m) => m.id).join()}>
+                {usable.every((m) => chosen.has(m.id)) ? "Deselect" : "Select"} {title === ORDERS.soft ? "all" : "day"}
+              </Button>
+            )}
+          </p>
+          <ContactStrip className={styles.strip} items={usable} me={me} />
+        </div>
       </header>
       <ul className={styles.grid}>
         <Moving on={moving}>
           {items.map((item) => {
             const tile = <Tile item={item} choice={decision(item, me)} note={review && whoChose(item, me, review)} selected={selecting && !item.error ? chosen.has(item.id) : undefined} focusable={item.id === focusId} />;
             return moving ? (
-              <motion.li key={item.id} className={styles.tile} data-id={item.id} layout="position" exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.14 } }} transition={GLIDE}>
+              <motion.li key={item.id} className={styles.tile} style={shaped(item)} data-id={item.id} layout="position" exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.14 } }} transition={GLIDE}>
                 {tile}
               </motion.li>
             ) : (
-              <li key={item.id} className={styles.tile} data-id={item.id}>
+              <li key={item.id} className={styles.tile} style={shaped(item)} data-id={item.id}>
                 {tile}
               </li>
             );
@@ -132,6 +137,9 @@ const Day = memo(function Day({ title, parts, items, me, review, selecting, sele
     </section>
   );
 }, sameDay);
+
+/** Every row is one height, so a tile's width follows from its shape. */
+const shaped = (item: Item) => ({ "--shape": shapeOf(item) }) as CSSProperties;
 
 const Moving = ({ on, children }: { on: boolean; children: ReactNode }) =>
   on ? (
@@ -163,7 +171,7 @@ export default function GridPage() {
   // Thousands of tiles can take a moment to appear. The filters stay quick meanwhile.
   const drawn = useDeferredValue(visible);
   // By sharpness, neighbors come from different days.
-  const days = useMemo(() => (filter.order === "soft" ? (drawn.length ? [{ title: ORDERS.soft, items: drawn }] : []) : byDay(drawn).map(({ day, items: shots }) => ({ title: dayName(day), items: shots }))), [drawn, filter.order]);
+  const days = useMemo(() => (filter.order === "soft" ? (drawn.length ? [{ day: "", title: ORDERS.soft, items: drawn }] : []) : byDay(drawn).map(({ day, items: shots }) => ({ day, title: "", items: shots }))), [drawn, filter.order]);
   const tiles = useTiles();
 
   const [filtering, setFiltering] = useState(false);
@@ -308,22 +316,11 @@ export default function GridPage() {
     else if (e.key === "-") tiles.resize(-1);
     else if (e.key === "+" || e.key === "=") tiles.resize(1);
     else if (ARROWS.includes(e.key) && focusId !== undefined) {
-      const rows = list.current?.querySelector("ul");
-      const columns = rows ? getComputedStyle(rows).gridTemplateColumns.split(" ").length : 1;
       // The first press shows where you are instead of moving on from an unseen place.
       const onTile = (e.target as HTMLElement).closest("li[data-id]");
       const at = drawn.findIndex((m) => m.id === focusId);
-      const next =
-        drawn[
-          onTile
-            ? neighbor(
-                days.map((d) => d.items.length),
-                at,
-                e.key,
-                columns,
-              )
-            : at
-        ];
+      const boxes = () => [...list.current!.querySelectorAll<HTMLElement>("li[data-id]")].map((li) => li.getBoundingClientRect()).map(({ x, y, width: w }) => ({ x, y, w }));
+      const next = drawn[onTile ? neighbor(boxes(), at, e.key) : at];
       setFocused(next.id);
       focusTile(next.id);
     } else if (e.key === "f") setFiltering(!filtering);
@@ -345,30 +342,26 @@ export default function GridPage() {
   const clear = () => change((now) => ({ ...EVERYTHING, order: now.order }));
 
   return (
-    <div className={styles.page} data-panel={filtering || undefined} data-bar={selecting || undefined}>
+    <div className={styles.page} data-tone style={toneStyle(trip?.color)} data-panel={filtering || undefined}>
       <Page
         title="Grid"
         back={{ href: `/trips/${id}`, label: "trip" }}
         wide
         nav={{ trip: id, on: "Grid" }}
+        color={trip?.color}
         action={
           items && (
             <>
-              {!selecting && history.length > 0 && (
-                <IconButton
-                  className="glass"
-                  aria-label="Undo"
-                  aria-keyshortcuts="z"
-                  onClick={(e) => {
-                    release(e);
-                    undo();
-                  }}
-                >
-                  <UndoIcon />
+              {selecting ? (
+                <button className="chip" onClick={stopSelecting}>
+                  Done
+                </button>
+              ) : (
+                <IconButton className="over" aria-label="Select" onClick={() => setSelecting(true)}>
+                  <SelectIcon />
                 </IconButton>
               )}
-              <Button className="glass" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? "Done" : "Select"}</Button>
-              <IconButton className="glass" aria-label="Filters" onClick={() => setFiltering(!filtering)} aria-expanded={filtering} aria-keyshortcuts="f">
+              <IconButton className="over" aria-label="Filters" onClick={() => setFiltering(!filtering)} aria-expanded={filtering} aria-keyshortcuts="f">
                 <FilterIcon />
               </IconButton>
             </>
@@ -377,27 +370,14 @@ export default function GridPage() {
       >
         {!items && (error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading photos" />)}
         {items && (
-          <div className={styles.toolbar}>
-            <div className={styles.summary}>
-              <p className="muted">{count(visible.length, "item")}</p>
-              <FilterParts filter={filter} sources={trip?.sources ?? []} people={trip?.who ?? []} parts={trip?.parts ?? []} change={change} onClear={clear} />
-              <div className={styles.view} role="group" aria-label="View">
-                <IconButton aria-label="Show whole photos" aria-pressed={tiles.whole} onClick={pressed(() => tiles.toggleWhole())}>
-                  <WholeIcon />
-                </IconButton>
-                <IconButton aria-label="Smaller photos" aria-keyshortcuts="-" disabled={tiles.size === 0} onClick={pressed(() => tiles.resize(-1))}>
-                  <SmallerIcon />
-                </IconButton>
-                <IconButton aria-label="Larger photos" aria-keyshortcuts="+" disabled={tiles.size === SIZES.length - 1} onClick={pressed(() => tiles.resize(1))}>
-                  <LargerIcon />
-                </IconButton>
-              </div>
-              {usable.length > 0 && !selecting && (
-                <Link className={styles.sort} href={`/trips/${id}/sort${key === "choice=todo" ? "" : `?${filterQuery(filter, TO_SORT)}`}`}>
-                  Sort these
-                </Link>
-              )}
-            </div>
+          <div className={styles.toolbar} data-filtered={!!summary || undefined}>
+            <p>{count(visible.length, "item")}</p>
+            <FilterParts filter={filter} sources={trip?.sources ?? []} people={trip?.who ?? []} parts={trip?.parts ?? []} change={change} onClear={clear} />
+            {usable.length > 0 && !selecting && (
+              <Link className="chip" href={`/trips/${id}/sort${key === "choice=todo" ? "" : `?${filterQuery(filter, TO_SORT)}`}`}>
+                Sort these
+              </Link>
+            )}
           </div>
         )}
         {items && !visible.length && (
@@ -414,12 +394,12 @@ export default function GridPage() {
         )}
         {/* The tiles inside are buttons. This only gathers their clicks. */}
         {items && (
-          <div ref={list} onClick={press} className={styles.photos} data-whole={tiles.whole || undefined} style={tiles.style}>
-            {days.map(({ title, items: shots }, i) => (
+          <div ref={list} onClick={press} className={styles.photos} data-square={tiles.square || undefined} style={tiles.style}>
+            {days.map(({ day, title, items: shots }, i) => (
               <Day
-                key={`${title}-${i}`}
-                title={title}
-                parts={partsOf(shots)}
+                key={`${day}-${i}`}
+                title={title || partsOf(shots) || shortDay(day, true)}
+                about={title ? "Every day together" : `${partsOf(shots) ? shortDay(day, true) : dayName(day)}, ${number(shots.length)}`}
                 items={shots}
                 me={me.id}
                 review={review}
@@ -442,6 +422,17 @@ export default function GridPage() {
 
       {items && !selecting && (
         <div className={styles.tabs}>
+          {history.length > 0 && (
+            <button className={`chip ${styles.undo}`} aria-keyshortcuts="z"
+              onClick={(e) => {
+                release(e);
+                undo();
+              }}
+            >
+              <UndoIcon />
+              Undo
+            </button>
+          )}
           <ChoiceTabs items={items} filter={filter} viewer={viewer} change={change} />
         </div>
       )}
@@ -509,7 +500,27 @@ export default function GridPage() {
             atRest={!summary}
             onClear={clear}
             onClose={() => setFiltering(false)}
-          />
+          >
+            <Facet name="Photos">
+              <div className={styles.view}>
+                <Segmented
+                  label="Shape in the grid"
+                  value={tiles.square ? "square" : "whole"}
+                  onChange={(shape) => tiles.setSquare(shape === "square")}
+                  options={[
+                    { value: "whole", label: "Whole" },
+                    { value: "square", label: "Squares" },
+                  ]}
+                />
+                <IconButton className={styles.size} aria-label="Smaller photos" aria-keyshortcuts="-" disabled={tiles.size === 0} onClick={pressed(() => tiles.resize(-1))}>
+                  <SmallerIcon />
+                </IconButton>
+                <IconButton className={styles.size} aria-label="Larger photos" aria-keyshortcuts="+" disabled={tiles.size === SIZES.length - 1} onClick={pressed(() => tiles.resize(1))}>
+                  <LargerIcon />
+                </IconButton>
+              </div>
+            </Facet>
+          </FilterPanel>
         )}
       </AnimatePresence>
 
@@ -594,7 +605,7 @@ function Detail({ trip, owner, mappable, item, choice, others, place, onTurn, fi
   if (framing) return <FramePicker trip={trip} item={item} onClose={() => setFraming(false)} />;
   if (mapping) return <PhotoMap trip={trip} item={item} onClose={() => setMapping(false)} />;
   return (
-    <Dialog title={item.file} onClose={onClose} full>
+    <Dialog title={item.file} onClose={onClose} full color={item.color}>
       <div className={styles.detail}>
         <header>
           <IconButton onClick={onClose} aria-label="Close" data-autofocus>

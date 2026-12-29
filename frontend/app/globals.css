@@ -1,19 +1,16 @@
 :root {
   color-scheme: dark;
-  --stage: #0b0b0c;
-  --background: #0b0b0c;
-  --surface: #1c1c1e;
-  --raised: #2c2c2f;
-  --line: rgb(245 245 246 / 0.1);
-  --edge: rgb(245 245 246 / 0.24);
-  --text: #f5f5f6;
-  --muted: #a5a6ab;
-  /* Controls over photos. The tint is what keeps white readable over a bright sky, so it can't go lower than this. */
-  --glass: rgb(20 21 23 / 0.6);
-  --glass-blur: blur(24px) saturate(1.6);
-  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.14);
-  /* The selected one. Solid, because a lighter tint would take white below 4.5:1. */
-  --glass-on: #48484c;
+  /* Without a photo's color. `lib/color.ts` works out the same ones from a photo, and a test keeps the two alike. */
+  --tone-background: #141414;
+  --tone-surface: #242424;
+  --tone-raised: #373737;
+  --tone-hover: #424242;
+  --tone-band: #4a4a4a;
+  --tone-muted: #bebebe;
+  --tone-soft: #dbdbdb;
+  --text: #ffffff;
+  --line: rgb(255 255 255 / 0.14);
+  --edge: rgb(255 255 255 / 0.3);
   --accent: #a9c8f0;
   --on-light: #141414;
   --danger: #ff9b8a;
@@ -21,10 +18,12 @@
   --maybe: #d6d8db;
   --share: #ffcf66;
   --album: #8fe0ac;
-  --unsorted: #4a4a4a;
   --quick: 160ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Names of trips and places, page titles and large numbers. Every iPhone and Mac has it. */
+  --display: "Avenir Next Condensed", "Avenir Next", system-ui, sans-serif;
   --round: 16px;
+  --card: 20px;
   --panel: 0px;
   --sheet: 0px;
   --safe-top: env(safe-area-inset-top, 0px);
@@ -33,19 +32,39 @@
   --safe-left: env(safe-area-inset-left, 0px);
 }
 
-/* Someone who asked for less transparency or more contrast gets solid controls. */
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :root {
-    --glass: #1c1c1e;
-    --glass-blur: none;
-    --rim: inset 0 0 0 1px rgb(255 255 255 / 0.4);
-    --glass-on: #4a4a4e;
+/* An area with the color of a photo or a place. Everything in it follows. */
+:root,
+[data-tone] {
+  --background: var(--tone-background);
+  --stage: var(--tone-background);
+  --surface: var(--tone-surface);
+  --raised: var(--tone-raised);
+  --hover: var(--tone-hover);
+  --band: var(--tone-band);
+  --muted: var(--tone-muted);
+  --soft: var(--tone-soft);
+}
+
+/* Someone who asked for more contrast gets black and white, whatever the photo is. */
+@media (prefers-contrast: more) {
+  :root,
+  [data-tone] {
+    --background: #000000;
+    --stage: #000000;
+    --surface: #101010;
+    --raised: #262626;
+    --hover: #333333;
+    --band: #1a1a1a;
+    --muted: #e4e4e4;
+    --soft: #ffffff;
+    --line: rgb(255 255 255 / 0.5);
+    --edge: rgb(255 255 255 / 0.7);
   }
 }
 
 /* Room for the filters, beside the photos or below them. */
 [data-panel] {
-  --panel: 320px;
+  --panel: 340px;
 }
 
 @media (max-height: 560px) {
@@ -118,17 +137,23 @@ ol {
   list-style: none;
 }
 
+h1,
+.display {
+  font-family: var(--display);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
 h1 {
-  font-size: 28px;
+  font-size: 34px;
   line-height: 36px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
 }
 
 h2 {
-  font-size: 16px;
+  font-size: 19px;
   line-height: 24px;
-  font-weight: 600;
+  font-weight: 650;
 }
 
 strong {
@@ -154,10 +179,16 @@ button {
   outline-offset: 2px;
 }
 
+/* The whole width and height of a page, in the color of its trip. */
+.ground {
+  min-height: 100dvh;
+  background: var(--background);
+}
+
 .page {
   max-width: 680px;
   margin: 0 auto;
-  padding: calc(12px + var(--safe-top)) calc(20px + var(--safe-right)) calc(40px + var(--safe-bottom)) calc(20px + var(--safe-left));
+  padding: 0 calc(20px + var(--safe-right)) calc(40px + var(--safe-bottom)) calc(20px + var(--safe-left));
 }
 
 .page.medium {
@@ -168,63 +199,41 @@ button {
   max-width: 1440px;
 }
 
+/* As wide as the window, for pages that place everything themselves. */
+.page.full {
+  max-width: none;
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.page.full > .page-header {
+  margin: 0;
+}
+
+/* The same on every page: the way back, the title and what can be done, always in view. */
 .page-header {
+  position: sticky;
+  z-index: 6;
+  top: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 56px;
-  margin-bottom: 16px;
+  min-height: calc(72px + var(--safe-top));
+  margin: 0 -20px 8px;
+  padding: calc(12px + var(--safe-top)) 12px 12px;
+  background: var(--background);
 }
 
 .page-header h1 {
   flex: 1;
   min-width: 0;
+  padding-left: 4px;
   overflow-wrap: anywhere;
 }
 
-.page-header > a.icon {
-  margin-left: -12px;
-}
-
-/* A page of a trip. Its title and controls float, and what's under them scrolls by. */
+/* One of a trip's main pages, with the way around at hand. */
 .page.trip {
-  padding-top: calc(80px + var(--safe-top));
-  padding-bottom: calc(112px + var(--safe-bottom));
-}
-
-.page.trip > .page-header {
-  position: fixed;
-  z-index: 6;
-  top: calc(12px + var(--safe-top));
-  right: calc(12px + var(--safe-right) + var(--panel));
-  left: calc(12px + var(--safe-left));
-  min-height: 48px;
-  margin: 0;
-  pointer-events: none;
-}
-
-.page.trip > .page-header > * {
-  pointer-events: auto;
-}
-
-.page.trip > .page-header > a.icon {
-  margin: 0;
-}
-
-.page.trip > .page-header > h1 {
-  flex: 0 1 auto;
-  margin-right: auto;
-  overflow: hidden;
-  letter-spacing: 0;
-}
-
-.page.trip.covered {
-  max-width: none;
-  padding: 0;
-}
-
-.page.trip.covered > .page-header {
-  justify-content: space-between;
+  padding-bottom: calc(108px + var(--safe-bottom));
 }
 
 @media (min-width: 900px) {
@@ -237,8 +246,8 @@ button {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   padding: 0;
   border: 0;
   border-radius: var(--round);
@@ -247,68 +256,61 @@ button {
   cursor: pointer;
 }
 
-/* Only for what floats over photos. Text on it is always white, and color is for a choice that was made. */
-.glass {
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: var(--rim);
-  color: #fff;
+/* For what's over a photo or stands on its own. Always solid, so it can be read over anything. */
+.over {
+  background: var(--surface);
+  color: var(--text);
 }
 
-.glass.button,
-.glass.icon,
-.glass.text-button {
-  background: var(--glass);
-  color: #fff;
-}
-
-.icon.glass {
-  width: 48px;
-  height: 48px;
-  border-radius: 24px;
-}
-
-/* Its symbol fades and the glass stays, so it never looks like a hole in the photo. */
-.icon.glass:disabled {
+/* Its symbol fades and the rest stays, so it never looks like a hole in the photo. */
+.icon.over:disabled {
   opacity: 1;
 }
 
-.icon.glass:disabled > svg {
+.icon.over:disabled > svg {
   opacity: 0.4;
 }
 
-.icon.glass[aria-pressed="true"],
-.icon.glass[aria-expanded="true"] {
-  background: var(--text);
+.icon.over[aria-pressed="true"],
+.icon.over[aria-expanded="true"] {
+  background: var(--soft);
   color: var(--on-light);
 }
 
-.pill {
-  display: flex;
+/* A few words over a photo, or a small control with words. */
+.chip {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 48px;
-  padding: 0 18px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 24px;
-  font-size: 15px;
+  border-radius: var(--round);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
   line-height: 20px;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
 }
 
+button.chip {
+  cursor: pointer;
+}
+
 /* Every control answers a press the same way. */
 .icon,
-.button {
+.button,
+.chip {
   transition:
     transform 90ms var(--ease),
     background-color 90ms var(--ease);
 }
 
 .icon:active:not(:disabled),
-.button:active:not(:disabled) {
+.button:active:not(:disabled),
+button.chip:active:not(:disabled) {
   transform: scale(0.96);
 }
 
@@ -325,10 +327,10 @@ button {
   min-height: 48px;
   padding: 8px 20px;
   border: 0;
-  border-radius: 28px;
+  border-radius: var(--round);
   background: var(--raised);
   color: var(--text);
-  font-weight: 550;
+  font-weight: 600;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
@@ -352,32 +354,44 @@ button {
 
 .button.big {
   width: 100%;
-  min-height: 56px;
-  font-size: 17px;
+  min-height: 64px;
+  padding: 8px 24px;
+  border-radius: var(--card);
+  font-size: 19px;
+}
+
+/* The one thing to do next, with what's left of it at the end. */
+.button.next {
+  justify-content: space-between;
+  text-align: left;
+}
+
+.button.next > small {
+  color: #4a4a4a;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 @media (hover: hover) {
-  .icon:not(.glass):hover:not(:disabled) {
-    background: var(--raised);
-  }
-
-  .icon.glass:not([aria-pressed="true"], [aria-expanded="true"]):hover:not(:disabled) {
-    background: rgb(44 44 47 / 0.8);
+  .icon:hover:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]),
+  .chip:is(a, button):hover:not(:disabled) {
+    background: var(--hover);
   }
 
   .button:not(.primary, .danger):hover:not(:disabled) {
-    background: #3a3a3e;
+    background: var(--hover);
   }
 
   .button.primary:hover:not(:disabled) {
-    background: #ffffff;
+    background: var(--soft);
   }
 }
 
 /* A group of rows that each lead somewhere. */
 .list {
   overflow: hidden;
-  border-radius: var(--round);
+  border-radius: var(--card);
   background: var(--surface);
 }
 
@@ -453,9 +467,10 @@ button {
   width: 100%;
   min-height: 48px;
   padding: 8px 12px;
-  border: 1px solid #7a7a80;
+  border: 1px solid #8c8c8c;
   border-radius: 14px;
-  background: var(--stage);
+  background: var(--background);
+  color: var(--text);
 }
 
 .field {
@@ -476,12 +491,20 @@ button {
 }
 
 .state h2 {
-  font-size: 20px;
-  line-height: 28px;
+  font-family: var(--display);
+  font-size: 44px;
+  line-height: 44px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 
 .state p {
   max-width: 40ch;
+}
+
+.state .button.big {
+  max-width: 400px;
 }
 
 .loading {
@@ -518,6 +541,7 @@ button {
   color: var(--share);
   font-size: 13px;
   line-height: 20px;
+  font-weight: 600;
 }
 
 .save-status:empty {
@@ -531,7 +555,7 @@ dialog {
   max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
   padding: 0;
   border: 0;
-  border-radius: 28px;
+  border-radius: 24px;
   background: var(--surface);
   color: var(--text);
   overscroll-behavior: contain;
@@ -548,8 +572,13 @@ dialog::backdrop {
 }
 
 .dialog-body > h2 {
-  font-size: 20px;
-  line-height: 28px;
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 30px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .dialog-actions {
@@ -582,7 +611,7 @@ dialog.full .dialog-body {
     width: 100%;
     max-width: none;
     margin: auto 0 0;
-    border-radius: 28px 28px 0 0;
+    border-radius: 24px 24px 0 0;
   }
 
   dialog:not(.full) .dialog-body {
@@ -597,20 +626,21 @@ dialog.full .dialog-body {
 progress {
   display: block;
   width: 100%;
-  height: 4px;
+  height: 8px;
   border: 0;
-  border-radius: 2px;
+  border-radius: 4px;
   overflow: hidden;
-  background: var(--line);
+  background: var(--raised);
   appearance: none;
 }
 
 progress::-webkit-progress-bar {
-  background: var(--line);
+  background: var(--raised);
 }
 
 progress::-webkit-progress-value {
-  background: var(--text);
+  border-radius: 4px;
+  background: var(--album);
 }
 
 .problems {
@@ -651,4 +681,9 @@ progress::-webkit-progress-value {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }

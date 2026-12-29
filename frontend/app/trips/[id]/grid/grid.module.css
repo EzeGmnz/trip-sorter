@@ -1,100 +1,147 @@
 .page {
-  padding-right: var(--panel);
-  padding-bottom: var(--sheet);
+  --side: 260px;
 }
 
-.page[data-bar] {
-  padding-bottom: 144px;
+.page main {
+  max-width: none;
+  padding: 0 0 calc(96px + var(--safe-bottom));
+}
+
+/* On a phone the buttons float over the places as they go by. The title is only read out. */
+.page main > header {
+  position: fixed;
+  right: var(--panel);
+  left: 0;
+  margin: 0;
+  background: none;
+  pointer-events: none;
+}
+
+.page main > header > * {
+  pointer-events: auto;
+}
+
+.page main > header h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.page main > header > :global(.save-status) {
+  padding: 6px 12px;
+  border-radius: var(--round);
+  background: var(--background);
+}
+
+.page main > header > :first-child {
+  margin-right: auto;
 }
 
 .toolbar {
-  margin-bottom: 8px;
-}
-
-/* Floats above the way around on a phone, and at the bottom on a Mac. */
-.tabs {
-  composes: glass from global;
-  position: fixed;
-  z-index: 5;
-  right: calc(12px + var(--safe-right) + var(--panel));
-  bottom: calc(84px + var(--safe-bottom));
-  left: calc(12px + var(--safe-left));
-  width: fit-content;
-  max-width: calc(100% - 24px);
-  margin: 0 auto;
-  padding: 2px;
-  overflow: hidden;
-  border-radius: 24px;
-}
-
-.summary {
   display: flex;
   align-items: center;
-  gap: 0 16px;
-  min-height: 48px;
+  gap: 6px;
+  min-height: calc(72px + var(--safe-top));
+  padding: calc(12px + var(--safe-top)) 124px 12px 72px;
 }
 
-.summary p {
+.toolbar > p {
   flex: none;
+  font-weight: 650;
 }
 
-.view {
-  display: flex;
+.toolbar > a {
   flex: none;
   margin-left: auto;
 }
 
-.view button {
-  color: var(--muted);
+/* The buttons beside it leave no room for more. */
+.toolbar[data-filtered] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 24px 8px;
+  padding-right: 12px;
+  padding-left: 12px;
 }
 
-.view button[aria-pressed="true"] {
-  background: var(--raised);
-  color: var(--text);
+.toolbar[data-filtered] > p {
+  grid-column: 1 / -1;
+  padding: 11px 0 1px 60px;
 }
 
-.sort {
-  flex: none;
-  padding: 12px 0;
-  text-underline-offset: 4px;
+.toolbar[data-filtered] > a {
+  grid-column: 2;
+}
+
+.toolbar:not([data-filtered]) > a {
+  display: none;
 }
 
 .day {
-  margin-bottom: 32px;
+  background: var(--background);
 }
 
-@media (max-width: 559px) {
-  .tabs {
-    width: auto;
-    max-width: none;
-  }
+.day > header {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  display: grid;
+  align-content: center;
+  min-height: calc(72px + var(--safe-top));
+  padding: calc(8px + var(--safe-top)) 128px 8px 72px;
+  background: var(--band);
 }
 
-.day h2 span {
-  display: block;
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 400;
+.day h2 {
+  font-size: 28px;
+  line-height: 27px;
+  overflow-wrap: anywhere;
 }
 
-.day header {
+.day header p {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 44px;
+  gap: 12px;
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 20px;
 }
 
+.day header p button {
+  min-height: 44px;
+  margin: -12px 0;
+}
+
+.strip {
+  display: none;
+}
+
+/* Photos in their own shapes, in rows as wide as the page. Each grows as much as it's wide, so a row stays one height. */
 .grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), 100%), 1fr));
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px 0;
+}
+
+/* The last row isn't stretched. */
+.grid::after {
+  content: "";
+  flex: 1000 1 0;
 }
 
 .tile {
-  aspect-ratio: 1;
+  flex: var(--shape) 1 calc(var(--shape) * var(--row));
+  max-width: 100%;
+  aspect-ratio: var(--shape);
   content-visibility: auto;
-  scroll-margin: 80px 0 200px;
+  scroll-margin: calc(84px + var(--safe-top)) 0 calc(200px + var(--safe-bottom));
+}
+
+.photos[data-square] .tile {
+  --shape: 1 !important;
 }
 
 .tile button {
@@ -104,13 +151,14 @@
   height: 100%;
   padding: 0;
   border: 0;
-  background: var(--raised);
+  background: var(--surface);
   overflow: hidden;
   cursor: pointer;
 }
 
 .tile button:focus-visible {
-  outline-offset: -2px;
+  outline-offset: -4px;
+  outline-width: 4px;
 }
 
 .tile img {
@@ -120,69 +168,90 @@
   object-fit: cover;
 }
 
-.photos[data-whole] .tile img {
-  object-fit: contain;
-}
-
 .tile button[data-choice="reject"] img {
-  opacity: 0.35;
+  opacity: 0.32;
 }
 
-.tile button[aria-pressed="true"] {
-  outline: 4px solid var(--accent);
-  outline-offset: -4px;
+.tile button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 5px var(--accent);
 }
 
-.badge,
+.tag,
 .selected {
   position: absolute;
-  right: 8px;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
+  width: 28px;
+  height: 28px;
 }
 
-.badge {
-  bottom: 8px;
-  background: var(--stage);
-  color: var(--choice);
+.tag {
+  bottom: 0;
+  left: 0;
+  border-radius: 0 10px 0 0;
+  background: var(--choice);
+  color: var(--on-light);
+}
+
+.tag svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tag[data-choice="reject"] {
+  background: var(--background);
+  color: var(--reject);
 }
 
 .selected {
-  top: 8px;
+  top: 0;
+  right: 0;
+  border-radius: 0 0 0 10px;
   background: var(--accent);
   color: var(--on-light);
 }
 
 .time {
   position: absolute;
-  left: 8px;
-  bottom: 8px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--stage);
+  right: 0;
+  bottom: 0;
+  padding: 0 8px;
+  border-radius: 10px 0 0;
+  background: var(--background);
+  color: var(--text);
   font-size: 13px;
-  line-height: 24px;
+  line-height: 26px;
+  font-weight: 600;
 }
 
 .note {
   position: absolute;
-  inset: auto 4px 4px;
-  padding: 0 4px;
+  inset: auto 0 0;
+  padding: 0 6px 0 34px;
   overflow: hidden;
-  border-radius: 4px;
-  background: var(--stage);
+  background: var(--background);
+  color: var(--text);
   font-size: 13px;
-  line-height: 24px;
-  text-align: center;
+  line-height: 28px;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tile button:has(.note) .badge {
-  bottom: 32px;
+.tile button:not([data-choice]) .note {
+  padding-left: 8px;
+}
+
+.tile button:has(.note) .tag {
+  z-index: 1;
+  border-radius: 0;
+}
+
+.tile button:has(.note) .time {
+  bottom: 28px;
 }
 
 .broken {
@@ -196,21 +265,27 @@
   overflow-wrap: anywhere;
 }
 
+/* What was chosen, along the bottom, and what a press shows. */
+.tabs,
 .bar {
   position: fixed;
-  z-index: 5;
-  inset: auto var(--panel) 0 0;
-  padding: 4px calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
-  border-radius: 28px 28px 0 0;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  z-index: 6;
+  right: var(--panel);
+  bottom: 0;
+  left: 0;
+  padding: 8px calc(8px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(8px + var(--safe-left));
+  background: var(--background);
 }
 
-/* One layer of glass is enough. */
-.bar > [role="group"] {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+.undo {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 10px);
+  background: var(--background);
+}
+
+.bar {
+  padding-top: 0;
 }
 
 .bar > div:first-child {
@@ -218,10 +293,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 44px;
-  max-width: 560px;
+  min-height: 52px;
+  max-width: 640px;
   margin: 0 auto;
   padding: 0 8px;
+  font-weight: 600;
 }
 
 .tools {
@@ -229,25 +305,43 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  gap: 0 12px;
+  gap: 0 14px;
 }
 
-.tools .icon + .icon {
-  margin-left: -12px;
+.tools > button {
+  min-width: 44px;
 }
 
+.view {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  grid-column: 1 / -1;
+  padding: 4px 0;
+}
+
+.view > :first-child {
+  flex: 1;
+}
+
+.size {
+  background: var(--raised);
+}
+
+/* One photo, open. */
 .detail {
   min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: var(--safe-top) var(--safe-right) calc(4px + var(--safe-bottom)) var(--safe-left);
+  padding: var(--safe-top) var(--safe-right) calc(8px + var(--safe-bottom)) var(--safe-left);
+  background: var(--surface);
 }
 
 .detail header {
   display: flex;
   align-items: center;
-  padding: 0 4px;
+  padding: 8px 8px;
 }
 
 .detail header button:focus-visible {
@@ -259,9 +353,14 @@
   min-width: 0;
   display: flex;
   gap: 0 8px;
+  padding-left: 8px;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
+}
+
+.name > :first-child {
+  font-weight: 600;
 }
 
 /* A long name gives way, so the time and position always fit. */
@@ -275,7 +374,8 @@
 }
 
 .detail > [role="group"] {
-  padding: 8px;
+  flex: none;
+  padding: 10px 12px 0;
 }
 
 .large {
@@ -301,11 +401,11 @@
 }
 
 .detail > :last-child {
-  padding: 0 12px;
+  padding: 4px 12px 0;
 }
 
 .help {
-  min-height: 20px;
+  min-height: 24px;
   text-align: center;
 }
 
@@ -315,45 +415,132 @@
   }
 }
 
-@media (max-width: 760px) {
-  .summary {
-    flex-wrap: wrap;
-  }
-
-  .summary ul {
-    order: -1;
-    flex: 1 0 100%;
-    margin: 4px 0;
-  }
-}
-
-@media (max-width: 760px) and (orientation: portrait) {
-  .page[data-panel] .bar {
+@media (max-width: 899px) {
+  .page nav[aria-label="Around the trip"] {
     display: none;
   }
 }
 
-.page[data-bar] nav {
-  display: none;
-}
-
 @media (max-width: 760px) and (orientation: portrait) {
-  .page[data-panel] .tabs,
-  .page[data-panel] nav {
+  .page {
+    padding-bottom: var(--sheet);
+  }
+
+  .page[data-panel] :is(.bar, .tabs) {
     display: none;
   }
 }
 
+/* On a Mac the title is back, and each place stands beside its photos. */
 @media (min-width: 900px) {
-  .page main {
-    padding-bottom: 96px;
+  .page {
+    padding-right: var(--panel);
   }
 
-  .tabs {
-    bottom: calc(16px + var(--safe-bottom));
+  .page main {
+    padding-bottom: 104px;
+  }
+
+  .page main > header {
+    padding-right: 20px;
+    padding-left: 20px;
+    background: var(--background);
+  }
+
+  .page main > header h1 {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  .toolbar,
+  .toolbar[data-filtered] {
+    display: flex;
+    padding: calc(80px + var(--safe-top)) 20px 12px;
+  }
+
+  .toolbar[data-filtered] > p {
+    padding: 0 10px 0 0;
+  }
+
+  .toolbar:not([data-filtered]) > a {
+    display: inline-flex;
+  }
+
+  .day {
+    display: grid;
+    grid-template-columns: var(--side) minmax(0, 1fr);
+    border-top: 3px solid var(--background);
+    background: var(--band);
+  }
+
+  .day > header {
+    position: static;
+    display: block;
+    min-height: 0;
+    padding: 0;
+    align-content: normal;
+    background: none;
+  }
+
+  .day > header > div {
+    position: sticky;
+    top: calc(72px + var(--safe-top));
+    padding: 20px 20px 24px;
+  }
+
+  .day h2 {
+    font-size: 44px;
+    line-height: 41px;
+  }
+
+  .day header p {
+    flex-wrap: wrap;
+    margin-top: 6px;
+    font-size: 15px;
+  }
+
+  .strip {
+    display: block;
+    height: 28px;
+    margin-top: 14px;
   }
 
   .grid {
-    gap: 4px;
+    align-content: flex-start;
+    padding: 0;
+    background: var(--background);
+  }
+
+  .tabs,
+  .bar {
+    right: calc(var(--panel) + 12px);
+    bottom: 12px;
+    left: 12px;
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 8px;
+    border-radius: 22px;
+  }
+
+  .bar {
+    padding-top: 0;
+  }
+
+  .undo {
+    right: 0;
+  }
+}
+
+/* With the filters beside it, a Mac's window may be too narrow for the names as well. */
+@media (min-width: 900px) and (max-width: 1240px) {
+  .page[data-panel] {
+    --side: 180px;
+  }
+
+  .page[data-panel] .day h2 {
+    font-size: 30px;
+    line-height: 30px;
   }
 }

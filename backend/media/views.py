@@ -133,18 +133,25 @@ def trips(request):
         if Trip.objects.filter(name__iexact=name).exists() or files.photo_dir(Trip(name=name)).exists():
             raise UserError("A trip with that name already exists")
         return {"id": Trip.objects.create(name=name).id}
-    # Someone's own favorites come first, and photos they said no to only when there's nothing else.
-    mine = Vote.objects.filter(person=request.person, media=OuterRef("pk")).values("choice")[:1]
+    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None))).order_by("-id")
+    shown = covers(request.person, rows)
+    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at),
+                       "cover": view_json(shown[t.id]) if t.id in shown else None} for t in rows]}
+
+
+def covers(person, some):
+    """The photo that stands for each of these trips, as one person sees it."""
+    # Their own favorites come first, and photos they said no to only when there's nothing else.
+    mine = Vote.objects.filter(person=person, media=OuterRef("pk")).values("choice")[:1]
     liking = Case(*[When(own=c, then=Value(n)) for n, c in enumerate((Vote.SHARE, Vote.ALBUM, None, Vote.MAYBE, Vote.REJECT)) if c],
                   default=Value(2), output_field=IntegerField())
+    # A cover is wide, and a tall photo would lose most of itself.
+    tall = Q(orientation__lt=5, height__gt=F("width")) | Q(orientation__gte=5, width__gt=F("height"))
     best = (Media.objects.filter(trip=OuterRef("pk"), still=None, analyzed=True, error="").exclude(state=Media.TRASHED)
-            # A cover is wide, and a tall photo would lose most of itself.
-            .annotate(own=Subquery(mine), liking=liking, tall=Q(orientation__lt=5, height__gt=F("width")) | Q(orientation__gte=5, width__gt=F("height")))
-            .order_by("liking", "kind", "tall", "taken_at", "id"))
-    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None)), cover=Subquery(best.values("id")[:1])).order_by("-id")
-    covers = Media.objects.in_bulk([t.cover for t in rows if t.cover])
-    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at),
-                       "cover": view_json(covers[t.cover]) if t.cover else None} for t in rows]}
+            .annotate(own=Subquery(mine), liking=liking, tall=tall).order_by("liking", "kind", "tall", "taken_at", "id"))
+    chosen = dict(some.annotate(cover=Subquery(best.values("id")[:1])).values_list("id", "cover"))
+    found = Media.objects.defer("fingerprint").in_bulk([c for c in chosen.values() if c])
+    return {i: found[c] for i, c in chosen.items() if c in found}
 
 
 @api("GET")
@@ -154,7 +161,9 @@ def trip(request, trip_id):
     # Errors and problems can name folders on the Mac, so only the owner sees them.
     jobs = [{"id": j.id, "kind": j.kind, "state": j.state, "done": j.done, "total": j.total, "message": j.message if owner else "",
              "error": j.error if owner or not j.error else "Something went wrong on the Mac", "result": j.result if owner else {}} for j in t.jobs.order_by("-id")[:12]]
+    cover = covers(request.person, Trip.objects.filter(id=t.id)).get(t.id)
     return {"id": t.id, "name": t.name, "mode": t.mode, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
+            "color": cover.color or None if cover else None,
             "parts": [{"id": i, "name": name} for i, name in splitting.named(t).items()],
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),

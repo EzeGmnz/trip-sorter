@@ -17,6 +17,7 @@ type State = { name: string; path: string; progress?: Progress; first?: boolean;
 const running = (kind: Job["kind"], done: number, total: number): Job => ({ id: 90, kind, state: "running", done, total, message: "", error: "", result: {} });
 const finished = (t: Trip) => {
   Object.assign(t.trip, { finished: true });
+  t.division = { ...t.division, made: t.division.by };
   for (const m of t.items) m.made = [m.votes[1] === "maybe" || (m.votes[1] === "reject" && m.source === 2) ? "" : m.votes[1], m.o, m.frame];
   t.jobs = [{ ...running("finish", 9, 9), state: "done", result: { album: 172, share: 38, rejected: 131, check_crop: 3, problems: [], folder: "/Users/sam/Trip Sorter/Photos/02 Trips/Azores, September" } }];
 };
@@ -35,7 +36,11 @@ const STATES: State[] = [
   { name: "people", path: "/people" },
   { name: "people-invite", path: "/people", then: button(/Connect a device/) },
   { name: "add", path: `${T}/add`, progress: "none", prepare: (t) => { t.items = []; t.sources = []; } },
-  { name: "add-found", path: `${T}/add`, progress: "none", prepare: (t) => { t.items = []; t.sources = []; }, then: button(/Look for/) },
+  { name: "add-found", path: `${T}/add`, progress: "none", prepare: (t) => { t.items = []; t.sources = []; }, then: button(/On a camera or card/) },
+  { name: "add-phone", path: `${T}/add`, then: button(/On a(nother)? phone/) },
+  { name: "add-folder", path: `${T}/add`, then: button(/In a folder on this Mac/) },
+  { name: "add-dropbox", path: `${T}/add`, prepare: (t) => { t.dropbox = { ...t.dropbox, connected: true, name: "sam@example.com" }; }, then: button(/In Dropbox/) },
+  { name: "send", path: "/send?trip=1#x" },
   { name: "add-running", path: `${T}/add`, prepare: (t) => { t.jobs = [running("import", 121, 318)]; } },
   { name: "add-done", path: `${T}/add`, prepare: (t) => { t.jobs = [{ ...running("import", 1, 1), state: "done", result: { added: 104, duplicates: 12, problems: [{ file: "DSC_2210.NEF", problem: "This file couldn't be read from the card." }] } }]; } },
   { name: "trip-empty", path: T, prepare: (t) => { t.items = []; t.sources = []; } },
@@ -69,6 +74,11 @@ const STATES: State[] = [
   { name: "similar-done", path: `${T}/duplicates`, progress: "all" },
   { name: "similar-none", path: `${T}/duplicates`, prepare: (t) => { for (const m of t.items) m.group = null; t.groups = {}; } },
   { name: "compare", path: `${T}/compare` },
+  { name: "split", path: `${T}/sort`, prepare: (t) => { t.withParts(); t.split(); t.decide(187 + 1, 2, "reject"); } },
+  { name: "video", path: `${T}/sort`, prepare: (t) => { t.withParts(); for (const m of t.items) if (m.id === 188) Object.assign(m, { kind: "video", seconds: 12 }); } },
+  { name: "live", path: `${T}/sort`, prepare: (t) => { for (const m of t.items) m.live = true; }, then: button("Choose frame") },
+  { name: "part-picker", path: `${T}/grid`, prepare: (t) => { t.withParts(); }, then: async (p) => { await button("Select")(p); await p.locator("li[data-id] button").nth(1).click(); await button("Part")(p); } },
+  { name: "photo-map", path: `${T}/grid?photo=${idOf("d4-b03")}`, prepare: (t) => { t.withParts(); t.maps[`photo=${idOf("d4-b03")}`] = { minutes: null, pins: [{ x: 200, y: 150, parts: [], count: 1, lent: 0 }] }; }, then: button("Where it was") },
   { name: "compare-none", path: `${T}/compare`, prepare: (t) => { for (const m of t.items) if (m.votes[1] === "maybe") m.votes[1] = "album"; } },
   { name: "who-off", path: `${T}/who` },
   { name: "who-running", path: `${T}/who`, prepare: (t) => { t.finding = { state: "running", done: 120, total: 318, error: "" }; } },
@@ -77,6 +87,7 @@ const STATES: State[] = [
   { name: "who-person", path: `${T}/who`, prepare: (t) => { t.withPeople(); }, then: (p) => p.getByRole("button", { name: /Alba/ }).click() },
   { name: "parts-off", path: `${T}/parts` },
   { name: "parts", path: `${T}/parts`, full: true, prepare: (t) => { t.withParts(); t.parts[3].name = ""; t.parts[4].name = ""; } },
+  { name: "parts-map", path: `${T}/parts`, prepare: (t) => { t.withParts(); t.maps[""] = { pins: [{ x: 90, y: 80, parts: [1], count: 54, lent: 0 }, { x: 180, y: 150, parts: [2, 5], count: 138, lent: 0 }, { x: 300, y: 210, parts: [4], count: 60, lent: 60 }] }; } },
   { name: "parts-edit", path: `${T}/parts`, prepare: (t) => { t.withParts(); }, then: button(/Crater lake/) },
   { name: "finish-early", path: `${T}/finish`, full: true, prepare: (t) => { t.withParts(); } },
   { name: "finish", path: `${T}/finish`, prepare: (t) => { t.withParts(); for (const m of t.items) m.votes[1] ??= m.votes[2] ?? "album"; } },
@@ -123,13 +134,14 @@ for (const [device, options] of Object.entries(SIZES)) {
       await page.waitForTimeout(s.wait ?? 450);
       await page.screenshot({ path: `${out}/${s.name}.${device}.png` });
       if (s.full) {
-        // The whole page in one, with what floats left where it would be on the first screen.
-        const height = await page.evaluate(() => document.documentElement.scrollHeight);
-        await page.evaluate((h) => document.querySelectorAll<HTMLElement>("*").forEach((e) => { const s = getComputedStyle(e); if (/dvh/.test(e.className) || e.matches("a[aria-label='See all photos']")) e.style.height = `${h}px`; void s; }), Math.round(options.viewport.height * (device === "phone" ? 0.46 : 0.56)));
-        await page.setViewportSize({ width: options.viewport.width, height });
-        await page.waitForTimeout(250);
-        await page.screenshot({ path: `${out}/${s.name}.${device}.full.png` });
-        await page.setViewportSize(options.viewport);
+        // The rest of the page, a screen at a time.
+        const more = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight / innerHeight) - 1);
+        for (let i = 1; i <= Math.min(more, 4); i++) {
+          await page.evaluate((n) => scrollTo(0, n * (innerHeight - 130)), i);
+          await page.waitForTimeout(250);
+          await page.screenshot({ path: `${out}/${s.name}.${device}.${i + 1}.png` });
+        }
+        await page.evaluate(() => scrollTo(0, 0));
       }
       found[`${s.name}.${device}`] = await measure(page);
     } catch (e) {

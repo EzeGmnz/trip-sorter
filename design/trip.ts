@@ -4,6 +4,8 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { Choice, Item, TripRow } from "../frontend/lib/api";
 import { Mac } from "../frontend/e2e/mac";
+import type { Color } from "../frontend/lib/color";
+import COLORS from "./photos/colors.json";
 import { SHOTS, sizeOf, type Shot } from "./photos/shots";
 
 const photos = process.env.PHOTOS ?? "/tmp/ts-design/photos";
@@ -58,10 +60,12 @@ export class Trip extends Mac {
         w: w * 4,
         h: h * 4,
         group: e.group,
+        color: (COLORS as Record<string, number[]>)[e.name] as Color,
+        place: true,
         soft: !!e.blur,
         sharp: e.blur ? 0.02 : 0.1 + chance(i + 60) * 0.3,
         faces: e.look === 2 ? 1 : 0,
-        face: e.look === 2 ? [0.4, 0.3, 0.2, 0.2] : null,
+        face: e.look === 2 && !e.round ? [0.38, 0.28, 0.24, 0.26] : null,
         source: i % 3 ? 1 : 2,
         votes: sorted ? { 1: choice, ...(chance(i + 900) < 0.8 && { 2: theirs }) } : i < 230 ? { 2: theirs } : {},
       });
@@ -113,9 +117,10 @@ export class Trip extends Mac {
   }
 }
 
+const cover = (id: number, name: string): TripRow["cover"] => ({ id, v: 1, w: 6000, h: 4000, o: 1, face: null, faces: 0, soft: false, guessed: false, unsure: false, frame: null, color: (COLORS as Record<string, number[]>)[name] as Color });
 export const LIST: TripRow[] = [
-  { id: 1, name: NAME, total: ENTRIES.length, cover: idOf("d4-b03"), cover_v: 1, finished: false },
-  { id: 2, name: "Norway, July", total: 1107, cover: 901, cover_v: 1, finished: true },
-  { id: 3, name: "Cape weekend", total: 142, cover: 902, cover_v: 1, finished: true },
-  { id: 4, name: "New Year at the harbour", total: 86, cover: 903, cover_v: 1, finished: false },
+  { id: 1, name: NAME, total: ENTRIES.length, left: 149, cover: cover(idOf("d4-b03"), "d4-b03"), finished: false },
+  { id: 2, name: "Norway, July", total: 1107, left: 0, cover: cover(901, "c-norway"), finished: true },
+  { id: 3, name: "Cape weekend", total: 142, left: 0, cover: cover(902, "c-coast"), finished: true },
+  { id: 4, name: "New Year at the harbour", total: 86, left: 86, cover: cover(903, "c-town"), finished: false },
 ];
