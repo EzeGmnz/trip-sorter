@@ -12,6 +12,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/still.py`, `media/raw.py` and `media/color.py` - open any photo, find the picture in a RAW, and give HDR and log normal colors.
   - `media/video.py` - opens and converts videos with macOS, or with FFmpeg (`media/ffmpeg.py`, a program of its own) when that can't.
   - `media/pairs.py` - which files in a folder belong together.
+  - `media/stop.py` - stops an import when its owner asks.
   - `media/importer.py` - copies what a source offers, checks it and leaves out duplicates. Also reads folders, cards, USB cameras and Takeout.
   - `media/sources/` - where photos come from, behind one interface. `base.py` says what a source is, `cloud.py` signs in and resumes downloads,
     `phone.py` receives from a phone's browser, `airdrop.py` looks where AirDrop saves, and `lost.py` finds what a phone left out.
@@ -120,6 +121,11 @@ Use throwaway data while developing, never the real library:
   `SOURCES.md` says what each service allows and which to build next.
 - Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real
   HTTP and refuses anything else. Files are compared by their contents before downloading, and with the service's own sum after.
+- The owner can stop an import. `media/stop.py` ends it only at safe points: `check` between chunks, and `Cut` around waiting for a cloud or a camera. Put
+  one of them in anything slow that an import does, and never where a file has its real name but isn't recorded yet. `Stopped` isn't an `Exception`, so
+  handling errors never swallows it. The task goes from `stopping` to `stopped`, also when the app is closed in between: `recover` in `worker.py` finishes it.
+- Stopping removes a half made copy and a half finished download, so importing again starts that one file over. After only an interruption, downloads go on.
+- A phone whose import was stopped waits, and what it sent is kept. Only the owner's "Import again", or a phone that scans a code made later, carries on.
 - `importer.Lost` means the whole source stopped answering. The import fails, what arrived is prepared, and importing again goes on from there.
 - A phone sends from `/send` without being paired. The code it scanned lets it add to one trip for 12 hours and nothing else. The `X-Invite` header holds
   it, and it's after the # in the address, so it's in no log. Pieces are `PUT` as `application/octet-stream`, the only requests besides JSON that are taken.
