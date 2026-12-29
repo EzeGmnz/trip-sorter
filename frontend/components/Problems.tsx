@@ -1,7 +1,10 @@
 "use client";
 
 import type { Problem } from "@/lib/api";
-import { count, howMany } from "@/lib/format";
+import { count } from "@/lib/format";
+
+/** How many files a list of problems is about. */
+export const howMany = (problems: Problem[] = []) => problems.reduce((sum, p) => sum + (p.more ?? 1), 0);
 
 export function Problems({ problems }: { problems: Problem[] }) {
   return (

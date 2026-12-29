@@ -5,11 +5,11 @@ import { useSession } from "@/components/App";
 import { Dialog } from "@/components/Dialog";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
-import { Problems } from "@/components/Problems";
+import { howMany, Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink } from "@/components/ui";
 import { api, type Device, type JobResult, type SourceKind } from "@/lib/api";
-import { count, howMany } from "@/lib/format";
+import { count } from "@/lib/format";
 import { isActive, useAction, useTrip, useTripId } from "@/lib/hooks";
 import styles from "./add.module.css";
 
