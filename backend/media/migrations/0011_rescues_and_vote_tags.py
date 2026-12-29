@@ -34,5 +34,10 @@ class Migration(migrations.Migration):
                 ("person", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="rescues", to="media.person")),
             ],
         ),
+        migrations.AddField(
+            model_name="vote",
+            name="tag",
+            field=models.CharField(blank=True, default="", max_length=40),
+        ),
         migrations.RunPython(remember, migrations.RunPython.noop),
     ]

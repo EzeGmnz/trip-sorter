@@ -15,12 +15,18 @@ class SplitTest(SorterTest):
         self.bring_in()
         self.ids = list(self.trip.media.values_list("id", flat=True))
         deal.hands.clear()
+        self.last = {}
 
     def split(self):
         choices.switch(self.trip, Trip.SPLIT)
 
     def send(self, person, i, choice, **more):
         self.sign_in(person)
+        if not more.get("undo"):
+            # Like the app, which names every choice and says which one an undo takes back.
+            more.setdefault("tag", f"own-{person.id}-{len(self.last)}")
+            self.last[person.id, i] = more["tag"]
+            self.last[len(self.last), 0] = None
         return self.post(f"/api/media/{i}/vote", {"choice": choice, **more}).json()
 
     def swipe(self, person, i, choice, tag=None):
@@ -32,7 +38,7 @@ class SplitTest(SorterTest):
         return self.send(person, i, choice, seen=[Decision.objects.get(media=i).tag], **({"tag": tag} if tag else {}))["split"]
 
     def undo(self, person, i, back=None, choice=None):
-        return self.send(person, i, choice, undo=True, tag=back)["split"]
+        return self.send(person, i, choice, undo=True, tag=back, seen=[self.last.get((person.id, i), "never")])["split"]
 
     def decided(self):
         self.trip.refresh_from_db()
@@ -121,8 +127,64 @@ class SplitTest(SorterTest):
         """Two choices and an undo made offline go out as one, so the first is only known from the undo."""
         a = self.ids[0]
         self.split()
-        self.assertFalse(self.undo(self.friend, a, "t1", "album")["kept"])
+        self.assertFalse(self.send(self.friend, a, "album", undo=True, tag="t1", seen=["t1", "t2"], **{"from": None})["split"]["kept"])
+        self.assertEqual(Vote.objects.get().choice, "album")
         self.assertEqual((self.decided(), Decision.objects.get().tag), ({a: "album"}, "t1"))
+
+    def test_an_undo_never_reaches_a_newer_choice(self):
+        """The same person on two devices. The first one's undo was on its way when they chose again on the other."""
+        for mode in (Trip.SPLIT, Trip.EVERYONE):
+            choices.switch(self.trip, mode)
+            for i, (before, undone) in zip(self.ids, (("album", "reject"), ("reject", "album"), (None, "reject"), ("album", "maybe"))):
+                with self.subTest(mode=mode, before=before, undone=undone):
+                    Vote.objects.all().delete()
+                    Decision.objects.all().delete()
+                    if before:
+                        self.send(self.owner, i, before, tag="t0")
+                    self.send(self.owner, i, undone, tag="t1", seen=["t0"])
+                    self.send(self.owner, i, "share", tag="t2", seen=["t1", "t0"])
+                    for _ in range(2):
+                        self.send(self.owner, i, before, undo=True, tag="t0" if before and mode == Trip.SPLIT else None, seen=["t1"])
+                        self.assertEqual((self.decided()[i], Vote.objects.get().choice), ("share", "share"))
+                    # The undo of that one works, and so do the ones before it, one by one and when the answer got lost.
+                    for _ in range(2):
+                        self.send(self.owner, i, undone, undo=True, tag="t1" if undone != "maybe" and mode == Trip.SPLIT else None, seen=["t2"])
+                        self.assertEqual(Vote.objects.get().choice, undone)
+                    self.send(self.owner, i, before, undo=True, tag="t0" if before and mode == Trip.SPLIT else None, seen=["t1"])
+                    self.assertEqual(list(Vote.objects.values_list("choice", flat=True)), [before] if before else [])
+                    self.assertEqual(self.decided().get(i), before)
+
+    def test_an_undo_of_choices_that_never_got_here(self):
+        """They waited together, so only the undo arrives. It says what there was before them, and counts if that's still so."""
+        a, b, *_ = self.ids
+        for mode in (Trip.SPLIT, Trip.EVERYONE):
+            choices.switch(self.trip, mode)
+            for i, newer in ((a, False), (b, True)):
+                with self.subTest(mode=mode, newer=newer):
+                    self.send(self.owner, i, "share", tag=f"{mode}-0", seen=[d.tag for d in Decision.objects.filter(media=i)])
+                    if newer:
+                        self.send(self.owner, i, "reject", tag=f"{mode}-n", seen=[f"{mode}-0"])
+                    self.send(self.owner, i, "album", undo=True, tag=f"{mode}-1" if mode == Trip.SPLIT else None, seen=[f"{mode}-0", f"{mode}-1", f"{mode}-2"], **{"from": "share"})
+                    self.assertEqual((self.decided()[i], Vote.objects.get(media=i).choice), ("reject", "reject") if newer else ("album", "album"))
+
+    def test_clearing_a_vote_can_be_undone(self):
+        a = self.ids[0]
+        for mode in (Trip.EVERYONE, Trip.SPLIT):
+            choices.switch(self.trip, mode)
+            Decision.objects.all().delete()
+            self.send(self.owner, a, "album", tag="t1")
+            self.send(self.owner, a, None, tag="t2", seen=["t1"])
+            self.assertEqual(self.decided(), {})
+            self.send(self.owner, a, "album", undo=True, tag="t1" if mode == Trip.SPLIT else None, seen=["t2"], **{"from": None})
+            self.assertEqual((self.decided(), Vote.objects.get().choice), ({a: "album"}, "album"))
+
+    def test_a_choice_that_arrives_again_after_a_newer_one(self):
+        a = self.ids[0]
+        self.split()
+        self.swipe(self.owner, a, "reject", "t1")
+        self.change(self.owner, a, "share", "t2")
+        self.swipe(self.owner, a, "reject", "t1")
+        self.assertEqual((self.decided(), Vote.objects.get().choice), ({a: "share"}, "share"))
 
     def test_a_vote_that_lost_can_still_be_taken_back(self):
         """Or the owner's No would go on counting as their agreement."""
@@ -365,7 +427,7 @@ class SplitTest(SorterTest):
         self.assertEqual((self.trash(), space.usage(self.trip)["rejected_unconfirmed"]), (0, 1))
         # Undoing a change of mind isn't a second look.
         self.send(self.owner, b, "album")
-        self.send(self.owner, b, "reject", undo=True)
+        self.send(self.owner, b, "reject", undo=True, seen=[self.last[self.owner.id, b]])
         self.assertEqual(self.trash(), 0)
         # Nor is it up to anyone but the two of them.
         self.send(Person.objects.create(name="Third"), b, "reject")
@@ -432,7 +494,7 @@ class SplitTest(SorterTest):
         for media, steps in zip(self.ids, ([[me, "reject"], [them, "album"], [them, ""]], [[them, "album"], [me, "reject"]], [[me, "reject"], [them, "share"]], [[me, "album"], [them, "reject"]])):
             steps = [[*s, f"t{n}", at] for n, s in enumerate(steps)]
             Decision.objects.create(media_id=media, person_id=steps[-1][0], choice=steps[-1][1], tag=steps[-1][2], decided_at=at, earlier=steps[:-1])
-        import_module("media.migrations.0011_rescue").remember(apps, None)
+        import_module("media.migrations.0011_rescues_and_vote_tags").remember(apps, None)
         self.assertEqual(sorted(Rescue.objects.values_list("media", "person")), [(self.ids[0], them), (self.ids[2], them)])
 
     def test_one_that_is_rescued_while_the_trash_fills_stays(self):

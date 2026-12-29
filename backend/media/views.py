@@ -471,18 +471,19 @@ def settle_group(request, trip_id, group_id):
         kept = [i for i, d in before.items() if d and d["by"] != me]
         current = {i: k["votes"].get(me) for i, k in known.items() if i not in kept}
         new = {i: (c if c == Vote.SHARE else choice) if i in keep else Vote.REJECT for i, c in current.items()}
-        choices.save(request.person, {i: choices.read_change({"choice": c, "seen": [before[i]["tag"]] if before[i] else []}) for i, c in new.items()})
+        made = {i: choices.read_change({"choice": c, "seen": [before[i]["tag"]] if before[i] else []}) for i, c in new.items()}
+        choices.save(request.person, made)
         if request.person.role == Person.OWNER and not kept:
             # Not save(), which would bring back a set that was replaced meanwhile.
             t.groups.filter(id=g.id).update(resolved=True)
-    return {"undo": {"votes": {i: [new[i], current[i]] for i in new}, "tags": {i: before[i] and before[i]["tag"] for i in new}, "resolved": g.resolved}, "kept": kept}
+    return {"undo": {"votes": {i: [new[i], current[i]] for i in new}, "tags": {i: before[i] and before[i]["tag"] for i in new}, "made": {i: c.tag for i, c in made.items()}, "resolved": g.resolved}, "kept": kept}
 
 
 def unsettle(person, trip, group, undo):
     """Put back the choices a set had before, except any that changed again since."""
     changes = {int(i): (new, old) for i, (new, old) in undo["votes"].items()}
-    tags = {int(i): tag for i, tag in undo.get("tags", {}).items()}
-    wanted = {i: choices.read_change({"choice": old, "tag": tags.get(i), "undo": True}) for i, (_, old) in changes.items()}
+    tags, made = ({int(i): tag for i, tag in undo.get(name, {}).items()} for name in ("tags", "made"))
+    wanted = {i: choices.read_change({"choice": old, "tag": tags.get(i), "seen": [made[i]] if i in made else [], "undo": True}) for i, (_, old) in changes.items()}
     with transaction.atomic():
         same = [i for i, c in Vote.objects.filter(person=person, media__trip=trip, media__in=changes).values_list("media_id", "choice") if c == changes[i][0]]
         choices.save(person, {i: wanted[i] for i in same})

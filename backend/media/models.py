@@ -152,6 +152,8 @@ class Vote(models.Model):
     person = models.ForeignKey(Person, models.CASCADE, related_name="votes")
     media = models.ForeignKey(Media, models.CASCADE, related_name="votes")
     choice = models.CharField(max_length=10)
+    # Names this exact choice, so an undo only ever takes back the one it's about. Empty after an undo, and for votes from before there were names.
+    tag = models.CharField(max_length=40, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

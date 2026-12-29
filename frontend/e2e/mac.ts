@@ -211,7 +211,7 @@ export class Mac {
     const now = item.decided;
     if (now !== undefined) {
       const mayReplace = !now || seen.includes(now.tag) || now.tag === tag;
-      if (undo ? now && now.by !== this.me.id && now.tag !== tag : !mayReplace) kept = true;
+      if (undo ? now && now.tag !== tag && (now.by !== this.me.id || !seen.includes(now.tag)) : !mayReplace) kept = true;
       else if (undo) item.decided = tag ? (this.replaced.get(tag) ?? null) : null;
       else if (choice && choice !== "maybe") {
         if (now) this.replaced.set(now.tag, now);
@@ -456,7 +456,7 @@ export class Mac {
         for (const [itemId, [, old]] of Object.entries(undo.votes)) {
           this.save(
             this.items.find((i) => i.id === Number(itemId))!,
-            { choice: old, tag: undo.tags[itemId], undo: true },
+            { choice: old, tag: undo.tags[itemId], seen: [`g${gid}-${itemId}`], undo: true },
           );
         }
         this.groups[gid] = undo.resolved;

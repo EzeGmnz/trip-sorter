@@ -78,7 +78,7 @@ export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "faces" 
 export type Frames = { at: number[]; size: [number, number]; main: [number, number]; frame: number | null };
 
 /** What it takes to undo settling a set of similar shots. Only the Mac reads it. */
-export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; tags: Record<string, string | null>; resolved: boolean };
+export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; tags: Record<string, string | null>; made?: Record<string, string>; resolved: boolean };
 
 export type MediaList = { media: Item[]; groups: Record<string, boolean>; me: number; mode: Mode; revision: number };
 /** What changed since a revision. `full` means the whole list has to be loaded again. `others` are photos someone else is on. */
