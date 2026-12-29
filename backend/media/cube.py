@@ -152,7 +152,7 @@ def says(cube, name):
         found = {takes: at.start() for takes, words in WORDS.items() if (at := re.search(rf"(?<![a-z0-9])(?:{words})(?![a-z])", plain, re.I))}
         if not found:
             continue
-        said = f"{where} “{plain[:140]}”"
+        said = f"{where} “{plain[:140].rstrip('. ')}”"
         # A camera's look says what it takes and then what it gives, like "Apple Log to Rec.709". Said in another way it could mean anything.
         first = min(found, key=found.get)
         into = first in (APPLE, OTHER) and set(found) == {first, REC709} and re.search(r"\bto\b|2|->|→|>", plain[found[first]:found[REC709]])

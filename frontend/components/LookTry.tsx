@@ -36,6 +36,8 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
   const strength = value.follow ? (trip?.strength ?? 100) : value.strength;
   const reason = look && whyNot(look, item);
   const src = look && !reason ? tryUrl(item, look) : undefined;
+  // The ones that can't go on any of these come last.
+  const ordered = [...looks].sort((a, b) => Number(items.every((m) => whyNot(a, m))) - Number(items.every((m) => whyNot(b, m))));
   const it = item.kind === "video" ? "video" : "photo";
   const pick = (id: number | null) => onChange({ id, strength: value.strength || 100 });
   const said = failed && [src, tryUrl(item, null)].includes(failed) ? "This one can't be shown now. If its original is on a drive, connect it and try again." : reason || (src && ready !== src ? "Putting the look on" : held && src ? "Without the look" : "");
@@ -91,7 +93,7 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
         <Option on={!value.follow && value.id === null} src={tryUrl(item, null, true)} onPick={() => pick(null)}>
           No look
         </Option>
-        {looks.map((l) => (
+        {ordered.map((l) => (
           <Option key={l.id} on={!value.follow && value.id === l.id} src={tryUrl(item, whyNot(l, item) ? null : l, true)} faint={!!whyNot(l, item)} onPick={() => pick(l.id)}>
             {l.name}
           </Option>

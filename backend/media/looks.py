@@ -99,6 +99,8 @@ def nearby():
     have, top = set(Lut.objects.values_list("file", flat=True)), settings.INBOX or settings.WORKSPACE
     # The newest first, because older versions of a look often stay around.
     found = sorted((p for p in cubes_in(top) if p.name not in have and p.exists()), key=lambda p: -p.stat().st_mtime)
+    # A look is often kept in more than one place. One of each is enough.
+    found = list({(p.name, p.stat().st_size): p for p in reversed(found)}.values())[::-1]
     return [{"path": str(p), "file": p.name, "folder": str(p.parent.relative_to(top))} for p in found]
 
 

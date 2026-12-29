@@ -4,6 +4,7 @@ const lookOver = "[data-testid=look]";
 
 test("a look is tried on, held away and used for the trip", async ({ page, mac }) => {
   mac.addLook({ name: "Meadow" });
+  for (let i = 0; i < 8; i++) mac.addLook({ takes: "srgb" });
   await page.goto("/trips/1");
   await page.getByRole("link", { name: /^Look/ }).click();
   const looks = page.getByRole("radiogroup", { name: "Look" });
@@ -11,6 +12,8 @@ test("a look is tried on, held away and used for the trip", async ({ page, mac }
   await expect(page.getByRole("button", { name: "The trip has no look" })).toBeDisabled();
 
   await looks.getByRole("radio", { name: "Meadow" }).click();
+  // Many looks scroll in their own row and never make the page wider.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await expect(page.getByText("without HDR, motion or a Live Photo's video")).toBeVisible();
   await expect(page.locator(lookOver)).toHaveCSS("opacity", "1");
   await page.getByRole("button", { name: "70%" }).click();

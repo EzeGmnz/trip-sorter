@@ -94,7 +94,8 @@ class LoadTest(LooksTest):
         self.cube("New.cube")
         self.cube("Trip.cube", folder="Videos/02 Trips/Lisbon")
         self.cube(".Hidden.cube")
-        self.assertEqual({(f["file"], f["folder"]) for f in looks.nearby()}, {("Old.cube", "Videos/90 Archive/Looks"), ("New.cube", "Videos/Lab")})
+        self.cube("New.cube", folder="Videos/Spare")
+        self.assertEqual({(f["file"], f["folder"]) for f in looks.nearby()}, {("Old.cube", "Videos/90 Archive/Looks"), ("New.cube", "Videos/Spare")})
         looks.add(settings.WORKSPACE / "Videos/Lab/New.cube")
         self.assertEqual([f["file"] for f in looks.nearby()], ["Old.cube"])
 

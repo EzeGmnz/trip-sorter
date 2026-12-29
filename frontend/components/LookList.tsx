@@ -134,7 +134,7 @@ function Rename({ look, busy, onName, onClose }: { look: Look; busy: boolean; on
   return (
     <Dialog title="Rename the look" onClose={onClose}>
       <form
-        className="stack"
+        className={styles.rename}
         onSubmit={(e) => {
           e.preventDefault();
           if (name.trim()) onName(name);

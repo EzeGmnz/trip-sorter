@@ -34,3 +34,8 @@
 .nearby + * {
   margin-top: 16px;
 }
+
+.rename {
+  display: grid;
+  gap: 16px;
+}
