@@ -25,6 +25,7 @@ export const DownloadIcon = () => <Icon d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.
 export const SmallerIcon = () => <Icon d="M6 12h12" />;
 export const LargerIcon = () => <Icon d="M12 6v12M6 12h12" />;
 export const SelectIcon = () => <Icon d="M4.5 4.5h15v15h-15zM8.5 12.2l2.4 2.4 4.6-4.8" />;
+export const SearchIcon = () => <Icon d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5" />;
 export const ZoomIcon = () => <Icon d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5M11 8v6M8 11h6" />;
 /** A tall photo that fills the screen, and one that shows whole. */
 export const FillIcon = () => <Icon d="M7 3.5h10v17H7zM12 7v3.5M12 17v-3.5M10.5 8.5L12 7l1.5 1.5M10.5 15.5L12 17l1.5-1.5" />;

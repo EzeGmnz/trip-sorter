@@ -21,10 +21,10 @@ import { Button, ButtonLink, IconButton, IconLink, NextLink } from "@/components
 import { api, fileUrl, type Choice, type Item } from "@/lib/api";
 import { toneStyle } from "@/lib/color";
 import * as decks from "@/lib/deck";
-import { applyFilter, describeFilter, filterQuery, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
+import { applyFilter, describeFilter, filterQuery, orderOf, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
 import { count, number, shortDay } from "@/lib/format";
 import { useBeside, useFill } from "@/lib/fit";
-import { hasModifier, isUndo, nameOf, useFilter, useKeys, useMedia, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
+import { hasModifier, isUndo, nameOf, useFilter, useFound, useKeys, useMedia, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
 import { changedSince, CHOICES, choosing, countChoices, dayOf, decision, groupsOf, isKept, opinions, undoing, untouched, type Step as Made } from "@/lib/media";
 import { nextSteps, type Step as Next } from "@/lib/next";
 import { pictureOf } from "@/lib/picture";
@@ -60,18 +60,20 @@ export default function SortPage() {
   const { filter, change, query, write } = useFilter(`${base}/sort`, TO_SORT);
   const key = filterQuery(filter, TO_SORT);
   const { turn, turnNeighbors, held: turnedHere } = useTurn(id, filter.unsure ? key : null);
-  const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING), held: turnedHere }), [me.id, items, turnedHere]);
+  const { found, looking } = useFound(id, filter.find, trip?.ready);
+  const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING), held: turnedHere, found }), [me.id, items, turnedHere, found]);
   const readable = useMemo(() => (items ?? NOTHING).filter((m) => !m.error), [items]);
   const matching = useMemo(() => applyFilter(readable, filter, viewer), [readable, filter, viewer]);
 
   const [deck, setDeck] = useState<decks.Deck>();
   const [keep, setKeep] = useState<Item>();
-  if (items && deck?.filter !== key && (!split || others)) {
+  if (items && !looking && deck?.filter !== key && (!split || others)) {
     // The address holds the photo someone left from, to compare it with similar ones.
     const left = byId.get(Number(new URLSearchParams(query).get("at")));
     setDeck(decks.newDeck(key, matching, me.id, deck ? keep : left, split ? others : undefined));
   }
-  const cards = useMemo(() => (deck ? decks.deal(matching, deck, me.id, filter.order, byId, split ? others : undefined) : NOTHING), [matching, deck, me.id, filter.order, byId, split, others]);
+  const order = useMemo(() => orderOf(filter, found), [filter, found]);
+  const cards = useMemo(() => (deck && !looking ? decks.deal(matching, deck, me.id, order, byId, split ? others : undefined) : NOTHING), [matching, deck, looking, me.id, order, byId, split, others]);
   const current = cards[0] as Item | undefined;
   if (deck && current && !deck.back && deck.from?.id !== current.id) setDeck({ ...deck, from: current });
   const held = split && deck ? decks.holding(cards, deck, me.id, byId, AHEAD) : NONE;
@@ -228,13 +230,13 @@ export default function SortPage() {
   const similar = current && current.group !== null ? readable.filter((m) => m.group === current.group).length : 0;
   const offerFix = turned && turned.id === current?.id && turned.guessed && turned.turns % 4 !== 0;
   const placeOf = (at: number) => `${shortDay(dayOf(readable[at]), true)}, ${number(at + 1)} of ${number(readable.length)}`;
-  const summary = key.replace(/&?order=\w+/, "") ? describeFilter(filter, trip?.sources, trip?.who, trip?.parts) || "Everything" : "";
+  const summary = key.replace(/&?order=\w+/, "") ? describeFilter(filter, trip?.sources, trip?.who, trip?.parts, trip?.collections) || "Everything" : "";
   const part = current && trip?.parts.find((p) => p.id === current.part)?.name;
 
   // The lesson comes first, and someone else's choice shouldn't be the first thing a new person sees.
   const said = current && !overtaken && !lesson.open ? opinions(current, me.id).map(([person, choice]) => ({ name: nameOf(person), choice })) : [];
   /** Nothing to choose for, so the choices go away. */
-  const done = items ? !!deck && !current : !!error;
+  const done = items ? !!deck && !current && !looking : !!error;
   const notes = current && !lesson.open && (
     <div className={styles.notes}>
       {offerFix && (
@@ -349,7 +351,8 @@ export default function SortPage() {
         )}
         {lesson.open && current && !filtering && <Lesson onClose={lesson.finish} />}
         {!items && (error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading photos" />)}
-        {items && deck && !current && (
+        {items && looking && <Loading label="Looking" />}
+        {items && deck && !current && !looking && (
           <End
             base={base}
             items={readable}
@@ -424,6 +427,7 @@ export default function SortPage() {
             sources={trip?.sources ?? []}
             people={trip?.who ?? []}
             parts={trip?.parts ?? []}
+            collections={trip?.collections ?? []}
             found={cards.length}
             change={narrow}
             atRest={!summary}

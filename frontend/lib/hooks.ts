@@ -1,10 +1,10 @@
 "use client";
 
 import { useParams, usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useSession, type Session } from "@/components/App";
-import { api, messageOf, type Choice, type Item, type PartsAnswer, type Trip, type Turned } from "./api";
-import { filterQuery, parseFilter, type Filter } from "./filter";
+import { api, messageOf, type Choice, type Item, type PartsAnswer, type CollectionsAnswer, type SearchAnswer, type Trip, type Turned } from "./api";
+import { filterQuery, parseFilter, type Filter, type Matches } from "./filter";
 import { EVERY, finger, LiveList } from "./live";
 import { choosing, withChange, type Change, type Step } from "./media";
 import { Store } from "./store";
@@ -61,8 +61,9 @@ export function useLoadWhenVisible(load: () => void) {
   }, [load]);
 }
 
-/** Finding people runs beside everything else, so nothing waits for it. */
-export const isActive = (job: { state: string; kind?: string }) => job.kind !== "faces" && ["queued", "running", "stopping"].includes(job.state);
+/** Finding people and things runs beside everything else, so nothing waits for it. */
+export const isQuiet = (job: { kind?: string }) => job.kind === "faces" || job.kind === "things";
+export const isActive = (job: { state: string; kind?: string }) => !isQuiet(job) && ["queued", "running", "stopping"].includes(job.state);
 
 export function useTrip(id: number) {
   const store = tripStore(id);
@@ -233,6 +234,44 @@ export function useParts(id: number) {
       return answer;
     });
   return { change, busy };
+}
+
+/** Changes what the owner put together under a name. Answers which collection it was, or nothing when it didn't work. */
+export function useCollections(id: number) {
+  const store = mediaStore(id, useSession());
+  const { busy, run } = useAction();
+  const change = (action: "put" | "take" | "name" | "section" | "remove", data: object) =>
+    run(async () => {
+      const answer = await api<CollectionsAnswer>(`trips/${id}/collections`, { action, ...data });
+      await Promise.all([tripStore(id).load(), store.catchUp()]);
+      return answer;
+    });
+  return { change, busy };
+}
+
+const NO_PLACES: ReadonlyMap<number, number> = new Map();
+
+/** Asks the Mac which photos show what these words say. Nothing until it has answered. Only the owner's searches look further than names. */
+export function useFound(id: number, words: string, ready?: number) {
+  const { owner, notify } = useSession();
+  const [answer, setAnswer] = useState<{ found: Matches; on: boolean; left: number }>();
+  // Photos that are looked at meanwhile don't move the ones on screen. Asking again does.
+  const [asked, again] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!words || !owner || ready === undefined) return;
+    let current = true;
+    const show = ({ ids, likely, on, left }: SearchAnswer) => current && setAnswer({ found: { words, places: new Map(ids.map((m, i) => [m, i])), likely }, on, left });
+    api<SearchAnswer>(`trips/${id}/search`, { words }, { timeout: 30000 }).then(show, (e) => {
+      show({ ids: [], likely: 0, on: true, left: 0 });
+      if (current) notify(e);
+    });
+    return () => {
+      current = false;
+    };
+  }, [id, words, owner, ready, asked, notify]);
+  const none = useMemo(() => ({ found: { words, places: NO_PLACES, likely: 0 }, on: false, left: 0 }), [words]);
+  const now = !owner ? none : answer?.found.words === words ? answer : undefined;
+  return { found: words ? now?.found : undefined, on: now?.on ?? true, left: now?.left ?? 0, looking: !!words && !now, again };
 }
 
 /** Picks a look for the trip, or for some of its photos. Answers how many it couldn't go on. */

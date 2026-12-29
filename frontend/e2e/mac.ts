@@ -126,6 +126,7 @@ export class Mac {
       place: false,
       source: 1,
       who: [],
+      in: [],
       part: null,
       votes: {},
       o: 1,

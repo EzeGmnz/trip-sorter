@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { api, type Job } from "@/lib/api";
 import { count, number } from "@/lib/format";
-import { isActive, useAction } from "@/lib/hooks";
+import { isActive, isQuiet, useAction } from "@/lib/hooks";
 import { useSession } from "./App";
 import { Button } from "./ui";
 
@@ -15,6 +15,7 @@ const DOING: Record<Job["kind"], string> = {
   check: "Comparing the camera with this Mac",
   erase: "Deleting from the camera or card",
   faces: "Finding people",
+  things: "Looking at what's in the photos",
   parts: "Finding the parts of the trip",
 };
 
@@ -26,20 +27,21 @@ const FAILED: Record<Job["kind"], string> = {
   check: "The check stopped",
   erase: "Deleting stopped",
   faces: "Finding people stopped",
+  things: "Looking at what's in the photos stopped",
   parts: "Finding the parts of the trip stopped",
 };
 
 /** These follow an import by themselves, so they don't make it old news. */
-const FOLLOW = ["analyze", "faces", "parts"];
+const FOLLOW = ["analyze", "faces", "things", "parts"];
 
 /** Tasks that are running, plus the latest of each kind if it failed, and an import that was stopped until something else is done. */
 export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][] }) {
   const { owner } = useSession();
   const news = jobs.find((j) => !FOLLOW.includes(j.kind));
-  // Finding people has its own page.
+  // Finding people has its own page, and search says itself how far it is.
   const shown = jobs.filter(
     (j) =>
-      j.kind !== "faces" &&
+      !isQuiet(j) &&
       (!kinds || kinds.includes(j.kind)) &&
       (isActive(j) || (j.state === "failed" && jobs.find((k) => k.kind === j.kind) === j) || (owner && j.state === "stopped" && j === news)),
   );

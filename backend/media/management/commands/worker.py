@@ -5,7 +5,7 @@ import traceback
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from media import analysis, faces, files, finish, google, helper, importer, parts, sources, space, stop
+from media import analysis, faces, files, finish, google, helper, importer, parts, search, sources, space, stop
 from media.auth import UserError
 from media.models import Job, Media, Source
 
@@ -39,6 +39,7 @@ def run(job):
         result = analysis.analyze(job.trip, progress)
         parts.later(job.trip)
         faces.later(job.trip)
+        search.later(job.trip)
         return result
     if job.kind == Job.PARTS:
         return parts.find(job.trip, progress, again=job.params.get("again", False))
@@ -95,19 +96,20 @@ def recover():
                 sources.get(source.kind).clear(source)
                 importer.stopped(job)
                 prepare(job)
-    # Nothing is lost when finding people is interrupted, so it just goes on.
-    Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
+    # Nothing is lost when finding people or things is interrupted, so it just goes on.
+    Job.objects.filter(state=Job.RUNNING, kind__in=Job.QUIET).update(state=Job.QUEUED)
     Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")
 
 
 def next_job():
     waiting = Job.objects.filter(state=Job.QUEUED).order_by("id")
-    return waiting.exclude(kind=Job.FACES).first() or waiting.first()
+    return waiting.exclude(kind__in=Job.QUIET).first() or waiting.first()
 
 
-def find_people(job):
-    """Runs beside everything else: it only reads previews, and it goes back in line when another task shows up."""
-    done = faces.find(job.trip, progress_for(job), lambda: Job.objects.filter(state=Job.QUEUED).exclude(kind=Job.FACES).exists())
+def look_quietly(job):
+    """Finds people or things beside everything else: it only reads previews, and it goes back in line when another task shows up."""
+    look = {Job.FACES: faces.find, Job.THINGS: search.learn}[job.kind]
+    done = look(job.trip, progress_for(job), lambda: Job.objects.filter(state=Job.QUEUED).exclude(kind__in=Job.QUIET).exists())
     return (Job.DONE, done) if done else (Job.QUEUED, {})
 
 
@@ -137,8 +139,8 @@ class Command(BaseCommand):
             if not start(job):
                 continue
             try:
-                if job.kind == Job.FACES:
-                    state, result = find_people(job)
+                if job.kind in Job.QUIET:
+                    state, result = look_quietly(job)
                 else:
                     with files.exclusive(wait=True):
                         state, result = Job.DONE, run(job)

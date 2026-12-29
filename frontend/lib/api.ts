@@ -40,6 +40,8 @@ export type Item = {
   part: number | null;
   /** People the owner named who are in it. */
   who: number[];
+  /** Collections it's in. */
+  in: number[];
   votes: Votes;
   /** In a split deck only: the decision everyone shares, or null while there isn't one. */
   decided?: Decided | null;
@@ -121,7 +123,7 @@ export type Lost = { format?: number; clip?: number; place?: number };
 
 export type Job = {
   id: number;
-  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "parts";
+  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "things" | "parts";
   /** Stopping lasts until the Mac notices. Stopped is how it ended, because the owner asked. */
   state: "queued" | "running" | "done" | "failed" | "stopping" | "stopped";
   done: number;
@@ -155,6 +157,7 @@ export type Trip = {
   people: Person[];
   /** People found in the photos, not users of the app. */ who: Named[];
   /** Places and activities, in the order they were visited. */ parts: Named[];
+  /** What the owner put together under a name, like "Portugal tiles". */ collections: Named[];
   /** The parts changed since their albums were last uploaded. */ parts_changed: boolean;
   /** Only the owner knows. */ look: PickedLook | null;
   sources: Source[];
@@ -167,6 +170,13 @@ export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<
 /** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
 export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; /** What Apple calls where it was. */ near: string; /** Why these are together, by the way they were found. */ why: "" | "place" | "days" | "break" | "base" | "time"; photos: { id: number; v: number; color: Color | null }[] };
 export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; /** Cameras whose clock was off, by how many minutes behind. */ clocks: { camera: string; minutes: number }[]; job: Pick<Job, "state" | "error"> | null };
+/** `section` gives it a place of its own in a divided album. */
+export type Collected = Named & { count: number; section: boolean; album: string };
+export type CollectionsAnswer = { collections: Collected[]; /** The one that was just made or changed. */ made: number | null };
+/** Finding photos by what's in them. `left` photos weren't looked at yet, and `size` is what it downloads, in MB. */
+export type SearchStatus = { on: boolean; left: number; size: number; job: Pick<Job, "state" | "done" | "total" | "message" | "error"> | null };
+/** `ids` are all of the trip's photos, best first, and the first `likely` of them probably match. */
+export type SearchAnswer = { on: boolean; ids: number[]; likely: number; left: number };
 /** A spot on a map in pixels from its top left corner. `lent` of its photos borrowed their place from another. */
 export type MapPin = { x: number; y: number; parts: number[]; count: number; lent: number };
 /** A map the Mac drew. There's none when nothing says where it was. */

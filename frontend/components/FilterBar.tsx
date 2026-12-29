@@ -44,9 +44,9 @@ export const ChoiceLinks = ({ counts, href }: { counts: Counts; href: string }) 
 );
 
 /** What else narrows the photos. Each part can be dropped on its own, or everything at once. */
-export function FilterParts({ filter, sources, people, parts: places, change, onClear }: Pick<Props, "filter" | "change"> & { sources: Source[]; people: Named[]; parts: Named[]; onClear: () => void }) {
+export function FilterParts({ filter, sources, people, parts: places, collections, change, onClear }: Pick<Props, "filter" | "change"> & { sources: Source[]; people: Named[]; parts: Named[]; collections: Named[]; onClear: () => void }) {
   const single = filter.choice.length === 1;
-  const parts = filterParts(single ? { ...filter, choice: [] } : filter, sources, people, places);
+  const parts = filterParts(single ? { ...filter, choice: [] } : filter, sources, people, places, collections);
   if (!parts.length) return null;
   return (
     <ul className={styles.parts} aria-label="Active filters">

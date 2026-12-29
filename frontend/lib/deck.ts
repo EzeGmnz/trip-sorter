@@ -1,5 +1,5 @@
 import type { Choice, Item } from "./api";
-import { byOrder, decision, ownVote, type Order } from "./media";
+import { decision, ownVote } from "./media";
 
 /** Where someone is while sorting. It starts again whenever the filter changes. */
 export type Deck = {
@@ -37,12 +37,12 @@ export function newDeck(filter: string, matching: Item[], me: number, keep?: Ite
 }
 
 /** The cards left, top one first. `matching` is already filtered and in order. `others` are photos someone else is on. */
-export function deal(matching: Item[], deck: Deck, me: number, order: Order, byId: Map<number, Item>, others = NOBODY): Item[] {
+export function deal(matching: Item[], deck: Deck, me: number, order: (a: Item, b: Item) => number, byId: Map<number, Item>, others = NOBODY): Item[] {
   // An item can lose its choice again elsewhere, and then it does come back.
   let cards = matching.filter((m) => !m.error && !(deck.passed.has(m.id) && decision(m, me) !== null) && isFree(m, me, others));
   const { from } = deck;
   if (from) {
-    const start = cards.findIndex((m) => byOrder[order](m, from) >= 0);
+    const start = cards.findIndex((m) => order(m, from) >= 0);
     if (start > 0) cards = [...cards.slice(start), ...cards.slice(0, start)];
   }
   // What someone else does never moves the photo on screen.
