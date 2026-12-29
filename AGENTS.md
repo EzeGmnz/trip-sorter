@@ -413,6 +413,8 @@ Use throwaway data while developing, never the real library:
   used to measure) called 1 of 7,819 pairs within groups different. The 3 most alike pairs of different people sharing a photo, all above `SAME`,
   were unclear faces, which is what `CAUTION` is for. Without it 20 more were grouped, and the second recognizer doubted 6 instead of 2.
   With `JOIN` at .5 it called 26 pairs different. Averaging several cuts of a face made strangers more alike too.
+  Small groups have to be more alike (`FEW`), because helmets, caps and sunglasses made strangers one person. In 193 photos of a triathlon that let go
+  of 10 of 12 mixed groups and none of the 16 right ones.
   Bump `METHOD` when results change. It lets go of groups nobody named or corrected and keeps the rest.
 - One person often ends up in a few groups, with sunglasses or from the side. `people_in` says who a group may be as well (`maybe`), and the owner
   joins them. It never does that on its own.
