@@ -140,7 +140,13 @@ export function groupsOf(items: Item[], settled: Record<string, boolean>, me: nu
   }
   return [...groups]
     .filter(([, members]) => members.length > 1)
-    .map(([id, members]) => ({ id, items: members, resolved: owner && members[0].decided === undefined ? !!settled[id] : members.every((m) => ![null, "maybe"].includes(decision(m, me))) }));
+    .map(([id, members]) => {
+      const choices = members.map((m) => decision(m, me));
+      const sorted = !choices.some((c) => c === null || c === "maybe");
+      // Sorting each on its own settles a set as well, unless the owner's album would get the same thing twice. Then it's worth another look.
+      const twice = owner && members[0].decided === undefined && choices.filter(isKept).length > 1;
+      return { id, items: members, resolved: (owner && members[0].decided === undefined && !!settled[id]) || (sorted && !twice) };
+    });
 }
 
 /** Settling a set of similar shots takes one step instead of a swipe for each. */

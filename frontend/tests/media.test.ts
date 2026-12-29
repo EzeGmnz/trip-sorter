@@ -73,6 +73,21 @@ describe("similar shots", () => {
     expect(groupsOf(items, { 9: true }, ME, true)[0].resolved).toBe(true);
   });
 
+  it("are settled once each has a choice, unless the owner kept two of the same", () => {
+    const chosen = (...choices: ("album" | "share" | "reject" | "maybe" | null)[]) =>
+      groupsOf(
+        choices.map((c, i) => make(i + 1, { group: 9, votes: c ? { [ME]: c } : {} })),
+        { 9: false },
+        ME,
+        true,
+      )[0].resolved;
+    expect(chosen("share", "reject", "reject")).toBe(true);
+    expect(chosen("reject", "reject")).toBe(true);
+    expect(chosen("album", "share", "reject")).toBe(false);
+    expect(chosen("album", "maybe")).toBe(false);
+    expect(chosen("album", null)).toBe(false);
+  });
+
   it("knows how many swipes settling them saves", () => {
     expect(swipesSaved(groupsOf(items, {}, ME, true), ME)).toBe(1);
     expect(swipesSaved(groupsOf(items, { 9: true }, ME, true), ME)).toBe(0);

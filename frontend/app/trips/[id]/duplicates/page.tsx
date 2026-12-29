@@ -10,7 +10,7 @@ import { PairView } from "@/components/PairView";
 import { Shot, toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { TurnButtons } from "@/components/TurnButtons";
-import { Button, ButtonLink, IconButton, IconLink, Segmented } from "@/components/ui";
+import { Button, IconButton, IconLink, NextLink, Segmented } from "@/components/ui";
 import { api, fileUrl, type Item, type SetUndo } from "@/lib/api";
 import { toneStyle } from "@/lib/color";
 import type { Outcome } from "@/lib/compare";
@@ -19,6 +19,7 @@ import { useLoupe } from "@/lib/fit";
 import { count, number } from "@/lib/format";
 import { hasModifier, isUndo, nameOf, useAction, useKeys, useMedia, useQuery, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
 import { CHOICES, decision, groupsOf, isKept, sharpest } from "@/lib/media";
+import { nextSteps, stateOf } from "@/lib/next";
 import { spotName, startOf } from "@/lib/loupe";
 import { pictureOf } from "@/lib/picture";
 import { Preloader, type Want } from "@/lib/preload";
@@ -152,10 +153,10 @@ export default function DuplicatesPage() {
 
   const [preloader] = useState(() => new Preloader());
   // The shots of this set in the order they come up, then the next one: its first two, or all of them with the loupe, which shows them together.
-  const next = groups.find((g) => g.id === list?.[at + 1])?.items ?? [];
-  const soon = group ? [...group.items.filter((m) => pair.includes(m)), ...group.items.slice(duel.next), ...next.slice(0, loupe ? next.length : 2)] : [];
+  const coming = groups.find((g) => g.id === list?.[at + 1])?.items ?? [];
+  const soon = group ? [...group.items.filter((m) => pair.includes(m)), ...group.items.slice(duel.next), ...coming.slice(0, loupe ? coming.length : 2)] : [];
   // The Mac takes a moment to make a photo at full size, so the next set's spots are asked for while this one is looked at.
-  const spots = loupe && group && next.length ? next.map((m) => fileUrl(m, spotName(m, startOf(next)))) : [];
+  const spots = loupe && group && coming.length ? coming.map((m) => fileUrl(m, spotName(m, startOf(coming)))) : [];
   const soonKey = [...soon.map((m) => `${m.id}.${m.v}`), ...spots].join();
   const load = useEffectEvent(() =>
     preloader.want([...soon.flatMap((m): Want[] => [{ source: { src: fileUrl(m, "thumb") } }, { source: pictureOf(m), large: true }]), ...spots.map((src): Want => ({ source: { src }, large: true }))]),
@@ -279,6 +280,8 @@ export default function DuplicatesPage() {
     e.preventDefault();
   });
 
+  /** For after the last set. Ones that were skipped are for later. */
+  const [next] = nextSteps({ ...stateOf({ items: items ?? [], groups: settled ?? {}, me: me.id, owner, split, trip }), sets: 0 });
   const rejected = free.length - keep.length;
   const lockedLabel = (item: Item) => `${nameOf(item.decided!.by)}: ${CHOICES[item.decided!.choice].label}`;
   const note = (item: Item) => (isLocked(item) ? lockedLabel(item) : item.id === best ? "Sharpest" : undefined);
@@ -420,9 +423,9 @@ export default function DuplicatesPage() {
                 Undo the last set
               </Button>
             )}
-            <ButtonLink kind="primary" big href={`/trips/${id}`}>
-              Back to trip
-            </ButtonLink>
+            <NextLink href={`/trips/${id}/${next.href}`} left={next.left}>
+              {next.label}
+            </NextLink>
           </Empty>
         )}
         {group && room.w > 0 && single && (

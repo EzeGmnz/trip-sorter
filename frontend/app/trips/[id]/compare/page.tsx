@@ -7,13 +7,14 @@ import { BackIcon, CheckIcon, CloseIcon, NextIcon, UndoIcon, ZoomIcon } from "@/
 import { PairView } from "@/components/PairView";
 import { toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { Button, ButtonLink, IconButton, IconLink } from "@/components/ui";
+import { Button, IconButton, IconLink, NextLink } from "@/components/ui";
 import { fileUrl, type Item } from "@/lib/api";
 import { toneStyle } from "@/lib/color";
 import { makePairs, settle, type Outcome } from "@/lib/compare";
 import { number } from "@/lib/format";
-import { hasModifier, isUndo, useKeys, useMedia, useTripId, useTurn } from "@/lib/hooks";
+import { hasModifier, isUndo, useKeys, useMedia, useTrip, useTripId, useTurn } from "@/lib/hooks";
 import { ownVote, undoing, untouched, type Step } from "@/lib/media";
+import { nextSteps, stateOf } from "@/lib/next";
 import { pictureOf } from "@/lib/picture";
 import { Preloader, type Want } from "@/lib/preload";
 import { useLiveView, useZoomed } from "@/lib/view";
@@ -27,7 +28,8 @@ const KEYS: Record<string, Outcome> = { ArrowLeft: "first", ArrowRight: "second"
 export default function ComparePage() {
   const id = useTripId();
   const { me, owner } = useSession();
-  const { items, byId, split, error, reload, changeAll, chooseAll } = useMedia(id);
+  const { trip } = useTrip(id);
+  const { items, groups, byId, split, error, reload, changeAll, chooseAll } = useMedia(id);
   const { turn } = useTurn(id, null);
   const [pairs, setPairs] = useState<number[][]>();
   const [at, setAt] = useState(0);
@@ -107,6 +109,8 @@ export default function ComparePage() {
   });
 
   const left = items?.filter(waiting).length ?? 0;
+  /** For after the last pair. Ones that were skipped are for later. */
+  const [next] = nextSteps({ ...stateOf({ items: items ?? [], groups: groups ?? {}, me: me.id, owner, split, trip }), unsure: 0 });
   return (
     <main className={styles.screen} data-tone style={toneStyle((pair?.[0] ?? items?.[0])?.color)}>
       <header className={styles.top}>
@@ -133,10 +137,10 @@ export default function ComparePage() {
             <div className="actions">
               {at > 0 && <Button onClick={undo}>Undo the last pair</Button>}
               {left > 0 && <Button onClick={start}>Go through the {number(left)} left</Button>}
-              <ButtonLink kind="primary" big href={`/trips/${id}`}>
-                Back to trip
-              </ButtonLink>
             </div>
+            <NextLink href={`/trips/${id}/${next.href}`} left={next.left}>
+              {next.label}
+            </NextLink>
           </Empty>
         )}
         {!!pair?.length && <PairView items={pair} view={view} onPick={decide} onTurn={(item, turns) => turnOne(item.id, turns)} keepLabel={alone ? "Album" : "Keep"} />}

@@ -25,8 +25,8 @@ import { applyFilter, describeFilter, filterQuery, orderOf, similarGroups, TO_SO
 import { count, number, shortDay } from "@/lib/format";
 import { useBeside, useFill } from "@/lib/fit";
 import { hasModifier, isUndo, nameOf, useFilter, useFound, useKeys, useMedia, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { changedSince, CHOICES, choosing, countChoices, dayOf, decision, groupsOf, isKept, opinions, undoing, untouched, type Step as Made } from "@/lib/media";
-import { nextSteps, type Step as Next } from "@/lib/next";
+import { CHOICES, choosing, countChoices, dayOf, decision, isKept, opinions, undoing, untouched, type Step as Made } from "@/lib/media";
+import { nextSteps, stateOf, type Step as Next } from "@/lib/next";
 import { pictureOf } from "@/lib/picture";
 import { Preloader, type Want } from "@/lib/preload";
 import { collectSettled, type Settled } from "@/lib/sets";
@@ -364,14 +364,7 @@ export default function SortPage() {
             busy={busy}
             owner={owner}
             elsewhere={split && !summary ? readable.filter((m) => !m.decided && !(owner && m.stuck)).length : 0}
-            steps={nextSteps({
-              counts: { ...counts, todo: 0 },
-              sets: groupsOf(readable, groups!, me.id, owner).filter((g) => !g.resolved).length,
-              unsure: split ? (owner ? readable.filter((m) => m.stuck).length : 0) : counts.maybe,
-              changed: owner && trip ? changedSince(readable, trip.sources, me.id).length : 0,
-              owner,
-              trip,
-            })}
+            steps={nextSteps({ ...stateOf({ items, groups: groups!, me: me.id, owner, split, trip }), counts: { ...counts, todo: 0 } })}
             onClear={clear}
             onAgain={() => setDeck({ filter: key, passed: new Set() })}
           />

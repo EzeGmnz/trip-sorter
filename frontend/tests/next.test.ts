@@ -27,6 +27,11 @@ describe("the next step of a trip", () => {
     expect(first({ trip: trip(true, true) })).toEqual(["sort?choice=all", "Look through your choices", "3"]);
   });
 
+  it("puts the upload before what was left open on purpose when finishing", () => {
+    const steps = nextSteps({ counts: counts("album"), sets: 2, unsure: 1, changed: 0, owner: true, trip: trip(true) });
+    expect(steps.map((s) => s.href)).toEqual(["finish", "duplicates", "compare", "sort?choice=all"]);
+  });
+
   it("only offers the owner what only the owner can do", () => {
     const steps = nextSteps({ counts: counts("album"), sets: 0, unsure: 0, changed: 2, owner: false, trip: trip(true) });
     expect(steps.map((s) => s.href)).toEqual(["sort?choice=all"]);

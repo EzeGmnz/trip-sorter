@@ -21,8 +21,8 @@ import { NO_PART, NO_PART_NAME } from "@/lib/filter";
 import { count, daysInShort, number, shortDay } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore, lookInWords } from "@/lib/looks";
-import { byDay, changedSince, countChoices, coverOf, dayOf, groupsOf, swipesSaved } from "@/lib/media";
-import { nextSteps } from "@/lib/next";
+import { byDay, countChoices, coverOf, dayOf, groupsOf, swipesSaved } from "@/lib/media";
+import { nextSteps, stateOf } from "@/lib/next";
 import { keepInView, pictureOf } from "@/lib/picture";
 import styles from "./home.module.css";
 
@@ -90,14 +90,11 @@ export default function TripPage() {
       </Page>
     );
 
-  const counts = countChoices(items, me.id);
-  const sets = groupsOf(items, groups, me.id, owner);
-  const open = sets.filter((g) => !g.resolved).length;
-  const saved = swipesSaved(sets, me.id);
+  const state = stateOf({ items, groups, me: me.id, owner, split, trip });
+  const { counts, sets: open, unsure, changed } = state;
+  const saved = swipesSaved(groupsOf(items, groups, me.id, owner), me.id);
   const base = `/trips/${id}`;
   const guesses = readable.filter((m) => m.unsure).length;
-  const changed = owner ? changedSince(readable, trip.sources, me.id).length : 0;
-  const unsure = split ? (owner ? readable.filter((m) => m.stuck).length : 0) : counts.maybe;
 
   if (!counts.total)
     return (
@@ -114,7 +111,7 @@ export default function TripPage() {
       </Page>
     );
 
-  const [next] = nextSteps({ counts, sets: open, unsure, changed, owner, trip });
+  const [next] = nextSteps(state);
   const inParts = bands.some((b) => b.key.startsWith("part-"));
   return (
     <div className="ground" data-tone style={toneStyle(cover?.color ?? trip.color)}>
