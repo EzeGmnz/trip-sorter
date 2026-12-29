@@ -15,6 +15,8 @@ const VOTER: Person = { id: 2, name: "Alex", role: "voter" };
 /** Stands in for the backend: same addresses, same shapes, everything in memory. */
 export class Mac {
   signedIn = true;
+  /** Other trips with the same folder. */
+  sharesFolder: string[] = [];
   offline = false;
   me = OWNER;
   code = "ABCD2345";
@@ -40,11 +42,12 @@ export class Mac {
     removable: 3,
     locked: "",
     later: 0,
+    only_there: 0,
+    rejects_there: 0,
     album_verified: false,
   };
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
-  trashed = 0;
   division: Divisions = {
     by: "",
     made: null,
@@ -208,7 +211,7 @@ export class Mac {
     const now = item.decided;
     if (now !== undefined) {
       const mayReplace = !now || seen.includes(now.tag) || now.tag === tag;
-      if (undo ? now && now.by !== this.me.id && now.tag !== tag : !mayReplace) kept = true;
+      if (undo ? now && now.tag !== tag && (now.by !== this.me.id || !seen.includes(now.tag)) : !mayReplace) kept = true;
       else if (undo) item.decided = tag ? (this.replaced.get(tag) ?? null) : null;
       else if (choice && choice !== "maybe") {
         if (now) this.replaced.set(now.tag, now);
@@ -315,7 +318,7 @@ export class Mac {
       return { ...it, ...(body.action === "undo" && { left: 1 }) };
     }
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();
@@ -408,7 +411,7 @@ export class Mac {
     if (action === "upload") {
       if (!this.trip.finished) return "Finish the trip first";
       this.trip.album_url = this.uploadResult.album_url!;
-      this.trip.album_verified = this.space.album_verified = !this.uploadResult.problems!.length;
+      this.trip.album_verified = this.space.album_verified = !this.uploadResult.problems!.length && !this.uploadResult.processing;
       return { job: this.job("upload", this.uploadResult) };
     }
     if (path === "votes") {
@@ -453,7 +456,7 @@ export class Mac {
         for (const [itemId, [, old]] of Object.entries(undo.votes)) {
           this.save(
             this.items.find((i) => i.id === Number(itemId))!,
-            { choice: old, tag: undo.tags[itemId], undo: true },
+            { choice: old, tag: undo.tags[itemId], seen: [`g${gid}-${itemId}`], undo: true },
           );
         }
         this.groups[gid] = undo.resolved;
@@ -497,7 +500,7 @@ export class Mac {
     if (action === "cleanup") {
       if (!this.space.album_verified) return "Confirm the Google Photos album first";
       if (this.space.locked) return this.space.locked;
-      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0", trashed: this.trashed }) };
+      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0" }) };
       const step = Number(String(body.token).slice(1)) + 1;
       if (body.answer !== (step === 3 ? this.trip.name : "yes")) return "Not confirmed";
       return step === 3 ? { step, job: this.job("erase", { deleted: 3, problems: [] }) } : { step, token: `t${step}` };

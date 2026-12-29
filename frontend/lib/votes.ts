@@ -49,7 +49,7 @@ type Entry = { id: number; key: string; raw: string; saved: Saved };
 const TOGETHER = 200;
 
 /** What the Mac needs to know of a change. */
-const wire = ({ choice, tag, seen, undo }: Change): Change => ({ choice, ...(tag && { tag }), ...(seen?.length && { seen }), ...(undo && { undo }) });
+const wire = ({ choice, tag, seen, undo, from }: Change): Change => ({ choice, ...(tag && { tag }), ...(seen?.length && { seen }), ...(undo && { undo, ...(from !== undefined && { from }) }) });
 
 /**
  * Sends votes in order and keeps each in storage until the Mac confirms it. Several waiting votes go together.
@@ -155,7 +155,8 @@ export class VoteQueue {
     if (!raw) return change;
     const waiting = JSON.parse(raw) as Saved;
     const seen = [...(waiting.seen ?? []), ...(waiting.tag ? [waiting.tag] : []), ...(change.seen ?? [])];
-    return seen.length ? { ...change, seen: [...new Set(seen)] } : change;
+    // Nobody knows if the one that waits got there, so what there was before it is still where this starts.
+    return { ...change, ...(seen.length && { seen: [...new Set(seen)] }), from: waiting.from };
   }
 
   private write(id: number, change: Change) {

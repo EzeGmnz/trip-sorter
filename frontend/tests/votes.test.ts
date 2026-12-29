@@ -309,6 +309,17 @@ describe("vote queue", () => {
       expect(calls[1].change).toEqual({ choice: "reject", tag: "t2", seen: ["t1"] });
     });
 
+    it("says what there was before choices that an undo takes back while they still wait", async () => {
+      const { queue, calls } = setup();
+      queue.push(1, { choice: "maybe", tag: "t0" });
+      queue.push(2, { choice: "album", tag: "t1", from: "share" });
+      queue.push(2, { choice: "reject", tag: "t2", seen: ["t1"], from: "album" });
+      queue.push(2, { choice: "album", tag: "t1", seen: ["t2"], undo: true });
+      calls[0].ok();
+      await settle();
+      expect(calls[1].change).toEqual({ choice: "album", tag: "t1", seen: ["t1", "t2"], undo: true, from: "share" });
+    });
+
     it("keeps what's only for this phone to itself", async () => {
       const { queue, calls } = setup();
       queue.push(1, { choice: "album", tag: "t1", back: { choice: "reject", by: 2, tag: "o1" } });

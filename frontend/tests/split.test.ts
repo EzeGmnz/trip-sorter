@@ -66,6 +66,13 @@ describe("a choice in a split deck", () => {
     expect(untouched(agreed, step)).toBe(true);
   });
 
+  it("can't be undone over a newer choice of one's own from another device", () => {
+    const { step } = choosing(open(1, { votes: { 1: "album" }, decided: by(ME, "album", "t0") }), ME, "reject", "t0");
+    const now = open(1, { votes: { 1: "share" }, decided: by(ME, "share", "t2") });
+    expect(withChange(now, ME, undoing(step), true).decided).toEqual(now.decided);
+    expect([undoing(step).from, undoing({ ...step, choice: null }).from]).toEqual([undefined, null]);
+  });
+
   it("can't be undone once someone changed it", () => {
     const { step } = choosing(open(1), ME, "album");
     expect(untouched(open(1, { decided: by(OTHER, "reject", "later") }), step)).toBe(false);
