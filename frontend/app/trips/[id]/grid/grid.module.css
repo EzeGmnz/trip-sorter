@@ -49,11 +49,13 @@
 
 .toolbar > p {
   flex: none;
-  font-weight: 650;
+  font-weight: 600;
 }
 
-.toolbar > a {
+.toolbar > div {
+  display: flex;
   flex: none;
+  gap: 6px;
   margin-left: auto;
 }
 
@@ -71,11 +73,12 @@
   padding: 11px 0 1px 60px;
 }
 
-.toolbar[data-filtered] > a {
-  grid-column: 2;
+.toolbar[data-filtered] > div {
+  grid-column: 1 / -1;
+  margin-top: -16px;
 }
 
-.toolbar:not([data-filtered]) > a {
+.toolbar:not([data-filtered]) > div {
   display: none;
 }
 
@@ -110,6 +113,8 @@
 }
 
 .day header p button {
+  flex: none;
+  white-space: nowrap;
   min-height: 44px;
   margin: -12px 0;
 }
@@ -281,7 +286,23 @@
   position: absolute;
   right: 12px;
   bottom: calc(100% + 10px);
+  --control: var(--background);
+}
+
+/* Over the photos, where a thumb is. */
+.search {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 12px;
   background: var(--background);
+}
+
+.further {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 20px;
+  text-align: center;
 }
 
 .bar {
@@ -290,30 +311,54 @@
 
 .bar > div:first-child {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 52px;
+  gap: 4px 16px;
+  min-height: 64px;
   max-width: 640px;
   margin: 0 auto;
-  padding: 0 8px;
+  padding: 8px 0;
   font-weight: 600;
 }
 
 .bar p {
   flex: none;
+  padding-left: 8px;
 }
 
-.tools {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0 14px;
-}
-
+/* What else can be done with them, in one panel. */
 .tools > button {
-  min-width: 44px;
+  min-height: 48px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color var(--quick) var(--ease);
+}
+
+.tools > div {
+  flex-grow: 0;
+}
+
+.tools > div button {
+  border-radius: 0;
+}
+
+.tools > div button + button {
+  border-left: 1px solid var(--line);
+}
+
+@media (hover: hover) {
+  .tools > button:hover {
+    background: var(--control-over);
+  }
+}
+
+.tools > button:active:not(:disabled) {
+  background: var(--control-down);
+  color: var(--text);
+  transition: none;
 }
 
 .view {
@@ -326,10 +371,6 @@
 
 .view > :first-child {
   flex: 1;
-}
-
-.size {
-  background: var(--raised);
 }
 
 /* One photo, open. */
@@ -473,8 +514,12 @@
     padding: 0 10px 0 0;
   }
 
-  .toolbar:not([data-filtered]) > a {
-    display: inline-flex;
+  .toolbar[data-filtered] > div {
+    margin-top: 0;
+  }
+
+  .toolbar:not([data-filtered]) > div {
+    display: flex;
   }
 
   .day {
@@ -530,7 +575,7 @@
     max-width: 780px;
     margin: 0 auto;
     padding: 8px;
-    border-radius: 22px;
+    border-radius: calc(var(--round) + 8px);
   }
 
   .bar {
@@ -539,6 +584,10 @@
 
   .undo {
     right: 0;
+  }
+
+  .search {
+    left: 0;
   }
 }
 

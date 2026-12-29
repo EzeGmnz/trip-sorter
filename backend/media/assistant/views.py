@@ -158,7 +158,7 @@ def stop_import(request, trip_id):
     """Stops an import of this trip, whoever started it. What it added stays."""
     t = trip_of(trip_id)
     job = get_object_or_404(Job, id=int(request.data["task"]), trip=t, kind="import")
-    state = stop_job(id=job.id, trip=t)
+    state = stop_job(kind="import", id=job.id, trip=t)
     if job.state in (Job.QUEUED, Job.RUNNING):
         access.note(t, AssistantChange.STOP, source=Source.objects.get(id=job.params["source"]).label)
     return {"task": job.id, "state": state}

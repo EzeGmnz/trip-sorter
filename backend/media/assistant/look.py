@@ -1,7 +1,7 @@
 """What assistants may know. Every answer is built from the names below, so something new in the app stays private until it's added here.
 
 Left out on purpose: votes on photos they haven't chosen for (as for anyone else), who is in a photo and where faces are, coordinates,
-full paths, album links, looks, and anything that gives away a single choice of the owner, like the name of the file a task is on.
+searching by what photos show, collections, full paths, album links, looks, and anything that gives away a single choice of the owner, like the name of the file a task is on.
 """
 import io
 import re
@@ -188,7 +188,7 @@ def trip(t, person, may_change):
     return {"id": t.id, "name": t.name, **progress(t), "your_choices": dict(mine_), "sets_of_similar_shots": len(similar_in(found)),
             "days": [{"day": d, "photos": n} for d, n in sorted(days.items())], **parts(t, may_change),
             "sources": [{"id": s.id, "kind": s.kind, "name": name_of(s.label), "photos": s.media.filter(still=None).count(), "problems": sum(p.get("more", 1) for p in s.skipped)} for s in t.sources.order_by("id")],
-            "tasks": [task(j) for j in t.jobs.exclude(kind=Job.FACES).order_by("-id")[:8]], "finishing": finishing(t), "you_may_change_things": may_change}
+            "tasks": [task(j) for j in t.jobs.exclude(kind__in=Job.QUIET).order_by("-id")[:8]], "finishing": finishing(t), "you_may_change_things": may_change}
 
 
 def parts(t, may_change):

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Choice, Decided, Item } from "@/lib/api";
 import { choose, deal, holding, newDeck, type Deck } from "@/lib/deck";
 import { applyFilter, similarGroups, TO_SORT } from "@/lib/filter";
-import { changedSince, choosing, countChoices, decision, differs, finishPlan, groupsOf, opinions, undoing, untouched, withChange } from "@/lib/media";
+import { byTime, changedSince, choosing, countChoices, decision, differs, finishPlan, groupsOf, opinions, undoing, untouched, withChange } from "@/lib/media";
 import { make } from "./make";
 
 const ME = 1;
@@ -93,7 +93,7 @@ describe("dealing a split deck", () => {
   };
   const cards = (items: Item[], deck: Deck, others: number[] = []) => {
     const p = play(items, others);
-    return deal(p.matching, deck, ME, "oldest", p.byId, p.others).map((m) => m.id);
+    return deal(p.matching, deck, ME, byTime, p.byId, p.others).map((m) => m.id);
   };
 
   it("starts past the photos someone else is on", () => {
@@ -117,11 +117,11 @@ describe("dealing a split deck", () => {
   it("keeps a set of similar shots with whoever started it", () => {
     const items = [open(1, { group: 7 }), open(2), open(3), open(4), open(5, { group: 7 })];
     const { first, byId, matching } = play(items);
-    const left = deal(matching, first, ME, "oldest", byId);
+    const left = deal(matching, first, ME, byTime, byId);
     expect(holding(left, first, ME, byId, 1)).toEqual([1, 2]);
     const next = choose(first, 1, items[1]);
     const voted = items.with(0, { ...items[0], decided: by(ME, "album") });
     const p = play(voted);
-    expect(holding(deal(p.matching, next, ME, "oldest", p.byId), next, ME, p.byId, 1)).toEqual([2, 3, 5]);
+    expect(holding(deal(p.matching, next, ME, byTime, p.byId), next, ME, p.byId, 1)).toEqual([2, 3, 5]);
   });
 });

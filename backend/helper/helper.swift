@@ -1,10 +1,11 @@
-// Gives the Python backend access to Apple's Vision, AVFoundation, MapKit and ImageCaptureCore.
+// Gives the Python backend access to Apple's Vision, AVFoundation, MapKit, WebKit and ImageCaptureCore.
 import AVFoundation
 import AppKit
 import CoreLocation
 import ImageCaptureCore
 import MapKit
 import Vision
+import WebKit
 
 let printLock = NSLock()
 func emit(_ object: [String: Any]) {
@@ -426,6 +427,18 @@ func cameraFree(_ id: String, _ folder: String, _ wanted: Set<String>) -> Never 
     }
 }
 
+// stdin: folders. Says for each if it's in something that Finder shows as one file, like a Photos library, or if that can't be told.
+func packages() {
+    for path in lines() {
+        var at = URL(fileURLWithPath: path), inside = false
+        while at.path != "/" && !inside {
+            inside = (try? at.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? true
+            at.deleteLastPathComponent()
+        }
+        emit(["key": path, "inside": inside])
+    }
+}
+
 // stdin: files to move to the Mac's Trash. Says where each one is then, so it can be put back.
 func trash() {
     for path in lines() {
@@ -491,6 +504,87 @@ func map(_ out: String, _ width: Double, _ height: Double) async throws {
     }])
 }
 
+// MARK: journey-video: opens the page of a journey and writes what it draws, frame by frame, as H.264 that phones and Instagram take.
+
+final class Opened: NSObject, WKNavigationDelegate {
+    var over: ((String?) -> Void)?
+    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { over?(nil) }
+    func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError e: Error) { over?(e.localizedDescription) }
+    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError e: Error) { over?(e.localizedDescription) }
+    func webViewWebContentProcessDidTerminate(_ view: WKWebView) { fail("The page of the journey stopped. Try again.") }
+}
+
+@MainActor func journeyVideo(_ page: String, _ out: String, _ width: Int, _ height: Int, _ dots: Int, _ rate: Int, _ seconds: Double, _ mark: String) async throws {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    // Without this macOS may put a page that nobody sees to sleep.
+    let busy = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Drawing a video")
+    defer { ProcessInfo.processInfo.endActivity(busy) }
+    giveUp(after: 120)
+    let settings = WKWebViewConfiguration()
+    settings.websiteDataStore = .nonPersistent()
+    let opened = Opened(), url = URL(fileURLWithPath: page)
+    func open() async -> WKWebView {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 400), configuration: settings)
+        view.navigationDelegate = opened
+        let problem: String? = await withCheckedContinuation { go in
+            opened.over = { go.resume(returning: $0); opened.over = nil }
+            view.loadFileURL(url, allowingReadAccessTo: url)
+        }
+        if let problem { fail(problem) }
+        return view
+    }
+    var view = await open(), since = Date()
+    let w = width * dots, h = height * dots
+    let writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: out), fileType: .mp4)
+    writer.shouldOptimizeForNetworkUse = true
+    let note = AVMutableMetadataItem()
+    note.identifier = .commonIdentifierSoftware
+    note.value = mark as NSString
+    note.dataType = kCMMetadataBaseDataType_UTF8 as String
+    writer.metadata = [note]
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
+        AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: w * h * rate / 10, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel, AVVideoMaxKeyFrameIntervalKey: rate * 2, AVVideoExpectedSourceFrameRateKey: rate]])
+    input.expectsMediaDataInRealTime = false
+    let frames = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+    writer.add(input)
+    guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+    writer.startSession(atSourceTime: .zero)
+    let total = Int((seconds * Double(rate)).rounded()), colors = CGColorSpace(name: CGColorSpace.sRGB)!
+    for n in 0..<total {
+        // macOS slows a page that nobody sees down to almost nothing after half a minute. A frame only depends on its time, so a new page goes on where the last one was.
+        if Date().timeIntervalSince(since) > 15 { view = await open(); since = Date() }
+        // For each frame, so a long video has all the time it needs.
+        giveUp(after: 120)
+        guard let text = try await view.callAsyncJavaScript("return window.film.frame(at, w, h, dots)", arguments: ["at": Double(n) / Double(rate), "w": width, "h": height, "dots": dots], contentWorld: .page) as? String,
+              let data = Data(base64Encoded: text), let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == w, image.height == h
+        else { fail("A frame of the video couldn't be drawn") }
+        var buffer: CVPixelBuffer?
+        guard let pool = frames.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else { fail("There isn't enough memory for the video") }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let paper = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: colors,
+                              bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        paper?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        // The same numbers players expect of any video, or some show it with other colors.
+        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        while !input.isReadyForMoreMediaData {
+            guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+        guard frames.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(rate))) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        if n % 10 == 0 { emit(["frame": n, "total": total]) }
+    }
+    input.markAsFinished()
+    writer.endSession(atSourceTime: CMTime(value: CMTimeValue(total), timescale: CMTimeScale(rate)))
+    await writer.finishWriting()
+    guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+    emit(["ok": true])
+}
+
 let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
 case "vision": vision()
@@ -503,7 +597,9 @@ case "moments": do { try await moments(a[2], a[3], Int(a[4])!) } catch { fail(er
 case "moment": do { try await moment(a[2], a[3], Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "places": await places()
 case "map": do { try await map(a[2], Double(a[3])!, Double(a[4])!) } catch { fail(error.localizedDescription) }
+case "journey-video": do { try await journeyVideo(a[2], a[3], Int(a[4])!, Int(a[5])!, Int(a[6])!, Int(a[7])!, Double(a[8])!, a[9]) } catch { fail(error.localizedDescription) }
 case "trash": trash()
+case "packages": packages()
 case "camera-list": cameraList()
 case "camera-fetch": let before = imported(); cameraFetch(a[2], a[3]) { !known($0, before) }
 case "camera-check": let only = lines(); cameraFetch(a[2], a[3]) { only.contains(sized($0)) }

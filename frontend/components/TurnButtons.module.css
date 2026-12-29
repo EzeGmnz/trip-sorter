@@ -8,12 +8,8 @@
   height: 48px;
 }
 
-.floating {
-  display: flex;
-  gap: 8px;
-}
-
 .corners {
+  --control: var(--background);
   position: absolute;
   z-index: 4;
   right: 8px;
@@ -25,6 +21,5 @@
 }
 
 .corners button {
-  background: var(--background);
   pointer-events: auto;
 }

@@ -13,6 +13,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/video.py` - opens and converts videos with macOS, or with FFmpeg (`media/ffmpeg.py`, a program of its own) when that can't.
   - `media/pairs.py` - which files in a folder belong together.
   - `media/stop.py` - stops an import when its owner asks.
+  - `media/linked.py` - whether a rejected original may go to the Trash from the folder it's in, and which service syncs that folder.
   - `media/inuse.py` - which files belong to which photo, in every trip. Asked before any file is given, moved or removed.
   - `media/importer.py` - copies what a source offers, checks it and leaves out duplicates. Also reads folders, cards, USB cameras and Takeout.
   - `media/sources/` - where photos come from, behind one interface. `base.py` says what a source is, `cloud.py` signs in and resumes downloads,
@@ -29,8 +30,12 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
   - `media/ahead.py` - does slow work on a few threads just before it's asked for. Finishing draws its pictures this way.
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
+  - `media/search.py` - finds photos by what they show, in any words, once the owner asks. It gets the model, looks at previews and answers with an order.
+  - `media/collect.py` - collections: photos the owner put together under a name, like "Portugal tiles".
   - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
   - `media/maps.py` - maps of the parts and of where photos were, drawn by the helper, with the pins in pixels.
+  - `media/journey/` - a trip as a moving map, as a page and as a video. `story.py` says what goes in, `land.py` fetches the map, `paint.py` draws it in squares,
+    `make.py` writes the files and `stage.js` draws every picture of both.
   - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
@@ -53,15 +58,25 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 
 1. Never edit or overwrite an original. Copy to a temporary file, re-read it from disk, compare hashes, then rename.
    How much was read has to be what the source listed too, and the source must not have changed meanwhile.
-2. Linked sources (`managed=False`) are read in place. Never move, rename or delete their files.
+2. Linked sources (`managed=False`) are read in place. Never move, rename, edit or delete their files, with one exception that the owner asked for: a
+   rejected one can go to the Trash from where it is (rule 3). Finishing and undoing never touch them.
    That goes for every trip: a file that any other trip uses stays where it is, also when it gets there through a link.
 3. Only `space.py` removes a user's files. On the Mac it can only move rejected imports to the Trash, and only
    those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
    So it's one photo at a time, with the choice asked again inside the transaction that votes wait for, and only if each file is still the one the app put
    there. It's written down first, and `space.recover` settles what an interruption left.
+   A linked photo is often the only original, so for `space.trash_linked` all of this has to be true as well. Never widen it:
+   - It was there when the trip was finished and wasn't kept, it's rejected now, and the owner saw it in the list of originals and said yes to that list.
+   - It's a real file on the Mac's own startup disk (`system.on_own_disk`). Not another disk, a card, a disk image, a network, anything behind a link, a folder
+     of the app, or inside a package like a Photos library. What can't be told counts as no, and on Linux it's always no. `linked.refusal` asks all of it.
+   - No other photo uses it, and no other trip uses it or is linked to a folder it's in.
+   - Its JPEG, sidecar and Live Photo clip go along, and each has to have the contents the app read. If one doesn't, all of them stay.
 4. A camera or card file can be deleted only after all of these: Google confirms every file in the album, the Mac's
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.
+   What belongs to a RAW there, its JPEG and sidecar, goes with it under the same checks, each against its own copy on the Mac. A photo goes whole or not at
+   all: if one of its files isn't the same, all stay. They go before the RAW, and it's only noted as freed once nothing of it is left. Where a file next to a RAW
+   came from is in `Media.beside`. For older photos only the one file with its name, ending and exact contents counts.
    Nothing can be deleted while a photo that's chosen for the album has no confirmed copy in Google, unless it counts as already
    there. A file whose photo was added after the last finish stays until the next finish and upload are confirmed.
    The Mac's copy has to be there now, as a real file of its own (`files.own`) and not a link. So what went to the Trash stays on the camera.
@@ -97,17 +112,31 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
   all of them at 4.5:1 or more whatever the photo is, because `lib/color.ts` darkens a surface until they can, and `tests/color.test.ts` tries every
   hue at its extremes. Gray, foggy and unknown photos get neutral grays. Someone who asked for more contrast gets black and white.
 - A place has the color of the photo that stands for it (`coverOf`), in the trip, the grid and Parts. A page of a trip has the color of its cover.
-- No is red, Not sure gray, Share yellow and Album green, always with dark text and its own icon. The four are filled with their colors, and once
-  one is chosen only that one keeps its color. On a Mac they stay dark until then, so no bright color sits next to the photo being judged.
+- No is red, Not sure gray, Share yellow and Album green, each with its own icon. The choices are one quiet panel in the dark color of the photo, split
+  by thin lines, with white words: only the icons have the colors (`ChoiceBar`). What's chosen is filled with its color and has dark text, and so is
+  what's pressed or where a swipe is heading, one at a time. It fills at once and fades after, so a short press is seen too. No bright color sits
+  next to the photo being judged. Other buttons that choose, like Reject both, get `data-choice` and the icon.
+- Counts of the choices are a plain bar without boxes, all as wide as each other (`FilterBar`). Only what shows now stands on a raised surface. The
+  longest number decides how large all of them are, so four digits fit a phone of 320 px.
 - In Sort on a phone each choice is where its swipe goes, with Undo right above No. On a Mac they stand at the side, so a wide photo gets all of
   the rest. `useBeside` and the style sheets ask for that the same way. Turning is at least 40 px away from choosing.
 - In Sort a tall photo fills a phone's screen, and one button shows it whole. That choice stays on the device (`lib/fit.ts`). A wide
   photo always shows whole. `lib/zoom.ts` knows the room the controls take, so zooming starts from what's on screen.
-- White is for the one thing to do next, and `nextSteps` in `lib/next.ts` says what that is. The trip page and the end of sorting both ask it.
+- White is for the one thing to do next, and `nextSteps` in `lib/next.ts` says what that is. The trip page and the end of sorting both ask it. It's
+  never for what's on.
+- Every other button is a solid dark surface with white words, and color only in a small icon. `globals.css` has all of it: `--control` at rest,
+  `--control-over` under a pointer and `--control-down` when pressed, each one step lighter. On a surface add `data-ground="surface"`, and around a photo
+  `data-ground="photo"`, and everything in it moves along. Never set a hover of your own, and nothing grows, lifts, glows or changes color.
+  - Together: buttons that belong together go in `.panel` (`.actions` is one unless it has a white button), split by `--line` and rounded only outside.
+  - Corners: `--round` for what stands on its own, `--inner` for what's in a bar or a small picture. Sizes: 48 px, and 52 px for the one next step.
+  - Pressed: at once. Only going back takes `--quick`, and nothing with reduced motion. It's the same on a phone.
+  - On: raised with `--control-down` and white words, while the others in its bar have `--muted` ones. A picture that's on has a white edge too.
+  - Focus: the accent as an outline, inside when it's in a panel. Disabled: the surface stays and what it says gets `--off`.
+  - A choice under a pointer shows 14% of its own color. A place or a trip, which has its own color already, underlines its name.
 - Design for a phone in portrait first, then the Mac. Everything that's pressed is at least 44 px, and 48 px or more for
   what's used while sorting. What's used most is nearest to a thumb.
-- Everything is a filled surface, not an outline. What's over a photo has `.over` or `.chip`, and is always solid. One accent marks focus and what's
-  selected. Spacing is on a 4 px grid, with 3 px between photos.
+- Everything is a filled surface, not an outline. What's over a photo has `.over` or `.chip`, and is always solid. One accent marks focus and
+  selected photos. Spacing is on a 4 px grid, with 3 px between photos.
 - Every page has the same header from `Page`. Use the parts in `components/ui.tsx`, `Dialog`, `Stop` and `TurnButtons` instead of styling a button,
   switch, sheet, step or message again.
 - Photos show whole, in rows of one height (`shapeOf`). Where one has to be cut, `keepInView` keeps the face or the subject.
@@ -300,6 +329,20 @@ Use throwaway data while developing, never the real library:
   the picture and where the pins are on it. Maps are kept in `data/cache/maps` for 30 days, named so the name says nothing.
 - Apple's snapshots show at most about 178 degrees of longitude, and macOS counts their points from the bottom. The helper turns that
   around and answers nothing for a pin that doesn't fit.
+- Apple's maps are never in what's exported: nobody could confirm that's allowed. A journey is drawn from OpenStreetMap (one file by Protomaps, of which `land.Planet`
+  reads only some squares, like `pmtiles extract`) and Terrain Tiles on AWS. Both need their credit: "OpenStreetMap" in a corner all the time, its
+  address in the page and at the end of the video, and the list of height sources in the page. Don't use Nominatim to look up names, its rules don't allow it here.
+- Nothing for a journey is fetched before `Trip.journey["land"]`, and never less than a square of level 11 (`AREA`), so nobody learns a spot. The towns to look
+  up a name in are a list from GeoNames that's searched here. Some of its places are far off, so the owner always confirms on the map.
+- The journey is the only place where coordinates reach a browser, and `story.blurred` moved them to the middle of a 1 km square, unless the owner chose otherwise.
+  Always the same square, or many photos would give away more than one. A place that's left out also takes away photos in no place within 2 km of it.
+- A journey shows one stop for each named part, in the order they were first visited. `how` is only what the owner said, and an unknown way is a plain line.
+- `stage.js` draws a moment from its time alone, so the video can ask for any frame and a page can jump. Keep it that way: no state that builds up. `story.py` has the same
+  camera, to know which squares it needs (`views_of`). A missing square only looks less sharp, because a larger one stands in for it.
+- The helper makes the video in WebKit and opens a new page every 15 seconds, because macOS slows one that nobody sees down to almost nothing after half a minute.
+- What the app made in `Journey` is in an `Action` of its own (`kind="journey"`), so finishing and undoing never touch it. An edited file stays, and the new one goes next to
+  it. The page is shown in the app with `srcDoc`, because no answer of the backend may be put in a frame.
+- `Part.spot` is where the owner said a part was. It wins over the photos' own places, and counts as a change, so "Look again" keeps the part.
 - Each named part gets its own Google album with the items already uploaded for the trip's album, so nothing uploads twice. Only the
   trip's album counts for `album_verified_at`: a problem with a part never unlocks or blocks freeing a camera. An app can't
   delete an album, so one from a removed part stays in Google Photos.
@@ -317,6 +360,18 @@ Use throwaway data while developing, never the real library:
   Bump `METHOD` when results change. It lets go of groups nobody named or corrected and keeps the rest.
 - One person often ends up in a few groups, with sunglasses or from the side. `people_in` says who a group may be as well (`maybe`), and the owner
   joins them. It never does that on its own.
+- Finding things works like finding people: off until the owner asks, after each import, without the file lock, and it steps aside (`Job.QUIET`). `Gist`
+  has what a photo shows, as numbers. Like `Face.vector` they're never logged or sent to the browser, which gets ids in order and how many probably
+  match. What's searched for goes in the body of a request, never in an address of the API, and `find` in a page's address isn't sent to the Mac.
+- Only the owner searches by what photos show. For others `find` looks only at names of files, and assistants get neither that nor collections.
+- `search.py` uses SigLIP 2, 659 MB, through OpenCV. Rounding the picture model to 8 bits makes it a quarter of the size and much worse. The words
+  model may be rounded, but only with the three phrasings in `WAYS`: "azulejos" alone then found no tiles. MobileCLIP may only be used for research.
+- Results are never certain, so nothing chooses, rejects or moves a photo because of them. `ALIKE` and `SHARE` only say how many show before "Show more".
+  Over 35 things in English and Spanish in 674 openly licensed photos, 80% and 75% of the first 10 were right, often because there were no 10.
+  Raise `METHOD` after changing the model or how pictures are shown to it. A search takes about .2 s and the words model 700 MB, for 5 minutes.
+- `lib/search.ts` takes names of people, parts, collections and days out of what someone types and makes them filters. Only what's left is `find`.
+- A photo has one part but can be in any number of collections. When the album is divided, those with `section` come after the parts or days, and a photo in
+  one is only there, so the trip's album never has it twice. In two, it goes with the one made first. The part's own Google album still has it.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data. Some other RAWs only hold a
   small one, like Sony's and Android's. macOS develops those, which takes about a second of work each.
 - What's inside a file decides what it is, never its name. `files.kind_of` only knows the name, so use `formats.accept` or `formats.what`.

@@ -9,17 +9,6 @@
   color: var(--text);
 }
 
-/* What's over the photo is one step darker than what's around it, so it stands out on both. */
-.screen :global(.over),
-.screen :global(.chip),
-.where {
-  background: var(--background);
-}
-
-.bottom > [role="group"] {
-  --key: var(--background);
-}
-
 /* The photo has the whole screen. The controls stand on top, solid. */
 .stage {
   position: absolute;
@@ -45,7 +34,7 @@
 }
 
 .wash[data-choice] {
-  opacity: 0.4;
+  opacity: 0.25;
 }
 
 .top {
@@ -79,6 +68,7 @@
   height: 48px;
   padding: 0 14px;
   border-radius: var(--round);
+  background: var(--background);
   font-size: 14px;
   line-height: 18px;
   font-weight: 600;
@@ -140,13 +130,16 @@
   max-width: calc(100% - 32px);
   padding: 12px 20px 12px 16px;
   border-radius: var(--round);
-  background: var(--choice, #ffffff);
-  color: var(--on-light);
-  font-size: 18px;
-  font-weight: 700;
+  background: var(--background);
+  font-size: 17px;
+  font-weight: 600;
   white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+.hint svg {
+  color: var(--choice);
 }
 
 .controls {
@@ -188,11 +181,6 @@
 
 .undo {
   flex: none;
-}
-
-.undo:disabled {
-  color: rgb(255 255 255 / 0.5);
-  cursor: default;
 }
 
 .notes {
@@ -378,7 +366,6 @@
     gap: 4px;
     width: 100%;
     min-height: 60px;
-    border-radius: 18px;
   }
 
   .tools {
@@ -396,7 +383,6 @@
 
   .tools > div {
     flex-direction: column;
-    gap: 6px;
   }
 
   .hint {

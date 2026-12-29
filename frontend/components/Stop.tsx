@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import { CheckIcon } from "./Icons";
 import styles from "./Stop.module.css";
 
-/** One of the steps that finish a trip. Only the one that's on has the color of the trip, and one that's done says so in green. */
+/** One of the steps that finish a trip. Only the one that's on has the color of the trip, and one that's done has a green check. */
 export const Stop = ({ title, state, children }: { title: string; state: "now" | "done" | "later"; children?: ReactNode }) => (
-  <section className={styles.stop} data-state={state}>
+  <section className={styles.stop} data-state={state} data-ground={state === "now" ? undefined : "surface"}>
     <header>
       <h2 className="display">{title}</h2>
       {state === "done" && (

@@ -21,7 +21,7 @@
 /* The same bands as on the trip page, so it's clear these are the same places. */
 .parts {
   overflow: hidden;
-  border-radius: var(--card);
+  border-radius: var(--round);
 }
 
 .part {
@@ -72,7 +72,7 @@
   height: 100%;
   padding: 0 16px 8px;
   overflow: hidden;
-  border-radius: var(--card);
+  border-radius: var(--round);
   background: var(--band);
 }
 

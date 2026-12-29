@@ -11,7 +11,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, arrange, auth, choices, deal, faces, files, google, looks, maps, system
+from . import analysis, arrange, auth, choices, collect, deal, faces, files, google, looks, maps, search, system
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
@@ -26,7 +26,7 @@ BUSY = "Wait for the current task to finish"
 
 def queue(trip, kind, **params):
     with transaction.atomic():
-        if trip.jobs.filter(state__in=[Job.QUEUED, Job.RUNNING, Job.STOPPING]).exclude(kind=Job.FACES).exists():
+        if trip.jobs.filter(state__in=[Job.QUEUED, Job.RUNNING, Job.STOPPING]).exclude(kind__in=Job.QUIET).exists():
             raise UserError(BUSY)
         return {"job": Job.objects.create(trip=trip, kind=kind, params=params).id}
 
@@ -180,6 +180,7 @@ def trip(request, trip_id):
     return {"id": t.id, "name": t.name, "mode": t.mode, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
             "color": cover.color or None if cover else None,
             "parts": [{"id": i, "name": name} for i, name in splitting.named(t).items()],
+            "collections": [{"id": c.id, "name": c.name} for c in t.collections.order_by("name", "id")],
             "look": {"id": t.lut_id, "strength": t.lut_strength} if owner else None,
             # The order, the crops or the stories with several photos aren't as they were when the folders were made.
             "share_changed": owner and arrange.changed(t),
@@ -224,7 +225,7 @@ def list_json(trip, person, media):
     # Only the owner needs to know when the folders no longer match the choices.
     made, items = finishing.made_from(trip) if owner else None, []
     media = media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED)
-    known, inside, parts = choices.shown(person, media), faces.named(trip), splitting.named(trip)
+    known, inside, parts, together = choices.shown(person, media), faces.named(trip), splitting.named(trip), collect.inside(trip)
     # Only the owner has to look at those again.
     rescued = set(Rescue.objects.filter(media__trip=trip).values_list("media", flat=True)) if owner else ()
     for m in media.select_related("clip", "lut").defer("fingerprint", "clip__fingerprint"):
@@ -235,7 +236,7 @@ def list_json(trip, person, media):
                       "rescued": m.id in rescued,
                       # A photo in Rejects gives away the owner's No, so it says so only where that shows too.
                       "state": m.state if owner or trip.mode == Trip.SPLIT or known[m.id]["votes"] else Media.ACTIVE,
-                      "place": m.latitude is not None, "source": m.source_id, "part": m.part_id if m.part_id in parts else None, "who": inside.get(m.id, []), **known[m.id],
+                      "place": m.latitude is not None, "source": m.source_id, "part": m.part_id if m.part_id in parts else None, "who": inside.get(m.id, []), "in": together.get(m.id, []), **known[m.id],
                       "look": looks.as_json(m) if owner else None, "log": looks.log_of(m), "made": None if made is None else was(made, m)})
     return items
 
@@ -326,6 +327,33 @@ def parts(request, trip_id):
     return {"on": t.find_parts, "parts": splitting.parts_in(t), "left": splitting.usable(t).filter(part=None).count(),
             "places": splitting.usable(t).exclude(latitude=None).exists(), "clocks": job.result.get("clocks", []) if job else [],
             "job": job and {"state": job.state, "error": job.error}}
+
+
+@api("GET", "POST", owner=True)
+def collections(request, trip_id):
+    """What the owner put together under a name, and their changes to it."""
+    t = get_object_or_404(Trip, id=trip_id)
+    made = collect.correct(t, request.data.get("action"), request.data) if request.method == "POST" else None
+    return {"collections": collect.every(t), "made": made}
+
+
+@api("GET", "POST", owner=True)
+def look_for(request, trip_id):
+    """Finding photos by what's in them. The words come in the body, so they're never part of an address that something could log."""
+    t = get_object_or_404(Trip, id=trip_id)
+    if request.method == "POST":
+        action = request.data.get("action")
+        if action is None:
+            return search.find(t, str(request.data["words"]))
+        if action == "on":
+            Trip.objects.filter(id=t.id).update(find_things=True)
+            search.later(t)
+        elif action == "off":
+            search.forget_everything()
+        else:
+            raise UserError("Unknown action")
+        t.refresh_from_db()
+    return search.status(t)
 
 
 @api("GET", owner=True)
@@ -560,7 +588,12 @@ def space(request, trip_id):
 def trash(request, trip_id):
     if request.data.get("confirm") is not True:
         raise UserError("Not confirmed")
-    return alone(storage.trash_rejects, get_object_or_404(Trip, id=trip_id))
+    t = get_object_or_404(Trip, id=trip_id)
+    if "linked" in request.data:
+        # Originals that are read where they are. Only the ones that were on the page when the owner said yes.
+        ids = [int(i) for i in request.data["linked"]]
+        return alone(lambda trip: storage.trash_linked(trip, ids), t)
+    return alone(storage.trash_rejects, t)
 
 
 @api("POST", owner=True)
@@ -572,7 +605,7 @@ def cleanup(request, trip_id):
     ids = [int(i) for i in request.data.get("ids", [])]
     step, token = storage.confirm(t, ids, str(request.data.get("token", "")), str(request.data.get("answer", "")))
     if step == storage.STEPS:
-        return {"step": step, **queue(t, "erase", ids=ids)}
+        return {"step": step, **queue(t, "erase", files=storage.signed(token))}
     return {"step": step, "token": token}
 
 

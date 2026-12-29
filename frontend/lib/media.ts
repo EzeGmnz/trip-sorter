@@ -11,11 +11,11 @@ export const CHOICE_ORDER: Choice[] = ["reject", "maybe", "share", "album"];
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export const byTime = (a: Item, b: Item) => compare(a.taken ?? "", b.taken ?? "") || compare(a.file, b.file) || a.id - b.id;
 
-export const ORDERS = { oldest: "Oldest first", newest: "Newest first", soft: "Least sharp first" };
+export const ORDERS = { oldest: "Oldest first", newest: "Newest first", soft: "Least sharp first", best: "Best match first" };
 export type Order = keyof typeof ORDERS;
 
 /** Videos have no sharpness, so they come after every photo. */
-export const byOrder: Record<Order, (a: Item, b: Item) => number> = {
+export const byOrder: Record<Exclude<Order, "best">, (a: Item, b: Item) => number> = {
   oldest: byTime,
   newest: (a, b) => byTime(b, a),
   soft: (a, b) => (a.sharp ?? Infinity) - (b.sharp ?? Infinity) || byTime(a, b),

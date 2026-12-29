@@ -9,6 +9,7 @@ import { ContactStrip } from "@/components/ContactStrip";
 import { Confirm } from "@/components/Dialog";
 import { GooglePhotos } from "@/components/GooglePhotos";
 import { JobProgress } from "@/components/JobProgress";
+import { LinkedRejects } from "@/components/LinkedRejects";
 import { Kept } from "@/components/Kept";
 import { Page } from "@/components/Page";
 import { reviewLink } from "@/components/ReviewLists";
@@ -93,6 +94,7 @@ export default function FinishPage() {
   const again = changed > 0 || divide || shareOld;
   const sharing = plan.feedAndStories + plan.shareVideos;
   const nothing = plan.album + plan.inGoogle === 0;
+  const own = trip.parts.length + trip.collections.length;
   const readable = items.filter((m) => !m.error);
   const kept = readable.filter((m) => isKept(decision(m, me.id)));
   const finishing = active?.kind === "finish";
@@ -122,6 +124,16 @@ export default function FinishPage() {
       setTrashing(false);
       await Promise.all([reloadMedia(), store.load()]);
     });
+
+  const trashLinked = async (linked: number[]) => {
+    let done = false;
+    await run(async () => {
+      setTrashed(await api(`trips/${id}/trash`, { confirm: true, linked }));
+      done = true;
+      await Promise.all([reloadMedia(), store.load()]);
+    });
+    return done;
+  };
 
   return (
     <Page title="Finish" back={back} nav={{ trip: id, on: "Finish" }} wide="full" color={trip.color}>
@@ -174,7 +186,7 @@ export default function FinishPage() {
               {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
               {divide && !active && (
                 <p role="status">
-                  {by !== division.made ? "Finish again to divide the album this way" : `The parts changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
+                  {by !== division.made ? "Finish again to divide the album this way" : `The parts${trip.collections.length ? " or collections" : ""} changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
                   {space.data?.album_verified ? ", then upload the album again." : "."}
                 </p>
               )}
@@ -206,7 +218,7 @@ export default function FinishPage() {
                     <summary>What goes where</summary>
                     <ul className="stack">
                       <li>
-                        <strong>Album</strong> has copies for Google Photos.{trip.parts.length > 0 && ` There, ${trip.parts.length === 1 ? "one part" : `each of the ${number(trip.parts.length)} parts`} of the trip also gets its own album.`}
+                        <strong>Album</strong> has copies for Google Photos.{own > 0 && ` There, ${own === 1 ? (trip.parts.length ? "one part of the trip" : "one collection") : `each of the ${number(own)} parts and collections`} also gets its own album.`}
                         {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
                       </li>
                       <li>
@@ -221,7 +233,7 @@ export default function FinishPage() {
                   <p>
                     Nothing is deleted.
                     {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already in Google Photos, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied.`}
-                    {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place, because linked files never move.`}
+                    {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place. After finishing, you can choose to move the ones on this Mac to the Trash.`}
                   </p>
                   {(counts.todo > 0 || counts.maybe > 0) && (
                     <Message>
@@ -276,6 +288,7 @@ export default function FinishPage() {
                     Move rejects to Trash
                   </Button>
                 )}
+                <LinkedRejects rejects={space.data.linked_rejects} disabled={busy || !!active} onTrash={trashLinked} />
               </>
             )}
           </section>

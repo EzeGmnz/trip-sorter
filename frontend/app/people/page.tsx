@@ -49,7 +49,7 @@ export default function PeoplePage() {
         {!data && (error ? <ErrorNote error={error} retry={store.load} /> : <Loading label="Loading people" />)}
         <ul>
           {data?.people.map((p) => (
-            <li key={p.id} className={styles.person}>
+            <li key={p.id} className={styles.person} data-ground="surface">
               <span>
                 <strong className="display">{p.name}</strong> {p.id === me.id && <span className="muted">(you)</span>}
                 <br />

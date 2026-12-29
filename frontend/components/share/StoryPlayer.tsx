@@ -113,7 +113,7 @@ export function StoryPlayer({ start, name, onClose }: { start: number; name: str
           </div>
         </div>
         <div className={styles.under}>
-          <div className={styles.tools}>
+          <div className={`panel ${styles.short}`}>
             <IconButton aria-label="Story before" disabled={at === 0} onClick={() => go(-1)}>
               <BackIcon />
             </IconButton>
@@ -128,7 +128,7 @@ export function StoryPlayer({ start, name, onClose }: { start: number; name: str
                 <SoundIcon on={sound} />
               </IconButton>
             )}
-            <Button aria-pressed={covered} onClick={() => setCovered(!covered)}>
+            <Button onClick={() => setCovered(!covered)}>
               {covered ? "Hide covered parts" : "Show covered parts"}
             </Button>
             <IconButton aria-label="Close" onClick={onClose}>

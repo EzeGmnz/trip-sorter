@@ -124,7 +124,7 @@
 }
 
 .shots button[aria-pressed="true"] .round {
-  box-shadow: 0 0 0 5px var(--album);
+  box-shadow: 0 0 0 3px var(--album);
 }
 
 .shots button:disabled {
@@ -145,15 +145,27 @@
   width: 100%;
   min-width: 84px;
   height: 36px;
-  border-radius: 12px;
-  background: var(--raised);
+  border-radius: var(--inner);
+  background: var(--control);
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
+  transition: background-color var(--quick) var(--ease);
 }
 
 .keep svg {
   width: 18px;
   height: 18px;
+}
+
+@media (hover: hover) {
+  .shots button:hover .keep {
+    background: var(--control-over);
+  }
+}
+
+.shots button:active .keep {
+  background: var(--control-down);
+  transition: none;
 }
 
 .shots button[aria-pressed="true"] .keep {

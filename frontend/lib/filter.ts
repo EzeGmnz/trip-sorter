@@ -1,6 +1,7 @@
 import type { Choice, Item, Named, Source } from "./api";
 import { shortDay } from "./format";
-import { byOrder, CHOICES, dayOf, decision, disagree, isKept, ORDERS, otherVotes, ownVote, type Order } from "./media";
+import { isNamed, tidy } from "./search";
+import { byOrder, byTime, CHOICES, dayOf, decision, disagree, isKept, ORDERS, otherVotes, ownVote, type Order } from "./media";
 
 export type Show = "todo" | Choice;
 export const SHOWS: Show[] = ["todo", "album", "share", "maybe", "reject"];
@@ -39,12 +40,12 @@ export const PLAIN_FLAGS = FLAG_ORDER.filter(
 const NO_FLAGS = Object.fromEntries(FLAG_ORDER.map((f) => [f, false])) as Record<Flag, boolean>;
 
 /** Options in one facet widen the result, and facets narrow each other. An empty facet lets everything through. */
-export type Filter = { choice: Show[]; type: Item["kind"][]; shape: Shape[]; day: string[]; source: number[]; /** People found in the photos. */ who: number[]; /** Parts of the trip. NO_PART is everything outside them. */ part: number[]; order: Order } & Record<Flag, boolean>;
-export type Facet = Exclude<keyof Filter, "order">;
+export type Filter = { choice: Show[]; type: Item["kind"][]; shape: Shape[]; day: string[]; source: number[]; /** People found in the photos. */ who: number[]; /** Parts of the trip. NO_PART is everything outside them. */ part: number[]; /** What the owner put together. */ set: number[]; /** Words that say what's in a photo. */ find: string; /** How many times to show more of what was found. */ more: number; order: Order } & Record<Flag, boolean>;
+export type Facet = Exclude<keyof Filter, "order" | "more">;
 
 export const NO_PART = 0;
 export const NO_PART_NAME = "Not in a part";
-export const EVERYTHING: Filter = { choice: [], type: [], shape: [], day: [], source: [], who: [], part: [], order: "oldest", ...NO_FLAGS };
+export const EVERYTHING: Filter = { choice: [], type: [], shape: [], day: [], source: [], who: [], part: [], set: [], find: "", more: 0, order: "oldest", ...NO_FLAGS };
 export const TO_SORT: Filter = { ...EVERYTHING, choice: ["todo"] };
 
 const known = <T extends string>(value: string | null, allowed: readonly T[]) => allowed.filter((a) => value?.split(",").includes(a));
@@ -64,6 +65,7 @@ export function parseFilter(query: string, usual: Filter): Filter {
   const choice = known(params.get("choice"), SHOWS);
   const type = known(params.get("type"), ["photo", "video"] as const);
   const shape = known(params.get("shape"), SHAPE_ORDER);
+  const find = tidy(params.get("find") ?? "");
   return {
     choice: params.get("choice") === "all" || choice.length === SHOWS.length ? [] : choice.length ? choice : usual.choice,
     type: type.length === 2 ? [] : type,
@@ -72,10 +74,17 @@ export function parseFilter(query: string, usual: Filter): Filter {
     source: list("source", /^\d+$/).map(Number),
     who: list("who", /^\d+$/).map(Number),
     part: list("part", /^\d+$/).map(Number),
-    order: known(params.get("order"), Object.keys(ORDERS) as Order[])[0] ?? "oldest",
+    set: list("set", /^\d+$/).map(Number),
+    find,
+    more: find ? Math.min(999, Number(/^\d+$/.exec(params.get("more") ?? "")?.[0] ?? 0)) : 0,
+    order: known(params.get("order"), ordersOf(find))[0] ?? usualOrder(find),
     ...(Object.fromEntries(FLAG_ORDER.map((f) => [f, params.get(f) === "1"])) as Record<Flag, boolean>),
   };
 }
+
+/** What was found is best looked at best first. Without a search there is no best. */
+export const usualOrder = (find: string): Order => (find ? "best" : "oldest");
+export const ordersOf = (find: string) => (Object.keys(ORDERS) as Order[]).filter((order) => find || order !== "best");
 
 /** Readable, and empty for the usual filter. */
 export function filterQuery(filter: Filter, usual: Filter): string {
@@ -88,18 +97,38 @@ export function filterQuery(filter: Filter, usual: Filter): string {
   if (filter.source.length) parts.push(`source=${filter.source.join(",")}`);
   if (filter.who.length) parts.push(`who=${filter.who.join(",")}`);
   if (filter.part.length) parts.push(`part=${filter.part.join(",")}`);
-  if (filter.order !== "oldest") parts.push(`order=${filter.order}`);
+  if (filter.set.length) parts.push(`set=${filter.set.join(",")}`);
+  if (filter.find) parts.push(`find=${filter.find.replaceAll(" ", "+")}`);
+  if (filter.find && filter.more) parts.push(`more=${filter.more}`);
+  if (filter.order !== usualOrder(filter.find) && (filter.find || filter.order !== "best")) parts.push(`order=${filter.order}`);
   return parts.join("&");
 }
 
-export const isNarrowed = (filter: Filter) => filterQuery({ ...filter, order: "oldest" }, EVERYTHING) !== "";
+export const isNarrowed = (filter: Filter) => filterQuery({ ...filter, order: usualOrder(filter.find) }, EVERYTHING) !== "";
 
 export function toggle<T extends string | number>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
+/** What the Mac found for some words: the place of each photo, best first, and how many of them probably match. It's never certain. */
+export type Matches = { words: string; places: ReadonlyMap<number, number>; likely: number };
+/** How many more of what was found each "Show more" gives. */
+export const MORE = 40;
 /** `held` are photos just turned. They stay among the ones to check, in case they need another turn. */
-export type Viewer = { me: number; similar: Set<number>; held?: ReadonlySet<number> };
+export type Viewer = { me: number; similar: Set<number>; held?: ReadonlySet<number>; found?: Matches };
+
+/** Where a photo comes among what was found. One whose file has that name comes first. */
+const placeOf = (item: Item, words: string, found?: Matches) => (isNamed(item, words) ? -1 : ((found?.words === words ? found.places.get(item.id) : undefined) ?? Infinity));
+/** Whether there's more to show, further down. */
+export const hasMore = ({ find, more }: Filter, found?: Matches) => !!find && found?.words === find && found.likely + more * MORE < found.places.size;
+
+/** Puts photos in the order that's asked for. */
+export function orderOf({ order, find }: Filter, found?: Matches): (a: Item, b: Item) => number {
+  if (order !== "best") return byOrder[order];
+  const place = (item: Item) => placeOf(item, find, found);
+  // Without the places yet, or for photos that just arrived, there's nothing to subtract.
+  return (a, b) => (place(a) === place(b) ? byTime(a, b) : place(a) - place(b));
+}
 
 /** Groups with at least two shots that can be shown. */
 export function similarGroups(items: Item[]): Set<number> {
@@ -139,6 +168,8 @@ const passes: Record<Facet, (item: Item, filter: Filter, viewer: Viewer) => bool
   day: (item, { day }) => !day.length || day.includes(dayOf(item)),
   source: (item, { source }) => !source.length || source.includes(item.source),
   part: (item, { part }) => !part.length || part.includes(item.part ?? NO_PART),
+  set: (item, { set }) => !set.length || set.some((id) => item.in.includes(id)),
+  find: (item, { find, more }, { found }) => !find || placeOf(item, find, found) < (found?.likely ?? 0) + more * MORE,
   who: (item, { who }) => !who.length || who.some((id) => item.who.includes(id)),
   ...(Object.fromEntries(FLAG_ORDER.map((f) => [f, (item: Item, filter: Filter, viewer: Viewer) => !filter[f] || has[f](item, viewer)])) as Record<Flag, (item: Item, filter: Filter, viewer: Viewer) => boolean>),
 };
@@ -146,9 +177,9 @@ const FACETS = Object.keys(passes) as Facet[];
 
 /** Files that couldn't be opened only show when nothing is filtered, or when they're asked for. */
 export function applyFilter(items: Item[], filter: Filter, viewer: Viewer): Item[] {
-  const active = FACETS.filter((f) => (Array.isArray(filter[f]) ? filter[f].length : filter[f]));
+  const active = FACETS.filter((f) => (Array.isArray(filter[f]) ? (filter[f] as unknown[]).length : filter[f]));
   const found = active.length ? items.filter((item) => (filter.broken || !item.error) && active.every((f) => passes[f](item, filter, viewer))) : items;
-  return filter.order === "oldest" ? found : [...found].sort(byOrder[filter.order]);
+  return filter.order === "oldest" ? found : [...found].sort(orderOf(filter, viewer.found));
 }
 
 export type FacetCounts = {
@@ -160,12 +191,13 @@ export type FacetCounts = {
   source: Map<number, number>;
   who: Map<number, number>;
   part: Map<number, number>;
+  set: Map<number, number>;
   flags: Record<Flag, number>;
 };
 
 /** How many photos each option would give, going by every facet except its own. */
 export function facetCounts(items: Item[], filter: Filter, viewer: Viewer): FacetCounts {
-  const counts: FacetCounts = { total: 0, choice: new Map(), type: new Map(), shape: new Map(), day: new Map(), source: new Map(), who: new Map(), part: new Map(), flags: Object.fromEntries(FLAG_ORDER.map((f) => [f, 0])) as Record<Flag, number> };
+  const counts: FacetCounts = { total: 0, choice: new Map(), type: new Map(), shape: new Map(), day: new Map(), source: new Map(), who: new Map(), part: new Map(), set: new Map(), flags: Object.fromEntries(FLAG_ORDER.map((f) => [f, 0])) as Record<Flag, number> };
   const add = <K>(map: Map<K, number>, key: K, n: number) => map.set(key, (map.get(key) ?? 0) + n);
   for (const item of items) {
     const failed = FACETS.filter((f) => !passes[f](item, filter, viewer));
@@ -181,6 +213,7 @@ export function facetCounts(items: Item[], filter: Filter, viewer: Viewer): Face
     add(counts.day, dayOf(item), counted("day"));
     add(counts.source, item.source, counted("source"));
     add(counts.part, item.part ?? NO_PART, counted("part"));
+    for (const id of item.in) add(counts.set, id, counted("set"));
     for (const id of item.who) add(counts.who, id, counted("who"));
     for (const flag of FLAG_ORDER) if (has[flag](item, viewer)) counts.flags[flag] += counted(flag);
   }
@@ -190,9 +223,9 @@ export function facetCounts(items: Item[], filter: Filter, viewer: Viewer): Face
 export type Part = { label: string; without: (now: Filter) => Partial<Filter> };
 
 /** Everything the filter narrows by, in plain words, each with the change that drops it. */
-export function filterParts(filter: Filter, sources: Source[] = [], people: Named[] = [], parts: Named[] = []): Part[] {
+export function filterParts(filter: Filter, sources: Source[] = [], people: Named[] = [], parts: Named[] = [], sets: Named[] = []): Part[] {
   const drop =
-    <F extends "choice" | "type" | "shape" | "day" | "source" | "who" | "part">(facet: F, value: Filter[F][number]) =>
+    <F extends "choice" | "type" | "shape" | "day" | "source" | "who" | "part" | "set">(facet: F, value: Filter[F][number]) =>
     (now: Filter) => ({ [facet]: (now[facet] as unknown[]).filter((v) => v !== value) });
   return [
     ...filter.type.map((t) => ({ label: t === "video" ? "Videos" : "Photos", without: drop("type", t) })),
@@ -203,12 +236,17 @@ export function filterParts(filter: Filter, sources: Source[] = [], people: Name
     ...filter.source.map((id) => ({ label: sources.find((s) => s.id === id)?.label ?? "One source", without: drop("source", id) })),
     ...filter.who.map((id) => ({ label: people.find((p) => p.id === id)?.name ?? "One person", without: drop("who", id) })),
     ...filter.part.map((id) => ({ label: id === NO_PART ? NO_PART_NAME : (parts.find((p) => p.id === id)?.name ?? "One part"), without: drop("part", id) })),
+    ...filter.set.map((id) => ({ label: sets.find((s) => s.id === id)?.name ?? "One collection", without: drop("set", id) })),
+    ...(filter.find ? [{ label: `“${filter.find}”`, without: () => NOT_SEARCHED }] : []),
   ];
 }
 
-/** The filter as one line, like "Videos, not sure, 5 May". Names of sources, people and parts keep their capitals. */
-export function describeFilter(filter: Filter, sources: Source[] = [], people: Named[] = [], parts: Named[] = []): string {
-  const all = filterParts(filter, sources, people, parts);
-  const named = all.length - filter.source.length - filter.who.length - filter.part.length;
+/** Without the words, the photos go back in the order they were taken. */
+const NOT_SEARCHED = { find: "", more: 0, order: "oldest" } satisfies Partial<Filter>;
+
+/** The filter as one line, like "Videos, not sure, 5 May". Names of sources, people, parts and collections keep their capitals. */
+export function describeFilter(filter: Filter, sources: Source[] = [], people: Named[] = [], parts: Named[] = [], sets: Named[] = []): string {
+  const all = filterParts(filter, sources, people, parts, sets);
+  const named = all.length - filter.source.length - filter.who.length - filter.part.length - filter.set.length - Number(!!filter.find);
   return all.map(({ label }, i) => (i && i < named ? label.charAt(0).toLowerCase() + label.slice(1) : label)).join(", ");
 }

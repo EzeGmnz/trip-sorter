@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('media', '0012_instagram_videos'),
+        ('media', '0015_files_beside'),
     ]
 
     operations = [

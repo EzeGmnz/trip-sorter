@@ -40,6 +40,8 @@ export type Item = {
   part: number | null;
   /** People the owner named who are in it. */
   who: number[];
+  /** Collections it's in. */
+  in: number[];
   votes: Votes;
   /** In a split deck only: the decision everyone shares, or null while there isn't one. */
   decided?: Decided | null;
@@ -126,7 +128,7 @@ export type Lost = { format?: number; clip?: number; place?: number };
 
 export type Job = {
   id: number;
-  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "parts";
+  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "things" | "parts" | "land" | "journey";
   /** Stopping lasts until the Mac notices. Stopped is how it ended, because the owner asked. */
   state: "queued" | "running" | "done" | "failed" | "stopping" | "stopped";
   done: number;
@@ -135,6 +137,37 @@ export type Job = {
   error: string;
   result: JobResult;
 };
+
+/** How they went to a place, if the owner said so. */
+export type Way = "" | "walk" | "bike" | "car" | "bus" | "train" | "boat" | "plane";
+/** How exact the spots in a journey are: in a square of about 1 km, all in the middle of their place, or as they are. */
+export type Near = "near" | "place" | "exact";
+export type JourneyFile = "page" | "tall" | "wide";
+export type JourneyPlace = {
+  id: number;
+  name: string;
+  when: string;
+  out: boolean;
+  /** Somebody knows where it was. Without that it can't be on the map. */ placed: boolean;
+  by_hand: boolean;
+  how: Way;
+  /** The journey starts here, so nobody went to it. */ first: boolean;
+  photos: { id: number; v: number; color: Color | null; out: boolean; /** One of the few that open above the place. */ large: boolean }[];
+};
+export type MadeFile = { what: JourneyFile; name: string; size: number; seconds: number | null; at: string; key: string; edited: boolean; changed: boolean };
+export type Journey = {
+  /** The owner agreed to get the map. */ land: boolean;
+  /** How many squares of the map aren't here yet. */ missing: number;
+  near: Near;
+  places: JourneyPlace[];
+  left: { photos: number; loose: number; lost: number; nowhere: { id: number; name: string; count: number }[] };
+  seconds: number | null;
+  /** This computer can make the video. */ video: boolean;
+  made: MadeFile[];
+  job: (Pick<Job, "id" | "state" | "done" | "total" | "message" | "error"> & { kind: "land" | "journey"; what: JourneyFile | null }) | null;
+};
+/** A town and where it is, as shares of the world's width and height on a web map. */
+export type Town = { name: string; country: string; at: [number, number] };
 
 export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google" | "dropbox" | "phone" | "airdrop";
 export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[]; /** There may be more to import from it. */ again?: boolean };
@@ -161,6 +194,7 @@ export type Trip = {
   people: Person[];
   /** People found in the photos, not users of the app. */ who: Named[];
   /** Places and activities, in the order they were visited. */ parts: Named[];
+  /** What the owner put together under a name, like "Portugal tiles". */ collections: Named[];
   /** The parts changed since their albums were last uploaded. */ parts_changed: boolean;
   /** Only the owner knows. */ look: PickedLook | null;
   /** What's in Share was arranged another way since the folders were made. Only the owner knows. */ share_changed?: boolean;
@@ -174,6 +208,13 @@ export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<
 /** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
 export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; /** What Apple calls where it was. */ near: string; /** Why these are together, by the way they were found. */ why: "" | "place" | "days" | "break" | "base" | "time"; photos: { id: number; v: number; color: Color | null }[] };
 export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; /** Cameras whose clock was off, by how many minutes behind. */ clocks: { camera: string; minutes: number }[]; job: Pick<Job, "state" | "error"> | null };
+/** `section` gives it a place of its own in a divided album. */
+export type Collected = Named & { count: number; section: boolean; album: string };
+export type CollectionsAnswer = { collections: Collected[]; /** The one that was just made or changed. */ made: number | null };
+/** Finding photos by what's in them. `left` photos weren't looked at yet, and `size` is what it downloads, in MB. */
+export type SearchStatus = { on: boolean; left: number; size: number; job: Pick<Job, "state" | "done" | "total" | "message" | "error"> | null };
+/** `ids` are all of the trip's photos, best first, and the first `likely` of them probably match. */
+export type SearchAnswer = { on: boolean; ids: number[]; likely: number; left: number };
 /** A spot on a map in pixels from its top left corner. `lent` of its photos borrowed their place from another. */
 export type MapPin = { x: number; y: number; parts: number[]; count: number; lent: number };
 /** A map the Mac drew. There's none when nothing says where it was. */
@@ -209,6 +250,8 @@ export type Space = {
   /** Rejects that wait for the owner to say no too. */
   rejected_unconfirmed: number;
   removable: number;
+  /** RAWs that an earlier version deleted from the card without the JPEG or sidecar next to them. Those may still be there. */
+  leftovers: number;
   /** Why nothing on the camera can be freed although the album is confirmed, or nothing. */
   locked: string;
   /** Files on the camera that were added after the trip was finished, so they wait for the next upload. */
@@ -217,6 +260,8 @@ export type Space = {
   only_there: number;
   /** Rejects that would stay on the camera if they went to the Trash now. */
   rejects_there: number;
+  /** Rejected photos that are read where they are. `places` are folders on this Mac whose rejects may go to the Trash, with the service that syncs one, if any. */
+  linked_rejects: { places: { folder: string; synced: string; ids: number[]; size: number }[]; /** Those that can't, by why. */ stay: { why: string; count: number }[] };
   album_verified: boolean;
 };
 

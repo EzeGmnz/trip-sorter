@@ -34,8 +34,8 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
   const check = trip.jobs.find((j) => j.id === checkId);
   const erase = trip.jobs.find((j) => j.id === eraseId);
   const active = trip.jobs.some(isActive);
-  const { ids = [], skipped = 0, bytes = 0, token = "" } = (check?.state === "done" && check.result) || {};
-  const files = count(ids.length, "file");
+  const { ids = [], count: total = 0, skipped = 0, bytes = 0, token = "", problems = [] } = (check?.state === "done" && check.result) || {};
+  const files = count(total, "file");
 
   const startCheck = () =>
     run(async () => {
@@ -57,7 +57,7 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
   }
 
   return (
-    <Stop title="Free up the camera" state={!space.album_verified || space.locked ? "later" : erase?.state === "done" || !space.removable ? "done" : "now"}>
+    <Stop title="Free up the camera" state={!space.album_verified || space.locked ? "later" : erase?.state === "done" || !(space.removable || space.leftovers) ? "done" : "now"}>
       <JobProgress jobs={trip.jobs} kinds={["check", "erase"]} />
       {!space.album_verified ? (
         <>
@@ -67,7 +67,7 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
         </>
       ) : (
         <>
-          <p>Your original RAW files must stay on this Mac, because Google keeps JPEGs only. First, every file on the camera or card is compared with this Mac&apos;s copy. Nothing is deleted during the check.</p>
+          <p>Your original RAW files must stay on this Mac, because Google keeps JPEGs only. First, every file on the camera or card is compared with this Mac&apos;s copy, also the JPEG or sidecar next to a RAW. Nothing is deleted during the check.</p>
           <Changed looks={looks} />
           {erase?.state === "done" && (
             <div role="status">
@@ -90,8 +90,9 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
             <div role="status" className="stack">
               <p>
                 {ids.length ? `${files} (${formatSize(bytes)}) match this Mac's copy exactly and can be deleted.` : "No files are safe to delete."}
-                {skipped > 0 && ` ${count(skipped, "file")} didn't match or couldn't be found, and will be left alone.`}
+                {skipped > 0 && ` ${count(skipped, "photo")} didn't match or couldn't be found, and will be left alone.`}
               </p>
+              {problems.length > 0 && <Problems problems={problems} />}
               {ids.length > 0 && (
                 <Button kind="danger" disabled={active} onClick={() => setConfirming({ step: 1, token })}>
                   Delete from camera or card
@@ -99,7 +100,12 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
               )}
             </div>
           )}
-          {space.removable > 0 ? (
+          {!space.locked && space.leftovers > 0 && (
+            <p>
+              An earlier version of the app deleted {count(space.leftovers, "RAW")} from the card without {space.leftovers === 1 ? "its JPEG or sidecar" : "their JPEGs or sidecars"}. The check looks for {space.leftovers === 1 ? "it" : "them"} too.
+            </p>
+          )}
+          {space.removable + space.leftovers > 0 ? (
             <Button disabled={busy || active || !!space.locked} onClick={() => void startCheck()}>
               {check ? "Check again" : "Check the camera or card"}
             </Button>

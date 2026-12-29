@@ -97,7 +97,7 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
           <p className="display">
             {isStory ? "Story" : "Post"} {at + 1} <span className="muted">of {all}</span>
           </p>
-          <div className={styles.tools}>
+          <div className={`panel ${styles.short}`}>
             <IconButton aria-label={`The ${what} before`} disabled={at === 0} onClick={() => turn(-1)}>
               <BackIcon />
             </IconButton>
@@ -164,7 +164,7 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
           <p className="small" role="status">
             {says}
           </p>
-          <div className={styles.tools} role="group" aria-label="Crop">
+          <div className={`panel ${styles.short}`} role="group" aria-label="Crop">
             <IconButton aria-label="Smaller" disabled={isWhole(crop) || (crop?.z ?? 1) <= 1} onClick={() => zoom(1 / STEP)}>
               <SmallerIcon />
             </IconButton>
@@ -179,7 +179,7 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
               All of it
             </Button>
           </div>
-          <div className={styles.tools} role="group" aria-label="Order">
+          <div className={`panel ${styles.short}`} role="group" aria-label="Order">
             {ids.length > 1 && !isStory ? (
               <>
                 <Button disabled={!inPost} onClick={() => onPosts(posts.map((p, i) => (i === at ? moved(p, inPost, inPost - 1) : p)))}>

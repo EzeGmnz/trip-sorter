@@ -1,0 +1,152 @@
+.page {
+  display: grid;
+  gap: 32px;
+}
+
+.page h2 {
+  margin-bottom: 12px;
+  font-family: var(--display);
+  font-size: 30px;
+  line-height: 32px;
+  font-weight: 800;
+}
+
+.preview {
+  height: min(78dvh, 720px);
+  overflow: hidden;
+  border-radius: var(--round);
+  background: #0a2632;
+}
+
+.preview iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.progress {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.progress > p {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.lost {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lost button {
+  white-space: normal;
+}
+
+.places {
+  overflow: hidden;
+  margin-bottom: 8px;
+  border-radius: var(--round);
+}
+
+.places button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 68px;
+  padding: 10px 16px 10px 20px;
+  border: 0;
+  background: var(--band);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.places span {
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.places strong {
+  display: block;
+  color: var(--text);
+  font-size: 24px;
+  line-height: 26px;
+  overflow-wrap: anywhere;
+}
+
+.places [data-out] button {
+  background: var(--surface);
+}
+
+.places [data-out] strong {
+  color: var(--muted);
+}
+
+.files {
+  overflow: hidden;
+  margin-bottom: 12px;
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.files > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 20px;
+}
+
+.files > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.files > li > div:first-child {
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+
+.photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 3px;
+}
+
+.photos button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--raised);
+  cursor: pointer;
+}
+
+.photos img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.photos [aria-pressed="false"] img {
+  opacity: 0.25;
+}
+
+.photos [data-large]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: #ffffff;
+}

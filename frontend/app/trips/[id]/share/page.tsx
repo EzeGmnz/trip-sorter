@@ -140,7 +140,7 @@ export default function SharePage() {
                 { value: "feed", label: `Feed ${number(posts.length)}` },
               ]}
             />
-            <div className={styles.tools}>
+            <div className={`panel ${styles.short}`}>
               {story ? (
                 <Button disabled={!stories.length} onClick={() => setOpen({ what: "play", at: 0 })}>
                   Play the stories
@@ -164,7 +164,7 @@ export default function SharePage() {
             </Message>
           )}
           {idea && (
-            <section className={styles.suggest} aria-label="Suggestion" style={{ "--shape": sizes.story.join(" / ") } as React.CSSProperties}>
+            <section className={styles.suggest} data-ground="surface" aria-label="Suggestion" style={{ "--shape": sizes.story.join(" / ") } as React.CSSProperties}>
               <span>
                 <StoryPicture story={idea.story} width="84px" lazy />
               </span>
@@ -172,7 +172,7 @@ export default function SharePage() {
                 <p>
                   These {idea.ids.length} belong together. In one story, less of them is cut off.
                 </p>
-                <div className={styles.tools}>
+                <div className={`panel ${styles.short}`}>
                   <Button onClick={() => join(idea.ids)}>Put together</Button>
                   <Button onClick={() => setNo(new Set(no).add(idea.ids.join()))}>No</Button>
                 </div>

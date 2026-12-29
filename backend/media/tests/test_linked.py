@@ -1,0 +1,288 @@
+"""Rejected originals that go to the Trash from the folder they're in. Everything here is about what must stay."""
+import os
+import shutil
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+from django.conf import settings
+
+from media import choices, files, finish, importer, linked, space
+from media.auth import UserError
+from media.models import Media, Rescue, Source, Trip, Vote
+from media.system import linux
+
+from .base import SorterTest, quiet, write_jpeg, write_nef
+
+
+class LinkedTest(SorterTest):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.root.resolve() / "pictures"
+        for p in (mock.patch("media.system.on_own_disk", lambda p: "drive" not in Path(p).parts), mock.patch("media.linked.in_package", mock.Mock(return_value=False)), mock.patch("media.helper.stream", self.trash)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.bin, self.meanwhile = self.root / "bin", lambda path: None
+
+    def trash(self, command, *args, lines=()):
+        assert command == "trash"
+        self.bin.mkdir(exist_ok=True)
+        for p in list(lines):
+            self.meanwhile(p)
+            to = self.bin / f"{len(list(self.bin.iterdir()))}-{Path(p).name}"
+            os.rename(p, to)
+            yield {"trashed": p, "to": str(to)}
+
+    def link(self, folder=None, trip=None):
+        source = Source.objects.get_or_create(trip=trip or self.trip, kind=Source.FOLDER, managed=False, location=str(folder or self.folder), label="pictures")[0]
+        return importer.run(source, quiet)
+
+    def linked(self, *votes, n=4):
+        """Photos in a folder on this Mac, chosen for and finished."""
+        self.photos(n, self.folder)
+        self.link()
+        self.decide(*votes or ["album", "reject", "maybe", None])
+
+    def decide(self, *votes):
+        self.vote(votes)
+        self.trip.refresh_from_db()
+        finish.finish(self.trip, quiet)
+        self.trip.refresh_from_db()
+
+    def ids(self):
+        return [i for p in space.usage(self.trip)["linked_rejects"]["places"] for i in p["ids"]]
+
+    def here(self):
+        return sorted(p.name for p in self.folder.rglob("*") if p.is_file())
+
+    def let_go(self, ids=None):
+        return space.trash_linked(self.trip, self.ids() if ids is None else ids)
+
+    def all_ids(self):
+        return list(self.trip.media.values_list("id", flat=True))
+
+    def test_only_rejects_go_and_only_the_ones_that_were_shown(self):
+        self.linked("album", "reject", "reject", "maybe", None, n=5)
+        self.assertEqual(self.here(), [f"DSC_000{i}.NEF" for i in range(5)])
+        place, = space.usage(self.trip)["linked_rejects"]["places"]
+        first, second = Media.objects.order_by("taken_at")[1:3]
+        self.assertEqual((place["folder"], place["ids"], place["size"]), (str(self.folder), [first.id, second.id], first.size + second.size))
+        self.assertEqual(space.trash_rejects(self.trip), {"trashed": 0, "problems": []})
+        self.assertEqual(self.let_go([first.id]), {"trashed": 1, "problems": []})
+        self.assertEqual(self.here(), ["DSC_0000.NEF", "DSC_0002.NEF", "DSC_0003.NEF", "DSC_0004.NEF"])
+        # Asking for all of them still only takes rejects.
+        self.assertEqual(self.let_go(self.all_ids())["trashed"], 1)
+        self.assertEqual(self.here(), ["DSC_0000.NEF", "DSC_0003.NEF", "DSC_0004.NEF"])
+        self.assertEqual(files.hash_file(self.bin / "0-DSC_0001.NEF"), first.sha256)
+
+    def test_through_the_page(self):
+        self.linked()
+        url, ids = f"/api/trips/{self.trip.id}/trash", self.ids()
+        self.sign_in(self.friend)
+        self.assertEqual(self.post(url, {"confirm": True, "linked": ids}).status_code, 403)
+        self.sign_in()
+        self.assertEqual(self.post(url, {"linked": ids}).status_code, 400)
+        self.assertEqual(self.post(url, {"confirm": True}).json()["trashed"], 0)
+        self.assertEqual(self.post(url, {"confirm": True, "linked": ids}).json()["trashed"], 1)
+
+    def test_everything_after_it_still_works(self):
+        self.linked()
+        self.let_go()
+        finish.undo_last(self.trip)
+        self.sign_in()
+        self.assertEqual(len(self.client.get(f"/api/trips/{self.trip.id}/media").json()["media"]), 0)
+        self.assertEqual(self.link(), {"added": 0, "duplicates": 0, "problems": []})
+        self.decide("album")
+        self.assertEqual(self.ids(), [])
+        # Put back from the Trash by hand, or copied from somewhere else: it stays out, and the owner hears so.
+        shutil.copy2(self.bin / "0-DSC_0001.NEF", self.folder / "DSC_0001.NEF")
+        self.assertEqual(self.link(), {"added": 0, "duplicates": 0, "problems": [], "rejected_before": 1})
+        shutil.copy2(self.bin / "0-DSC_0001.NEF", self.root / "copy.NEF")
+        (self.root / "in").mkdir()
+        (self.root / "copy.NEF").rename(self.root / "in/copy.NEF")
+        self.assertEqual(self.bring_in(Source.FOLDER, self.root / "in")["rejected_before"], 1)
+
+    def test_it_waits_for_a_finish_and_the_owners_own_no(self):
+        self.photos(3, self.folder)
+        self.link()
+        a, b, c = self.trip.media.order_by("taken_at")
+        self.vote(["album", "reject", "reject"])
+        self.assertEqual((self.ids(), self.let_go(self.all_ids())["trashed"]), ([], 0))
+        # Kept when the folders were made, and rejected since. They have to be made again first.
+        self.decide("album", "album", "reject")
+        self.vote(["album", "reject", "reject"])
+        self.assertEqual(self.ids(), [c.id])
+        # Rescued by someone else in a split deck.
+        Rescue.objects.create(media=c, person=self.friend)
+        self.assertEqual((self.ids(), self.let_go(self.all_ids())["trashed"]), ([], 0))
+        Rescue.objects.all().delete()
+        # Only the other person said no.
+        choices.switch(self.trip, "split")
+        Vote.objects.filter(media=c, person=self.owner).delete()
+        self.assertEqual((self.ids(), self.let_go(self.all_ids())["trashed"]), ([], 0))
+        self.assertEqual(len(self.here()), 3)
+
+    def test_what_belongs_to_a_photo_goes_along(self):
+        write_nef(self.folder / "P.NEF", 1)
+        write_jpeg(self.folder / "P.JPG", 1)
+        (self.folder / "P.xmp").write_text("<x/>")
+        write_jpeg(self.folder / "K.JPG", 2, when=datetime(2026, 5, 2))
+        self.link()
+        photo, keep = self.trip.media.order_by("taken_at")
+        clip = write_jpeg(self.folder / "P.MOV.jpg", 3, when=datetime(2026, 5, 3))
+        self.link()
+        Media.objects.filter(path=str(clip)).update(still=photo, kind=Media.VIDEO)
+        self.decide("reject", "album")
+        self.assertEqual((self.ids(), space.usage(self.trip)["linked_rejects"]["places"][0]["size"]), ([photo.id], sum(p.stat().st_size for p in self.folder.iterdir() if p.name != "K.JPG")))
+        self.assertEqual(self.let_go(), {"trashed": 1, "problems": []})
+        self.assertEqual(self.here(), ["K.JPG"])
+        self.assertEqual(Media.objects.filter(state=Media.TRASHED).count(), 2)
+
+    def test_all_of_it_stays_when_one_file_isnt_what_the_app_read(self):
+        write_nef(self.folder / "P.NEF", 1)
+        jpeg, note = write_jpeg(self.folder / "P.JPG", 1), self.folder / "P.xmp"
+        note.write_text("<x/>")
+        write_jpeg(self.folder / "K.JPG", 2, when=datetime(2026, 5, 2))
+        self.link()
+        self.decide("reject", "album")
+        everything = self.here()
+        note.write_text("<edited/>")
+        said = self.let_go()
+        self.assertEqual((said["trashed"], self.here()), (0, everything))
+        self.assertIn("P.xmp was changed since the app read it, so all of it stays", said["problems"][0]["problem"])
+        # Looking at the folder again reads it, and then it's the owner's choice.
+        self.link()
+        with mock.patch("media.space.move_to_trash", return_value=("", {})) as moves:
+            self.let_go()
+        moves.assert_called_once()
+        # From before it was noted what's in it.
+        Media.objects.update(beside={})
+        found = space.usage(self.trip)["linked_rejects"]
+        self.assertEqual((found["places"], [s["count"] for s in found["stay"]]), ([], [1]))
+        self.assertIn("Import the folder again", found["stay"][0]["why"])
+        self.assertIn("never noted", self.let_go(self.all_ids())["problems"][0]["problem"])
+        self.link()
+        jpeg.write_bytes(jpeg.read_bytes() + b"x")
+        self.assertEqual((self.let_go()["trashed"], self.here()), (0, everything))
+        self.link()
+        (self.folder / "P.NEF").write_bytes(b"something else")
+        self.assertEqual((self.let_go()["trashed"], self.here()), (0, everything))
+
+    def test_where_it_has_to_stay(self):
+        """Other disks, links, folders of the app and what someone else uses. Asked at the page and again when it goes."""
+        self.linked("album", "reject")
+        other = Trip.objects.create(name="Porto")
+        m, = Media.objects.filter(id__in=self.ids())
+        path, away = Path(m.path), self.root.resolve()
+
+        def at(new):
+            new.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(path, new)
+            Media.objects.filter(id=m.id).update(path=str(new))
+            return lambda: (os.rename(new, path), Media.objects.filter(id=m.id).update(path=str(path)))
+
+        def on_a_drive():
+            return at(away / "drive/a.NEF")
+
+        def behind_a_linked_folder():
+            (away / "way").symlink_to(self.folder)
+            Media.objects.filter(id=m.id).update(path=str(away / "way" / path.name))
+            return lambda: ((away / "way").unlink(), Media.objects.filter(id=m.id).update(path=str(path)))
+
+        def a_link():
+            os.rename(path, away / "real.NEF")
+            path.symlink_to(away / "real.NEF")
+            return lambda: os.replace(away / "real.NEF", path)
+
+        def in_a_folder_of_the_app():
+            return at(settings.PHOTO_TRIPS.resolve() / "Old/Album/a.NEF")
+
+        def in_a_library():
+            linked.in_package.return_value = True
+            return lambda: setattr(linked.in_package, "return_value", False)
+
+        def also_in_another_trip():
+            Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location=str(away / "x"))
+            (away / "x").mkdir()
+            os.link(path, away / "x/same.NEF")
+            self.link(away / "x", other)
+            return lambda: (shutil.rmtree(away / "x"), other.sources.all().delete())
+
+        def in_a_folder_another_trip_reads():
+            Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location=str(away))
+            return lambda: other.sources.all().delete()
+
+        def another_photo_has_it():
+            extra = Media.objects.create(trip=self.trip, source=m.source, managed=False, filename="b", path=str(path), sha256="b")
+            return extra.delete
+        for case in (on_a_drive, behind_a_linked_folder, a_link, in_a_folder_of_the_app, in_a_library, also_in_another_trip, in_a_folder_another_trip_reads, another_photo_has_it):
+            with self.subTest(case=case.__name__):
+                back = case()
+                used = space.usage(self.trip)["linked_rejects"]
+                self.assertEqual((used["places"], [s["count"] for s in used["stay"]]), ([], [1]))
+                said = self.let_go([m.id])
+                self.assertEqual((said["trashed"], len(said["problems"]), self.bin.exists()), (0, 1, False))
+                back()
+        self.assertEqual(self.let_go([m.id])["trashed"], 1)
+
+    def test_a_server_never_has_an_own_disk(self):
+        self.assertFalse(linux.on_own_disk(self.root))
+
+    def test_a_choice_made_while_it_goes_keeps_it_there(self):
+        self.linked()
+        reject, = self.ids()
+
+        def choose(_=None):
+            choices.save(self.owner, {reject: choices.read_change({"choice": "album"})})
+        # Between looking and moving, and while it moves: then it comes back.
+        real = space.to_trash
+
+        def late(*args):
+            choose()
+            return real(*args)
+        with mock.patch("media.space.to_trash", late):
+            self.assertIn("chosen again", self.let_go([reject])["problems"][0]["problem"])
+        self.vote([None, "reject"])
+        self.meanwhile = choose
+        self.assertEqual(self.let_go([reject])["trashed"], 0)
+        self.assertEqual((len(self.here()), Media.objects.filter(state=Media.TRASHED).count()), (4, 0))
+
+    def test_one_that_changes_while_it_goes_stays(self):
+        self.linked()
+        m, real = Media.objects.get(id=self.ids()[0]), space.to_trash
+
+        def edited(*args):
+            Path(m.path).write_bytes(b"edited")
+            return real(*args)
+        with mock.patch("media.space.to_trash", edited):
+            self.assertIn("changed just now", self.let_go()["problems"][0]["problem"])
+        self.assertEqual(Path(m.path).read_bytes(), b"edited")
+
+    def test_a_crash_while_it_goes(self):
+        self.linked("album", "reject", "reject")
+
+        def dies(path):
+            os.rename(path, self.root / Path(path).name)
+            raise KeyboardInterrupt
+        a, b = self.ids()
+        for i, then in ((a, "reject"), (b, "album")):
+            self.meanwhile = dies
+            with self.assertRaises(KeyboardInterrupt):
+                self.let_go([i])
+            Vote.objects.filter(media=i).update(choice=then)
+            problems = space.recover(self.trip)
+            m = Media.objects.get(id=i)
+            self.assertEqual((m.state, len(problems)), (Media.TRASHED, 0) if then == "reject" else (Media.ACTIVE, 1))
+        self.assertIn("Put it back from there into pictures", problems[0]["problem"])
+        with self.assertRaisesMessage(UserError, "aren't available"):
+            finish.finish(self.trip, quiet)
+        os.rename(self.root / m.filename, m.path)
+        self.assertEqual(space.recover(self.trip), [])
+
+    def test_where_it_is_says_who_else_has_it(self):
+        home = self.root.resolve() / "home"
+        (home / "Library/Mobile Documents/com~apple~CloudDocs/Desktop").mkdir(parents=True)
+        with mock.patch("media.linked.Path.home", return_value=home):
+            for folder, service in (("Library/Mobile Documents/com~apple~CloudDocs/Trip", "iCloud Drive"), ("Desktop/Trip", "iCloud Drive"), ("Documents/Trip", ""), ("Library/CloudStorage/GoogleDrive-a@b.c/My Drive", "GoogleDrive"),
+                                    ("Dropbox/Trip", "Dropbox"), ("OneDrive - Work/x", "OneDrive"), ("Boxes", ""), ("Pictures", "")):
+                self.assertEqual(linked.synced(home / folder), service, folder)

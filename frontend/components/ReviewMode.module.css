@@ -17,6 +17,10 @@
   cursor: pointer;
 }
 
+.mode button + button {
+  border-top: 1px solid var(--line);
+}
+
 .mode button span > strong,
 .mode button span > span {
   display: block;

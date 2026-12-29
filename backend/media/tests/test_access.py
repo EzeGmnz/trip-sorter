@@ -10,6 +10,7 @@ from media import maps
 from media.assistant import access
 from media.auth import UserError
 from media.google import load
+from media.journey import make, paint
 from media.models import Assistant, Face, Group, Job, Person, Source
 from media.sources import get
 
@@ -51,8 +52,14 @@ ADDRESSES = {
     "api/trips/<int:trip_id>/who": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/who/<int:who_id>": {"GET": OWNER},
     "api/trips/<int:trip_id>/parts": {"GET": OWNER, "POST": OWNER},
+    "api/trips/<int:trip_id>/collections": {"GET": OWNER, "POST": OWNER},
+    "api/trips/<int:trip_id>/search": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/map": {"GET": OWNER},
     "api/trips/<int:trip_id>/map/<slug:key>": {"GET": OWNER},
+    "api/trips/<int:trip_id>/journey": {"GET": OWNER, "POST": OWNER},
+    "api/trips/<int:trip_id>/journey/preview": {"GET": OWNER},
+    "api/trips/<int:trip_id>/journey/square/<int:z>/<int:x>/<int:y>": {"GET": OWNER},
+    "api/trips/<int:trip_id>/journey/file/<slug:what>": {"GET": OWNER},
     "api/faces": {"DELETE": OWNER},
     "api/faces/<int:face_id>": {"GET": OWNER},
     "api/trips/<int:trip_id>/mode": {"GET": OWNER, "POST": OWNER},
@@ -110,6 +117,11 @@ class AddressesTest(SorterTest):
         drawn.write_bytes(b"map")
         self.ids = {"person_id": spare.id, "job_id": job.id, "trip_id": self.trip.id, "key": "abc", "kind": Source.DROPBOX, "who_id": lookalike.id, "face_id": face.id,
                     "group_id": Group.objects.create(trip=self.trip).id, "media_id": media.id, "look_id": 0, "name": "thumb"}
+        square = paint.path(1, 0, 1)
+        square.parent.mkdir(parents=True, exist_ok=True)
+        square.write_bytes(b"map")
+        make.put(self.trip, make.PAGE, lambda out: out.write_text("page") and None, "")
+        self.ids |= {"z": 1, "x": 0, "y": 1, "what": make.PAGE}
         access.turn_on()
         token = {"Authorization": f"Bearer {load(access.FILE)['token']}"}
         self.headers = {NOBODY: {}, GUEST: {"X-Invite": get(Source.PHONE).invite(self.trip)}, FRIEND: {}, OWNER_: {}, ASSISTANT: token, TRUSTED: token}

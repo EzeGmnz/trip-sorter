@@ -3,6 +3,7 @@ from django.urls import path
 from media import look_views as k
 from media import views as v
 from media.assistant import views as a
+from media.journey import views as j
 from media.sources import views as s
 
 urlpatterns = [
@@ -31,8 +32,14 @@ urlpatterns = [
     path("api/trips/<int:trip_id>/who", v.who),
     path("api/trips/<int:trip_id>/who/<int:who_id>", v.who_faces),
     path("api/trips/<int:trip_id>/parts", v.parts),
+    path("api/trips/<int:trip_id>/collections", v.collections),
+    path("api/trips/<int:trip_id>/search", v.look_for),
     path("api/trips/<int:trip_id>/map", v.trip_map),
     path("api/trips/<int:trip_id>/map/<slug:key>", v.map_picture),
+    path("api/trips/<int:trip_id>/journey", j.journey),
+    path("api/trips/<int:trip_id>/journey/preview", j.preview),
+    path("api/trips/<int:trip_id>/journey/square/<int:z>/<int:x>/<int:y>", j.square),
+    path("api/trips/<int:trip_id>/journey/file/<slug:what>", j.file),
     path("api/faces", v.all_faces),
     path("api/faces/<int:face_id>", v.face_picture),
     path("api/trips/<int:trip_id>/mode", v.mode),

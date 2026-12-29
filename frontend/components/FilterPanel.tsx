@@ -3,8 +3,8 @@
 import { useMemo, type ReactNode } from "react";
 import type { Item, Named, Source } from "@/lib/api";
 import { count, number, shortDay } from "@/lib/format";
-import { facetCounts, FLAGS, NO_PART, NO_PART_NAME, PLAIN_FLAGS, reviewFlags, SHAPE_ORDER, SHAPES, showName, SHOWS, toggle, type Filter, type Viewer } from "@/lib/filter";
-import { ORDERS, type Order } from "@/lib/media";
+import { facetCounts, FLAGS, NO_PART, NO_PART_NAME, ordersOf, PLAIN_FLAGS, reviewFlags, SHAPE_ORDER, SHAPES, showName, SHOWS, toggle, type Filter, type Viewer } from "@/lib/filter";
+import { ORDERS } from "@/lib/media";
 import { CloseIcon } from "./Icons";
 import { Button, Sheet } from "./ui";
 import styles from "./FilterPanel.module.css";
@@ -18,6 +18,7 @@ type Props = {
   people: Named[];
   /** Places and activities of the trip. */
   parts: Named[];
+  collections: Named[];
   /** How many photos show with this filter. */
   found: number;
   change: (changes: (now: Filter) => Partial<Filter>) => void;
@@ -29,7 +30,7 @@ type Props = {
   children?: ReactNode;
 };
 
-export function FilterPanel({ items, filter, viewer, split, sources, people, parts, found, change, atRest, onClear, onClose, children }: Props) {
+export function FilterPanel({ items, filter, viewer, split, sources, people, parts, collections, found, change, atRest, onClear, onClose, children }: Props) {
   const counts = useMemo(() => facetCounts(items, filter, viewer), [items, filter, viewer]);
   const days = useMemo(() => [...counts.day.keys()].filter(Boolean).sort(), [counts]);
 
@@ -63,6 +64,7 @@ export function FilterPanel({ items, filter, viewer, split, sources, people, par
             {[...parts, { id: NO_PART, name: NO_PART_NAME }].map((p) => option(p.name, counts.part.get(p.id) ?? 0, filter.part.includes(p.id), () => change((f) => ({ part: toggle(f.part, p.id) }))))}
           </Facet>
         )}
+        {collections.length > 0 && <Facet name="Collection">{collections.map((c) => option(c.name, counts.set.get(c.id) ?? 0, filter.set.includes(c.id), () => change((f) => ({ set: toggle(f.set, c.id) }))))}</Facet>}
         <Facet name="Type">{(["photo", "video"] as const).map((t) => option(t === "photo" ? "Photos" : "Videos", counts.type.get(t) ?? 0, filter.type.includes(t), () => change((f) => ({ type: toggle(f.type, t) }))))}</Facet>
         <Facet name="Shape">{SHAPE_ORDER.map((s) => option(SHAPES[s], counts.shape.get(s) ?? 0, filter.shape.includes(s), () => change((f) => ({ shape: toggle(f.shape, s) }))))}</Facet>
         <Facet name="Only show">{PLAIN_FLAGS.filter((flag) => flag !== "broken" || filter.broken || counts.flags.broken > 0).map(flagOption)}</Facet>
@@ -75,7 +77,7 @@ export function FilterPanel({ items, filter, viewer, split, sources, people, par
         <Facet name="Day">{days.map((day) => option(shortDay(day, true), counts.day.get(day) ?? 0, filter.day.includes(day), () => change((f) => ({ day: toggle(f.day, day) }))))}</Facet>
         {sources.length > 1 && <Facet name="Source">{sources.map((s) => option(s.label, counts.source.get(s.id) ?? 0, filter.source.includes(s.id), () => change((f) => ({ source: toggle(f.source, s.id) }))))}</Facet>}
         <Facet name="Order">
-          {(Object.keys(ORDERS) as Order[]).map((order) => (
+          {ordersOf(filter.find).map((order) => (
             <label key={order} className={styles.option}>
               <input type="radio" name="order" checked={filter.order === order} onChange={() => change(() => ({ order }))} />
               <span>{ORDERS[order]}</span>

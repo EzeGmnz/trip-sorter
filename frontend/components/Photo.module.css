@@ -4,7 +4,7 @@
   bottom: 12px;
   transform: translateX(-50%);
   padding: 6px 12px;
-  border-radius: 12px;
+  border-radius: var(--inner);
   background: var(--background);
   color: var(--text);
   font-size: 14px;
