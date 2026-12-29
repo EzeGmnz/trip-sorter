@@ -4,6 +4,7 @@
 camera, no Trash and no names for places yet, and it says so instead of guessing.
 """
 import base64
+import ctypes
 import io
 import json
 import logging
@@ -49,6 +50,13 @@ def ready():
 
 def clone(src, dst):
     return not subprocess.run(["cp", "--reflink=auto", "-p", str(src), str(dst)], capture_output=True).returncode
+
+
+def rename_new(src, dst):
+    c = ctypes.CDLL(None, use_errno=True)
+    # Both paths are whole, so the -100 for "from here" doesn't matter. The 1 is RENAME_NOREPLACE.
+    if c.renameat2(-100, os.fsencode(src), -100, os.fsencode(dst), 1):
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), str(dst))
 
 
 def choose(what):

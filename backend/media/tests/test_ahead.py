@@ -129,8 +129,10 @@ class DrawTest(SorterTest):
     def test_threads_never_use_the_database_or_give_names(self):
         self.trip_of(["share", "album", "album", "share", "album"])
         asked, named, execute, rename = set(), set(), CursorWrapper.execute, finish.os.rename
+        give = files.give_name
         with mock.patch.object(CursorWrapper, "execute", lambda *a, **k: asked.add(threading.current_thread()) or execute(*a, **k)), \
-             mock.patch("media.finish.os.rename", lambda a, b: named.add(threading.current_thread()) or rename(a, b)):
+             mock.patch("media.finish.os.rename", lambda a, b: named.add(threading.current_thread()) or rename(a, b)), \
+             mock.patch("media.finish.files.give_name", lambda a, b: named.add(threading.current_thread()) or give(a, b)):
             self.assertEqual(self.finish()["problems"], [])
         self.assertEqual((asked, named), ({threading.current_thread()}, {threading.current_thread()}))
 
@@ -154,6 +156,9 @@ class DrawTest(SorterTest):
             self.assertEqual(self.finish()["problems"], [])
         self.assertGreaterEqual(len(met), ahead.THREADS)
 
+    def hidden(self):
+        return [p.name for p in self.base.glob(".*")]
+
     def stop_at(self, step):
         """End it at one of the moments something is saved or gets a name. From then on nothing is written, as when the window closes. Says whether it got there."""
         n, main = [0], threading.current_thread()
@@ -166,7 +171,7 @@ class DrawTest(SorterTest):
                         raise Killed
                 return real(*a, **k)
             return run
-        patches = [mock.patch("media.finish.os.rename", once(finish.os.rename)), mock.patch.object(Action, "save", once(Action.save)), mock.patch.object(Media, "save", once(Media.save)),
+        patches = [mock.patch("media.finish.os.rename", once(finish.os.rename)), mock.patch("media.finish.files.give_name", once(files.give_name)), mock.patch.object(Action, "save", once(Action.save)), mock.patch.object(Media, "save", once(Media.save)),
                    mock.patch("media.finish.shutil.rmtree")]
         for p in patches:
             p.start()
@@ -202,4 +207,4 @@ class DrawTest(SorterTest):
         self.assertEqual(self.files(), whole)
         # What was half made stays hidden, and goes with the next undo.
         finish.undo_last(self.trip)
-        self.assertFalse((self.base / finish.MAKING).exists())
+        self.assertEqual(self.hidden(), [])

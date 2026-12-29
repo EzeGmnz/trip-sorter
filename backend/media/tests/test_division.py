@@ -142,6 +142,51 @@ class DivisionTest(SorterTest):
         self.finish("parts")
         self.assertEqual(self.tree()["01 Sintra"], ["00 Sintra.jpg", "000 Sintra.jpg"])
         self.assertFalse(titles.is_title(self.album / "01 Sintra/00 Sintra.jpg"))
+
+    def test_a_title_never_takes_a_photos_name_written_in_another_way(self):
+        """An accent can be a letter of its own or part of one, and to the disk that's the same name."""
+        for n, name in enumerate(("00 Cafe\u0301", "000 CAF\u00c9")):
+            write_nef(self.root / f"phone/{name}.NEF", 20 + n, when=datetime(2026, 5, 1, 12 + n))
+        self.bring_in(Source.FOLDER, self.root / "phone")
+        self.vote(["album"] * 7)
+        self.trip.media.filter(filename__startswith="00").update(part=Part.objects.create(trip=self.trip, name="Caf\u00e9"))
+        result = self.finish("parts")
+        photos, cards = finish.album_files(self.trip)
+        self.assertEqual((result["album"], result["problems"], len(photos), len(cards)), (7, [], 7, 2))
+        self.assertEqual(len(self.tree()["01 Caf\u00e9"]), 3)
+
+    def test_two_files_with_one_name_are_reported(self):
+        """It shouldn't happen. If it does, nothing is left out without a word."""
+        real = finish.output_names
+
+        def twins(trip, chosen):
+            names = real(trip, chosen)
+            return {**names, chosen[1].id: names[chosen[0].id].lower()}
+        with mock.patch("media.finish.output_names", twins):
+            result = self.finish("")
+        self.assertEqual((result["album"], [p["file"] for p in result["problems"]]), (4, ["DSC_0001.NEF"]))
+        self.assertIn("already got the name dsc_0000.jpg", result["problems"][0]["problem"])
+
+    def test_names_that_came_back_with_other_accents_are_still_known(self):
+        """Some disks and apps write an accent as a letter of its own."""
+        write_nef(self.root / "phone/Praia\u00e3.NEF", 9, when=datetime(2026, 5, 1, 12))
+        self.bring_in(Source.FOLDER, self.root / "phone")
+        self.vote(["album"] * 6)
+        self.split(Sintra=[2, 3])
+        self.trip.media.filter(filename__startswith="Praia").update(part=Part.objects.get(name="Sintra"))
+        self.finish("days")
+        there = self.album / "01 Friday 1 May"
+        os.rename(there / "Praia\u00e3.jpg", there / "passing.jpg")
+        os.rename(there / "passing.jpg", there / "Praiaa\u0303.jpg")
+        self.assertEqual([files.same(p.stem) for p in finish.album_files(self.trip)[0]][:3], ["dsc_0000", "dsc_0001", "praia\u00e3"])
+        self.upload()
+        part = Part.objects.get(name="Sintra")
+        self.assertEqual(len(self.google.albums[part.google_album_id]), 3)
+        # Edited and put in another section: it's brought along, and not made again next to it.
+        os.rename(there / "Praiaa\u0303.jpg", self.album / "02 Saturday 2 May/Praiaa\u0303.jpg")
+        (self.album / "02 Saturday 2 May/Praiaa\u0303.jpg").write_bytes(b"edited")
+        self.finish("")
+        self.assertEqual([p.read_bytes() for p in self.album.rglob("Praia*")], [b"edited"])
         self.assertEqual(len(finish.album_files(self.trip)[0]), 6)
 
     def test_title_pictures_say_when_but_never_where(self):
@@ -251,7 +296,7 @@ class DivisionTest(SorterTest):
         def quietly(action, *args, **kwargs):
             if not n or n[-1] != "dead":
                 save(action, *args, **kwargs)
-        with mock.patch("media.finish.os.rename", dies), mock.patch.object(finish.Action, "save", quietly):
+        with mock.patch("media.finish.os.rename", dies), mock.patch("media.finish.files.give_name", dies), mock.patch.object(finish.Action, "save", quietly):
             try:
                 self.finish(by)
             except Killed:

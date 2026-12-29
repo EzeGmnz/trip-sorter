@@ -3,6 +3,7 @@
 `mac` and `linux` hold the same functions:
 
     clone(src, dst)       copy a file without using extra space if the disk can. False means it has to be copied the usual way
+    rename_new(src, dst)  rename a file, unless something already has that name, in one step that nothing can get in between
     choose(what)          let someone pick a "folder", a "zip", a "look", a folder of "looks" or the file from "google". Returns its path, or nothing
     may_import(path)      whether files can be brought in from there
     drives()              where cards show up
