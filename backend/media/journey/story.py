@@ -47,7 +47,7 @@ def change(trip, data):
         trip.refresh_from_db(fields=["journey"])
         said = dict(trip.journey)
         if "near" in data:
-            if data["near"] not in LEAST:
+            if data["near"] not in (NEAR, PLACE, EXACT):
                 raise UserError("Unknown way to show where it was")
             said["near"] = data["near"]
         if "how" in data:
@@ -143,7 +143,7 @@ def places_in(trip, wish, shots, known):
         if not spot:
             own = [s.spot for s in some if s.spot and not s.lent] or [s.spot for s in some if s.spot]
             # Then from the rest of its photos, but none that the owner took out.
-            own = own or [s.spot for s in known.values() if s.part == part and s.spot and s.id not in wish["media"]]
+            own = own or [s.spot for s in known.values() if s.part == part and s.spot and not {s.id, s.lent and s.lent.id} & wish["media"] and not (s.lent and s.lent.part in wish["parts"])]
             spot = parts.middle(own) if own else None
         out.append({"part": names[part], "shots": some, "spot": tuple(spot) if spot else None})
     return out

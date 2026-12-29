@@ -218,6 +218,11 @@ export default function TripPage() {
                   {count(trip.parts.length, "part")}, and a map
                 </Row>
               )}
+              {owner && trip.parts.length > 0 && (
+                <Row href={`${base}/journey`} name="Journey">
+                  A moving map to keep or send
+                </Row>
+              )}
               {owner && (
                 <Row href={`${base}/who`} name="People in photos">
                   {trip.who.length ? count(trip.who.length, "person", "people") : "Filter by who's in them"}

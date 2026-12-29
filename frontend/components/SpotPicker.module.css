@@ -1,0 +1,61 @@
+.search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.towns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.map {
+  position: relative;
+  height: 280px;
+  overflow: hidden;
+  border-radius: var(--round);
+  background: #0e3445;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.map img {
+  position: absolute;
+  width: 256.5px;
+  height: 256.5px;
+  max-width: none;
+}
+
+.pin {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px;
+  border: 3px solid #0b2b38;
+  border-radius: 50%;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.credit {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 2px 8px;
+  background: #0a2632;
+  color: #b9d3da;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.under {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
