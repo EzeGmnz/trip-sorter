@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -18,6 +18,8 @@ export class Mac {
   signedIn = true;
   /** Other trips with the same folder. */
   sharesFolder: string[] = [];
+  /** What the owner hasn't seen yet. */
+  notices: Notice[] = [];
   offline = false;
   me = OWNER;
   code = "ABCD2345";
@@ -417,7 +419,7 @@ export class Mac {
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
     if (path === "trips/1/journey/preview") return { page: "<!DOCTYPE html><p>The journey itself</p>" };
     if (path === "trips/1/journey") return this.travel(method, body);
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null, share_changed: this.shareChanged };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, notices: this.notices, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null, share_changed: this.shareChanged };
     if (path === "trips/1/share") return this.shareAnswer(body);
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
@@ -511,6 +513,10 @@ export class Mac {
         return [id, { have: file.have, state: file.have === size ? "added" : "", ...(file.have === size && this.outcome) }];
       });
       return { trip: this.trip.name, piece: 1000, files: Object.fromEntries(this.paused ? files.filter(([, f]) => f.state) : files), stopped: this.paused };
+    }
+    if (path === "trips/1/notices") {
+      this.notices = this.notices.filter((n) => !(body.seen as number[]).includes(n.id));
+      return { notices: this.notices };
     }
     if (path === "trips/1/space") return this.space;
     if (path === "trips/1/archive") {

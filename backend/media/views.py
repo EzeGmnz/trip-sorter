@@ -11,7 +11,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, arrange, auth, away, choices, collect, deal, faces, files, google, looks, maps, search, system
+from . import analysis, arrange, auth, away, choices, collect, deal, faces, files, google, looks, maps, search, system, tell
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
@@ -187,7 +187,7 @@ def trip(request, trip_id):
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
-            "shares_folder": finishing.sharing(t) if owner else [],
+            "shares_folder": finishing.sharing(t) if owner else [], "notices": tell.unseen(t) if owner else [],
             "people": [person_json(p) for p in people_in(t)], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
                          "again": owner and s.kind in kinds.KINDS and kinds.get(s.kind).again(s)}
@@ -578,6 +578,14 @@ def undo(request, trip_id):
     if result is None:
         raise UserError("There's nothing to undo")
     return result
+
+
+@api("POST", owner=True)
+def notices(request, trip_id):
+    """The owner has read these."""
+    t = get_object_or_404(Trip, id=trip_id)
+    tell.seen(t, [int(i) for i in request.data["seen"]])
+    return {"notices": tell.unseen(t)}
 
 
 @api("GET", owner=True)

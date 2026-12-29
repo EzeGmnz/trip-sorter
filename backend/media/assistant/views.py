@@ -184,4 +184,6 @@ def undo(request, trip_id):
     if result is None:
         raise UserError("There's nothing to undo")
     access.note(t, AssistantChange.UNDO)
-    return {"undone": True, "kept_because_edited": len(result["kept_edited"])}
+    # What stayed as a last copy is told to the owner. An assistant only hears for how many photos.
+    lost = result.get("last_copies")
+    return {"undone": True, "kept_because_edited": len(result["kept_edited"]), **({"photos_whose_copies_stayed_because_the_original_is_missing": lost} if lost else {})}

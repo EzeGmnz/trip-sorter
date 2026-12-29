@@ -140,6 +140,20 @@ test("a trip that has its folder together with another one says so", async ({ pa
   await expect(page.getByRole("status").filter({ hasText: "This trip and JOURNEY have the same folder on this Mac." })).toBeVisible();
 });
 
+test("what the app found while nobody was looking stays until the owner presses OK", async ({ page, mac }) => {
+  const gone = "Its original isn't in /Volumes/Trip now, so the copies the app made of it stay";
+  mac.notices = [1, 2, 3, 4, 5].map((n) => ({ id: 7, file: `P${n}.jpg`, problem: gone }));
+  mac.notices.push({ id: 8, file: "P6.NEF", problem: "Moving it to the Trash was interrupted, so it's back where it was" });
+  for (const where of ["", "/finish"]) {
+    await page.goto(`/trips/1${where}`);
+    await expect(page.getByText(`P1.jpg, P2.jpg, P3.jpg and 2 more: ${gone}.`)).toBeVisible();
+    await expect(page.getByText("P6.NEF: Moving it to the Trash was interrupted, so it's back where it was.")).toBeVisible();
+  }
+  await page.getByRole("button", { name: "OK" }).click();
+  await expect(page.getByText("P6.NEF")).toBeHidden();
+  expect(mac.sent("trips/1/notices")).toEqual([{ seen: [7, 8] }]);
+});
+
 test("only the owner can finish", async ({ page, mac }) => {
   mac.me = { id: 2, name: "Alex", role: "voter" };
   await page.goto("/trips/1");

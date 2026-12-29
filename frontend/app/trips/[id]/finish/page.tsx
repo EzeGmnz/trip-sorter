@@ -12,6 +12,7 @@ import { GooglePhotos } from "@/components/GooglePhotos";
 import { JobProgress } from "@/components/JobProgress";
 import { LinkedRejects } from "@/components/LinkedRejects";
 import { Kept } from "@/components/Kept";
+import { Notices } from "@/components/Notices";
 import { Page } from "@/components/Page";
 import { reviewLink } from "@/components/ReviewLists";
 import { Problems } from "@/components/Problems";
@@ -140,6 +141,7 @@ export default function FinishPage() {
       <div className={styles.page}>
         <Kept className={styles.kept} items={kept} me={me.id} />
         <div className={styles.side}>
+          <Notices trip={trip} reload={reload} />
           {trip.shares_folder.length > 0 && (
             <Message role="status">
               <p>
@@ -299,7 +301,7 @@ export default function FinishPage() {
 
       {undoing && (
         <Confirm title="Undo the finish?" confirm="Undo finish" busy={busy} onConfirm={() => void undo()} onClose={() => setUndoing(false)}>
-          <p>Rejects go back to where they were, and the files made in Album and Share are removed. Anything you edited there is kept.</p>
+          <p>Rejects go back to where they were, and the files made in Album and Share are removed. Anything you edited there is kept, and so are copies of photos whose original isn&apos;t there anymore.</p>
         </Confirm>
       )}
       {trashing && space.data && (

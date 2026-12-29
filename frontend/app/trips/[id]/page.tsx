@@ -7,6 +7,7 @@ import { ContactStrip } from "@/components/ContactStrip";
 import { ChoiceLinks } from "@/components/FilterBar";
 import { BackIcon, NextIcon, PlaceIcon, PlusIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
+import { Notices } from "@/components/Notices";
 import { Page } from "@/components/Page";
 import { Picture } from "@/components/Photo";
 import { ReviewLists } from "@/components/ReviewLists";
@@ -144,6 +145,7 @@ export default function TripPage() {
                 <span>{counts.todo ? `${number(counts.todo)} of ${number(counts.total)} left to sort` : `All ${number(counts.total)} sorted`}</span>
               </p>
             </div>
+            <Notices trip={trip} reload={reload} />
             <div className={styles.go}>
               <JobProgress jobs={trip.jobs} />
               <NextLink href={`${base}/${next.href}`} left={next.left}>

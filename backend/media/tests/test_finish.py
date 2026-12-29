@@ -466,7 +466,7 @@ class FinishTest(SorterTest):
             out.write_bytes(b"half")
             raise KeyboardInterrupt
         # Closing the window in the middle of a file. Nothing is cleaned up then.
-        with mock.patch("media.finish.save_jpeg", dies), mock.patch("media.finish.clear", return_value=[]), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.finish.save_jpeg", dies), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.trip, quiet)
         self.assertEqual([p.read_bytes() for p in self.base.glob(".*/*")], [b"half"])
         finish.undo_last(self.trip)
@@ -621,7 +621,7 @@ class FinishTest(SorterTest):
                     finish.finish(self.trip, quiet)
                     self.vote(["album", "maybe", "album"])
                     Media.objects.filter(filename="DSC_0002.NEF").update(iso=100 if then == "undo" else 50)
-                    with mock.patch(stop, side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=[]), self.assertRaises(KeyboardInterrupt):
+                    with mock.patch(stop, side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
                         finish.finish(self.trip, quiet)
                     out, changed = (self.edit_hidden(f"DSC_000{n}.jpg") for n in (1, 2))
                     if then == "undo":
@@ -643,13 +643,13 @@ class FinishTest(SorterTest):
         self.bring_in()
         self.vote(["album"])
         finish.finish(self.trip, quiet)
-        with mock.patch("media.finish.output_names", side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=[]), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.finish.output_names", side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.trip, quiet)
         hidden = self.edit_hidden("DSC_0000.jpg")
         with mock.patch("media.finish.files.hash_file", side_effect=OSError(5, "Input/output error")), self.assertLogs("media.finish", "ERROR"):
-            self.assertEqual(finish.clear(self.trip), [])
+            self.assertEqual(finish.clear(self.trip), ([], []))
         self.assertEqual(hidden.read_bytes(), b"saved late")
-        self.assertEqual(finish.clear(self.trip), [str(self.base / "Album/DSC_0000.jpg")])
+        self.assertEqual(finish.clear(self.trip), ([str(self.base / "Album/DSC_0000.jpg")], []))
 
     def test_a_disk_that_cant_rename_safely_in_one_step(self):
         """exFAT, for one. A name that's taken is still left alone."""

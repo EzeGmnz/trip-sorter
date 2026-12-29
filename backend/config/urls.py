@@ -50,6 +50,7 @@ urlpatterns = [
     path("api/trips/<int:trip_id>/instagram", v.instagram),
     path("api/trips/<int:trip_id>/upload", v.upload),
     path("api/trips/<int:trip_id>/undo", v.undo),
+    path("api/trips/<int:trip_id>/notices", v.notices),
     path("api/trips/<int:trip_id>/space", v.space),
     path("api/trips/<int:trip_id>/trash", v.trash),
     path("api/trips/<int:trip_id>/cleanup", v.cleanup),

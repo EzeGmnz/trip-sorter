@@ -174,6 +174,8 @@ export type Journey = {
 export type Town = { name: string; country: string; at: [number, number] };
 
 export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google" | "dropbox" | "phone" | "airdrop";
+/** Several files can come from one message, which is seen as a whole. */
+export type Notice = { id: number; file: string; problem: string };
 export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[]; /** There may be more to import from it. */ again?: boolean };
 /** A service someone signs in to. `callback` is the address to give it when setting it up. */
 export type Account = { configured: boolean; connected: boolean; name: string; callback: string };
@@ -193,6 +195,7 @@ export type Trip = {
   album_url: string;
   album_verified: boolean;
   /** Photos and videos that can be sorted by now. */ ready: number;
+  /** What the owner has to hear and hasn't yet. */ notices: Notice[];
   /** Other trips with the same folder on the Mac, which an earlier version allowed. Nothing in it is moved or removed. */ shares_folder: string[];
   jobs: Job[];
   people: Person[];
