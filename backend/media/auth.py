@@ -7,12 +7,14 @@ from functools import wraps
 
 from django.http import JsonResponse
 
-from .models import Device, PairCode, Person
+from .models import Assistant, Device, PairCode, Person
 
 logger = logging.getLogger(__name__)
 COOKIE = "trip_sorter"
 MAX_AGE = timedelta(days=180)
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+# Where assistants ask. Next only passes on /api and /files, so nobody on the Wi-Fi can reach these.
+ASSISTANTS = "/assistant/"
 
 
 def digest(value):
@@ -42,9 +44,18 @@ class DeviceMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        token = request.COOKIES.get(COOKIE)
-        device = token and Device.objects.filter(token_hash=digest(token), created_at__gt=datetime.now() - MAX_AGE).select_related("person").first()
-        request.person = device.person if device else None
+        scheme, _, sent = request.headers.get("Authorization", "").partition(" ")
+        if request.path_info.startswith(ASSISTANTS):
+            # Only the token counts here, whatever cookie comes with it.
+            found = scheme == "Bearer" and Assistant.objects.filter(token_hash=digest(sent.strip())).select_related("person").first()
+            request.person = found.person if found else None
+        elif scheme == "Bearer":
+            # Everything else is closed to assistants, also addresses that are added later.
+            return JsonResponse({"error": "Assistants can't do this"}, status=403)
+        else:
+            token = request.COOKIES.get(COOKIE)
+            device = token and Device.objects.filter(token_hash=digest(token), created_at__gt=datetime.now() - MAX_AGE).select_related("person").first()
+            request.person = device.person if device else None
         # Other sites can't send these content types without a CORS check, which we never pass. PUT is for pieces of a file from a phone.
         if request.method not in ("GET", "HEAD") and request.content_type != ("application/octet-stream" if request.method == "PUT" else "application/json"):
             return JsonResponse({"error": "JSON only"}, status=415)
@@ -59,14 +70,16 @@ class DeviceMiddleware:
         return response
 
 
-def api(*methods, owner=False, public=False):
+def api(*methods, owner=False, public=False, assistant=False):
     def wrap(view):
         @wraps(view)
         def inner(request, *args, **kwargs):
             if request.method not in methods:
                 return JsonResponse({"error": "Method not allowed"}, status=405)
             if not public and not request.person:
-                return JsonResponse({"error": "Pair this device first"}, status=401)
+                return JsonResponse({"error": "Assistants are turned off" if assistant else "Pair this device first"}, status=401)
+            if request.person and (request.person.role == Person.ASSISTANT) != assistant:
+                return JsonResponse({"error": "This is only for assistants" if assistant else "Assistants can't do this"}, status=403)
             if owner and request.person.role != Person.OWNER:
                 return JsonResponse({"error": "Only the trip owner can do this"}, status=403)
             if request.method != "GET":
