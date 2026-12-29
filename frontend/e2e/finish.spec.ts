@@ -213,3 +213,11 @@ test("says when photos changed part since the folders were made", async ({ page,
   await page.getByRole("button", { name: "Finish again" }).click();
   await expect(page.getByText("The parts changed.")).toBeHidden();
 });
+
+test("a task that's running shows how far it is", async ({ page, mac }) => {
+  mac.jobs = [{ id: 1, kind: "finish", state: "running", done: 3, total: 6, message: "", error: "", result: {} }];
+  await page.goto("/trips/1/finish");
+  const bar = page.getByRole("progressbar").first();
+  await expect(bar).toBeVisible();
+  expect((await bar.boundingBox())!.width).toBeGreaterThan(100);
+});
