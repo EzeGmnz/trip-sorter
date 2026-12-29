@@ -1,4 +1,5 @@
 """Space used, and the only code that removes files. Each removal needs its own confirmations."""
+import hashlib
 import json
 import os
 import shutil
@@ -61,7 +62,7 @@ def linked_files(all_of_it):
 
 def linked_places(trip):
     """Rejected originals that could go to the Trash from where they are, by folder, for the owner to read. And how many have to stay, by why."""
-    users, others, places, stay = InUse(), linked.folders_of_others(trip), {}, {}
+    users, others, places, stay, seen, size = InUse(), linked.folders_of_others(trip), {}, {}, {}, 0
     for m, all_of_it in units(linked_rejects(trip)):
         known = linked_files(all_of_it)
         why = next((w for p in known if (w := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others))), "")
@@ -71,11 +72,24 @@ def linked_places(trip):
         if why:
             stay[why] = stay.get(why, 0) + 1
             continue
-        folder = str(Path(m.path).parent)
-        at = places.setdefault(folder, {"folder": folder, "synced": linked.synced(folder), "ids": [], "size": 0})
-        at["ids"].append(m.id)
-        at["size"] += sum(map(os.path.getsize, known))
-    return {"places": list(places.values()), "stay": [{"why": w, "count": n} for w, n in stay.items()]}
+        seen[m.id] = snapshot(all_of_it)
+        # A JPEG that came later can be in another folder than its RAW, so each folder that loses something is there.
+        for p in known:
+            folder = str(Path(p).parent)
+            at = places.setdefault(folder, {"folder": folder, "synced": linked.synced(folder), "files": 0, "size": 0})
+            at["files"] += 1
+            at["size"] += os.path.getsize(p)
+            size += os.path.getsize(p)
+    return {"places": list(places.values()), "stay": [{"why": w, "count": n} for w, n in stay.items()], "count": len(seen), "size": size, "token": sign_linked(trip, seen)}
+
+
+def snapshot(all_of_it):
+    """Stands for exactly these files with these contents, so what the owner says yes to is what goes."""
+    return hashlib.sha256(json.dumps(sorted(linked_files(all_of_it).items())).encode()).hexdigest()[:32]
+
+
+def sign_linked(trip, seen):
+    return signing.dumps({"trip": trip.id, "seen": {str(i): s for i, s in seen.items()}}, salt="linked", compress=True)
 
 
 def unconfirmed(trip):
@@ -127,15 +141,26 @@ def trash_rejects(trip):
     return {"trashed": gone, "problems": problems}
 
 
-def trash_linked(trip, ids):
-    """Move rejected originals to the Trash from where they are: those the owner was shown and said yes to, if everything about them still holds."""
+def trash_linked(trip, token):
+    """Move rejected originals to the Trash from where they are: exactly those files the owner was shown and said yes to, if everything about them still holds."""
+    try:
+        said = signing.loads(token, salt="linked", max_age=3600)
+    except signing.BadSignature:
+        raise UserError("That list is too old. Look at it again.")
+    if said["trip"] != trip.id:
+        raise UserError("That list is of another trip")
+    seen = {int(i): s for i, s in said["seen"].items()}
     finish.on_its_own(trip)
     problems, gone, users = recover(trip), 0, InUse()
     helper.build()
     linked.in_package.cache_clear()
-    for m, all_of_it in units(linked_rejects(trip).filter(Q(id__in=ids) | Q(still__in=ids)).order_by("id")):
+    found = {m.id: (m, all_of_it) for m, all_of_it in units(linked_rejects(trip).order_by("id")) if m.id in seen}
+    names = dict(trip.media.filter(id__in=seen.keys() - found.keys()).values_list("id", "filename"))
+    problems += [{"file": name, "problem": "It isn't on the list anymore, so it stays"} for name in names.values()]
+    for m, all_of_it in found.values():
         try:
-            why = trash_unit(trip, m, all_of_it, users)
+            same = snapshot(all_of_it) == seen[m.id]
+            why = trash_unit(trip, m, all_of_it, users) if same else "What belongs to it changed since you saw the list, so all of it stays. Look at the list again"
         except UserError as e:
             if not gone:
                 raise

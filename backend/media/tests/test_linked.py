@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from django.conf import settings
+from django.core import signing
 
 from media import choices, files, finish, importer, linked, space
 from media.auth import UserError
@@ -22,6 +23,7 @@ class LinkedTest(SorterTest):
         for p in (mock.patch("media.system.on_own_disk", lambda p: "drive" not in Path(p).parts), mock.patch("media.linked.in_package", mock.Mock(return_value=False)), mock.patch("media.helper.stream", self.trash)):
             p.start()
             self.addCleanup(p.stop)
+        self.seen = {}
         self.bin, self.meanwhile = self.root / "bin", lambda path: None
 
     def trash(self, command, *args, lines=()):
@@ -50,13 +52,18 @@ class LinkedTest(SorterTest):
         self.trip.refresh_from_db()
 
     def ids(self):
-        return [i for p in space.usage(self.trip)["linked_rejects"]["places"] for i in p["ids"]]
+        """The photos on the list the owner sees now."""
+        token = space.usage(self.trip)["linked_rejects"]["token"]
+        self.seen = signing.loads(token, salt="linked")["seen"]
+        return list(map(int, self.seen))
 
     def here(self):
         return sorted(p.name for p in self.folder.rglob("*") if p.is_file())
 
     def let_go(self, ids=None):
-        return space.trash_linked(self.trip, self.ids() if ids is None else ids)
+        """Says yes to these of the photos that were seen last. One that was never on a list is asked for all the same."""
+        ids = self.ids() if ids is None else ids
+        return space.trash_linked(self.trip, space.sign_linked(self.trip, {i: self.seen.get(str(i), "never") for i in ids}))
 
     def all_ids(self):
         return list(self.trip.media.values_list("id", flat=True))
@@ -66,7 +73,7 @@ class LinkedTest(SorterTest):
         self.assertEqual(self.here(), [f"DSC_000{i}.NEF" for i in range(5)])
         place, = space.usage(self.trip)["linked_rejects"]["places"]
         first, second = Media.objects.order_by("taken_at")[1:3]
-        self.assertEqual((place["folder"], place["ids"], place["size"]), (str(self.folder), [first.id, second.id], first.size + second.size))
+        self.assertEqual((place["folder"], place["files"], place["size"], self.ids()), (str(self.folder), 2, first.size + second.size, [first.id, second.id]))
         self.assertEqual(space.trash_rejects(self.trip), {"trashed": 0, "problems": []})
         self.assertEqual(self.let_go([first.id]), {"trashed": 1, "problems": []})
         self.assertEqual(self.here(), ["DSC_0000.NEF", "DSC_0002.NEF", "DSC_0003.NEF", "DSC_0004.NEF"])
@@ -77,12 +84,15 @@ class LinkedTest(SorterTest):
 
     def test_through_the_page(self):
         self.linked()
-        url, ids = f"/api/trips/{self.trip.id}/trash", self.ids()
+        url, ids = f"/api/trips/{self.trip.id}/trash", space.usage(self.trip)["linked_rejects"]["token"]
         self.sign_in(self.friend)
         self.assertEqual(self.post(url, {"confirm": True, "linked": ids}).status_code, 403)
         self.sign_in()
         self.assertEqual(self.post(url, {"linked": ids}).status_code, 400)
         self.assertEqual(self.post(url, {"confirm": True}).json()["trashed"], 0)
+        # The numbers on the page have to be the ones of now, and a list has to be one the app made.
+        self.assertEqual(self.post(url, {"confirm": True, "count": 4}).status_code, 400)
+        self.assertEqual(self.post(url, {"confirm": True, "linked": ids[:-2] + "xx"}).status_code, 400)
         self.assertEqual(self.post(url, {"confirm": True, "linked": ids}).json()["trashed"], 1)
 
     def test_everything_after_it_still_works(self):
@@ -133,7 +143,7 @@ class LinkedTest(SorterTest):
         self.link()
         Media.objects.filter(path=str(clip)).update(still=photo, kind=Media.VIDEO)
         self.decide("reject", "album")
-        self.assertEqual((self.ids(), space.usage(self.trip)["linked_rejects"]["places"][0]["size"]), ([photo.id], sum(p.stat().st_size for p in self.folder.iterdir() if p.name != "K.JPG")))
+        self.assertEqual((self.ids(), space.usage(self.trip)["linked_rejects"]["size"]), ([photo.id], sum(p.stat().st_size for p in self.folder.iterdir() if p.name != "K.JPG")))
         self.assertEqual(self.let_go(), {"trashed": 1, "problems": []})
         self.assertEqual(self.here(), ["K.JPG"])
         self.assertEqual(Media.objects.filter(state=Media.TRASHED).count(), 2)
@@ -160,7 +170,7 @@ class LinkedTest(SorterTest):
         found = space.usage(self.trip)["linked_rejects"]
         self.assertEqual((found["places"], [s["count"] for s in found["stay"]]), ([], [1]))
         self.assertIn("Import the folder again", found["stay"][0]["why"])
-        self.assertIn("never noted", self.let_go(self.all_ids())["problems"][0]["problem"])
+        self.assertIn("since you saw the list", self.let_go([Media.objects.get(filename="P.NEF").id])["problems"][0]["problem"])
         self.link()
         jpeg.write_bytes(jpeg.read_bytes() + b"x")
         self.assertEqual((self.let_go()["trashed"], self.here()), (0, everything))
@@ -224,6 +234,48 @@ class LinkedTest(SorterTest):
                 self.assertEqual((said["trashed"], len(said["problems"]), self.bin.exists()), (0, 1, False))
                 back()
         self.assertEqual(self.let_go([m.id])["trashed"], 1)
+
+    def test_what_came_since_the_list_was_seen_keeps_all_of_it_there(self):
+        """One more file next to it, one less, or another place."""
+        self.linked()
+        reject, = self.ids()
+        m = Media.objects.get(id=reject)
+
+        def one_more():
+            write_jpeg(Path(m.path).with_suffix(".JPG"), 1, when=datetime(2026, 5, 1, 11))
+            self.link()
+
+        def one_less():
+            Media.objects.filter(id=reject).update(companions=[], beside={})
+
+        def moved():
+            os.rename(m.path, self.folder / "other.NEF")
+            Media.objects.filter(id=reject).update(path=str(self.folder / "other.NEF"))
+        for change in (one_more, one_less, moved):
+            with self.subTest(change=change.__name__):
+                self.ids()
+                change()
+                here = self.here()
+                said = self.let_go([reject])
+                self.assertEqual((said["trashed"], self.here()), (0, here))
+                self.assertIn("since you saw the list", said["problems"][0]["problem"])
+        self.assertEqual(self.let_go()["trashed"], 1)
+
+    def test_every_folder_that_loses_something_is_on_the_list(self):
+        write_nef(self.folder / "A.NEF", 1)
+        write_jpeg(self.folder / "K.JPG", 2, when=datetime(2026, 5, 2))
+        self.link()
+        other = self.root.resolve() / "Dropbox/more"
+        other.mkdir(parents=True)
+        shutil.copy2(self.folder / "A.NEF", other)
+        jpeg = write_jpeg(other / "A.JPG", 1)
+        self.link(other)
+        self.decide("reject", "album")
+        with mock.patch("media.linked.Path.home", return_value=self.root.resolve()):
+            shown = space.usage(self.trip)["linked_rejects"]
+        self.assertEqual({p["folder"]: (p["files"], p["synced"]) for p in shown["places"]}, {str(self.folder): (1, ""), str(other): (1, "Dropbox")})
+        self.assertEqual((shown["count"], shown["size"]), (1, jpeg.stat().st_size + (self.folder / "A.NEF").stat().st_size))
+        self.assertEqual((self.let_go()["trashed"], jpeg.exists(), (other / "A.NEF").exists()), (1, False, True))
 
     def test_a_server_never_has_an_own_disk(self):
         self.assertFalse(linux.on_own_disk(self.root))

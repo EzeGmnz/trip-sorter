@@ -569,9 +569,10 @@ def trash(request, trip_id):
         raise UserError("Not confirmed")
     t = get_object_or_404(Trip, id=trip_id)
     if "linked" in request.data:
-        # Originals that are read where they are. Only the ones that were on the page when the owner said yes.
-        ids = [int(i) for i in request.data["linked"]]
-        return alone(lambda trip: storage.trash_linked(trip, ids), t)
+        # Originals that are read where they are. Only the files that were on the page when the owner said yes.
+        return alone(lambda trip: storage.trash_linked(trip, str(request.data["linked"])), t)
+    if "count" in request.data and request.data["count"] != storage.rejects(t).filter(still=None).count():
+        raise UserError("What can go to the Trash changed since you saw it. Take another look first.")
     return alone(storage.trash_rejects, t)
 
 

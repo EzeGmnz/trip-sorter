@@ -115,19 +115,18 @@ export default function FinishPage() {
 
   const trash = () =>
     run(async () => {
-      setTrashed(await api(`trips/${id}/trash`, { confirm: true }));
+      setTrashed(await api(`trips/${id}/trash`, { confirm: true, count: space.data?.rejected_count }));
       setTrashing(false);
       await Promise.all([reloadMedia(), store.load()]);
     });
 
-  const trashLinked = async (linked: number[]) => {
-    let done = false;
+  const trashLinked = async (linked: string) => {
     await run(async () => {
       setTrashed(await api(`trips/${id}/trash`, { confirm: true, linked }));
-      done = true;
-      await Promise.all([reloadMedia(), store.load()]);
+      await reloadMedia();
     });
-    return done;
+    // Also when it was refused, because then the list is another one by now.
+    await store.load();
   };
 
   return (

@@ -45,7 +45,7 @@ export class Mac {
     later: 0,
     only_there: 0,
     rejects_there: 0,
-    linked_rejects: { places: [], stay: [] },
+    linked_rejects: { places: [], stay: [], count: 0, size: 0, token: "" },
     album_verified: false,
   };
   google: Google = { configured: false, connected: false, account: "" };
@@ -553,8 +553,9 @@ export class Mac {
     }
     if (action === "trash") {
       if (body.linked) {
-        this.space = { ...this.space, linked_rejects: { places: [], stay: [] } };
-        return { trashed: (body.linked as number[]).length, problems: [] };
+        const { count } = this.space.linked_rejects;
+        this.space = { ...this.space, linked_rejects: { places: [], stay: [], count: 0, size: 0, token: "" } };
+        return { trashed: count, problems: [] };
       }
       this.space = { ...this.space, rejects: 0, rejected_count: 0 };
       return { trashed: 2, problems: [] };
