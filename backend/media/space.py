@@ -159,7 +159,7 @@ def trash_unit(trip, m, all_of_it, users):
             return f"{Path(p).name} was changed since the app read it, so all of it stays. To let it go anyway, import the folder again first"
 
     def unchanged():
-        return all(not linked.refusal(p, trip, users, {x.id for x in all_of_it}, others) and look_of(os.lstat(p)) == before[p] for p in files_)
+        return before if all(not linked.refusal(p, trip, users, {x.id for x in all_of_it}, others) and look_of(os.lstat(p)) == before[p] for p in files_) else None
     return to_trash(trip, all_of_it, list(files_), unchanged)
 
 
@@ -186,11 +186,13 @@ def trash_one(trip, m, sums, users):
             return f"{Path(p).name} is another file now, so it stays in Rejects"
 
     def unchanged():
-        return all(files.own(p) and look_of(os.lstat(p)) == before[p] for p in paths)
+        return before if all(files.own(p) and look_of(os.lstat(p)) == before[p] for p in paths) else None
     return to_trash(trip, [m], paths, unchanged)
 
 
 def to_trash(trip, all_of_it, paths, unchanged):
+    """Move a photo and all that belongs to it to the Trash, or nothing. `unchanged` is asked last, and gives {path: look_of} of what was compared, or nothing
+    if something's different. What arrives in the Trash has to be exactly that."""
     # Written down before anything moves. `recover` finishes it if the app closes in between.
     action = Action.objects.create(trip=trip, kind="trash", details={"media": [m.id for m in all_of_it], "files": paths, "done": False})
     try:
@@ -213,34 +215,45 @@ def still_no(trip, m):
 def move_to_trash(trip, all_of_it, paths, unchanged):
     if not all(still_no(trip, m) for m in all_of_it):
         return "It was chosen again meanwhile, so it stays", {}
-    if not unchanged():
+    looks = unchanged()
+    if not looks:
         return "It changed just now, so it stays", {}
     moved, why = {}, ""
-    for out in helper.stream("trash", lines=paths):
+    for out in helper.stream("trash", json.dumps({p: looks[p][1:] for p in paths}), lines=paths):
         if "error" in out:
-            why = why or out["error"]
+            why = why or f"{Path(out.get('key', paths[0])).name}: {out['error']}"
         else:
             moved[out["trashed"]] = out.get("to", "")
-    if all_of_it[0].path not in moved or not all_of_it[0].managed and why:
+            if is_other(moved[out["trashed"]], looks[out["trashed"]]):
+                why = why or f"{Path(out['trashed']).name}: Another file had this name by then"
+    if why or all_of_it[0].path not in moved:
         # What went before it comes back, so everything that belongs together stays together.
-        put_back(moved)
-        return why or "It couldn't be moved to the Trash", moved
+        return " ".join([f"{why or 'It could not be moved to the Trash'}. All of it stays.", *put_back(moved)]), moved
     if not all(still_no(trip, m) for m in all_of_it):
-        put_back(moved)
-        return "It was chosen again meanwhile. If it isn't where it was, put it back from the Trash", moved
+        return " ".join(["It was chosen again meanwhile, so it stays.", *put_back(moved)]), moved
     ids = [m.id for m in all_of_it if m.path in moved]
     Media.objects.filter(id__in=ids).update(state=Media.TRASHED)
     choices.touch(trip.id, ids)
     return why, moved
 
 
+def is_other(path, look):
+    """Whether a file in the Trash isn't the one that was meant. The helper looks too, and this app may not be allowed to look in there."""
+    try:
+        return look_of(os.lstat(path)) != look
+    except OSError:
+        return False
+
+
 def put_back(moved):
+    """Give files in the Trash their place again. Returns what the owner has to do for any that couldn't get it."""
+    left = []
     for path, to in moved.items():
-        if to and os.path.exists(to):
-            try:
-                files.give_name(to, path)
-            except FileExistsError:
-                pass
+        try:
+            files.give_name(to, path)
+        except OSError:
+            left.append(f"{Path(path).name} is in the Trash. Put it back from there.")
+    return left
 
 
 def recover(trip):

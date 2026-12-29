@@ -439,12 +439,21 @@ func packages() {
     }
 }
 
-// stdin: files to move to the Mac's Trash. Says where each one is then, so it can be put back.
-func trash() {
+// stdin: files to move to the Mac's Trash. Given {file: [number, size, time]} as JSON, only a file that is that one stays there. Says where each one is then, so it can be put back.
+func trash(_ looks: String) {
+    let wanted = (try? JSONDecoder().decode([String: [Int64]].self, from: Data(looks.utf8))) ?? [:]
     for path in lines() {
         var there: NSURL?
-        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: &there); emit(["trashed": path, "to": there?.path ?? ""]) }
-        catch { emit(["key": path, "error": error.localizedDescription]) }
+        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: &there) } catch { emit(["key": path, "error": error.localizedDescription]); continue }
+        let to = there?.path ?? ""
+        // It's moved by its name, so what arrived is compared. Another file that had the name by then goes straight back, never over something.
+        var st = stat()
+        if let want = wanted[path], lstat(to, &st) != 0 || want != [Int64(st.st_ino), Int64(st.st_size), Int64(st.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(st.st_mtimespec.tv_nsec)] {
+            let back = renamex_np(to, path, UInt32(RENAME_EXCL)) == 0
+            emit(["key": path, "error": back ? "Another file had this name by then, so it was put back" : "Another file had this name by then and is in the Trash now. Put it back from there"])
+            continue
+        }
+        emit(["trashed": path, "to": to])
     }
 }
 
@@ -598,7 +607,7 @@ case "moment": do { try await moment(a[2], a[3], Double(a[4])!) } catch { fail(e
 case "places": await places()
 case "map": do { try await map(a[2], Double(a[3])!, Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "journey-video": do { try await journeyVideo(a[2], a[3], Int(a[4])!, Int(a[5])!, Int(a[6])!, Int(a[7])!, Double(a[8])!, a[9]) } catch { fail(error.localizedDescription) }
-case "trash": trash()
+case "trash": trash(a.count > 2 ? a[2] : "")
 case "packages": packages()
 case "camera-list": cameraList()
 case "camera-fetch": let before = imported(); cameraFetch(a[2], a[3]) { !known($0, before) }

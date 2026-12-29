@@ -258,6 +258,28 @@ class LinkedTest(SorterTest):
             self.assertIn("changed just now", self.let_go()["problems"][0]["problem"])
         self.assertEqual(Path(m.path).read_bytes(), b"edited")
 
+    def test_another_file_that_gets_the_name_at_the_last_moment_comes_back(self):
+        """With all that belongs to the photo, whichever of its files it was."""
+        write_nef(self.folder / "P.NEF", 1)
+        write_jpeg(self.folder / "P.JPG", 1)
+        write_jpeg(self.folder / "K.JPG", 2, when=datetime(2026, 5, 2))
+        self.link()
+        self.decide("reject", "album")
+        for name in ("P.NEF", "P.JPG"):
+            at, old, new = self.folder / name, self.root / f"old {name}", write_nef(self.root / f"new {name}", 50).read_bytes()
+
+            def replace(path, at=at, old=old, new=new):
+                if path == str(at) and not old.exists():
+                    at.rename(old)
+                    at.write_bytes(new)
+            self.meanwhile = replace
+            said = self.let_go()
+            self.assertEqual((said["trashed"], self.here(), at.read_bytes()), (0, ["K.JPG", "P.JPG", "P.NEF"], new))
+            self.assertIn("Another file had this name", said["problems"][0]["problem"])
+            os.replace(old, at)
+            self.meanwhile = lambda path: None
+        self.assertEqual(self.let_go()["trashed"], 1)
+
     def test_a_crash_while_it_goes(self):
         self.linked("album", "reject", "reject")
 
