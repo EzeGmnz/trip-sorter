@@ -8,6 +8,7 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 4. If you like, give the copies a look from a `.cube` file, such as one for DaVinci Resolve. It's under **Look** in the trip.
 5. Finish to create `Album`, `Share/Feed` and `Share/Stories`.
 6. Upload the album to Google Photos, then free up the camera.
+7. Archive the album and the originals on an external drive, and check them there whenever you like.
 
 Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
 your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that.

@@ -30,6 +30,8 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
+  - `media/drives.py` - external drives: which ones can hold an archive and why not, and one held open so it can't be swapped.
+  - `media/archive.py` - copies a finished trip to an external drive, and checks it there later. `archive_views.py` has its address.
   - `media/assistant/` - what AI assistants may see and do, and the owner's switches and log. `access.py`, `look.py` and `views.py` say more at the top.
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
@@ -276,6 +278,13 @@ Use throwaway data while developing, never the real library:
   delete an album, so one from a removed part stays in Google Photos.
 - The loupe cuts the same square (`SPOT`, in `analysis.py` and `lib/loupe.ts`) out of every similar shot at full size, so comparing
   five of them doesn't load five whole photos. The next set's squares are asked for early, because each takes a full-size photo to make.
+- An archive is known by the drive's volume UUID and its folder on it, never by the drive's name or where it's mounted. `drives.Drive` holds the top folder open and
+  asks `there()` around each file, because a drive that's pulled out leaves an ordinary folder on the Mac that would take the files.
+- Nothing on a drive is replaced or removed, apart from the app's own hidden file, which is in `Archive.making` before it exists. A file that changed goes next to the
+  older one with `-2`, and one that was edited there stays. So each new list of checksums is a file of its own too, and `shasum -a 256 -c` reads it.
+- Every file is read back from the drive and not from memory (`system.past_cache`). exFAT and FAT have no exclusive rename, keep times in steps of up to 2 s, and give
+  accents back in another form, so copies are compared by contents and names with `files.same`.
+- `mac.VOLUMES` and `mac.IMAGES` let tests use disk images. Only a test can set them: no setting, address or environment variable does.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
   other task is waiting. It only reads previews: cutting small faces from the originals instead barely helped (86% of pairs against 84%).
 - Apple Vision looks for faces in the whole preview and in 9 overlapping parts of it, and YuNet looks as well. A face counts once YuNet sees it

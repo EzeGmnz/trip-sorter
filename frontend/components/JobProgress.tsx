@@ -16,7 +16,20 @@ const DOING: Record<Job["kind"], string> = {
   erase: "Deleting from the camera or card",
   faces: "Finding people",
   parts: "Finding the parts of the trip",
+  archive: "Copying to the drive",
+  "archive-check": "Reading the archive",
 };
+
+/** What stopping does, for the tasks that can be stopped. */
+const STOPPING: Partial<Record<Job["kind"], [what: string, name: string]>> = {
+  import: ["Stopping keeps what's already here. Importing again carries on from there.", "Stop adding photos"],
+  archive: ["Stopping keeps what's already on the drive. Archiving again carries on from there.", "Stop copying to the drive"],
+  "archive-check": ["Stopping changes nothing on the drive.", "Stop the check"],
+};
+
+/** What to say when archiving or a check was stopped. */
+const stoppedArchive = ({ kind, result: { copied = 0 } }: Job) =>
+  kind === "archive" ? `Stopped. ${count(copied, "file was", "files were")} copied and ${copied === 1 ? "stays" : "stay"} on the drive. Archive again to go on.` : "The check was stopped.";
 
 const FAILED: Record<Job["kind"], string> = {
   import: "Adding photos stopped",
@@ -27,6 +40,8 @@ const FAILED: Record<Job["kind"], string> = {
   erase: "Deleting stopped",
   faces: "Finding people stopped",
   parts: "Finding the parts of the trip stopped",
+  archive: "Copying to the drive stopped",
+  "archive-check": "The check stopped",
 };
 
 /** These follow an import by themselves, so they don't make it old news. */
@@ -52,6 +67,8 @@ export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][
             <p role="alert">
               {FAILED[job.kind]}. {job.error}
             </p>
+          ) : job.state === "stopped" && job.kind !== "import" ? (
+            <p role="status">{stoppedArchive(job)}</p>
           ) : job.state === "stopped" ? (
             <Stopped result={job.result} />
           ) : (
@@ -61,7 +78,7 @@ export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][
                 <span className="muted">{job.state === "stopping" ? "Stopping" : job.state === "queued" ? "Waiting" : job.total > 0 && `${number(job.done)} of ${number(job.total)}`}</span>
               </p>
               <progress aria-label={DOING[job.kind]} max={job.total || 1} value={job.done} />
-              {owner && job.kind === "import" && <Stop job={job} />}
+              {owner && STOPPING[job.kind] && <Stop job={job} />}
             </>
           )}
         </li>
@@ -74,6 +91,7 @@ export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][
 function Stop({ job }: { job: Job }) {
   const { busy, run } = useAction();
   const [asked, setAsked] = useState(false);
+  const [what, name] = STOPPING[job.kind]!;
   const stop = () =>
     run(async () => {
       await api(`jobs/${job.id}/stop`, {});
@@ -82,9 +100,9 @@ function Stop({ job }: { job: Job }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "8px 16px" }}>
       <span className="muted small" style={{ flex: "1 1 200px" }}>
-        Stopping keeps what&apos;s already here. Importing again carries on from there.
+        {what}
       </span>
-      <Button onClick={() => void stop()} disabled={busy || asked || job.state === "stopping"} aria-label="Stop adding photos">
+      <Button onClick={() => void stop()} disabled={busy || asked || job.state === "stopping"} aria-label={name}>
         Stop
       </Button>
     </div>

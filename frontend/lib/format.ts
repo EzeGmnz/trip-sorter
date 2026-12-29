@@ -46,9 +46,9 @@ export function behind(minutes: number) {
   return `${[h && `${h} h`, m && `${m} min`].filter(Boolean).join(" ")} ${minutes < 0 ? "ahead" : "behind"}`;
 }
 
-/** When something arrived: "today at 14:32", or the day when it's longer ago. */
+/** When something arrived: "today at 14:32", or the day when it's longer ago, with the year when that's another one. */
 export function arrival(at: string, now = new Date()) {
   const day = new Date(at);
   const days = Math.round((new Date(now).setHours(12, 0, 0, 0) - new Date(at).setHours(12, 0, 0, 0)) / 864e5);
-  return `${days === 0 ? "today" : days === 1 ? "yesterday" : day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} at ${clock(at)}`;
+  return `${days === 0 ? "today" : days === 1 ? "yesterday" : day.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(day.getFullYear() !== now.getFullYear() && { year: "numeric" }) })} at ${clock(at)}`;
 }

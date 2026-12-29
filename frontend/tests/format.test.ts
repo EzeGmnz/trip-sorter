@@ -47,4 +47,5 @@ it("says when something arrived", () => {
   expect(arrival("2026-05-03T00:05:00", now)).toBe("today at 00:05");
   expect(arrival("2026-05-02T23:50:00", now)).toBe("yesterday at 23:50");
   expect(arrival("2026-04-28T14:32:00", now)).toBe("28 Apr at 14:32");
+  expect(arrival("2024-04-28T14:32:00", now)).toBe("28 Apr 2024 at 14:32");
 });

@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import { AlbumDivision, divisionStore } from "@/components/AlbumDivision";
 import { useSession } from "@/components/App";
+import { ArchiveDrive } from "@/components/ArchiveDrive";
 import { CameraCleanup } from "@/components/CameraCleanup";
 import { ContactStrip } from "@/components/ContactStrip";
 import { Confirm } from "@/components/Dialog";
@@ -235,6 +236,8 @@ export default function FinishPage() {
           )}
 
           {space.data && <CameraCleanup key={id} trip={trip} space={space.data} looks={changedCopies(items)} reload={reload} />}
+
+          <ArchiveDrive key={`archive-${id}`} trip={trip} changed={again} reload={reload} />
 
           <section className={styles.space}>
             <h2>Space</h2>

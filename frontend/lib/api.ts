@@ -120,13 +120,14 @@ export type JobResult = {
   /** Nothing could be seen on it at all. */ empty?: boolean;
   /** The phone whose import was stopped, and how many files it sent that aren't in the trip. */ phone?: string;
   waiting?: number;
+  /** Files copied to a drive this time. */ copied?: number;
 };
 /** How many photos may be converted copies, are Live Photos without their video, and don't say where they were taken. */
 export type Lost = { format?: number; clip?: number; place?: number };
 
 export type Job = {
   id: number;
-  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "parts";
+  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "parts" | "archive" | "archive-check";
   /** Stopping lasts until the Mac notices. Stopped is how it ended, because the owner asked. */
   state: "queued" | "running" | "done" | "failed" | "stopping" | "stopped";
   done: number;
@@ -223,6 +224,18 @@ export type Space = {
 export type Division = "" | "parts" | "days";
 /** `made` is how the folders are divided now, if there are any. `changed` counts photos whose part changed since. */
 export type Divisions = { by: Division; made: Division | null; changed: number } & Record<"parts" | "days", { folder: string; count: number }[]>;
+
+/** A disk that's connected. `why` says why it can't be used, or nothing. `left` is what isn't there yet, `folder` where trips go on it, and `too_big` how many files its format can't have. */
+export type ArchiveDrive = { id: string; name: string; free: number; why: string; folder: string; left: Record<"album" | "originals", number>; too_big: number };
+/** A copy of the trip on a drive. `problems` are files that couldn't be copied, `damage` what the last check found. */
+export type Archive = { id: number; drive: string; name: string; folder: string; connected: boolean; whole: boolean; files: number; originals: boolean; archived_at: string | null; checked_at: string | null; problems: Problem[]; damage: Problem[] };
+export type Archives = {
+  /** Why this isn't possible at all here, or nothing. */ cant: string;
+  drives: ArchiveDrive[];
+  archives: Archive[];
+  sizes: Record<"album" | "originals", { files: number; bytes: number }>;
+  /** Photos that aren't archived. `later` were chosen after the trip was finished. */ left_out: { unsure?: number; unsorted?: number; later?: number };
+};
 
 export type Google = { configured: boolean; connected: boolean; account: string };
 

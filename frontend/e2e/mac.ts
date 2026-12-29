@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Archives, Choice, Division, Divisions, Folder, Google, Item, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -45,6 +45,14 @@ export class Mac {
     only_there: 0,
     rejects_there: 0,
     album_verified: false,
+  };
+  /** Drives that are connected, and where the trip was archived. */
+  archives: Archives = {
+    cant: "",
+    drives: [],
+    archives: [],
+    sizes: { album: { files: 143, bytes: 2e8 }, originals: { files: 420, bytes: 9e9 } },
+    left_out: { unsure: 1, unsorted: 2, later: 0 },
   };
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
@@ -403,6 +411,21 @@ export class Mac {
       return { trip: this.trip.name, piece: 1000, files: Object.fromEntries(this.paused ? files.filter(([, f]) => f.state) : files), stopped: this.paused };
     }
     if (path === "trips/1/space") return this.space;
+    if (path === "trips/1/archive") {
+      const { drives, archives, sizes } = this.archives;
+      if (method === "GET") return this.archives;
+      if (body.action === "folder") return { drive: drives[0].id, folder: "Trips" };
+      if (body.action === "show") return { ok: true };
+      if (body.action === "check") {
+        Object.assign(archives[0], { checked_at: new Date().toISOString().slice(0, 19), damage: [{ file: "Originals/P1.NEF", problem: "It isn't there anymore" }] });
+        return { job: this.job("archive-check", { problems: archives[0].damage }) };
+      }
+      const drive = drives.find((d) => d.id === body.drive)!;
+      const { files } = sizes[body.originals ? "originals" : "album"];
+      drive.left = { album: 0, originals: body.originals ? 0 : drive.left.originals };
+      archives.unshift({ id: 1, drive: drive.id, name: drive.name, folder: `${body.folder}/Test trip`, connected: true, whole: true, files, originals: !!body.originals, archived_at: new Date().toISOString().slice(0, 19), checked_at: null, problems: [], damage: [] });
+      return { job: this.job("archive", { copied: files }) };
+    }
     if (path === "google") {
       if (body.action === "setup") this.google = { ...this.google, configured: true };
       if (body.action === "disconnect") this.google = { ...this.google, connected: false, account: "" };

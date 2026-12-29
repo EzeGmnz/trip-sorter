@@ -1,0 +1,78 @@
+import type { ArchiveDrive } from "../lib/api";
+import { expect, test } from "./mac";
+
+const drive = (changes: Partial<ArchiveDrive> = {}): ArchiveDrive => ({ id: "A", name: "Old photos", free: 1.2e12, why: "", folder: "Trip archive", left: { album: 2e8, originals: 9e9 }, too_big: 0, ...changes });
+
+test.beforeEach(({ mac }) => {
+  mac.trip.finished = true;
+  mac.change(1, { votes: { 1: "album" }, made: ["album", 1, null, ""] });
+});
+
+test("a trip goes to a drive once one is connected, and can be checked there", async ({ page, mac }) => {
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("Connect an external drive to the Mac.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Archive on/ })).toHaveCount(0);
+
+  // Nobody has to reload the page for it.
+  mac.archives.drives = [drive(), drive({ id: "B", name: "Backups", why: "Time Machine uses it for backups" })];
+  const start = page.getByRole("button", { name: "Archive on Old photos" });
+  await expect(start).toBeEnabled();
+  await expect(page.getByText("420 files, 9.0 GB. That fits on Old photos.")).toBeVisible();
+  await expect(page.getByText("Time Machine uses it for backups.")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(1);
+  await expect(page.getByText("It goes in Trip archive/Test trip on Old photos.")).toBeVisible();
+  await expect(page.getByText("Neither are the 1 marked not sure and 2 still to sort.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Choose another folder" }).click();
+  await expect(page.getByText("It goes in Trips/Test trip on Old photos.")).toBeVisible();
+  await start.click();
+  await expect(page.getByRole("heading", { name: "On Old photos" })).toBeVisible();
+  await expect(page.getByText(/420 files, with the originals, archived today at .* The drive is connected\./)).toBeVisible();
+
+  // It's done, so doing it again steps back.
+  await expect(start).toBeHidden();
+  await page.getByText("Archive again, or on another drive").click();
+  await expect(start).toBeVisible();
+  await expect(page.getByText("Everything is on Old photos.")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Show the archive on Old photos in Finder" }).click();
+  await page.getByRole("button", { name: "Check the archive on Old photos" }).click();
+  await expect(page.getByText("1 file is missing or different.")).toBeVisible();
+  expect(mac.sent("trips/1/archive")).toEqual([{ action: "folder" }, { action: "start", drive: "A", folder: "Trips", originals: true }, { action: "show", archive: 1 }, { action: "check", archive: 1 }]);
+});
+
+test("the size says if it fits, and only the album can go", async ({ page, mac }) => {
+  mac.archives.drives = [drive({ free: 1e9, too_big: 2 })];
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("It doesn't fit: 9.0 GB has to be copied, and Old photos has 1.0 GB free.")).toBeVisible();
+  await expect(page.getByText("2 files are too large for the format of Old photos")).toBeVisible();
+  const start = page.getByRole("button", { name: "Archive on Old photos" });
+  await expect(start).toBeDisabled();
+  await page.getByRole("button", { name: "Album only" }).click();
+  await expect(page.getByText("143 files, 200 MB. That fits on Old photos.")).toBeVisible();
+  await start.click();
+  await expect.poll(() => mac.sent("trips/1/archive")).toEqual([{ action: "start", drive: "A", folder: "Trip archive", originals: false }]);
+});
+
+test("an archive on a drive that's away still says where it is", async ({ page, mac }) => {
+  mac.archives.archives = [
+    { id: 4, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: false, whole: false, files: 12, originals: true, archived_at: "2024-03-01T10:20:00", checked_at: null, problems: [{ file: "P1.NEF", problem: "It isn't available here" }], damage: [] },
+  ];
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("12 files, with the originals, archived 1 Mar 2024 at 10:20. The drive isn't connected now.")).toBeVisible();
+  await expect(page.getByText("1 file couldn't be archived.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Finder/ })).toHaveCount(0);
+});
+
+test("nothing can be archived before the folders are made, or on a server", async ({ page, mac }) => {
+  mac.trip.finished = false;
+  mac.archives.drives = [drive()];
+  await page.goto("/trips/1/finish");
+  const step = page.locator("section", { has: page.getByRole("heading", { name: "Archive on a drive" }) }).last();
+  await expect(step.getByText("after the folders are made")).toBeVisible();
+  await expect(step.getByRole("button")).toHaveCount(0);
+  mac.trip.finished = true;
+  mac.archives = { ...mac.archives, drives: [], cant: "This server can't archive on a drive yet." };
+  await page.reload();
+  await expect(step.getByText("This server can't archive on a drive yet.")).toBeVisible();
+});

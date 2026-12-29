@@ -1,0 +1,85 @@
+.archive {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  width: 100%;
+}
+
+.archive h3,
+.choice h3 {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.archive p,
+.choice p {
+  overflow-wrap: anywhere;
+}
+
+.choice {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  width: 100%;
+}
+
+.drives {
+  width: 100%;
+}
+
+.drives label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.drives input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.drives span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.drives small {
+  display: block;
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* Why a drive can't be used is as quiet as its name. */
+.drives :global(.muted) small {
+  color: inherit;
+}
+
+.more {
+  width: 100%;
+}
+
+.more summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.more summary::-webkit-details-marker {
+  display: none;
+}
+
+.more[open] > :not(summary) {
+  margin-bottom: 14px;
+}
