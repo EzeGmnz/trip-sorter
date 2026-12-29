@@ -519,6 +519,10 @@ class Life:
         while time.monotonic() < until:
             if self.died():
                 raise Dead
+            if (self.mac / "filler").exists() and time.monotonic() > until - 57:
+                # Nothing can be noted while the disk is this full. `quiet` looks what comes of it once there's room.
+                self.say("no room")
+                return None
             try:
                 job = self.rows("select * from media_job where id = ?", answer["job"])[0]
             except sqlite3.Error:
@@ -531,12 +535,16 @@ class Life:
                 if not left:
                     self.say(job["kind"], job["state"], job["error"], job["result"][:0])
                     return {**job, "result": json.loads(job["result"])}
-            if (self.mac / "filler").exists() and time.monotonic() > until - 57:
-                # Nothing can be noted while the disk is this full. `quiet` looks what comes of it once there's room.
-                self.say(job["kind"], "waits for room")
-                return None
             time.sleep(.02)
-        raise AssertionError(f"{answer} never ended")
+        self.where_they_are()
+        raise TimeoutError(f"{answer} never ended")
+
+    def where_they_are(self):
+        """Every thread of both programs, in the log."""
+        for p in self.programs.values():
+            if p.alive():
+                p.p.send_signal(signal.SIGUSR1)
+        time.sleep(.5)
 
     def sources(self, trip):
         out = [("card", self.card.at, True), ("folder", self.pictures, False), ("camera", "a camera", True)] if trip == 1 else [("folder", self.pictures, self.dice.random() < .5), ("folder", self.ws / "Photos/02 Trips/Lisbon/Originals", False)]
@@ -860,7 +868,7 @@ class WholeLifeTest(TestCase):
     def fail_with(self, bad):
         story = "\n  ".join(self.life.story[-40:])
         self.life.log.flush()
-        errors = Path(self.life.log.name).read_text()[-6000:] if os.environ.get("SORTER_RANDOM") else ""
+        errors = Path(self.life.log.name).read_text()[-30000:] if os.environ.get("SORTER_RANDOM") else ""
         self.fail("\n".join([f"seed {self.seed}, step {sum(self.done.values())}:", *bad, "What happened:", f"  {story}", errors]))
 
     def check(self, more=()):
@@ -959,9 +967,7 @@ class WholeLifeTest(TestCase):
             for s in life.rows("select id, trip_id from media_source where kind = 'phone'"):
                 life.wait(*life.ask("POST", f"/api/trips/{s['trip_id']}/import", {"again": s["id"]}))
         if more := [f"STUCK: {j}" for j in life.quiet()]:
-            for p in life.programs.values():
-                p.p.send_signal(signal.SIGUSR1)
-            time.sleep(.5)
+            life.where_they_are()
         if not died and life.died():
             more.append(f"The {' and '.join(life.died())} ended by itself")
         if not fault and act == "finish" and out and out["state"] == "done":
