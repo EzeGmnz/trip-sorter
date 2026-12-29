@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { byDay, byTime, changedSince, countChoices, coverOf, finishPlan, groupsOf, highlights, reuseItems, sharpest, spread, swipesSaved, withChange } from "@/lib/media";
-import type { Source } from "@/lib/api";
+import { byDay, byTime, changedCopies, changedSince, countChoices, coverOf, finishPlan, groupsOf, highlights, reuseItems, sharpest, spread, swipesSaved, withChange } from "@/lib/media";
+import type { Choice, Item, Source } from "@/lib/api";
 import { keepInView } from "@/lib/picture";
 import { make } from "./make";
 
@@ -118,25 +118,30 @@ it("splits the grid by day", () => {
   ]);
 });
 
-it("plans the finish: linked files stay, Takeout photos aren't copied twice", () => {
-  const sources = [
-    { id: 1, kind: "card" as const, label: "", managed: true, count: 0, problems: [] },
-    { id: 2, kind: "folder" as const, label: "", managed: false, count: 0, problems: [] },
-    { id: 3, kind: "takeout" as const, label: "", managed: true, count: 0, problems: [] },
-  ];
-  const items = [
-    make(1, { votes: { 1: "share" } }),
-    make(2, { votes: { 1: "album" } }),
-    make(3, { source: 3, votes: { 1: "album" } }),
-    make(4, { source: 3, votes: { 1: "share" }, kind: "video" }),
-    make(5, { votes: { 1: "reject" } }),
-    make(6, { source: 2, votes: { 1: "reject" } }),
-    make(7, { votes: { 2: "share" } }),
-    make(8, { votes: { 1: "maybe" } }),
-    // With a look it's no longer what Google has.
-    make(9, { source: 3, votes: { 1: "album" }, look: { id: 1, strength: 70, own: true, key: "a:rec709:70" } }),
-  ];
-  expect(finishPlan(items, sources, ME)).toEqual({ album: 4, feedAndStories: 1, shareVideos: 1, looks: 1, inGoogle: 1, rejectsMoved: 1, rejectsLeft: 1 });
+it("plans the finish: linked files stay, and what Google has isn't copied unless its copy differs", () => {
+  const source = (id: number, kind: Source["kind"], managed = true): Source => ({ id, kind, label: "", managed, count: 0, problems: [] });
+  const sources = [source(1, "card"), source(2, "folder", false), source(3, "takeout"), source(4, "google")];
+  // Each on its own, so one that's counted wrong can't make up for another.
+  const plan = (...item: Parameters<typeof make>) => Object.entries(finishPlan([make(...item)], sources, ME)).flatMap(([k, n]) => Array<string>(n).fill(k));
+  const look = { id: 1, strength: 70, own: true, key: "a:rec709:70" };
+  expect(plan(1, { votes: { 1: "share" } })).toEqual(["album", "feedAndStories"]);
+  expect(plan(1, { votes: { 1: "share" }, kind: "video" })).toEqual(["album", "shareVideos"]);
+  expect(plan(1, { votes: { 1: "album" } })).toEqual(["album"]);
+  expect(plan(1, { votes: { 1: "album" }, look })).toEqual(["album", "looks"]);
+  expect(plan(1, { votes: { 1: "reject" } })).toEqual(["rejectsMoved"]);
+  expect(plan(1, { source: 2, votes: { 1: "reject" } })).toEqual(["rejectsLeft"]);
+  for (const from of [3, 4]) {
+    expect(plan(1, { source: from, votes: { 1: "album" } })).toEqual(["inGoogle"]);
+    expect(plan(1, { source: from, votes: { 1: "share" } })).toEqual(["album", "feedAndStories"]);
+    expect(plan(1, { source: from, votes: { 1: "album" }, look })).toEqual(["album", "looks"]);
+    expect(plan(1, { source: from, votes: { 1: "album" }, live: true, frame: 1.2 })).toEqual(["album"]);
+  }
+  for (const nothing of [{ votes: { 2: "share" } }, { votes: { 1: "maybe" } }, { votes: { 1: "album" }, error: "Damaged" }] as Partial<Item>[]) expect(plan(1, nothing)).toEqual([]);
+});
+
+it("counts the copies that a look changed, because freeing the camera would leave only those in Google Photos", () => {
+  const made = (choice: Choice | "", key: string) => make(1, { made: [choice, 1, null, key] });
+  expect(changedCopies([made("album", "k"), made("share", "k"), made("album", ""), made("reject", "k"), made("", "k"), make(1)])).toBe(2);
 });
 
 describe("folders that are out of date", () => {

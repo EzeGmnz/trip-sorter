@@ -523,13 +523,14 @@ class SplitTest(SorterTest):
         real = space.trash_one
 
         def rescued_meanwhile(trip, m, *more):
-            last = Decision.objects.get(media=d)
-            choices.save(self.friend, {d: choices.read_change({"choice": "album", "seen": [last.tag]})})
+            # Not the last one, or no other reject is left that could be mistaken for it.
+            last = Decision.objects.get(media=c)
+            choices.save(self.friend, {c: choices.read_change({"choice": "album", "seen": [last.tag]})})
             return real(trip, m, *more)
         with mock.patch("media.space.trash_one", rescued_meanwhile), mock.patch("media.helper.stream", fake_trash):
             result = space.trash_rejects(self.trip)
         self.assertEqual((result["trashed"], [p["problem"] for p in result["problems"]]), (2, ["It was chosen again meanwhile, so it stays"]))
-        self.assertEqual(Media.objects.get(id=d).state, Media.REJECTED)
+        self.assertEqual([Media.objects.get(id=i).state for i in (b, c, d)], [Media.TRASHED, Media.REJECTED, Media.TRASHED])
 
     def test_a_clip_follows_its_photo_here_too(self):
         a, b, c, _ = self.ids
