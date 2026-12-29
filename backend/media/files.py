@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import struct
-import subprocess
 import threading
 from contextlib import contextmanager
 from datetime import datetime
@@ -15,6 +14,8 @@ from pathlib import Path
 from django.conf import settings
 from PIL import Image
 from pillow_heif import register_heif_opener
+
+from . import system
 
 register_heif_opener()
 Image.MAX_IMAGE_PIXELS = 300_000_000
@@ -129,7 +130,7 @@ def clone(src, dst):
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
         raise FileExistsError(dst)
-    if subprocess.run(["cp", "-cp", str(src), str(dst)], capture_output=True).returncode:
+    if not system.clone(src, dst):
         shutil.copy2(src, dst)
 
 
@@ -172,7 +173,7 @@ def open_photo(path, min_width=0):
         if data:
             return Image.open(io.BytesIO(data))
         out = settings.CACHE_DIR / f"sips-{os.getpid()}-{threading.get_ident()}.jpg"
-        if subprocess.run(["sips", "-s", "format", "jpeg", str(path), "--out", str(out)], capture_output=True).returncode:
+        if not system.raw_to_jpeg(path, out):
             raise ValueError("This RAW file has no preview this Mac can read")
         im = Image.open(io.BytesIO(out.read_bytes()))
         out.unlink()

@@ -2,7 +2,7 @@
 
 A local web app for sorting trip photos and videos. It imports from a camera, card, folder or Google
 Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
-It runs on one Mac. There is no cloud server.
+It runs on one Mac. There is no cloud server. The basics also run on Linux in containers, to try out only: `PLAN.md` says what's missing.
 
 ## Layout
 
@@ -18,10 +18,13 @@ It runs on one Mac. There is no cloud server.
   - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
+  - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
+  - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
   - `helper/helper.swift` - Apple Vision, AVFoundation, place names and camera access. Compiled to `data/helper` when it changes.
 - `frontend/` - Next.js. Shared controls are in `components/ui.tsx`. Serves phones on port 3000 and passes `/api` and `/files` to Django.
   Read `frontend/AGENTS.md` first: this Next.js version differs from older ones.
+- `compose.yaml`, `backend/Dockerfile`, `frontend/Dockerfile` - the try-out on Linux. `deploy/check.py` uses it the way a browser does.
 - `data/` - database, previews and secret key. Ignored by git.
 
 Trips are written to `../Photos/02 Trips/<trip>/` and `../Videos/02 Trips/<trip>/`.
@@ -84,6 +87,11 @@ Needs macOS, Xcode command line tools, `uv` and Node 20.9 or later.
     cd backend && uv run python manage.py test           # backend tests
     cd frontend && npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run build
 
+On Linux, with Docker. The top of `compose.yaml` says how to add generated photos and sign in:
+
+    docker compose up --build --wait
+    docker compose run --rm -e TMPDIR=/trips worker python manage.py test     # the backend tests there. /tmp is too small for them
+
 Stop your own `next dev` before the e2e tests. Only one can run in this folder at a time.
 
 Use throwaway data while developing, never the real library:
@@ -97,6 +105,10 @@ Use throwaway data while developing, never the real library:
 
 ## Good to know
 
+- A new command in `helper.swift` needs an answer in `system/linux.py`, even if it's that a server can't do it. Without one it fails with a clear message.
+- `Media.fingerprint` from a Mac and from Linux can't be compared. A library that moves between them has to be analyzed again.
+- Anywhere but on a Mac, `SORTER_INBOX` is the only folder that can be imported from. `SORTER_ADDRESS` is where people open the app, `SORTER_HOSTS` the names
+  the backend answers to, and `SORTER_FACE_FINDER` the YuNet file. A Mac needs none of them.
 - Times are local and have no time zone, because cameras don't record one.
 - A Nikon D5600 with auto rotation off marks every NEF as horizontal. `settle_orientation` works out the
   rotation from faces, scenes and shots close in time. It is sometimes wrong, so rotating by hand must stay easy.

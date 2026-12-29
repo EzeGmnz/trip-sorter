@@ -1,11 +1,13 @@
 import subprocess
 from pathlib import Path
+from unittest import skipUnless
 
 from django.test import SimpleTestCase
 
-from media import helper
+from media import helper, system
 
 
+@skipUnless(system.MAC, "The helper is only for a Mac")
 class HelperTest(SimpleTestCase):
     def test_compiles_and_reports_bad_input(self):
         helper.build()

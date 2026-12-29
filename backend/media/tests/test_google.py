@@ -263,9 +263,9 @@ class GoogleTest(SorterTest):
 
     def test_sign_in(self):
         google.store("google-login.json", None)
-        with mock.patch("media.google.subprocess.run") as opened:
+        with mock.patch("media.system.open_page") as opened:
             google.start_login()
-        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(opened.call_args[0][0][1]).query))
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(opened.call_args[0][0]).query))
         self.assertEqual((q["code_challenge_method"], q["redirect_uri"]), ("S256", google.REDIRECT))
         good = {"refresh_token": "new", "scope": " ".join(google.SCOPES)}
         with mock.patch("media.google.post_form", return_value=good):

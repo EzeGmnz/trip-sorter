@@ -1,16 +1,16 @@
 import io
 import logging
 import re
-import subprocess
 from pathlib import Path
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, choices, deal, faces, files, google, helper, importer
+from . import analysis, auth, choices, deal, faces, files, google, helper, importer, system
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
@@ -53,7 +53,7 @@ def pair(request):
         raise UserError("That code is wrong or has expired. Ask for a new one.")
     person, token = found
     response = JsonResponse(person_json(person))
-    response.set_cookie(auth.COOKIE, token, max_age=int(auth.MAX_AGE.total_seconds()), httponly=True, samesite="Strict")
+    response.set_cookie(auth.COOKIE, token, max_age=int(auth.MAX_AGE.total_seconds()), httponly=True, samesite="Strict", secure=settings.ADDRESS.startswith("https:"))
     return response
 
 
@@ -64,8 +64,8 @@ def people(request):
         if not name:
             raise UserError("Enter a name")
         p, _ = Person.objects.get_or_create(name=name, defaults={"role": Person.VOTER})
-        return {"person": person_json(p), "code": auth.new_code(p), "address": f"http://{lan_address()}:3000"}
-    return {"people": [{**person_json(p), "devices": p.devices.count()} for p in Person.objects.all()], "address": f"http://{lan_address()}:3000"}
+        return {"person": person_json(p), "code": auth.new_code(p), "address": system.address()}
+    return {"people": [{**person_json(p), "devices": p.devices.count()} for p in Person.objects.all()], "address": system.address()}
 
 
 @api("DELETE", owner=True)
@@ -73,14 +73,6 @@ def person(request, person_id):
     """Sign out all of a person's devices. Their votes stay."""
     get_object_or_404(Person, id=person_id).devices.all().delete()
     return {"ok": True}
-
-
-def lan_address():
-    for card in ("en0", "en1"):
-        out = subprocess.run(["ipconfig", "getifaddr", card], capture_output=True, text=True).stdout.strip()
-        if out:
-            return out
-    return "localhost"
 
 
 @api("GET", owner=True)
@@ -91,13 +83,7 @@ def connected(request):
 
 @api("POST", owner=True)
 def choose(request):
-    return {"path": pick('file of type {"zip"} with prompt "Choose a Google Takeout zip"' if request.data.get("zip") else 'folder with prompt "Choose a folder of photos"')}
-
-
-def pick(what):
-    """Open the Mac's own file picker. Returns an empty string if it's cancelled."""
-    r = subprocess.run(["osascript", "-e", "activate", "-e", f"POSIX path of (choose {what})"], capture_output=True, text=True)
-    return r.stdout.strip().rstrip("/")
+    return {"path": system.choose("zip" if request.data.get("zip") else "folder")}
 
 
 @api("GET", "POST", owner=True)
@@ -105,7 +91,7 @@ def google_account(request):
     if request.method == "POST":
         action = request.data.get("action")
         if action == "setup":
-            path = pick('file of type {"json"} with prompt "Choose the file you downloaded from Google"')
+            path = system.choose("google")
             if path:
                 google.configure(path)
         elif action == "connect":
@@ -181,7 +167,7 @@ def start_import(request, trip_id):
     kind, location = request.data.get("kind"), str(request.data.get("location", ""))
     if kind not in (Source.FOLDER, Source.CARD, Source.CAMERA, Source.TAKEOUT):
         raise UserError("Unknown source")
-    if kind != Source.CAMERA and not Path(location).exists():
+    if kind != Source.CAMERA and not (system.may_import(location) and Path(location).exists()):
         raise UserError("That location isn't available")
     managed = kind != Source.FOLDER or bool(request.data.get("managed", True))
     label = str(request.data.get("label") or Path(location).name)[:200]

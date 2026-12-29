@@ -1,5 +1,6 @@
 import io
 import struct
+import subprocess
 from pathlib import Path
 from unittest import mock
 
@@ -8,7 +9,7 @@ import numpy as np
 from django.conf import settings
 from PIL import Image
 
-from media import analysis, files, finish, helper, space
+from media import analysis, files, finish, helper, space, system
 from media.auth import UserError
 from media.models import Media, Source, Vote
 
@@ -34,10 +35,18 @@ def write_still(path, live_id, seed=0, orientation=1):
 
 def write_clip(path, size=(320, 240)):
     """Three seconds at ten frames a second. Each frame has its own shade of gray, and a white top left corner."""
-    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"avc1"), 10, size)
+    frames = []
     for shade in SHADES:
         im = np.full((size[1], size[0], 3), shade, np.uint8)
         im[:size[1] // 4, :size[0] // 4] = 255
+        frames.append(im)
+    if not system.MAC:
+        # OpenCV can't write H.264 there.
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{size[0]}x{size[1]}", "-r", "10", "-i", "-",
+                        "-pix_fmt", "yuv420p", str(path)], input=b"".join(f.tobytes() for f in frames), check=True)
+        return path
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"avc1"), 10, size)
+    for im in frames:
         out.write(im)
     out.release()
     return path

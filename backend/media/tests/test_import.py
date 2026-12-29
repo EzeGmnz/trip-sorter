@@ -1,8 +1,11 @@
 import json
+import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
+
+from django.conf import settings
 
 from media import files, importer
 from media.auth import UserError
@@ -71,6 +74,11 @@ class ImportTest(SorterTest):
         self.bring_in(Source.FOLDER, folder, managed=False)
         self.assertEqual({Path(m.path).parent for m in Media.objects.all()}, {folder})
         self.assertFalse(files.photo_dir(self.trip).exists())
+
+    def test_the_very_first_import_makes_the_folders(self):
+        shutil.rmtree(settings.WORKSPACE)
+        self.photos(1)
+        self.assertEqual(self.bring_in(analyze=False)["added"], 1)
 
     def test_stops_before_filling_the_disk(self):
         self.photos(1)

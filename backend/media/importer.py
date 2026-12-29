@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 
-from . import files, helper, titles
+from . import files, helper, system, titles
 from .auth import UserError
 from .models import Media, Source
 
@@ -139,7 +139,7 @@ def takeout_items(location):
 
 def cards():
     out = []
-    for v in Path("/Volumes").iterdir():
+    for v in system.drives():
         try:
             if (v / "DCIM").is_dir() and not v.is_symlink():
                 out.append({"kind": Source.CARD, "id": str(v), "name": v.name})
@@ -149,7 +149,9 @@ def cards():
 
 
 def check_space(needed):
-    free = shutil.disk_usage(settings.PHOTO_TRIPS.parent).free
+    # The very first import has no folder yet.
+    settings.PHOTO_TRIPS.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(settings.PHOTO_TRIPS).free
     if needed > free - 5e9:
         raise UserError(f"This needs {needed / 1e9:.1f} GB and only {free / 1e9:.1f} GB is free. The app keeps 5 GB spare.")
 
