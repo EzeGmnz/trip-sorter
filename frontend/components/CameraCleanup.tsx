@@ -23,7 +23,7 @@ const Changed = ({ looks }: { looks: number }) =>
     </p>
   );
 
-export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; space: Space; /** Copies that a look gave other colors. */ looks: number; reload: () => Promise<void> }) {
+export function CameraCleanup({ trip, space, looks, reload, refresh }: { trip: Trip; space: Space; /** Copies that a look gave other colors. */ looks: number; reload: () => Promise<void>; /** Asks for `space` again. */ refresh: () => Promise<unknown> }) {
   const { busy, run } = useAction();
   // Only a check started here can lead to deleting, so an old one is never reused.
   const [checkId, setCheckId] = useState<number>();
@@ -110,7 +110,7 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
                 onClick={() =>
                   void run(async () => {
                     await api(`trips/${trip.id}/cleanup`, { formatted: true });
-                    await reload();
+                    await refresh();
                   })
                 }
               >

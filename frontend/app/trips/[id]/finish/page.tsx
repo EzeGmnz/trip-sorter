@@ -270,7 +270,7 @@ export default function FinishPage() {
             </Stop>
           )}
 
-          {space.data && <CameraCleanup key={id} trip={trip} space={space.data} looks={changedCopies(items)} reload={reload} />}
+          {space.data && <CameraCleanup key={id} trip={trip} space={space.data} looks={changedCopies(items)} reload={reload} refresh={store.load} />}
 
           <ArchiveDrive key={`archive-${id}`} trip={trip} changed={again} reload={reload} />
 
