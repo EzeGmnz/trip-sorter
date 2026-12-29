@@ -122,7 +122,7 @@ test("the camera says why it's locked although the album is confirmed", async ({
   mac.space.locked = why;
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Continue" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(why);
+  await expect(dialog.getByRole("alert").filter({ hasText: /./ })).toHaveText(why);
   await expect(dialog.getByText("Step 1 of 3")).toBeVisible();
 });
 

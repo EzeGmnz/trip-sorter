@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { toneStyle, type Color } from "@/lib/color";
 import { GLIDE } from "@/lib/motion";
+import { opened } from "@/lib/say";
 import { Button } from "./ui";
 
 type Props = { title: string; onClose: () => void; children: ReactNode; full?: boolean; /** Near the top of the screen, so a phone's keyboard leaves room for what's in it. The title is only read out. */ top?: boolean; /** Of the photo it shows. */ color?: Color | null };
@@ -17,7 +18,9 @@ export function Dialog({ title, onClose, children, full, top, color }: Props) {
     const opener = document.activeElement as HTMLElement | null;
     dialog?.showModal();
     dialog?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    const closed = dialog && opened(dialog);
     return () => {
+      closed?.();
       dialog?.close();
       // Safari doesn't focus buttons on click, so there may be nothing to go back to.
       if (opener?.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
