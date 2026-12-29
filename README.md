@@ -32,6 +32,8 @@ Journey it asks Protomaps and Amazon for areas of about 15 km or more, once you 
 The app downloads three things, each once and only when you first ask for what needs it: the model for searching from Hugging Face (659 MB), the files for finding people
 from GitHub, and a list of towns for the Journey from GeoNames. No photo, place or word you search for goes with that.
 
+The app copies its list of photos and choices to `data/copies` once a day and before an update, and says how to put a copy back if the list ever breaks.
+
 Double-click `start.command` to run it. Phones must be on the same Wi-Fi.
 What goes to a phone isn't encrypted, so on Wi-Fi you share with strangers, like in a hotel, run `./start.command here` in Terminal. Then only this Mac can open it.
 

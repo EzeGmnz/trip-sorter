@@ -45,6 +45,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/away.py` - moves archived photos from this Mac to its Trash, and brings them back from the drive.
   - `media/assistant/` - what AI assistants may see and do, and the owner's switches and log. `access.py`, `look.py` and `views.py` say more at the top.
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
+  - `media/copies.py` - copies the app's own database to `data/copies`: one a day, and one from before each update. `check_database` says how to put one back.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
   - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when its contents change.
