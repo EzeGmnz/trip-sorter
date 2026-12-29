@@ -32,6 +32,10 @@ MANY, QUIET = 25, 3
 class Phone(Kind):
     id, name, choose, phone = Source.PHONE, "Phone", "sent", True
 
+    def __init__(self):
+        # How many files were waiting when this worker last tried, by source. Forgotten when the app closes, so an interrupted import goes on.
+        self.tried = {}
+
     # A phone that scanned the code can add to one trip, and see or do nothing else.
 
     def invite(self, trip):
@@ -110,14 +114,14 @@ class Phone(Kind):
                 continue
             last = source.trip.jobs.filter(kind="import", params__source=source.id).order_by("-id").first()
             # Trying the same thing right after it failed won't help. Another file or the owner starts it again.
-            if last and last.state == Job.FAILED and last.params.get("waiting") == len(ready):
+            if last and last.state == Job.FAILED and self.tried.get(source.id) == len(ready):
                 continue
-            params = {"source": source.id, "waiting": len(ready)}
+            self.tried[source.id] = len(ready)
             # One transfer is one import, however many times the worker goes back to it.
             if last and last.state == Job.DONE and not source.trip.jobs.filter(id__gt=last.id).exclude(kind__in=["analyze", Job.FACES, Job.PARTS]).exists():
-                Job.objects.filter(id=last.id).update(state=Job.QUEUED, params=params)
+                Job.objects.filter(id=last.id).update(state=Job.QUEUED)
                 return last
-            return Job.objects.create(trip=source.trip, kind="import", params=params)
+            return Job.objects.create(trip=source.trip, kind="import", params={"source": source.id})
 
     @contextmanager
     def items(self, source):

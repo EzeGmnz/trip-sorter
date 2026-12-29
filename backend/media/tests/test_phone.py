@@ -202,6 +202,14 @@ class PhoneTest(SorterTest):
         self.work()
         self.assertEqual(Media.objects.count(), 2)
 
+    def test_an_import_that_was_interrupted_goes_on_by_itself(self):
+        self.give(from_iphone(self.root / "a.jpeg"))
+        with mock.patch("media.files.save_stream", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.work()
+        sources.get("phone").tried.clear()
+        self.work()
+        self.assertEqual((Media.objects.count(), self.waiting()), (1, []))
+
     # What was lost
 
     def lost(self, *paths):

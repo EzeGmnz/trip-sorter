@@ -2,7 +2,7 @@ import { expect, test } from "./mac";
 
 const add = (page: import("@playwright/test").Page) => page.goto("/trips/1/add");
 
-test("Dropbox takes four taps from nothing to importing", async ({ page, mac }) => {
+test("Dropbox comes straight back with its folders open", async ({ page, mac }) => {
   await add(page);
   await page.getByRole("button", { name: /In Dropbox/ }).click();
   // The second tap is on Dropbox's own page. It comes back with the folders open.

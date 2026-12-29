@@ -1,14 +1,16 @@
 # Trip Sorter
 
-A local web app for sorting trip photos and videos. It imports from a camera, card, folder or Google
-Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
+A local web app for sorting trip photos and videos. It imports from a phone, camera, card, folder, Dropbox or
+Google Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
 It runs on one Mac. There is no cloud server.
 
 ## Layout
 
 - `backend/` - Django API. Listens on `127.0.0.1:8000` only.
   - `media/files.py` - copying, hashing, moving and RAW previews. All file writes start here.
-  - `media/importer.py` - folders, cards, USB cameras and Takeout.
+  - `media/importer.py` - copies what a source offers, checks it and leaves out duplicates. Also reads folders, cards, USB cameras and Takeout.
+  - `media/sources/` - where photos come from, behind one interface. `base.py` says what a source is, `cloud.py` signs in and resumes downloads,
+    `phone.py` receives from a phone's browser, `airdrop.py` looks where AirDrop saves, and `lost.py` finds what a phone left out.
   - `media/analysis.py` - previews, orientation, sharpness and similar-shot groups.
   - `media/choices.py` - saves votes and says what was decided for each photo, in both ways of reviewing.
   - `media/deal.py` - who is on which photos in a split deck. Only a courtesy, so it's kept in memory.
@@ -96,6 +98,20 @@ Use throwaway data while developing, never the real library:
 
 ## Good to know
 
+- To add a source, write a `Kind` in `media/sources/`, or a `Cloud` if someone signs in to it. It only finds files and hands them over.
+  `PLAN.md` says what each service allows and which to build next.
+- Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real
+  HTTP and refuses anything else. Files are compared by their contents before downloading, and with the service's own sum after.
+- `importer.Lost` means the whole source stopped answering. The import fails, what arrived is prepared, and importing again goes on from there.
+- A phone sends from `/send` without being paired. The code it scanned lets it add to one trip for 12 hours and nothing else. The `X-Invite` header holds
+  it, and it's after the # in the address, so it's in no log. Pieces are `PUT` as `application/octet-stream`, the only requests besides JSON that are taken.
+- Files from phones wait in `data/received` until they're whole. The worker imports them when nothing else is waiting, and goes back to the same
+  import while a phone keeps sending. A file is named by its size and the sums of its first and last pieces: `fingerprint` in `phone.py` and `nameOf` in
+  `lib/send.ts` have to agree.
+- On the same Wi-Fi the page comes over HTTP, where browsers have no SHA-256, wake lock or background sending. `lib/sum.ts` has its own SHA-256.
+- iPhones convert photos and leave things out without saying so: over USB unless `mediaPresentation` asks for originals, and in Safari unless the
+  person changes the picker's options. `lost.py` can only judge by the file, so "came as JPEG" is a maybe.
+- AirDrop can't be received by an app. macOS marks what it brought with `sharingd` in `com.apple.quarantine`. The folder is only ever read.
 - Times are local and have no time zone, because cameras don't record one.
 - A Nikon D5600 with auto rotation off marks every NEF as horizontal. `settle_orientation` works out the
   rotation from faces, scenes and shots close in time. It is sometimes wrong, so rotating by hand must stay easy.
