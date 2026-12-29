@@ -1,3 +1,4 @@
+import errno
 import json
 from datetime import datetime
 from pathlib import Path
@@ -409,13 +410,108 @@ class FinishTest(SorterTest):
         self.photos(1)
         self.bring_in()
         self.vote(["share"])
-        finish.finish(self.trip, quiet)
-        # Closing the window while a video was being converted.
-        for folder in ("Album", "Share/Feed"):
-            for name in (finish.MAKING + ".mp4", f".{finish.MAKING}.part.mp4"):
-                (self.base / folder / name).write_bytes(b"half")
+
+        def dies(im, m, out, **more):
+            out.write_bytes(b"half")
+            raise KeyboardInterrupt
+        # Closing the window in the middle of a file. Nothing is cleaned up then.
+        with mock.patch("media.finish.save_jpeg", dies), mock.patch("media.finish.clear"), self.assertRaises(KeyboardInterrupt):
+            finish.finish(self.trip, quiet)
+        self.assertEqual([p.read_bytes() for p in self.base.glob(".*/*")], [b"half"])
         finish.undo_last(self.trip)
-        self.assertEqual(self.names("Album") + self.names("Share/Feed"), [])
+        self.assertEqual((list(self.base.glob(".*")), self.names("Album")), ([], []))
+
+    def test_files_the_app_doesnt_know_are_never_removed(self):
+        """Whatever they're called. Names like these were once taken for something half made."""
+        self.photos(2)
+        self.bring_in()
+        self.vote(["share", "album"])
+        finish.finish(self.trip, quiet, "days")
+        section = next((self.base / "Album").iterdir())
+        mine = [self.base / "Album/.making-of.jpg", self.base / "Album/.making.jpg", section / "..making.part.mp4", self.base / "Share/Feed/.making.mov", self.base / ".making/notes.txt", self.base / ".making-of/a.jpg"]
+        for p in mine:
+            p.parent.mkdir(exist_ok=True)
+            p.write_bytes(b"the owner's")
+        finish.finish(self.trip, quiet, "days")
+        finish.undo_last(self.trip)
+        finish.finish(self.trip, quiet, "")
+        self.assertEqual([p.read_bytes() for p in mine], [b"the owner's"] * len(mine))
+
+    def test_an_editor_that_saves_meanwhile_keeps_its_file(self):
+        """It can save at the very name a file is about to get, while that one is still being made."""
+        self.photos(3)
+        self.bring_in()
+        self.vote(["share", "album", "album"])
+        real = finish.Action.save
+        for where in ("Album/DSC_0001.jpg", "Share/Stories/DSC_0000.jpg", "Review/Picks.csv"):
+            def save(action, *args, **more):
+                # The last moment before it gets its name: it's in the log already.
+                if action.details["created"] and action.details["created"][-1]["path"].endswith(where) and not (self.base / where).exists():
+                    (self.base / where).write_bytes(b"from the editor")
+                real(action, *args, **more)
+            with self.subTest(where=where):
+                with mock.patch.object(finish.Action, "save", save):
+                    problems = finish.finish(self.trip, quiet)["problems"]
+                self.assertEqual((self.base / where).read_bytes(), b"from the editor")
+                self.assertEqual(len(problems), 1)
+                self.assertIn(f"Another app saved {Path(where).name}", problems[0]["problem"])
+                self.assertNotIn(str(self.base / where), [c["path"] for c in finish.finishes(self.trip).first().details["created"]])
+                # Next time it counts as the photo's edited version, like any other.
+                self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+                finish.undo_last(self.trip)
+                left = [p for p in self.base.rglob("*") if p.is_file() and p.parent.name != "Originals"]
+                self.assertEqual([p.read_bytes() for p in left], [b"from the editor"])
+                left[0].unlink()
+
+    def test_an_edit_saved_while_files_are_set_aside_is_kept(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "album"])
+        finish.finish(self.trip, quiet)
+        first, real = self.base / "Album/DSC_0000.jpg", finish.os.rename
+
+        def rename(a, b):
+            if Path(a) == first:
+                first.write_bytes(b"edited just now")
+            real(a, b)
+        with mock.patch("media.finish.os.rename", rename):
+            self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        self.assertEqual(first.read_bytes(), b"edited just now")
+        # And by an app that still had it open while it was hidden.
+        second, load = self.base / "Album/DSC_0001.jpg", finish.left_in_album
+
+        def late(trip):
+            next(p for p in self.base.glob(".*/*") if p.stat().st_size > 100).write_bytes(b"saved late")
+            return load(trip)
+        with mock.patch("media.finish.left_in_album", late):
+            self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        self.assertEqual(second.read_bytes(), b"saved late")
+        finish.undo_last(self.trip)
+        self.assertEqual(self.names("Album"), ["DSC_0000.jpg", "DSC_0001.jpg"])
+
+    def test_a_disk_that_cant_rename_safely_in_one_step(self):
+        """exFAT, for one. A name that's taken is still left alone."""
+        a, b = self.root / "a", self.root / "b"
+        a.write_text("new")
+        for error, says in ((errno.ENOTSUP, None), (errno.EACCES, PermissionError)):
+            with mock.patch("media.system.rename_new", side_effect=OSError(error, "no")):
+                if says:
+                    with self.assertRaises(says):
+                        files.give_name(a, b)
+                    continue
+                b.write_text("there")
+                with self.assertRaises(FileExistsError):
+                    files.give_name(a, b)
+                self.assertEqual((a.read_text(), b.read_text()), ("new", "there"))
+                b.unlink()
+                files.give_name(a, b)
+                self.assertEqual(b.read_text(), "new")
+                b.rename(a)
+        # Another way to write the same name counts, as it does for the disk.
+        (self.root / "Cafe\u0301").write_text("there")
+        if (self.root / "caf\u00e9").exists():
+            with self.assertRaises(FileExistsError):
+                files.give_name(a, self.root / "caf\u00e9")
 
     def test_an_edited_list_is_kept_when_finishing_again(self):
         self.photos(1)

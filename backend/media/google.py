@@ -434,10 +434,11 @@ def part_albums(trip, client, photos):
     """Bring the album of every part up to date. The photos are the ones already uploaded, so nothing is sent or stored twice."""
     # Before reading the parts, so a change made meanwhile still counts as one.
     Trip.objects.filter(id=trip.id).update(parts_changed=False)
-    named, problems, names, sent = list(trip.parts.exclude(name="")), [], finish.album_names(trip), {}
+    named, problems, sent = list(trip.parts.exclude(name="")), [], {}
+    names = {files.same(name): i for name, i in finish.album_names(trip).items()}
     uploads = dict(trip.uploads.values_list("name", "google_id"))
     for name, p in photos.items():
-        sent[names.get(p.stem)] = uploads.get(name)
+        sent[names.get(files.same(p.stem))] = uploads.get(name)
     try:
         present = contents(trip.google_album_id, client) if named else {}
     except GoogleError as e:
