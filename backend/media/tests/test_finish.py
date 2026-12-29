@@ -8,7 +8,7 @@ from media import analysis, files, finish
 from media.auth import UserError
 from media.models import Media, Source, Vote
 
-from .base import SorterTest, quiet, write_jpeg
+from .base import SorterTest, quiet, write_jpeg, write_nef
 
 
 class FinishTest(SorterTest):
@@ -144,6 +144,21 @@ class FinishTest(SorterTest):
                 finish.undo_last(self.trip)
                 self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (4, []))
                 self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
+
+    def test_undo_never_gives_a_photo_the_file_of_another(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        finish.finish(self.trip, quiet)
+        gone = Media.objects.get(state=Media.REJECTED)
+        Path(gone.path).unlink()
+        write_nef(self.root / "later" / gone.filename, 9)
+        self.bring_in(Source.FOLDER, self.root / "later")
+        later = Media.objects.order_by("-id").first()
+        finish.undo_last(self.trip)
+        gone.refresh_from_db()
+        self.assertEqual(Path(later.path).name, gone.filename)
+        self.assertNotEqual(gone.path, later.path)
 
     def save_until_dead(self, n):
         """A killed process never reaches its cleanup, so nothing is saved after the interruption."""

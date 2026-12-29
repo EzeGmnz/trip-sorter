@@ -441,8 +441,8 @@ def undo_last(trip):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(new, target)
                 back[new] = str(target)
-            elif Path(old).exists():
-                # An interrupted undo already moved it.
+            elif Path(old).exists() and same(old) not in map(same, trip.paths(but=m.id)):
+                # An interrupted undo already moved it. A newer photo can have its old name by now, and keeps its file.
                 back[new] = old
         m.path, m.companions, m.state = back.get(m.path, m.path), [back.get(c, c) for c in m.companions], Media.ACTIVE
         m.save(update_fields=["path", "companions", "state"])
