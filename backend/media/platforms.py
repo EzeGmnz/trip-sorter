@@ -23,11 +23,14 @@ VIDEO_RATE, WIDEST, SOUND_RATE, HERTZ = 25_000_000, 1920, 128_000, 48000
 RATES = (24, 25, 30, 50, 60)
 
 
+def fit(size, width, height):
+    """How large to make a crop of this many pixels: this size, or less when the photo has less."""
+    scale = min(1, width / size[0], height / size[1])
+    return round(size[0] * scale), round(size[1] * scale)
+
+
 def photo_size(target, width, height):
-    """How large to make a crop of this many pixels: the target's size, or what the photo really has."""
-    w, h = LIMITS[target].photo
-    scale = min(1, width / w, height / h)
-    return round(w * scale), round(h * scale)
+    return fit(LIMITS[target].photo, width, height)
 
 
 def video_size(target, width, height):

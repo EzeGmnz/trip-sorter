@@ -493,7 +493,23 @@ def finish(request, trip_id):
     by = request.data.get("by")
     if by not in (None, *finishing.DIVISIONS):
         raise UserError("Unknown way to divide the album")
-    return queue(t, "finish", by=by)
+    hdr = request.data.get("hdr")
+    if hdr not in (None, True, False):
+        raise UserError("Unknown way to share HDR")
+    return queue(t, "finish", by=by, **({} if hdr is None else {"hdr": hdr}))
+
+
+@api("GET", "POST", owner=True)
+def instagram(request, trip_id):
+    """What finishing makes for Instagram, and whether a fast video is slow motion. Nothing means the way the phone meant it."""
+    t = get_object_or_404(Trip, id=trip_id)
+    if request.method == "POST":
+        slow = request.data["slow"]
+        if slow not in (None, True, False):
+            raise UserError("Unknown speed")
+        t.media.filter(id=int(request.data["id"]), kind=Media.VIDEO).update(slow=slow)
+    hdr = request.GET.get("hdr")
+    return finishing.for_instagram(t, None if hdr is None else hdr == "1")
 
 
 @api("POST", owner=True)

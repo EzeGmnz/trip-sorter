@@ -7,6 +7,8 @@ from . import color, platforms
 
 # How much finer detail is brought back after making a picture smaller, how wide it is in pixels, and how much of it is left alone because it's noise.
 AMOUNT, RADIUS, NOISE = .5, .6, 1.5 / 255
+# Part of what every photo for Instagram is made from. It goes up when they start coming out differently.
+VERSION = 1
 QUALITIES = (100, 98, 96, 94, 92, 90, 87, 84, 80, 75, 70, 60, 50)
 LIGHT = color.decode(np.arange(256) / 255, None).astype(np.float32)
 

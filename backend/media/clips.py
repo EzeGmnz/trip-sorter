@@ -11,6 +11,8 @@ from .platforms import LIMITS, RATES, SOUND_RATE, VIDEO_RATE, video_size
 EXACT = tuple(sorted([Fraction(n) for n in RATES] + [Fraction(n * 1000, 1001) for n in (24, 30, 60)]))
 # From here on a phone may have meant it as slow motion.
 FAST = 90
+# Part of what every video for Instagram is made from. It goes up when they start coming out differently.
+VERSION = 1
 # Encoders aim near a size and don't hit it exactly.
 SPARE = .92
 

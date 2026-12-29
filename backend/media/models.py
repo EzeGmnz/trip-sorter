@@ -142,6 +142,9 @@ class Media(models.Model):
     lut_strength = models.IntegerField(default=100)
     # The kind of log a video is in, as `formats.video_look` says. Nothing when nobody looked yet.
     log = models.CharField(max_length=10, null=True, blank=True)
+    # What `video.about` says of a video, once someone needed it. And whether the owner wants a fast one as slow motion, or nothing to go by the phone.
+    facts = models.JSONField(null=True, blank=True)
+    slow = models.BooleanField(null=True, blank=True)
     # The trip's revision when anything about this last changed.
     changed = models.IntegerField(default=0)
 
