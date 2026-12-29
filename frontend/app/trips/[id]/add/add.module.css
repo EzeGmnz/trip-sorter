@@ -196,3 +196,10 @@
   justify-content: space-between;
   gap: 0 12px;
 }
+
+/* Enough is ready to start, though the rest is still coming in. */
+.early {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 32px;
+}

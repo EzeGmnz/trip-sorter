@@ -10,9 +10,9 @@ import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
 import { howMany, Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
-import { Button, ButtonLink, Message } from "@/components/ui";
+import { Button, ButtonLink, Message, NextLink } from "@/components/ui";
 import { api, type AirDrop, type JobResult, type Place, type SourceKind } from "@/lib/api";
-import { count } from "@/lib/format";
+import { count, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { FULLER, lostLines } from "@/lib/lost";
 import { Store } from "@/lib/store";
@@ -136,6 +136,14 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
   return (
     <>
       <JobProgress jobs={trip.jobs} kinds={["import", "analyze"]} />
+      {running && trip.ready > 0 && (
+        <div className={styles.early}>
+          <NextLink href={`/trips/${id}/sort`} left={`${number(trip.ready)} ready`}>
+            Start sorting
+          </NextLink>
+          <p className="muted small">The rest join while you sort.</p>
+        </div>
+      )}
       {!running && last?.state === "done" && <Result result={last.result} live={live} tripId={id} />}
       {choosing && (
         <p role="status" className={styles.note}>

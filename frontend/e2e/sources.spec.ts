@@ -173,3 +173,9 @@ test("a phone says when the Mac stopped, and goes on once it's allowed to", asyn
   mac.paused = false;
   await expect(page.getByText("1 item added to the trip.")).toBeVisible();
 });
+
+test("sorting can start while the rest is still coming in", async ({ page, mac }) => {
+  mac.jobs = [{ id: 1, kind: "import", state: "running", done: 30, total: 900, message: "", error: "", result: {} }];
+  await add(page);
+  await expect(page.getByRole("link", { name: "Start sorting 6 ready" })).toHaveAttribute("href", "/trips/1/sort");
+});
