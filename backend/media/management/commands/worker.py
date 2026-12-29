@@ -204,7 +204,7 @@ class Command(BaseCommand):
                         files.settled()
                 end(job, state=state, result=result, message="")
             except UserError as e:
-                end(job, state=Job.FAILED, error=str(e))
+                end(job, state=Job.FAILED, error=str(e), **({"result": {"problems": e.problems}} if e.problems else {}))
             except Exception as e:
                 traceback.print_exc()
                 full = isinstance(e, OSError) and e.errno == errno.ENOSPC or "disk is full" in str(e)

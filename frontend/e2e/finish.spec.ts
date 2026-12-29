@@ -371,6 +371,15 @@ test("a finish that stopped halfway doesn't look done", async ({ page, mac, isMo
   await expect.poll(() => mac.sent("trips/1/folder").length).toBe(1);
 });
 
+test("a finish without its originals names each of them", async ({ page, mac }) => {
+  const problems = ["a.NEF", "b.NEF"].map((file) => ({ file, problem: "It isn't in Originals now" }));
+  mac.jobs = [{ id: 1, kind: "finish", state: "failed", done: 0, total: 0, message: "", error: "2 originals aren't available.", result: { problems } }];
+  await page.goto("/trips/1/finish");
+  await expect(page.getByRole("alert").filter({ hasText: "2 originals aren't available." })).toBeVisible();
+  await page.getByText("2 files had a problem").click();
+  await expect(page.getByRole("listitem").filter({ hasText: "b.NEF: It isn't in Originals now" }).last()).toBeVisible();
+});
+
 test("once nothing is left on the camera, the page doesn't say where originals must be", async ({ page, mac }) => {
   Object.assign(mac.trip, { finished: true, album_verified: true });
   Object.assign(mac.space, { album_verified: true, removable: 0 });

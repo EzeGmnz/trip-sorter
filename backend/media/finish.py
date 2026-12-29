@@ -652,9 +652,10 @@ def finish(trip, progress, by=None, hdr=None):
     entries = last.details["moves"] if last else []
     # And one that an interrupted undo was moving is already back.
     moving = {**{old: new for e in entries for old, new in e["files"]}, **{new: e.get("back", {}).get(new, old) for e in entries for old, new in e["files"]}}
-    missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists() and not Path(moving.get(x.path, x.path)).exists()]
+    missing = [x for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists() and not Path(moving.get(x.path, x.path)).exists()]
     if missing:
-        raise UserError(f"{len(missing)} originals aren't available, starting with {missing[0]}. Reconnect the drive and try again.")
+        raise UserError(f"{len(missing)} {'original isn' if len(missing) == 1 else 'originals aren'}'t available. Reconnect the drive or put {'it' if len(missing) == 1 else 'them'} back, then try again.",
+                        [{"file": x.filename, "problem": f"It isn't in {Path(x.path).parent} now"} for x in missing])
     # A look that can't be opened stops it here, while the folders are still as they were.
     for lut, strength in {looks.used(m) for m in chosen} - {None}:
         looks.open_look(lut, strength)

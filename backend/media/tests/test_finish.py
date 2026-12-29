@@ -15,7 +15,7 @@ from media.inuse import InUse
 from media.management.commands import worker
 from media.models import Action, Job, Media, Source, Trip, Vote
 
-from .base import SorterTest, quiet, write_jpeg, write_nef
+from .base import SorterTest, quiet, without_early_previews, write_jpeg, write_nef
 
 
 class FinishTest(SorterTest):
@@ -134,12 +134,19 @@ class FinishTest(SorterTest):
         self.assertEqual(self.names("Rejects"), ["DSC_0000.NEF", "DSC_0002.NEF"])
 
     def test_missing_original_stops_before_changing_anything(self):
-        self.photos(2)
+        self.photos(4)
         self.bring_in()
-        self.vote(["album", "reject"])
-        Path(Media.objects.first().path).rename(self.root / "away.NEF")
-        with self.assertRaisesMessage(UserError, "aren't available"):
-            finish.finish(self.trip, quiet)
+        self.vote(["album", "reject", "share", "album"])
+        for name in ("DSC_0000.NEF", "DSC_0002.NEF"):
+            (self.base / "Originals" / name).unlink()
+        job = Job.objects.create(trip=self.trip, kind="finish")
+        without_early_previews(self)
+        with mock.patch("media.helper.build"):
+            call_command("worker", once=True)
+        job.refresh_from_db()
+        self.assertEqual((job.state, job.error), (Job.FAILED, "2 originals aren't available. Reconnect the drive or put them back, then try again."))
+        # Each is named, and not only the first.
+        self.assertEqual(job.result, {"problems": [{"file": n, "problem": f"It isn't in {self.base / 'Originals'} now"} for n in ("DSC_0000.NEF", "DSC_0002.NEF")]})
         self.assertEqual(self.names("Rejects") + self.names("Album"), [])
 
     def test_crash_while_moving_can_be_undone(self):

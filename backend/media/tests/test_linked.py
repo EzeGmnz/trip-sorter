@@ -392,7 +392,7 @@ class LinkedTest(SorterTest):
             m = Media.objects.get(id=i)
             self.assertEqual((m.state, len(problems)), (Media.TRASHED, 0) if then == "reject" else (Media.ACTIVE, 1))
         self.assertIn("Put it back from there into pictures", problems[0]["problem"])
-        with self.assertRaisesMessage(UserError, "aren't available"):
+        with self.assertRaisesMessage(UserError, "isn't available"):
             finish.finish(self.trip, quiet)
         os.rename(self.root / m.filename, m.path)
         # It's said until the owner has seen it, and not twice.

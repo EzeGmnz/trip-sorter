@@ -427,8 +427,9 @@ class LiveTest(SorterTest):
         self.assertIn("aren't available", self.pick(2.05).json()["error"])
         self.assertEqual(self.still().frame, 1.05)
         self.vote(["album"])
-        with self.assertRaisesMessage(UserError, "IMG_1.MOV"):
+        with self.assertRaisesMessage(UserError, "1 original isn't available") as e:
             finish.finish(self.trip, quiet)
+        self.assertEqual([p["file"] for p in e.exception.problems], ["IMG_1.MOV"])
         # The frame decides what's made, so only the owner picks it.
         self.sign_in(self.friend)
         self.assertEqual(self.pick(None).status_code, 403)

@@ -1171,7 +1171,7 @@ class WholeLifeTest(TestCase):
             left = life.rows("select filename from media_media where trip_id = ? and state = 'away'", trip)
             life.say(f"finishing {trip}, away: {left}")
             out = life.finish(trip)
-            if out and "originals aren't available" in out["error"]:
+            if out and "t available. Reconnect" in out["error"]:
                 # The test lost them here, and only a copy in Album or another trip still has them. The owner leaves them out.
                 for m in life.rows("select id, path, still_id from media_media where trip_id = ? and state != 'trashed'", trip):
                     if not Path(m["path"]).exists():
