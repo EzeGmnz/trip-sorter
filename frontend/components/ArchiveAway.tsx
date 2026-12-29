@@ -18,7 +18,7 @@ const PAUSE = 900;
 
 /** What of a trip is only on this drive, and the way back. */
 export function OnlyThere({ archive: a, offered, busy, ask }: { archive: Archive; offered: Archives["offered"]; busy: boolean; ask: (body: object) => Promise<unknown> }) {
-  const { files, bytes } = a.away;
+  const { files, bytes, lost } = a.away;
   if (!files) return null;
   return (
     <>
@@ -32,6 +32,11 @@ export function OnlyThere({ archive: a, offered, busy, ask }: { archive: Archive
         <Button onClick={() => void ask({ action: "back", archive: a.id })} disabled={busy || !a.connected}>
           Bring back to this Mac
         </Button>
+        {lost > 0 && (
+          <Button onClick={() => void ask({ action: "without", archive: a.id })} disabled={busy}>
+            Go on without {count(lost, "edited file")}
+          </Button>
+        )}
         {offered && (
           <Button onClick={() => void ask({ action: "instead" })} disabled={busy}>
             Get {files === 1 ? "it" : "them"} from {offered.label} instead

@@ -37,7 +37,7 @@ def archives(request, trip_id):
             raise UserError("Nothing offered these photos. Import the card or folder they came from first")
         sources.get(s.kind).check(s.location)
         return queue(t, "import", source=s.id, away=True)
-    if action not in ("check", "show", "remove", "back"):
+    if action not in ("check", "show", "remove", "back", "without"):
         raise UserError("Unknown action")
     a = get_object_or_404(t.archives, id=int(data.get("archive", 0)))
     if action == "check":
@@ -47,6 +47,10 @@ def archives(request, trip_id):
         # Only reads. What it finds has to be confirmed.
         away.ready(t, a.id)
         return queue(t, "remove-check", archive=a.id, linked=data.get("linked") is True)
+    if action == "without":
+        # Only what the app knows of it. The drive and the Trash keep whatever they have.
+        away.lost(a).delete()
+        return {"ok": True}
     if action == "back":
         return queue(t, "bring-back", archive=a.id)
     archive.show(a)

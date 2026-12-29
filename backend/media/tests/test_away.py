@@ -137,7 +137,7 @@ class AwayTest(AwayCase):
         self.assertEqual(before.keys() - self.here().keys(), gone)
         self.nothing_lost(before)
         self.assertEqual(self.disk.files(), there)
-        self.assertEqual(archive.overview(self.trip)["archives"][0]["away"], {"files": 5, "bytes": sum(len(before[n]) for n in gone)})
+        self.assertEqual(archive.overview(self.trip)["archives"][0]["away"], {"files": 5, "bytes": sum(len(before[n]) for n in gone), "lost": 0})
         # Nothing's left to do, and doing it again does nothing.
         self.assertEqual(self.remove(a)["removed"], 0)
         times = {r.path: r.changed for r in self.trip.away.all()}
@@ -587,6 +587,85 @@ class AwayTest(AwayCase):
     def work(self):
         call_command("worker", once=True)
         return self.trip.jobs.order_by("-id").first()
+
+    def test_notes_that_lightroom_wrote_after_the_import(self):
+        """They go along, and one the drive doesn't have keeps its photo here."""
+        note = files.originals_dir(self.trip, "photo") / "DSC_0000.xmp"
+        note.write_text("<edits/>")
+        first, a = self.here(), self.archive()
+        self.assertEqual(self.disk.files()[f"{HOME}/Originals/DSC_0000.xmp"], b"<edits/>")
+        _, keys = self.check(a)
+        note.write_text("<more edits/>")
+        other = note.with_name("DSC_0001.NEF.xmp")
+
+        def writes(look, unit, found, real=away.Comparing.unchanged):
+            # Lightroom saves one between reading and moving.
+            if unit.name == "DSC_0001.NEF":
+                other.write_text("<new/>")
+            return real(look, unit, found)
+        with mock.patch.object(away.Comparing, "unchanged", writes):
+            out = away.remove(self.trip, quiet, a, keys)
+        here = self.here()
+        self.assertTrue({"Originals/DSC_0000.NEF", "Originals/DSC_0000.JPG", "Originals/DSC_0000.xmp", "Originals/DSC_0001.NEF", "Originals/DSC_0001.NEF.xmp"} <= here.keys(), out)
+        # Once the drive has them, everything goes and comes back.
+        before, a = {**first, **self.here()}, self.archive()
+        self.assertEqual(self.remove(a)["problems"], [])
+        self.assertFalse(note.exists() or other.exists())
+        self.assertEqual(away.bring_back(self.trip, quiet, a)["problems"], [])
+        self.assertEqual(self.here(), before)
+
+    def test_other_files_are_named(self):
+        base = files.photo_dir(self.trip)
+        self.assertEqual(archive.overview(self.trip)["others"], [])
+        (base / "Album/DSC_0001-Edit.psd").write_bytes(b"8BPS layers")
+        (base / "Originals/Exports").mkdir()
+        write_jpeg(base / "Originals/Exports/a.jpg", 7)
+        share = next((base / "Share/Feed").iterdir())
+        share.write_bytes(b"edited")
+        os.utime(share, (time.time() + 60,) * 2)
+        (base / ".hidden").write_text("?")
+        a = self.archive()
+        names = {"Album/DSC_0001-Edit.psd", "Originals/Exports/a.jpg", f"Share/Feed/{share.name}"}
+        self.assertEqual({p["file"] for p in archive.overview(self.trip)["others"]}, names)
+        self.assertTrue(names <= {p["file"] for p in self.check(a)[0]["problems"]})
+        self.assertFalse([p for p in self.disk.files() if "Edit" in p or "Exports" in p])
+
+    def test_an_edited_album_photo_whose_copy_went_bad(self):
+        album = files.photo_dir(self.trip) / "Album"
+        (album / "DSC_0001.jpg").write_bytes(b"the owner's edit")
+        a = self.archive()
+        self.remove(a)
+        for name in ("DSC_0000.jpg", "DSC_0001.jpg"):
+            (self.disk.at / HOME / "Album" / name).write_bytes(b"damaged")
+        self.ask(action="back", archive=a)
+        self.assertEqual(self.work().result["problems"][0]["file"], "DSC_0000.jpg")
+        # The one the app made can be made again, and the edited one can't.
+        self.assertEqual([Path(p).name for p in self.trip.away.values_list("path", flat=True)], ["DSC_0001.jpg"])
+        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}/archive").json()["archives"][0]["away"]["lost"], 1)
+        with self.assertRaisesRegex(UserError, "only on Old photos"):
+            finish.finish(self.trip, quiet)
+        self.assertEqual(self.ask(action="without", archive=a).status_code, 200)
+        self.assertEqual((self.trip.away.count(), finish.finish(self.trip, quiet)["album"]), (0, 2))
+
+    def test_another_file_has_the_name_when_the_app_starts_again(self):
+        """It closed right after a photo went to the Trash."""
+        a, m = self.archive(), self.trip.media.get(filename="DSC_0001.NEF")
+        key, was = f"photo:{m.id}", Path(m.path).read_bytes()
+
+        def dies(command, *args, lines=()):
+            list(self.trash(command, *args, lines=lines))
+            raise Closed
+            yield
+        with mock.patch("media.helper.stream", dies), self.assertRaises(Closed):
+            away.remove(self.trip, quiet, a, {key: self.check(a)[1][key]})
+        Path(m.path).write_bytes(b"something else")
+        worker.recover()
+        m.refresh_from_db()
+        self.assertEqual((m.state, self.trip.away.filter(gone=True).count()), (Media.AWAY, 1))
+        out = away.bring_back(self.trip, quiet, a)
+        m.refresh_from_db()
+        self.assertEqual((out["back"], out["problems"], Path(m.path).read_bytes(), m.state), (1, [], was, Media.ACTIVE))
+        self.assertEqual((files.originals_dir(self.trip, "photo") / "DSC_0001.NEF").read_bytes(), b"something else")
 
     def test_put_back_from_the_trash_by_hand(self):
         before, a = self.here(), self.archive()

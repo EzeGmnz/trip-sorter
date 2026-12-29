@@ -108,7 +108,8 @@ def units(trip, originals=False):
     # The clip of a Live Photo goes with its photo.
     of = {**{i: i for i in photos}, **{m.clip.id: m.id for m in chosen if hasattr(m, "clip")}}
     out, stays = {}, left_behind(trip, photos)
-    for w in archive.wishes(trip, chosen, True):
+    every = archive.wishes(trip, chosen, True)
+    for w in every:
         if w.role == ALBUM:
             if w.media is None and not w.title:
                 stays.append({"file": w.name, "problem": "It was put in Album by hand, so the app leaves it there"})
@@ -128,7 +129,7 @@ def units(trip, originals=False):
         if key not in out:
             out[key] = Unit(key, w.source.name, None if w.role == ALBUM else photos[of[w.media]])
         out[key].wishes.append(w)
-    return list(out.values()), stays
+    return list(out.values()), stays + importer.shorten(archive.others(trip, every))
 
 
 def left_behind(trip, picked):
@@ -207,6 +208,8 @@ class Comparing:
         """{path: how it looked when it was read}, if nobody wrote to either copy since and the one on the drive still is on it. Nothing otherwise."""
         try:
             self.held.there()
+            if any(archive.new_sidecar(w.source, unit.paths()) for w in unit.wishes if w.role == ORIGINAL):
+                return None
             same_still = not self.refused(unit) and not self.held.shares([w.source for w, *_ in found]) and all((unit.linked or files.own(w.source)) and space.look_of(os.lstat(w.source)) == here and space.look_of(os.lstat(self.work.home / row.path)) == there
                                                         and self.held.holds(os.lstat(self.work.home / row.path)) for w, row, here, there in found)
         except OSError:
@@ -495,7 +498,7 @@ def bring_back(trip, progress, archive_id):
     a = trip.archives.get(id=archive_id)
     # Originals first, because Album can be made again from them.
     rows = sorted(trip.away.filter(copy__archive=a, gone=True).select_related("copy", "media"), key=lambda r: (r.copy.role == ALBUM, r.id))
-    out, problems, total = {"back": away_before - trip.away.count(), "bytes": 0, "stopped": False}, [], len(rows)
+    out, problems, total = {"back": away_before - trip.away.count(), "bytes": 0, "stopped": False, "lost": []}, [], len(rows)
     try:
         if rows:
             importer.check_space(sum(r.copy.size for r in rows))
@@ -509,6 +512,7 @@ def bring_back(trip, progress, archive_id):
 
 def fetch(trip, a, held, rows, progress, out, problems):
     home, users = held.path / a.folder, InUse()
+    made = {c["sha256"] for d in finish.finishes(trip).values_list("details", flat=True) for c in d["created"]}
     for n, r in enumerate(rows):
         stop.check()
         progress(n, len(rows), Path(r.path).name)
@@ -524,10 +528,21 @@ def fetch(trip, a, held, rows, progress, out, problems):
             # Pulled out, everything would look missing.
             held.there()
             why = "It isn't on the drive anymore" if isinstance(e, FileNotFoundError) else (e.strerror if isinstance(e, OSError) else "") or str(e) or type(e).__name__
-            problems.append({"file": Path(r.path).name, "problem": why})
             if r.copy.role == ALBUM and isinstance(e, (UserError, FileNotFoundError)):
-                # Finishing again makes it from its original, so nobody has to wait for this one.
-                r.delete()
+                if r.copy.sha256 in made:
+                    # Finishing again makes it from its original, so nobody has to wait for this one.
+                    r.delete()
+                else:
+                    # Somebody edited it, and finishing would only make the one without that.
+                    out["lost"].append(r.id)
+                    why += ". It's a version you edited in Album. If it's still in the Trash, put it back from there"
+            problems.append({"file": Path(r.path).name, "problem": why})
+
+
+def lost(archive):
+    """Edited files of Album that the last try couldn't bring back from this drive."""
+    job = archive.trip.jobs.filter(kind="bring-back", state=Job.DONE, params__archive=archive.id).order_by("-id").first()
+    return archive.trip.away.filter(copy__archive=archive, copy__role=ALBUM, id__in=(job.result or {}).get("lost", []) if job else [])
 
 
 def copy_back(row, home, held, users):
@@ -576,7 +591,7 @@ def to_linked(stream, path, exact, names):
 def told(a):
     """What's only on this archive's drive."""
     rows = a.trip.away.filter(copy__archive=a, gone=True)
-    return {"files": rows.count(), "bytes": rows.aggregate(size=Sum("copy__size"))["size"] or 0}
+    return {"files": rows.count(), "bytes": rows.aggregate(size=Sum("copy__size"))["size"] or 0, "lost": lost(a).count()}
 
 
 def offered(trip):

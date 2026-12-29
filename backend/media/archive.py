@@ -11,11 +11,12 @@ import os
 import shutil
 import stat
 from collections import defaultdict
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from secrets import token_hex
 
-from . import away, choices, drives, files, finish, stop, system
+from . import away, choices, drives, files, finish, formats, importer, pairs, stop, system
 from .auth import UserError
 from .drives import Drive
 from .files import same
@@ -94,6 +95,44 @@ def tail(name, stem):
     return name[len(stem):] if same(name[:len(stem)]) == same(stem) else Path(name).suffix
 
 
+def sidecars(path, inside):
+    """Notes on edits next to a photo that have its name, like the ones Lightroom writes after an import. `inside` remembers what's in each folder."""
+    if path.parent not in inside:
+        by_name = inside[path.parent] = defaultdict(list)
+        with suppress(OSError):
+            for p in path.parent.iterdir():
+                if formats.ending(p) in formats.SIDECARS and p.is_file() and not p.is_symlink():
+                    by_name[pairs.stem(p)].append(p)
+    return sorted(inside[path.parent].get(path.stem.lower(), []))
+
+
+def new_sidecar(path, known):
+    """Whether one of those is there by now that isn't among the `known` files. Quick, because it's asked right before each photo moves."""
+    path, known = Path(path), {same(p) for p in known}
+    return any(same(p) not in known and os.path.lexists(p) for ending in formats.SIDECARS for p in (path.with_suffix(ending), path.with_name(path.name + ending)))
+
+
+def others(trip, every):
+    """Files in the trip's folders that aren't archived, because the app didn't make or import them. Only named, because nobody said what they are."""
+    if not trip.finished_at or finish.sharing(trip):
+        return []
+    known = {same(w.source) for w in every} | {same(p) for path, more in trip.media.values_list("path", "companions") for p in (path, *more)}
+    last = finish.finishes(trip).filter(undone_at=None).first()
+    made = {same(c["path"]) for a in filter(None, (last, trip.actions.filter(kind="journey").order_by("-id").first())) for c in a.details["created"]}
+    out = []
+    for top in (files.photo_dir(trip), files.video_dir(trip)):
+        for folder, dirs, names in os.walk(top):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for p in (Path(folder) / n for n in sorted(names) if not n.startswith(".")):
+                if same(p) in known:
+                    continue
+                with suppress(OSError):
+                    # One the app made and somebody edited since is theirs too.
+                    if same(p) not in made or p.stat().st_mtime > trip.finished_at.timestamp() + 2 and last and p.is_relative_to(top / "Share"):
+                        out.append({"file": p.relative_to(top).as_posix(), "problem": "The app didn't import or make it, so it isn't copied to the drive" if same(p) not in made else "It was edited, and Share isn't copied to the drive", "left": True})
+    return out
+
+
 def wishes(trip, chosen, originals):
     """Every file that should be on the drive, in the order they go there."""
     album, ids, mine = files.photo_dir(trip) / "Album", {same(name): i for name, i in finish.album_names(trip).items()}, {m.id for m in chosen}
@@ -107,14 +146,16 @@ def wishes(trip, chosen, originals):
             out.append(Wish(ALBUM, p, "/".join(("Album", *at.parts[:-1])), p.name, media, title=title))
     if not originals:
         return out
-    names = finish.output_names(trip, chosen)
+    names, inside, seen = finish.output_names(trip, chosen), {}, {same(c) for more in trip.media.values_list("companions", flat=True) for c in more}
     for m in chosen:
         # A Live Photo's clip stays next to its photo, with the same name.
         folder, clip = "Originals" if m.kind == Media.PHOTO else "Videos", getattr(m, "clip", None)
         for x in filter(None, (m, clip)):
             stem = Path(x.path).stem
             out.append(Wish(ORIGINAL, Path(x.path), folder, names[m.id] + Path(x.path).suffix, x.id, x.sha256, x.size))
-            out += [Wish(BESIDE, Path(c), folder, names[m.id] + tail(Path(c).name, stem), x.id) for c in x.companions]
+            more = [p for p in sidecars(Path(x.path), inside) if same(p) not in seen]
+            seen |= {same(p) for p in more}
+            out += [Wish(BESIDE, Path(c), folder, names[m.id] + tail(Path(c).name, stem), x.id) for c in (*x.companions, *more)]
     return out
 
 
@@ -195,7 +236,7 @@ def overview(trip):
                     "too_big": 0 if why else sum(bool(drive.too_big(w.size)) for w in every)})
     return {"cant": cant, "drives": sorted(out, key=lambda d: (bool(d["why"]), d["name"])), "left_out": left,
             "sizes": {what: {"files": len(some), "bytes": sum(w.size for w in some)} for what, some in sizes.items()},
-            "archives": [told(a, all_) for a in trip.archives.order_by("-id")], "on_camera": away.on_camera(trip), "offered": away.offered(trip)}
+            "archives": [told(a, all_) for a in trip.archives.order_by("-id")], "on_camera": away.on_camera(trip), "others": importer.shorten(others(trip, every)), "offered": away.offered(trip)}
 
 
 def elsewhere(trip, drive):

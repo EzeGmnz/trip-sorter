@@ -9,19 +9,18 @@ export const howMany = (problems: Problem[] = []) => problems.reduce((sum, p) =>
 export function Problems({ problems }: { problems: Problem[] }) {
   return (
     <>
-      <Files files={problems.filter((p) => !p.left)} what="had a problem" />
-      <Files files={problems.filter((p) => p.left)} what="left out" left />
+      <Files files={problems.filter((p) => !p.left)} title={(files) => `${files} had a problem`} />
+      <Files files={problems.filter((p) => p.left)} title={(files) => `${files} left out`} left />
     </>
   );
 }
 
-function Files({ files, what, left }: { files: Problem[]; what: string; left?: boolean }) {
+/** A list of files and what's with each, closed until someone wants to know. */
+export function Files({ files, title, left }: { files: Problem[]; title: (files: string) => string; left?: boolean }) {
   if (!files.length) return null;
   return (
     <details className="problems" data-left={left}>
-      <summary>
-        {count(howMany(files), "file")} {what}
-      </summary>
+      <summary>{title(count(howMany(files), "file"))}</summary>
       <ul>
         {files.map((p, i) => (
           <li key={i}>

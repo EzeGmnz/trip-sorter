@@ -61,6 +61,7 @@ export class Mac {
     left_out: { unsure: 1, unsorted: 2, later: 0 },
     on_camera: 0,
     offered: null,
+    others: [],
   };
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
@@ -534,18 +535,27 @@ export class Mac {
         const step = Number(String(body.token).slice(1)) + 1;
         if (step === 3 && body.answer !== "Test trip") throw new Error("Type the trip name exactly");
         if (step < 3) return { step, token: `t${step}` };
-        archives[0].away = { files: 400, bytes: 8e9 };
+        archives[0].away = { files: 400, bytes: 8e9, lost: 0 };
         return { step, job: this.job("remove", { removed: 400, problems: [] }) };
       }
+      if (body.action === "without") {
+        archives[0].away.lost = 0;
+        return { ok: true };
+      }
+      if (body.action === "instead") {
+        archives[0].away = { files: 0, bytes: 0, lost: 0 };
+        this.archives.offered = null;
+        return { job: this.job("import", { added: 0, duplicates: 0, restored: 2, problems: [] }) };
+      }
       if (body.action === "back") {
-        archives[0].away = { files: 0, bytes: 0 };
+        archives[0].away = { files: 0, bytes: 0, lost: 0 };
         return { job: this.job("bring-back", { back: 400, problems: [] }) };
       }
       const drive = drives.find((d) => d.id === body.drive)!;
       drive.folder = String(body.folder);
       const { files } = sizes[body.originals ? "originals" : "album"];
       drive.left = { album: 0, originals: body.originals ? 0 : drive.left.originals };
-      archives.unshift({ id: 1, drive: drive.id, name: drive.name, folder: `${body.folder}/Test trip`, connected: true, whole: true, files, originals: !!body.originals, archived_at: new Date().toISOString().slice(0, 19), checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0 } });
+      archives.unshift({ id: 1, drive: drive.id, name: drive.name, folder: `${body.folder}/Test trip`, connected: true, whole: true, files, originals: !!body.originals, archived_at: new Date().toISOString().slice(0, 19), checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0 } });
       return { job: this.job("archive", { copied: files }) };
     }
     if (path === "google") {

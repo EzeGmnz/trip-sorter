@@ -293,7 +293,7 @@ export type Divisions = { by: Division; made: Division | null; changed: number }
 /** A disk that's connected. `why` says why it can't be used, or nothing. `left` is what isn't there yet, `folder` where trips go on it, and `too_big` how many files its format can't have. */
 export type ArchiveDrive = { id: string; name: string; free: number; why: string; folder: string; left: Record<"album" | "originals", number>; too_big: number };
 /** A copy of the trip on a drive. `problems` are files that couldn't be copied, `damage` what the last check found. */
-export type Archive = { id: number; drive: string; name: string; folder: string; connected: boolean; whole: boolean; files: number; originals: boolean; archived_at: string | null; checked_at: string | null; problems: Problem[]; damage: Problem[]; /** What only this drive has. */ away: { files: number; bytes: number } };
+export type Archive = { id: number; drive: string; name: string; folder: string; connected: boolean; whole: boolean; files: number; originals: boolean; archived_at: string | null; checked_at: string | null; problems: Problem[]; damage: Problem[]; /** What only this drive has. */ away: { files: number; bytes: number; /** Edited files of Album that couldn't be brought back. */ lost: number } };
 export type Archives = {
   /** Why this isn't possible at all here, or nothing. */ cant: string;
   drives: ArchiveDrive[];
@@ -301,6 +301,7 @@ export type Archives = {
   sizes: Record<"album" | "originals", { files: number; bytes: number }>;
   /** Photos that aren't archived. `later` were chosen after the trip was finished. */ left_out: { unsure?: number; unsorted?: number; later?: number };
   /** Files that the app could still free from a camera or card. */ on_camera: number;
+  /** Files in the trip's folders that the app doesn't know, so they're never copied. */ others: Problem[];
   /** The card or folder that photos only a drive has can come from instead. */ offered: { source: number; label: string } | null;
 };
 

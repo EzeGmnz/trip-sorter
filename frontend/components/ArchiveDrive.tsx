@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, type Archive, type ArchiveDrive as Drive, type Archives, type Trip } from "@/lib/api";
+import { api, type Archive, type ArchiveDrive as Drive, type Archives, type Problem, type Trip } from "@/lib/api";
 import { arrival, count, formatSize, inWords, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useReloadAfterJobs, useStore } from "@/lib/hooks";
 import { Store } from "@/lib/store";
 import { FreeMac, OnlyThere } from "./ArchiveAway";
 import { JobProgress } from "./JobProgress";
-import { Problems } from "./Problems";
+import { Files, howMany, Problems } from "./Problems";
 import { ErrorNote, Loading } from "./States";
 import { Stop } from "./Stop";
 import { Button, Message, Segmented } from "./ui";
@@ -77,7 +77,7 @@ export function ArchiveDrive({ trip, changed, reload }: { trip: Trip; changed: b
           Choose another folder
         </button>
       </p>
-      <LeftOut {...data.left_out} />
+      <LeftOut {...data.left_out} others={howMany(data.others)} />
       {changed && (
         <Message>
           <p>The folders are out of date, so finish again first if the changes have to be on the drive too.</p>
@@ -100,7 +100,7 @@ export function ArchiveDrive({ trip, changed, reload }: { trip: Trip; changed: b
       <JobProgress jobs={trip.jobs} kinds={["archive", "archive-check", "remove-check", "remove", "bring-back", "import"]} />
       {!data && trip.finished && (error ? <ErrorNote error={error} retry={store.load} /> : <Loading label="Looking for drives" />)}
       {data?.archives.map((a) => (
-        <Kept key={a.id} archive={a} offered={data.offered} busy={busy || active} ask={ask}>
+        <Kept key={a.id} archive={a} others={data.others} offered={data.offered} busy={busy || active} ask={ask}>
           {/* Not while the folders are out of date, because then part of it was never archived. */}
           {a.connected && a.originals && a.archived_at && !changed && <FreeMac trip={trip} archive={a} onCamera={data.on_camera} reload={reload} />}
         </Kept>
@@ -135,7 +135,7 @@ function Size({ data, drive, what, elsewhere }: { data: Archives; drive: Drive; 
     <>
       <p role="status">
         {count(files, "file")}, {formatSize(bytes)}.{" "}
-        {!left ? `Everything is on ${drive.name}.` : left <= drive.free ? `${left < bytes * 0.99 ? `${formatSize(left)} of it isn't on ${drive.name} yet, and that fits.` : `That fits on ${drive.name}.`}` : `It doesn't fit: ${formatSize(left)} has to be copied, and ${drive.name} has ${formatSize(drive.free)} free.`}
+        {!left ? `${data.others.length ? "All of that is" : "Everything is"} on ${drive.name}.` : left <= drive.free ? `${left < bytes * 0.99 ? `${formatSize(left)} of it isn't on ${drive.name} yet, and that fits.` : `That fits on ${drive.name}.`}` : `It doesn't fit: ${formatSize(left)} has to be copied, and ${drive.name} has ${formatSize(drive.free)} free.`}
       </p>
       {drive.too_big > 0 && (
         <p>
@@ -146,13 +146,14 @@ function Size({ data, drive, what, elsewhere }: { data: Archives; drive: Drive; 
   );
 }
 
-function LeftOut({ unsure = 0, unsorted = 0, later = 0 }: Archives["left_out"]) {
+function LeftOut({ unsure = 0, unsorted = 0, later = 0, others }: Archives["left_out"] & { others: number }) {
   const open = [unsure > 0 && `${number(unsure)} marked not sure`, unsorted > 0 && `${number(unsorted)} still to sort`].filter((s) => !!s) as string[];
   return (
     <p className="muted small">
       Rejects aren&apos;t copied.
       {open.length > 0 && ` Neither ${unsure + unsorted === 1 ? "is" : "are"} the ${inWords(open)}.`}
       {later > 0 && ` ${count(later, "photo was", "photos were")} chosen after the trip was finished, so finish again to include ${later === 1 ? "it" : "them"}.`}
+      {others > 0 && ` ${count(others, "other file", "other files")} in the trip's folders ${others === 1 ? "isn't" : "aren't"} copied, because the app didn't import or make ${others === 1 ? "it" : "them"}.`}
     </p>
   );
 }
@@ -192,7 +193,7 @@ function Drives({ drives, value, onChange }: { drives: Drive[]; value?: string; 
 }
 
 /** One place the trip was archived. */
-function Kept({ archive: a, offered, busy, ask, children }: { archive: Archive; offered: Archives["offered"]; busy: boolean; ask: (body: object) => Promise<unknown>; children: ReactNode }) {
+function Kept({ archive: a, others, offered, busy, ask, children }: { archive: Archive; others: Problem[]; offered: Archives["offered"]; busy: boolean; ask: (body: object) => Promise<unknown>; children: ReactNode }) {
   return (
     <div className={styles.archive}>
       <h3>On {a.name}</h3>
@@ -208,6 +209,7 @@ function Kept({ archive: a, offered, busy, ask, children }: { archive: Archive; 
           <Problems problems={a.problems} />
         </div>
       )}
+      <Files files={others} title={(files) => `Not on the drive: ${files}`} left />
       {a.checked_at && (
         <div role="status">
           <p>
