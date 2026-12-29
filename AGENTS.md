@@ -277,7 +277,7 @@ Use throwaway data while developing, never the real library:
   `==` or `casefold`: an accent can be written in two ways, and to the disk they're one name.
 - `ahead.py` draws the next few photos on 4 threads while one thread does everything else, in order: the log, names, moves and problems. What threads run
   (`finish.draw`) must not ask the database or write outside that hidden folder. The result is the same byte for byte as drawing one by one.
-  On an M1 Pro, 200 photos of 24 megapixels went from 48 s to 14 s, and memory from 0.6 to 1.1 GB. With a look on all it takes up to about 2 GB.
+  On an M1 Pro, 200 photos of 24 megapixels went from 48 s to 14 s, and memory from 0.6 to 1.1 GB. With a look on all it takes up to about 2 GB, and with 50 of 1,000 in Share up to 2.8.
 - `ahead.MOST` limits how many pixels are drawn at once, and `formats.room` how many are being opened. Always take them in that order, or they could wait
   for each other forever.
 - The sRGB profile in JPEGs has a fixed date (`files.srgb_profile`). With today's, the same photo was a new file every time the app had been restarted,
