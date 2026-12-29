@@ -16,6 +16,9 @@ type Step = { choice: Choice | ""; by: number; tag: string };
 const OWNER: Person = { id: 1, name: "Sam", role: "owner" };
 const VOTER: Person = { id: 2, name: "Alex", role: "voter" };
 
+/** The time here, without a zone, as the Mac writes it. In UTC it would be another day around midnight. */
+const now = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+
 /** Stands in for the backend: same addresses, same shapes, everything in memory. */
 export class Mac {
   signedIn = true;
@@ -584,7 +587,7 @@ export class Mac {
       if (body.action === "folder") return { drive: drives[0].id, folder: "Trips" };
       if (body.action === "show") return { ok: true };
       if (body.action === "check") {
-        Object.assign(archives[0], { checked_at: new Date().toISOString().slice(0, 19), damage: [{ file: "Originals/P1.NEF", problem: "It isn't there anymore" }] });
+        Object.assign(archives[0], { checked_at: now(), damage: [{ file: "Originals/P1.NEF", problem: "It isn't there anymore" }] });
         return { job: this.job("archive-check", { problems: archives[0].damage }) };
       }
       if (body.action === "remove") return { job: this.job("remove-check", { files: 400, bytes: 8e9, token: "t0", places: body.linked ? [{ folder: "/Users/test/Pictures/Trip", synced: "iCloud Drive", files: 12, size: 3e8 }] : [], problems: [{ file: "P9.NEF", problem: "It's a reject, so it isn't on the drive", left: true }] }) };
@@ -612,7 +615,7 @@ export class Mac {
       drive.folder = String(body.folder);
       const { files } = sizes[body.originals ? "originals" : "album"];
       drive.left = { album: 0, originals: body.originals ? 0 : drive.left.originals };
-      archives.unshift({ id: 1, drive: drive.id, name: drive.name, folder: `${body.folder}/Test trip`, connected: true, whole: true, files, originals: !!body.originals, archived_at: new Date().toISOString().slice(0, 19), checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0, without: [], needed: false } });
+      archives.unshift({ id: 1, drive: drive.id, name: drive.name, folder: `${body.folder}/Test trip`, connected: true, whole: true, files, originals: !!body.originals, archived_at: now(), checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0, lost: 0, without: [], needed: false } });
       return { job: this.job("archive", { copied: files }) };
     }
     if (path === "google") {

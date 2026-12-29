@@ -219,6 +219,18 @@ class Life:
         finally:
             db.close()
 
+    def finishes(self, trip=None):
+        """The log of every finish that's in the database, the last one first. Its newest lines can still be in rows of their own, after an interruption."""
+        out = []
+        for a in self.rows("select id, trip_id, undone_at, details from media_action where kind = 'finish' order by id desc"):
+            details = json.loads(a["details"])
+            for step in self.rows("select details from media_action where kind = ? order by id", f"step:{a['id']}"):
+                step = json.loads(step["details"])
+                details[step["key"]] = details[step["key"]][:step["from"]] + step["rows"]
+            if trip is None or a["trip_id"] == trip and a["undone_at"] is None:
+                out.append(details)
+        return out
+
     def quiet(self, seconds=60):
         """Wait until no task is left. Returns the ones that never ended."""
         until = time.monotonic() + seconds
@@ -805,8 +817,8 @@ class Life:
             self.said[who, i] = [{"choice": now, "from": 0, "until": 0, "ok": True}]
         # Everything people can see in Album and Share is known: made by the app and whole, or the owner's.
         known = collections.defaultdict(set)
-        for a in self.rows("select details from media_action where kind = 'finish'"):
-            for c in json.loads(a["details"])["created"] + json.loads(a["details"]).get("stayed", []):
+        for details in self.finishes():
+            for c in details["created"] + details.get("stayed", []):
                 known[c["sha256"]].add(c["path"])
         for p in self.ours("Album", "Share"):
             sha = here.get(plain(p))
@@ -821,7 +833,7 @@ class Life:
         said = {p["file"] for p in out["result"]["problems"]}
         bad, votes = [], self.decided(trip)
         media = {m["id"]: m for m in self.rows("select * from media_media where trip_id = ?", trip)}
-        details = json.loads(self.rows("select details from media_action where kind = 'finish' and trip_id = ? and undone_at is null order by id desc", trip)[0]["details"])
+        details = self.finishes(trip)[0]
         edited = {plain(Path(p).stem) for sha, p in self.edits.items()} | {plain(p.stem) for p in self.ours("Album", "Share") if sha_of(p.read_bytes()) in self.edits}
         for c in details["created"]:
             # With another sum in the log it passes for an edited file, and is never updated or removed again.
@@ -1173,6 +1185,6 @@ class WholeLifeTest(TestCase):
             self.assertEqual(hidden, [], "Something hidden was left")
         # What the app made is gone, unless its original is, because then it's the last copy.
         originals = {m["id"]: m for m in life.rows("select id, path, sha256 from media_media")}
-        last = {c["path"] for a in life.rows("select details from media_action where kind = 'finish'") for c in [*json.loads(a["details"])["created"], *json.loads(a["details"]).get("stayed", [])]
+        last = {c["path"] for d in life.finishes() for c in [*d["created"], *d.get("stayed", [])]
                 if any(not Path(m["path"]).exists() or sha_of(Path(m["path"]).read_bytes()) != m["sha256"] for m in (originals[i] for i in c.get("media", ())))}
         self.assertEqual([p for p in life.ours("Album", "Share") if sha_of(p.read_bytes()) not in {**life.edits, **life.originals} and str(p) not in last], [])
