@@ -6,6 +6,7 @@ from unittest import mock
 import cv2
 import numpy as np
 from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase
 from PIL import Image
 
@@ -110,6 +111,45 @@ class FacesTest(SorterTest):
         Look.objects.all().delete()
         self.find()
         self.assertEqual(self.groups(), [self.ids[:3]])
+
+    def test_nobody_waits_while_faces_are_compared(self):
+        """With thousands of faces that takes seconds, and a vote can't be saved during a transaction. A correction made meanwhile counts."""
+        a, b, c, d, e, f = self.ids
+        self.show([1], [1], [1], [2], [2], [2])
+        within, compare, compared = len(connection.savepoint_ids), faces.cluster, []
+
+        def slowly(*args):
+            self.assertEqual(len(connection.savepoint_ids), within)
+            if not compared:
+                # The owner says that one isn't worth finding, right then.
+                Face.objects.filter(media=a).update(ignored=True)
+            compared.append(args)
+            return compare(*args)
+        with mock.patch("media.faces.cluster", slowly):
+            self.find()
+        # It was worked out again with that, so the other two of that person aren't enough, and look like someone who isn't wanted.
+        self.assertEqual((len(compared), self.groups()), (2, [[d, e, f]]))
+        self.assertEqual(Face.objects.filter(ignored=True).count(), 3)
+
+    def test_many_faces_are_grouped_as_if_each_pair_was_looked_at(self):
+        """`cluster` only remembers the best match of each. This is the slow way, which looks at all of them each time."""
+        rng = np.random.default_rng(4)
+        people = rng.normal(size=(6, 128))
+
+        def slow(looks, photos, wary):
+            groups = [[i] for i in range(len(looks))]
+            total = looks @ looks.T - np.maximum(wary[:, None], wary)
+            while True:
+                pairs = [(total[np.ix_(p, q)].mean(), p, q) for n, p in enumerate(groups) for q in groups[n + 1:] if not {photos[i] for i in p} & {photos[i] for i in q}]
+                alike, p, q = max(pairs, key=lambda x: x[0], default=(0, None, None))
+                if alike < faces.SAME:
+                    return sorted(map(sorted, groups))
+                groups = [g for g in groups if g is not p and g is not q] + [p + q]
+        for _ in range(8):
+            looks = np.array([people[rng.integers(6)] + rng.normal(size=128) * .8 for _ in range(30)], np.float32)
+            looks /= np.linalg.norm(looks, axis=1, keepdims=True)
+            photos, wary = rng.integers(0, 20, 30).tolist(), np.where(rng.random(30) < .2, .1, 0.)
+            self.assertEqual(sorted(map(sorted, faces.cluster(looks, photos, wary))), slow(looks, photos, wary))
 
     def test_a_group_that_may_be_someone_else_too_is_only_pointed_out(self):
         a, b, c, d, e, f = self.ids
