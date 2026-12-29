@@ -128,8 +128,12 @@ test.describe("on a phone", () => {
     const names = ["No", "Not sure", "Share", "Album"];
     const choice = (name: string) => page.getByRole("button", { name, exact: true });
     const look = (name: string) => choice(name).evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color, getComputedStyle(e.querySelector("svg")!).color]);
-    const quiet = await page.getByRole("link", { name: "Back to trip" }).evaluate((e) => getComputedStyle(e).backgroundColor);
-    const filled = async () => (await Promise.all(names.map(async (name) => ((await look(name))[0] === quiet ? [] : [name])))).flat();
+    // Asked each time, because the color of the photo comes in after the photo.
+    const quiet = () => page.getByRole("link", { name: "Back to trip" }).evaluate((e) => getComputedStyle(e).backgroundColor);
+    const filled = async () => {
+      const [ground, ...looks] = await Promise.all([quiet(), ...names.map(look)]);
+      return names.filter((_, i) => looks[i][0] !== ground);
+    };
     await expect.poll(filled).toEqual(["Album"]);
     await expect(choice("Album")).toHaveAttribute("aria-pressed", "true");
     const [, words, icon] = await look("No");
@@ -220,7 +224,7 @@ test("a button gets a step lighter under a pointer and another when pressed, wit
   await page.emulateMedia({ reducedMotion: "reduce" });
   mac.change(1, { color: [0.5, 0.12, 250] });
   await page.goto("/trips/1/sort");
-  const filters = page.getByRole("button", { name: "Filters" });
+  const filters = page.getByRole("button", { name: "Filters", exact: true });
   const look = () => filters.evaluate((e) => ({ light: getComputedStyle(e).backgroundColor.match(/\d+/g)!.reduce((sum, v) => sum + Number(v), 0), words: getComputedStyle(e).color, moved: getComputedStyle(e).transform, box: JSON.stringify(e.getBoundingClientRect()) }));
   await expect(card(page)).toBeVisible();
   const rest = await look();
@@ -246,7 +250,7 @@ test("buttons that belong together are one panel that never runs off a small pho
     await page.goto(path);
     await expect(page.locator(".loading")).toHaveCount(0);
     for (const box of await page.locator(".panel > *, .actions > *").filter({ visible: true }).evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON()))) {
-      expect(box.left, path).toBeGreaterThanOrEqual(-1);
+      expect(box.left, path).toBeGreaterThanOrEqual(0);
       expect(box.right, path).toBeLessThanOrEqual(320);
       expect(Math.min(box.width, box.height), path).toBeGreaterThanOrEqual(44);
     }

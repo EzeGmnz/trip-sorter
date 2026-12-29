@@ -427,17 +427,21 @@ button.chip {
 
 .panel > *,
 .actions:not(:has(> .primary)) > * {
+  position: relative;
   flex: 1 0 auto;
-  margin: -1px 0 0 -1px;
-  border: 0 solid var(--line);
-  border-width: 1px 0 0 1px;
   border-radius: 0;
-  background-clip: padding-box;
 }
 
-.panel > .icon {
-  width: 49px;
-  height: 49px;
+/* The lines lie just outside each one, so the ones at the edge are cut off and no button is. */
+.panel > *::before,
+.actions:not(:has(> .primary)) > *::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: -1px;
+  border: 0 solid var(--line);
+  border-width: 1px 0 0 1px;
+  pointer-events: none;
 }
 
 .panel :focus-visible,
