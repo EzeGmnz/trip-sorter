@@ -42,6 +42,11 @@ def person_json(p):
     return {"id": p.id, "name": p.name, "role": p.role}
 
 
+def people_in(trip):
+    """Who can sort, and the assistant once it suggested something here. Until then nobody needs to hear about it."""
+    return Person.objects.exclude(~Q(id__in=Vote.objects.filter(media__trip=trip).values("person")), role=Person.ASSISTANT).order_by("id")
+
+
 @api("GET")
 def me(request):
     return person_json(request.person)
@@ -65,8 +70,10 @@ def people(request):
         if not name:
             raise UserError("Enter a name")
         p, _ = Person.objects.get_or_create(name=name, defaults={"role": Person.VOTER})
+        if p.role == Person.ASSISTANT:
+            raise UserError("That's what assistants are called here. Choose another name.")
         return {"person": person_json(p), "code": auth.new_code(p), "address": system.address()}
-    return {"people": [{**person_json(p), "devices": p.devices.count()} for p in Person.objects.all()], "address": system.address()}
+    return {"people": [{**person_json(p), "devices": p.devices.count()} for p in choices.reviewers()], "address": system.address()}
 
 
 @api("DELETE", owner=True)
@@ -130,7 +137,8 @@ def trips(request):
         if request.person.role != Person.OWNER:
             raise UserError("Only the trip owner can add trips")
         name = files.safe_name(str(request.data.get("name", "")).strip())
-        if Trip.objects.filter(name__iexact=name).exists() or files.photo_dir(Trip(name=name)).exists():
+        # By how the disk compares names, because each trip needs a folder of its own.
+        if files.same(name) in map(files.same, Trip.objects.values_list("name", flat=True)) or files.photo_dir(Trip(name=name)).exists():
             raise UserError("A trip with that name already exists")
         return {"id": Trip.objects.create(name=name).id}
     rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None))).order_by("-id")
@@ -168,7 +176,7 @@ def trip(request, trip_id):
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
-            "people": [person_json(p) for p in Person.objects.all()], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
+            "people": [person_json(p) for p in people_in(t)], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
                          "again": owner and s.kind in kinds.KINDS and kinds.get(s.kind).again(s)}
                         for s in t.sources.annotate(count=Count("media", filter=Q(media__still=None))).order_by("id")]}

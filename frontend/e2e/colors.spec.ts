@@ -57,7 +57,7 @@ for (const color of [...HARD, null])
     for (const path of ["/", "/trips/1", "/trips/1/sort", "/trips/1/grid", "/trips/1/duplicates", "/trips/1/compare", "/trips/1/parts", "/trips/1/finish", "/trips/1/add"]) {
       await page.goto(path);
       await expect(page.locator(".loading")).toHaveCount(0);
-      await expect(page.getByRole("main").locator("img").first().or(page.getByText("Where are the photos?")).first()).toBeVisible();
+      await expect(page.getByRole("main").locator("img").or(page.getByText("Where are the photos?")).filter({ visible: true }).first()).toBeVisible();
       expect(await unreadable(page), path).toEqual([]);
     }
   });
@@ -138,7 +138,7 @@ test("on a Mac the choices stand at the side and a wide photo gets the rest", as
   expect(photo.width).toBeGreaterThanOrEqual(1280);
   // A low window still shows all of it.
   await page.setViewportSize({ width: 1000, height: 600 });
-  for (const name of [/^No/, /^Not sure/, /^Share/, /^Album/, "Undo", "Turn photo left", "Download photo"]) await expect(page.getByRole("button", { name, exact: typeof name === "string" })).toBeInViewport({ ratio: 1 });
+  for (const name of ["No", "Not sure", "Share", "Album", "Undo", "Turn photo left", "Download photo"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
 });
 
 test("the trip's one large button is always the next step", async ({ page, mac }) => {

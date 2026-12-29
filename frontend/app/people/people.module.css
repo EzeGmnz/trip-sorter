@@ -55,3 +55,39 @@
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+
+.assistants {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 40px;
+  padding: 18px 20px;
+  border-radius: var(--card);
+  background: var(--band);
+  text-decoration: none;
+}
+
+.assistants > span {
+  display: grid;
+  gap: 4px;
+}
+
+.assistants strong {
+  font-size: 30px;
+  line-height: 32px;
+}
+
+.assistants strong + span {
+  color: var(--soft);
+}
+
+.assistants svg {
+  flex: none;
+}
+
+@media (hover: hover) {
+  .assistants:hover {
+    background: var(--hover);
+  }
+}

@@ -2,7 +2,8 @@ from django.db import models
 
 
 class Person(models.Model):
-    OWNER, VOTER = "owner", "voter"
+    # An assistant is an AI that came in through MCP. Its votes are only advice, and it opens nothing but its own addresses.
+    OWNER, VOTER, ASSISTANT = "owner", "voter", "assistant"
     name = models.CharField(max_length=60, unique=True)
     role = models.CharField(max_length=10, default=VOTER)
 
@@ -41,6 +42,10 @@ class Trip(models.Model):
     google_album_id = models.CharField(max_length=200, blank=True)
     google_album_url = models.URLField(max_length=500, blank=True)
     album_verified_at = models.DateTimeField(null=True, blank=True)
+
+    def paths(self, but=None):
+        """Every file its photos are made of, each time one uses it. Two photos must never share a file, because one of them can go to the Trash."""
+        return [p for m in self.media.exclude(id=but).only("path", "companions") for p in (m.path, *m.companions)]
 
 
 class Source(models.Model):
@@ -210,6 +215,25 @@ class Action(models.Model):
     """Log of file moves, so finishing a trip can be undone."""
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="actions")
     kind = models.CharField(max_length=20)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    undone_at = models.DateTimeField(null=True, blank=True)
+
+
+class Assistant(models.Model):
+    """The way in for AI assistants. There's one at most, and it's open only while it has a token."""
+    person = models.OneToOneField(Person, models.CASCADE)
+    # The token itself is only in a private file in the data folder. Empty means assistants are turned off.
+    token_hash = models.CharField(max_length=64, blank=True)
+    # The owner also lets them change things, not only look and suggest.
+    may_change = models.BooleanField(default=False)
+
+
+class AssistantChange(models.Model):
+    """What an assistant changed, for the owner to read and undo."""
+    SUGGEST, PARTS, TURN, IMPORT, STOP, FINISH, UNDO = "suggest", "parts", "turn", "import", "stop", "finish", "undo"
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="assistant_changes")
+    kind = models.CharField(max_length=10)
     details = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)
     undone_at = models.DateTimeField(null=True, blank=True)

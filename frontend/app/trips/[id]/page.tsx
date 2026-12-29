@@ -121,9 +121,11 @@ export default function TripPage() {
         </div>
 
         <section className={styles.hero}>
-          <Link className={styles.cover} href={`${base}/grid`} aria-label="See all photos">
-            {cover && <Picture {...pictureOf(cover)} alt="" style={{ objectPosition: keepInView(cover) }} />}
-          </Link>
+          {upright && (
+            <Link className={styles.cover} href={`${base}/grid`} aria-label="See all photos">
+              {cover && <Picture {...pictureOf(cover)} alt="" style={{ objectPosition: keepInView(cover) }} />}
+            </Link>
+          )}
           <div className={styles.start}>
             <h1>{trip.name}</h1>
             <div className={styles.strip}>

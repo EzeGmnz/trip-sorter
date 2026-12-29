@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from unittest import mock
 
 from media import auth, choices, files
-from media.models import Device, Group, Media, PairCode, Trip, Vote
+from media.models import Device, Group, Media, PairCode, Person, Trip, Vote
 
 from .base import SorterTest
 
@@ -47,6 +47,13 @@ class ApiTest(SorterTest):
             self.assertEqual(self.post(url, {"confirm": True}).status_code, 403, url)
         for url in (f"{t}/space", "/api/people", "/api/connected"):
             self.assertEqual(self.client.get(url).status_code, 403, url)
+
+    def test_trips_never_share_a_folder(self):
+        """macOS ignores capitals and how an accent is written, also before a trip has any files."""
+        self.sign_in()
+        self.assertEqual(self.post("/api/trips", {"name": "Málaga"}).status_code, 200)
+        for name in ("Málaga", "MÁLAGA", "Ma\u0301laga", "lisbon"):
+            self.assertEqual(self.post("/api/trips", {"name": name}).json(), {"error": "A trip with that name already exists"})
 
     def test_other_sites_cannot_post(self):
         self.sign_in()
@@ -233,6 +240,10 @@ class ApiTest(SorterTest):
         self.vote([None, None, None, None, "maybe"], self.friend)
         self.assertEqual(left(), 0)
         self.sign_in()
+        self.assertEqual(left(), 1)
+        # An assistant's is only advice, so its not sure doesn't make two of them.
+        robot = Person.objects.create(name="Assistant", role=Person.ASSISTANT)
+        self.vote([None, None, None, None, "maybe"], robot)
         self.assertEqual(left(), 1)
         Media.objects.filter(id=ids[4]).update(error="Damaged")
         self.assertEqual(left(), 0)

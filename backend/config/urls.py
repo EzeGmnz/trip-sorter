@@ -1,6 +1,7 @@
 from django.urls import path
 
 from media import views as v
+from media.assistant import views as a
 from media.sources import views as s
 
 urlpatterns = [
@@ -48,4 +49,18 @@ urlpatterns = [
     path("api/media/<int:media_id>/frame", v.frame),
     path("api/media/<int:media_id>/prepare", v.prepare),
     path("files/<int:media_id>/<slug:name>", v.serve),
+    path("api/assistant", a.settings),
+    path("assistant/trips", a.trips),
+    path("assistant/trips/<int:trip_id>", a.trip),
+    path("assistant/trips/<int:trip_id>/photos", a.photos),
+    path("assistant/trips/<int:trip_id>/sets", a.sets),
+    path("assistant/trips/<int:trip_id>/problems", a.problems),
+    path("assistant/trips/<int:trip_id>/suggest", a.suggest),
+    path("assistant/trips/<int:trip_id>/parts", a.parts),
+    path("assistant/trips/<int:trip_id>/turn", a.turn),
+    path("assistant/trips/<int:trip_id>/import", a.start_import),
+    path("assistant/trips/<int:trip_id>/stop", a.stop_import),
+    path("assistant/trips/<int:trip_id>/finish", a.finish),
+    path("assistant/trips/<int:trip_id>/undo", a.undo),
+    path("assistant/photos/<int:media_id>/picture", a.picture),
 ]

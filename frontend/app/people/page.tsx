@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/App";
 import { Confirm, Dialog } from "@/components/Dialog";
+import { NextIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
 import { QrCode } from "@/components/QrCode";
 import { ErrorNote, Loading } from "@/components/States";
@@ -85,6 +87,13 @@ export default function PeoplePage() {
         </Button>
       </form>
 
+      <Link className={styles.assistants} href="/assistants">
+        <span>
+          <strong className="display">Assistants</strong>
+          <span>Let Claude, Devin or another AI assistant look at your trips and suggest choices</span>
+        </span>
+        <NextIcon />
+      </Link>
 
       {invite && (
         <InviteDialog

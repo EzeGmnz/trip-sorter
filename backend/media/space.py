@@ -73,7 +73,8 @@ def trash_rejects(trip):
 
 def trash_some(trip, items):
     gone, problems = 0, []
-    owners = {p: m for m in items for p in [m.path, *m.companions]}
+    # One that didn't move to Rejects is still used by another photo.
+    owners = {p: m for m in items for p in [m.path, *m.companions] if Path(p).parent.name == "Rejects"}
     if not owners:
         return gone, problems
     for out in helper.stream("trash", lines=owners):

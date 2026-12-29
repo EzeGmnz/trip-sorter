@@ -208,10 +208,6 @@
     height: auto;
   }
 
-  .cover {
-    display: none;
-  }
-
   .start {
     grid-template-columns: minmax(200px, auto) minmax(160px, 1fr) minmax(280px, 340px);
     align-items: center;

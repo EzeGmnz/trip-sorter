@@ -1,3 +1,4 @@
+import shutil
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -6,7 +7,7 @@ from media import files, finish, space
 from media.auth import UserError
 from media.models import Job, Media, Source, Vote
 
-from .base import SorterTest, quiet
+from .base import SorterTest, quiet, write_jpeg, write_nef
 
 
 def fake_trash(command, *args, lines=()):
@@ -40,6 +41,33 @@ class SpaceTest(SorterTest):
             self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
         self.assertEqual(list(Media.objects.order_by("taken_at").values_list("state", flat=True)), ["active", "trashed", "active"])
         self.assertEqual(len(list(files.originals_dir(self.trip, "photo").iterdir())), 2)
+
+    def raw_rejected_jpeg_kept(self, shared):
+        """The same JPEG next to a RAW and exported somewhere else is two photos. Rejects the first and empties Rejects."""
+        pair, alone = self.root / "pair", self.root / "alone"
+        write_nef(pair / "IMG_1.NEF", 50)
+        alone.mkdir()
+        shutil.copy2(write_jpeg(pair / "IMG_1.JPG", 50), alone)
+        self.bring_in(Source.FOLDER, pair)
+        self.bring_in(Source.FOLDER, alone)
+        raw, jpeg = Media.objects.order_by("id")[3:]
+        if shared:
+            Media.objects.filter(id=jpeg.id).update(path=raw.companions[0])
+        Vote.objects.create(person=self.owner, media=raw, choice="reject")
+        Vote.objects.create(person=self.owner, media=jpeg, choice="album")
+        finish.finish(self.trip, quiet)
+        with mock.patch("media.helper.stream", fake_trash):
+            self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
+        jpeg.refresh_from_db()
+        self.assertTrue(Path(jpeg.path).exists())
+        self.assertEqual(files.hash_file(jpeg.path), jpeg.sha256)
+
+    def test_a_jpeg_that_also_came_on_its_own_outlives_its_raw(self):
+        self.raw_rejected_jpeg_kept(shared=False)
+
+    def test_a_file_two_photos_share_stays_as_long_as_one_is_kept(self):
+        """An earlier version of the importer let them."""
+        self.raw_rejected_jpeg_kept(shared=True)
 
     def test_locked_until_the_album_is_confirmed(self):
         for step in (lambda: space.check(self.trip, quiet), lambda: space.erase(self.trip, [1], quiet), lambda: space.confirm(self.trip, [], space.sign(self.trip, [], 0), "yes")):

@@ -11,7 +11,7 @@ export type Mode = "everyone" | "split";
 /** What the Mac answers for a choice. `kept` means an earlier decision stood. */
 export type SavedVote = { votes: Votes; split?: { decided: Decided | null; stuck: boolean; kept: boolean } };
 
-export type Person = { id: number; name: string; role: "owner" | "voter" };
+export type Person = { id: number; name: string; role: "owner" | "voter" | "assistant" };
 export type PersonRow = Person & { devices: number };
 
 export type Item = {

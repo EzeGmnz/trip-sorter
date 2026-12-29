@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
-from .. import files, formats, importer, pairs
+from .. import files, formats, importer, pairs, titles
 from ..auth import UserError
 from ..google import load, store
 from ..models import Media, Source
@@ -51,7 +51,7 @@ class AirDrop(Kind):
             if at:
                 when.update({f: at for f in (importer.visible_files(p) if p.is_dir() else [p])})
         # People send each other documents too, and those have nothing to do with a trip.
-        return [(when[p], p, companions) for p, companions in pairs.together(when) if formats.accept(p.name, formats.head(p))[0]]
+        return [(when[p], p, companions) for p, companions in pairs.together(when) if formats.accept(p.name, formats.head(p))[0] and not titles.is_title(p)]
 
     def new(self, trip):
         """Deliveries with something that isn't in a trip yet, the latest first."""

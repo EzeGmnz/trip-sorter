@@ -1,5 +1,6 @@
 import { test as base, type Page, type Route } from "@playwright/test";
 import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, Job, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
+import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
 
@@ -91,6 +92,8 @@ export class Mac {
   private reset = 1;
   private known = new Map<number, { text: string; at: number }>();
   private knownGroups = "";
+
+  assistants: AssistantSettings = { on: false, changes: false, setup: { command: "/opt/homebrew/bin/uv", args: ["--directory", "/Trip Sorter/mcp-server", "run", "server.py"], env: {} }, log: [], older: 0 };
 
   constructor(count = 6) {
     for (let id = 1; id <= count; id++) this.items.push(this.item(id));
@@ -271,6 +274,13 @@ export class Mac {
     }
     if (path === "me") return this.me;
     if (path === "people") return method === "GET" ? { people: [{ ...OWNER, devices: 1 }], address: "http://192.168.1.5:3000" } : { person: VOTER, code: this.code, address: "http://192.168.1.5:3000" };
+    if (path === "assistant") {
+      const it = this.assistants;
+      if (body.action === "on" || body.action === "off") Object.assign(it, { on: body.action === "on", changes: false });
+      if (body.action === "changes") it.changes = body.allowed === true;
+      if (body.action === "undo") Object.assign(it.log.find((c) => c.id === body.change)!, { undone: true, can_undo: false });
+      return { ...it, ...(body.action === "undo" && { left: 1 }) };
+    }
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
     if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged };
     if (path === "trips/1/parts") {
