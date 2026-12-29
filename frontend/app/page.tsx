@@ -56,7 +56,7 @@ export default function TripsPage() {
                 <span className={styles.cover}>{trip.cover && <Picture src={fileUrl(trip.cover, "view")} alt="" lazy style={{ objectPosition: keepInView(trip.cover) }} />}</span>
                 <span className={styles.words}>
                   <strong className="display">{trip.name}</strong>
-                  <span>{said(trip)}</span>
+                  <span>{said(trip, owner)}</span>
                 </span>
               </Link>
             </li>
@@ -69,10 +69,10 @@ export default function TripsPage() {
 }
 
 /** How far along a trip is, in a few words. */
-function said({ total, left, finished }: TripRow) {
+function said({ total, left, finished, uploaded }: TripRow, owner: boolean) {
   if (!total) return "Nothing added yet";
   if (left) return `${number(left)} of ${number(total)} left to sort`;
-  return `${count(total, "item")}, ${finished ? "finished" : "all sorted"}`;
+  return `${count(total, "item")}, ${!finished ? "all sorted" : uploaded ? "in Google Photos" : owner ? "finished, not in Google Photos yet" : "finished"}`;
 }
 
 function AddTrip({ onClose }: { onClose: () => void }) {

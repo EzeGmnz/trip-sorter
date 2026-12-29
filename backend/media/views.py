@@ -148,9 +148,10 @@ def trips(request):
                 raise UserError("A trip with that name already exists")
             new.save()
         return {"id": new.id}
-    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None))).order_by("-id")
+    # Files that can't be opened aren't counted anywhere else either.
+    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None, media__error=""))).order_by("-id")
     shown = covers(request.person, rows)
-    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at),
+    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at), "uploaded": bool(t.album_verified_at),
                        "cover": view_json(shown[t.id]) if t.id in shown else None} for t in rows]}
 
 
@@ -578,6 +579,18 @@ def undo(request, trip_id):
     if result is None:
         raise UserError("There's nothing to undo")
     return result
+
+
+@api("POST", owner=True)
+def show_folder(request, trip_id):
+    """Show what finishing made in the Finder. Only shown, never opened."""
+    base = files.photo_dir(get_object_or_404(Trip, id=trip_id))
+    # Album shows the folder it's in, with Share next to it.
+    found = next((p for p in (base / "Album", base) if p.is_dir()), None)
+    if not found:
+        raise UserError(f"{base} isn't there anymore")
+    system.reveal(found)
+    return {"ok": True}
 
 
 @api("POST", owner=True)

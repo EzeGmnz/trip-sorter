@@ -36,6 +36,8 @@ export function CameraCleanup({ trip, space, looks, reload, refresh }: { trip: T
   const active = trip.jobs.some(isActive);
   const { ids = [], count: total = 0, skipped = 0, bytes = 0, token = "", problems = [] } = (check?.state === "done" && check.result) || {};
   const files = count(total, "file");
+  /** There may be something on the camera that this can delete. */
+  const left = space.removable + space.leftovers > 0;
 
   const startCheck = () =>
     run(async () => {
@@ -57,18 +59,22 @@ export function CameraCleanup({ trip, space, looks, reload, refresh }: { trip: T
   }
 
   return (
-    <Stop title="Free up the camera" state={!space.album_verified || space.locked ? "later" : erase?.state === "done" || !(space.removable || space.leftovers) ? "done" : "now"}>
+    <Stop title="Free up the camera" state={!space.album_verified || space.locked ? "later" : erase?.state === "done" || !left ? "done" : "now"}>
       <JobProgress jobs={trip.jobs} kinds={["check", "erase"]} />
       {!space.album_verified ? (
         <>
-          <p>Available after the album is confirmed in Google Photos. Google keeps JPEGs only, so your original RAW files must stay on this Mac.</p>
+          <p>Available after the album is confirmed in Google Photos. Google keeps JPEGs only, so this Mac will have the only original RAW files.</p>
           {space.locked && <p role="status">{space.locked}</p>}
           <Button disabled>Check the camera or card</Button>
         </>
       ) : (
         <>
-          <p>Your original RAW files must stay on this Mac, because Google keeps JPEGs only. First, every file on the camera or card is compared with this Mac&apos;s copy, also the JPEG or sidecar next to a RAW. Nothing is deleted during the check.</p>
-          <Changed looks={looks} />
+          {left && (
+            <>
+              <p>First, every file on the camera or card is compared with this Mac&apos;s copy, also the JPEG or sidecar next to a RAW. Nothing is deleted during the check. After that this Mac has the only original RAW files, because Google keeps JPEGs only.</p>
+              <Changed looks={looks} />
+            </>
+          )}
           {erase?.state === "done" && (
             <div role="status">
               <p>Deleted {count(erase.result.deleted ?? 0, "file")} from the camera or card.</p>
@@ -123,7 +129,7 @@ export function CameraCleanup({ trip, space, looks, reload, refresh }: { trip: T
               An earlier version of the app deleted {count(space.leftovers, "RAW")} from the card without {space.leftovers === 1 ? "its JPEG or sidecar" : "their JPEGs or sidecars"}. The check looks for {space.leftovers === 1 ? "it" : "them"} too.
             </p>
           )}
-          {space.removable + space.leftovers > 0 ? (
+          {left ? (
             <Button disabled={busy || active || !!space.locked} onClick={() => void startCheck()}>
               {check ? "Check again" : "Check the camera or card"}
             </Button>

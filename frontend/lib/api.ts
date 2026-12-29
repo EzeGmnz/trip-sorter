@@ -186,7 +186,7 @@ export type Folder = { folders: { id: string; name: string }[]; /** Directly in 
 /** What AirDrop brought together that isn't in a trip yet. */
 export type Delivery = { from: number; to: number; at: string; count: number };
 export type AirDrop = { folder: string; deliveries: Delivery[] };
-export type TripRow = { id: number; name: string; total: number; /** How many this person still has to look at. */ left: number; cover: Turned | null; finished: boolean };
+export type TripRow = { id: number; name: string; total: number; /** How many this person still has to look at. */ left: number; cover: Turned | null; finished: boolean; /** The album is confirmed in Google Photos. */ uploaded: boolean };
 export type Trip = {
   id: number;
   name: string;
@@ -310,6 +310,8 @@ export type Google = { configured: boolean; connected: boolean; account: string 
 export const UNREACHABLE = "Can't reach your Mac. Check that it's awake and on the same Wi-Fi.";
 export const NOT_RUNNING = "Something went wrong on your Mac. Check that Trip Sorter is running there, then try again.";
 
+const GONE = "That isn't here anymore.";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -341,7 +343,7 @@ export async function api<T>(path: string, body?: object, options: { method?: st
   }
   const data = await response.json().catch(() => null);
   if (response.ok && data) return data as T;
-  throw new ApiError(response.status, data?.error ?? NOT_RUNNING);
+  throw new ApiError(response.status, data?.error ?? (response.status === 404 ? GONE : NOT_RUNNING));
 }
 
 type FileName = "thumb" | "view" | "phone" | "full" | "still" | "play" | "hdr" | "download" | `moment-${number}` | `spot-${number}-${number}` | `frame${0 | 1 | 2 | 3 | 4 | 5}`;

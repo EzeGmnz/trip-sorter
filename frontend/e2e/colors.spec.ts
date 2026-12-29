@@ -270,7 +270,7 @@ test("the trip's one large button is always the next step", async ({ page, mac }
   await page.reload();
   await expect(next).toHaveText("Upload to Google Photos");
   await next.click();
-  await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The folders are made" })).toBeVisible();
 });
 
 test("the list says what's left, and trips that aren't done come first", async ({ page, mac }) => {
@@ -279,6 +279,7 @@ test("the list says what's left, and trips that aren't done come first", async (
     route.fulfill({
       json: {
         trips: [
+          { id: 4, name: "Uploaded", left: 0, finished: true, ...trip, uploaded: true },
           { id: 3, name: "Done", left: 0, finished: true, ...trip },
           { id: 2, name: "Going on", left: 4, finished: false, ...trip },
           { id: 1, name: "All sorted", left: 0, finished: false, ...trip },
@@ -287,7 +288,7 @@ test("the list says what's left, and trips that aren't done come first", async (
     }),
   );
   await page.goto("/");
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveText([/Going on4 of 10 left to sort/, /All sorted10 items, all sorted/, /Done10 items, finished/]);
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveText([/Going on4 of 10 left to sort/, /All sorted10 items, all sorted/, /Uploaded10 items, in Google Photos/, /Done10 items, finished, not in Google Photos yet/]);
   expect(mac.requests).toEqual([]);
 });
 

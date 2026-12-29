@@ -23,6 +23,7 @@ export class Mac {
   offline = false;
   me = OWNER;
   code = "ABCD2345";
+  people = [OWNER, VOTER];
   trip = { id: 1, name: "Test trip", finished: false, album_url: "", album_verified: false };
   sources: Source[] = [{ id: 1, kind: "card", label: "Card", managed: true, count: 6, problems: [] }];
   items: Item[] = [];
@@ -418,10 +419,10 @@ export class Mac {
       if (body.action === "undo") Object.assign(it.log.find((c) => c.id === body.change)!, { undone: true, can_undo: false });
       return { ...it, ...(body.action === "undo" && { left: 1 }) };
     }
-    if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
+    if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished, uploaded: this.trip.album_verified }] };
     if (path === "trips/1/journey/preview") return { page: "<!DOCTYPE html><p>The journey itself</p>" };
     if (path === "trips/1/journey") return this.travel(method, body);
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, notices: this.notices, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null, share_changed: this.shareChanged };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, notices: this.notices, jobs: this.jobs, people: this.people, who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null, share_changed: this.shareChanged };
     if (path === "trips/1/share") return this.shareAnswer(body);
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
@@ -646,6 +647,7 @@ export class Mac {
       for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame, m.look?.key ?? ""];
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
+    if (action === "folder") return { ok: true };
     if (action === "undo") {
       this.trip.finished = false;
       this.division.made = null;

@@ -62,7 +62,7 @@ test("an archive on a drive that's away still says where it is", async ({ page, 
   await page.goto("/trips/1/finish");
   await expect(page.getByText("12 files, with the originals, archived 1 Mar 2024 at 10:20. The drive isn't connected now.")).toBeVisible();
   await expect(page.getByText("1 file couldn't be archived.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Finder/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Show the archive/ })).toHaveCount(0);
 });
 
 test("nothing can be archived before the folders are made, or on a server", async ({ page, mac }) => {

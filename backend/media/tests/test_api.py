@@ -248,6 +248,16 @@ class ApiTest(SorterTest):
         self.assertEqual(row()["cover"]["id"], a.id)
         self.assertLess(row()["cover"]["w"], row()["cover"]["h"])
 
+    def test_the_list_of_trips_leaves_out_what_cant_be_opened_and_says_whats_uploaded(self):
+        self.photos(3)
+        self.bring_in()
+        Media.objects.filter(id=Media.objects.first().id).update(error="Damaged")
+        self.sign_in()
+        row = lambda: self.client.get("/api/trips").json()["trips"][0]
+        self.assertEqual([row()[k] for k in ("total", "left", "finished", "uploaded")], [2, 2, False, False])
+        Trip.objects.update(finished_at=datetime(2026, 5, 9), album_verified_at=datetime(2026, 5, 9))
+        self.assertEqual([row()[k] for k in ("finished", "uploaded")], [True, True])
+
     def test_the_list_of_trips_says_how_many_are_left(self):
         self.photos(5)
         self.bring_in()

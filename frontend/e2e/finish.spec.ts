@@ -8,12 +8,15 @@ test("finishing shows the plan, the result, and can be undone", async ({ page, m
   await page.goto("/trips/1/finish");
   await expect(page.getByText("2 still to sort and 1 marked not sure.")).toBeVisible();
   await page.getByRole("button", { name: "Finish trip" }).click();
-  await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The folders are made" })).toBeVisible();
   await expect(page.getByText("2 items in Album, 1 to share, 1 reject moved.")).toBeVisible();
   await expect(page.getByText("/Trips/Test trip")).toBeVisible();
   await expect(page.getByText("1 item may have a face cut off")).toBeVisible();
   await expect(page.getByText("1 item was already in Google Photos")).toBeVisible();
 
+  // Nothing has to be done about it anymore, so what could be is folded away.
+  await expect(page.getByRole("button", { name: "Undo finish" })).toBeHidden();
+  await page.getByText("Change or undo").click();
   await page.getByRole("button", { name: "Finish again" }).click();
   await expect.poll(() => mac.sent("trips/1/finish").length).toBe(2);
   await expect(page.getByRole("button", { name: "Undo finish" })).toBeEnabled();
@@ -41,7 +44,7 @@ test("rejects go to the Trash only after confirming the count and size", async (
 
 test("the camera stays locked until the album is confirmed", async ({ page, mac }) => {
   await page.goto("/trips/1/finish");
-  await expect(page.getByText("Available after the album is confirmed in Google Photos. Google keeps JPEGs only, so your original RAW files must stay on this Mac.")).toBeVisible();
+  await expect(page.getByText("Available after the album is confirmed in Google Photos. Google keeps JPEGs only, so this Mac will have the only original RAW files.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeDisabled();
   await expect(page.getByRole("button", { name: /Delete/ })).toHaveCount(0);
   expect(mac.requests).toEqual([]);
@@ -234,7 +237,7 @@ test("Google Photos: an upload with problems isn't confirmed", async ({ page, ma
 test("says when the folders no longer match the choices", async ({ page, mac }) => {
   await page.goto("/trips/1/finish");
   await page.getByRole("button", { name: "Finish trip" }).click();
-  await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The folders are made" })).toBeVisible();
   await expect(page.getByText("The folders are out of date.")).toBeHidden();
   await page.goto("/trips/1/grid?photo=2");
   const dialog = page.getByRole("dialog");
@@ -260,13 +263,13 @@ test("the album can be divided by part or by day", async ({ page, mac }) => {
   await ways.getByRole("button", { name: "By day" }).click();
   await expect(folders.getByRole("listitem")).toHaveText(["01 Friday 1 May1", "02 Saturday 2 May1"]);
   await page.getByRole("button", { name: "Finish trip" }).click();
-  await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The folders are made" })).toBeVisible();
   expect(mac.sent("trips/1/finish")).toEqual([{ by: "days" }]);
 
   // It's remembered, and changing it takes another finish. Until then it's folded away.
   await page.reload();
   await expect(ways).toBeHidden();
-  await page.getByText("How the album is divided").click();
+  await page.getByText("Change or undo").click();
   await expect(ways.getByRole("button", { name: "By day" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Finish again to divide the album this way")).toBeHidden();
   await ways.getByRole("button", { name: "Not divided" }).click();
@@ -348,4 +351,37 @@ test("rejected originals are listed on their own and only go after a yes of thei
   await dialog.getByRole("button", { name: "Move originals to Trash" }).click();
   await expect(page.getByText("Moved 3 items to the Trash.")).toBeVisible();
   expect(mac.sent("trips/1/trash")).toEqual([{ confirm: true, linked: "seen" }]);
+});
+
+test("a finish that stopped halfway doesn't look done", async ({ page, mac, isMobile }) => {
+  mac.trip.finished = true;
+  mac.jobs = [{ id: 1, kind: "finish", state: "failed", done: 3, total: 6, message: "", error: "There isn't enough space on this Mac.", result: {} }];
+  await page.goto("/trips/1/finish");
+  await expect(page.getByRole("alert").filter({ hasText: "There isn't enough space" })).toBeVisible();
+  const step = page.locator("section").filter({ has: page.getByRole("heading", { name: "The folders are made" }) });
+  await expect(step.getByText("Done", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show in Finder" })).toHaveCount(isMobile ? 0 : 1);
+  await page.getByRole("button", { name: "Finish again" }).click();
+  await expect(step.getByText("Done", { exact: true })).toHaveCount(1);
+  if (isMobile) return;
+  await page.getByRole("button", { name: "Show in Finder" }).click();
+  await expect.poll(() => mac.sent("trips/1/folder").length).toBe(1);
+});
+
+test("once nothing is left on the camera, the page doesn't say where originals must be", async ({ page, mac }) => {
+  Object.assign(mac.trip, { finished: true, album_verified: true });
+  Object.assign(mac.space, { album_verified: true, removable: 0 });
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("Nothing from this trip is left to delete on the camera or card.")).toBeVisible();
+  await expect(page.getByText(/only original RAW files/)).toHaveCount(0);
+  await expect(page.getByText(/originals stay on this Mac/)).toHaveCount(0);
+});
+
+test("someone on their own isn't asked how to review together", async ({ page, mac }) => {
+  await page.goto("/trips/1");
+  await expect(page.getByRole("heading", { name: "How you review" })).toBeVisible();
+  mac.people = [mac.me];
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Around this trip" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How you review" })).toHaveCount(0);
 });

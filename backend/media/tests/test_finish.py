@@ -1,5 +1,6 @@
 import errno
 import json
+import shutil
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -78,6 +79,20 @@ class FinishTest(SorterTest):
         finish.finish(self.trip, progress)
         m = Media.objects.get(filename="DSC_0001.NEF")
         self.assertEqual((m.orientation, m.state, Path(m.path).parent.name), (6, Media.REJECTED, "Rejects"))
+
+    def test_the_folder_is_shown_with_share_next_to_it(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["share", "album"])
+        self.sign_in()
+        with mock.patch("media.system.reveal") as reveal:
+            self.post(f"/api/trips/{self.trip.id}/folder")
+            finish.finish(self.trip, quiet)
+            self.post(f"/api/trips/{self.trip.id}/folder")
+            shutil.rmtree(self.base)
+            gone = self.post(f"/api/trips/{self.trip.id}/folder")
+        self.assertEqual([c.args[0] for c in reveal.call_args_list], [self.base, self.base / "Album"])
+        self.assertEqual(gone.status_code, 400)
 
     def test_undo_restores_everything(self):
         self.photos(3)

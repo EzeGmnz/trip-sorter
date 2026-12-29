@@ -15,14 +15,15 @@ export const instagramStore = (trip: number) => {
 
 const size = ([w, h]: [number, number]) => `${w} × ${h}`;
 
-/** What's made for Instagram the next time the folders are, and the few things the owner decides about it. */
+/** The few things the owner decides about videos for Instagram, when there are any. */
 export function ForInstagram({ trip, plan, hdr, onHdr }: { trip: number; plan: InstagramPlan; hdr: boolean; onHdr: (hdr: boolean) => void }) {
   const { run } = useAction();
   const some = plan.clips.some((c) => c.can_hdr);
   const largest = plan.clips.reduce<[number, number]>((most, c) => (c.size[0] > most[0] ? c.size : most), [0, 0]);
   const made = [plan.photos > 0 && `Feed ${size(plan.feed)}, Stories ${size(plan.story)}`, plan.clips.length > 0 && `Reels and video stories ${size(largest)}${some && hdr ? ", HDR" : ""}`].filter(Boolean).join(". ");
   const speed = (id: number, slow: boolean) => run(async () => instagramStore(trip).set({ data: await api<InstagramPlan>(`trips/${trip}/instagram`, { id, slow }) }));
-  if (!plan.photos && !plan.clips.length) return null;
+  // The sizes are always right by themselves, so without anything to decide there's nothing to say.
+  if (!some && !plan.clips.some((c) => c.fast || c.says.length > 0)) return null;
   return (
     <section className={styles.instagram} aria-label="For Instagram">
       <h3>For Instagram</h3>

@@ -45,6 +45,9 @@ export default function FinishPage() {
   const [stayed, setStayed] = useState<Problem[]>([]);
   const [trashed, setTrashed] = useState<{ trashed: number; problems: Problem[] }>();
   const [trashing, setTrashing] = useState(false);
+  /** What's folded away once the folders are made is open. */
+  const [changing, setChanging] = useState(false);
+  const [onPhone] = useState(() => /iPhone|iPad|Android/.test(navigator.userAgent));
   const store = spaceStore(id);
   const space = useStore(store);
   const divisions = divisionStore(id);
@@ -94,6 +97,9 @@ export default function FinishPage() {
   const remake = trip.finished ? (share?.changed ?? 0) : 0;
   const shareOld = !!trip.share_changed || remake > 0 || recolor;
   const again = changed > 0 || divide || shareOld;
+  // The last finish stopped halfway, like when the disk was full.
+  const failed = trip.jobs.find((j) => j.kind === "finish")?.state === "failed";
+  const urgent = again || failed;
   const sharing = plan.feedAndStories + plan.shareVideos;
   const nothing = plan.album + plan.inGoogle === 0;
   const own = trip.parts.length + trip.collections.length;
@@ -110,6 +116,8 @@ export default function FinishPage() {
       await api(`trips/${id}/finish`, { by, hdr: colors });
       await reload();
     });
+
+  const show = () => run(() => api(`trips/${id}/folder`, {}));
 
   const undo = () =>
     run(async () => {
@@ -152,54 +160,80 @@ export default function FinishPage() {
           <section className={styles.big}>
             <JobProgress jobs={trip.jobs} kinds={["import", "analyze"]} />
             <p className={`display ${styles.number}`}>{number(kept.length)}</p>
-            <p>{kept.length ? (trip.album_verified ? "in the album. The originals stay on this Mac" : `to keep, of the ${number(counts.total)} you took`) : "to keep so far"}</p>
+            <p>{kept.length ? (trip.album_verified ? "in the album, and in Google Photos" : `to keep, of the ${number(counts.total)} you took`) : "to keep so far"}</p>
             <ContactStrip className={styles.strip} items={readable} me={me.id} />
           </section>
 
           {trip.finished ? (
-            <Stop title="The trip is finished" state={again && !finishing ? "now" : "done"}>
+            <Stop title="The folders are made" state={urgent && !finishing ? "now" : "done"}>
               <JobProgress jobs={trip.jobs} kinds={["finish"]} />
               {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
               {stayed.length > 0 && <Problems problems={stayed} />}
               {result && <Result result={result} />}
-              {sharing > 0 && <ArrangeLink trip={id} />}
+              {!finishing && (
+                <div className="actions">
+                  {!onPhone && (
+                    <Button onClick={() => void show()} disabled={busy}>
+                      Show in Finder
+                    </Button>
+                  )}
+                  {sharing > 0 && <ButtonLink href={`/trips/${id}/share`}>See the stories and feed</ButtonLink>}
+                </div>
+              )}
               {changed > 0 ? (
                 <Message role="status">
                   <p>
                     <strong>The folders are out of date.</strong> {count(changed, "item")} changed since you finished. Finish again to update them{space.data?.album_verified ? ", then upload the album again" : ""}.
                   </p>
                 </Message>
-              ) : shareOld ? (
-                <Message role="status">
-                  <p>
-                    <strong>Share is out of date.</strong>{" "}
-                    {trip.share_changed ? "You arranged the stories or the feed since you finished." : recolor ? `You chose ${hdr ? "HDR" : "normal colors"} for HDR videos.` : `${count(remake, "item")} would come out differently now.`} Finish again to update it. Files you edited there stay.
-                  </p>
-                </Message>
               ) : (
-                !divide && <p className="muted">If you change a choice or turn a photo, finish again to update the folders. Undo puts everything back.</p>
+                shareOld && (
+                  <Message role="status">
+                    <p>
+                      <strong>Share is out of date.</strong>{" "}
+                      {trip.share_changed ? "You arranged the stories or the feed since you finished." : recolor ? `You chose ${hdr ? "HDR" : "normal colors"} for HDR videos.` : `${count(remake, "item")} would come out differently now.`} Finish again to update it. Files you edited there stay.
+                    </p>
+                  </Message>
+                )
               )}
-              {division && (
-                <details className={styles.more} open={divide || undefined}>
-                  <summary>How the album is divided</summary>
-                  <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />
-                </details>
-              )}
-              {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
+              {/* Done is done, so what can still be changed about it is folded away until it's wanted. */}
+              <details className={styles.more} open={divide || changing}>
+                {/* Not from its toggle event, which also comes when the page opens it for a moment. */}
+                <summary
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setChanging(!changing);
+                  }}
+                >
+                  Change or undo
+                </summary>
+                <div className="stack">
+                  <p className="muted">If you change a choice or turn a photo, finish again to update the folders. Undo puts everything back.</p>
+                  {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
+                  {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
+                  <div className="actions">
+                    {!urgent && (
+                      <Button onClick={() => void finish()} disabled={busy || !!active || nothing}>
+                        Finish again
+                      </Button>
+                    )}
+                    <Button onClick={() => setUndoing(true)} disabled={busy || !!active}>
+                      Undo finish
+                    </Button>
+                  </div>
+                </div>
+              </details>
               {divide && !active && (
                 <p role="status">
                   {by !== division.made ? "Finish again to divide the album this way" : `The parts${trip.collections.length ? " or collections" : ""} changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
                   {space.data?.album_verified ? ", then upload the album again." : "."}
                 </p>
               )}
-              <div className="actions">
-                <Button kind={again ? "primary" : "plain"} onClick={() => void finish()} disabled={busy || !!active || nothing}>
+              {urgent && (
+                <Button kind="primary" big onClick={() => void finish()} disabled={busy || !!active || nothing}>
                   Finish again
                 </Button>
-                <Button onClick={() => setUndoing(true)} disabled={busy || !!active}>
-                  Undo finish
-                </Button>
-              </div>
+              )}
             </Stop>
           ) : (
             <Stop title="Make the folders" state="now">
@@ -320,7 +354,7 @@ export default function FinishPage() {
   );
 }
 
-/** What's in Share, before or after the folders are made. */
+/** What will be in Share. */
 const ArrangeLink = ({ trip }: { trip: number }) => (
   <div className="actions">
     <ButtonLink href={`/trips/${trip}/share`}>See the stories and feed</ButtonLink>
@@ -405,7 +439,7 @@ function SpaceList({ space }: { space: Space }) {
   return (
     <dl>
       {rows
-        .filter(([name, size]) => size > 0 || name !== "Linked, kept elsewhere")
+        .filter(([, size]) => size > 0)
         .map(([name, size]) => (
           <div key={name}>
             <dt>{name}</dt>
