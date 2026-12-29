@@ -128,7 +128,7 @@ export type Lost = { format?: number; clip?: number; place?: number };
 
 export type Job = {
   id: number;
-  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "things" | "parts";
+  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "things" | "parts" | "land" | "journey";
   /** Stopping lasts until the Mac notices. Stopped is how it ended, because the owner asked. */
   state: "queued" | "running" | "done" | "failed" | "stopping" | "stopped";
   done: number;
@@ -137,6 +137,37 @@ export type Job = {
   error: string;
   result: JobResult;
 };
+
+/** How they went to a place, if the owner said so. */
+export type Way = "" | "walk" | "bike" | "car" | "bus" | "train" | "boat" | "plane";
+/** How exact the spots in a journey are: in a square of about 1 km, all in the middle of their place, or as they are. */
+export type Near = "near" | "place" | "exact";
+export type JourneyFile = "page" | "tall" | "wide";
+export type JourneyPlace = {
+  id: number;
+  name: string;
+  when: string;
+  out: boolean;
+  /** Somebody knows where it was. Without that it can't be on the map. */ placed: boolean;
+  by_hand: boolean;
+  how: Way;
+  /** The journey starts here, so nobody went to it. */ first: boolean;
+  photos: { id: number; v: number; color: Color | null; out: boolean; /** One of the few that open above the place. */ large: boolean }[];
+};
+export type MadeFile = { what: JourneyFile; name: string; size: number; seconds: number | null; at: string; key: string; edited: boolean; changed: boolean };
+export type Journey = {
+  /** The owner agreed to get the map. */ land: boolean;
+  /** How many squares of the map aren't here yet. */ missing: number;
+  near: Near;
+  places: JourneyPlace[];
+  left: { photos: number; loose: number; lost: number; nowhere: { id: number; name: string; count: number }[] };
+  seconds: number | null;
+  /** This computer can make the video. */ video: boolean;
+  made: MadeFile[];
+  job: (Pick<Job, "id" | "state" | "done" | "total" | "message" | "error"> & { kind: "land" | "journey"; what: JourneyFile | null }) | null;
+};
+/** A town and where it is, as shares of the world's width and height on a web map. */
+export type Town = { name: string; country: string; at: [number, number] };
 
 export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google" | "dropbox" | "phone" | "airdrop";
 export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[]; /** There may be more to import from it. */ again?: boolean };

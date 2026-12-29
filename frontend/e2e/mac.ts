@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -85,6 +85,8 @@ export class Mac {
   /** What a search finds, best first, by its words. */
   shows: Record<string, number[]> = {};
   search: SearchStatus = { on: true, left: 0, size: 0, job: null };
+  /** The moving map. Its page is made for real by the backend, so here it only says that it's there. */
+  journey: Journey = { land: false, missing: 21, near: "near", places: [], left: { photos: 0, loose: 0, lost: 0, nowhere: [] }, seconds: 30, video: true, made: [], job: null };
   looks: Look[] = [];
   nearby: Looks["nearby"] = [];
   look: Trip["look"] = { id: null, strength: 100 };
@@ -320,6 +322,25 @@ export class Mac {
     return { media: items.map(this.turned) };
   }
 
+  private travel(method: string, body: Record<string, unknown>): object {
+    const j = this.journey;
+    if (method === "GET") return j;
+    if (body.action === "search") return { towns: body.name === "Sintra" ? [{ name: "Sintra", country: "PT", at: [0.474, 0.383] }] : [] };
+    if (body.action === "land") Object.assign(j, { land: true, job: { id: 9, kind: "land", what: null, state: "running", done: 1, total: 4, message: "Getting the map", error: "" } });
+    if (body.action === "make") j.job = { id: 9, kind: "journey", what: body.what as "page", state: "running", done: 1, total: 4, message: "", error: "" };
+    if (body.action === "remove") j.made = j.made.filter((m) => m.what !== body.what);
+    if (body.action === "change") {
+      if (body.near) j.near = body.near as Journey["near"];
+      for (const p of j.places) {
+        if ((body.parts as number[] | undefined)?.includes(p.id)) p.out = body.out as boolean;
+        if (body.part === p.id && "how" in body) p.how = body.how as "car";
+        if (body.part === p.id && "spot" in body) Object.assign(p, { placed: !!body.spot, by_hand: !!body.spot });
+        for (const m of p.photos) if ((body.media as number[] | undefined)?.includes(m.id)) m.out = body.out as boolean;
+      }
+    }
+    return j;
+  }
+
   private answer(path: string, method: string, body: Record<string, unknown>, query: URLSearchParams): object | string {
     const [, id, action, gid] = path.split("/");
     if (path === "pair") {
@@ -337,6 +358,8 @@ export class Mac {
       return { ...it, ...(body.action === "undo" && { left: 1 }) };
     }
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
+    if (path === "trips/1/journey/preview") return { page: "<!DOCTYPE html><p>The journey itself</p>" };
+    if (path === "trips/1/journey") return this.travel(method, body);
     if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null };
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
@@ -553,6 +576,11 @@ export class Mac {
     }
     const path = url.pathname.replace("/api/", "");
     if (/^faces\/\d+$/.test(path)) return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(path.split("/")[1]), "face") });
+    if (path.startsWith("trips/1/journey/square/")) return route.fulfill({ contentType: "image/svg+xml", body: picture(1, "square") });
+    if (/^jobs\/9\/stop$/.test(path)) {
+      this.journey.job!.state = "stopped";
+      return route.fulfill({ json: { state: "stopping" } });
+    }
     if (path === "trips/1/map/m1") return route.fulfill({ contentType: "image/svg+xml", body: picture(1, "map") });
     if (!this.signedIn && path !== "pair" && !path.startsWith("trips/1/send")) return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
     if (request.method() === "PUT") {

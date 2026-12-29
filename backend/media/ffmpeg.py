@@ -6,6 +6,7 @@
     python -m media.ffmpeg convert <path> <out> <options as JSON: what to say "about" it, and a "look" with its path, what it takes and its strength>
     python -m media.ffmpeg about <path> - -
     python -m media.ffmpeg share <path> <out> <what clips.job says, as JSON>
+    python -m media.ffmpeg smaller <path> <out> <how many bytes it may have>
     python -m media.ffmpeg frame <path> <out> <where, as a share of its length>
 """
 import contextlib
@@ -162,7 +163,7 @@ class Video:
         self.file.seek(0)
         return out
 
-    def write(self, out, most, quality, temp, smooth=None, about=None, look=None):
+    def write(self, out, most, quality, temp, smooth=None, about=None, look=None, bits=None):
         """An H.264 copy with normal colors that plays everywhere."""
         size = self.fit(most)
         graph = self.shown(size, temp, "yuv420p", look)
@@ -173,7 +174,7 @@ class Video:
             rate = min(self.stream.average_rate or 30, smooth or 1000)
             picture = made.add_stream("libx264", rate=Fraction(rate).limit_denominator(1001))
             c = picture.codec_context
-            c.width, c.height, c.pix_fmt, c.time_base, c.options = *size, "yuv420p", CLOCK, {"crf": str(quality), "preset": "veryfast" if most else "fast"}
+            c.width, c.height, c.pix_fmt, c.time_base, c.options = *size, "yuv420p", CLOCK, {"crf": str(quality), "preset": "veryfast" if most else "fast", **({"maxrate": str(bits), "bufsize": str(2 * bits)} if bits else {})}
             c.color_primaries = c.color_trc = c.colorspace = c.color_range = 1
             voice = made.add_stream("aac", rate=RATE) if len(streams) > 1 else None
             if voice:
@@ -416,6 +417,15 @@ def share(path, out, job):
     return {"ok": True, "frames": shown - first, "gain": round(float(louder), 1)}
 
 
+def smaller(path, out, most_bytes):
+    """A copy for a page that somebody sends, which stays under this size however long it is. A long one gets fewer pixels, so they don't fall apart."""
+    v = Video(path)
+    bits = int(most_bytes * 8 * .9 / max(1, v.seconds))
+    with tempfile.TemporaryDirectory() as temp:
+        v.write(out, 1280 if bits > 900_000 else 854, 24, temp, bits=bits)
+    return {"ok": True}
+
+
 def frame(path, out, share):
     """One frame with its values as they're stored, in 16 bits, and how it holds its colors. Looks are tried on it."""
     v = Video(path)
@@ -436,6 +446,7 @@ if __name__ == "__main__":
         av.logging.restore_default_callback()
         av.logging.set_libav_level(av.logging.PANIC)
         answer = {"video": lambda: video(path, target, int(last)), "about": lambda: Video(path).about(), "share": lambda: share(path, target, json.loads(last)),
+                  "smaller": lambda: smaller(path, target, int(last)),
                   "convert": lambda: convert(path, target, json.loads(last)), "frame": lambda: frame(path, target, float(last))}[command]()
     except Exception as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)

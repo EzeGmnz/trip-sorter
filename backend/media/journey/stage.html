@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="generator" content="{{mark}}">
+<meta http-equiv="Content-Security-Policy" content="{{policy}}">
+<title>{{title}}</title>
+<style>{{style}}</style>
+</head>
+<body>
+<div id="app" data-view="journey" hidden>
+<aside>
+<header>
+<div><h1>{{title}}</h1><p>{{about}}</p></div>
+<div id="views" role="group" aria-label="View"><button data-to="journey" aria-pressed="true">Journey</button><button data-to="heat" aria-pressed="false">Heat</button><button data-to="video" aria-pressed="false" hidden>Video</button></div>
+</header>
+<ol id="stops" aria-label="Itinerary"></ol>
+<div id="note"><details><summary>About the map</summary>{{credit}}</details></div>
+</aside>
+<main>
+<canvas id="map" role="img" aria-label="Map of the trip"></canvas>
+<video id="video" controls playsinline loop preload="none" hidden></video>
+<div id="zoom"><button id="in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button id="out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><button id="whole" aria-label="Show the whole trip"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+<a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>
+<section id="near" aria-live="polite" hidden><div><p><strong id="nearname"></strong><span id="nearcount"></span></p><button class="x" id="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="shots"></div></section>
+</main>
+<footer>
+<button id="play" aria-label="Play"></button>
+<div><div id="place"></div><div id="about"></div></div>
+<div id="time"><canvas id="ticks"></canvas><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Time in the trip"></div>
+</footer>
+</div>
+<article id="plain">
+<h1>{{title}}</h1>
+<p>{{about}}</p>
+<noscript><p>The moving map needs a browser. If you see this in a preview, open the file in Safari or Chrome.</p></noscript>
+{{plain}}
+<div>{{credit}}</div>
+</article>
+<dialog id="full" aria-label="Photo"><img id="big" alt=""><button id="shut" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></dialog>
+<script type="application/json" id="story">{{story}}</script>
+<script type="application/json" id="land">{{land}}</script>
+<script type="application/json" id="film">{{film}}</script>
+<script>{{script}}</script>
+</body>
+</html>

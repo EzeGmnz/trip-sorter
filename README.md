@@ -10,8 +10,12 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 6. Finish to create `Album`, and `Share` with `Feed`, `Reels` and `Stories` in the sizes Instagram takes.
 7. Upload the album to Google Photos, then free up the camera.
 
+A trip with places can also become a **Journey**: a map that moves from place to place with the photos of each, as one page that opens without the app and as a
+video. It says where you were, so you choose which places and photos go in it and how exact they are.
+
 Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
-your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that.
+your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that. For the map of a
+Journey it asks Protomaps and Amazon for areas of about 15 km or more, once you say so.
 
 Double-click `start.command` to run it. Phones must be on the same Wi-Fi.
 

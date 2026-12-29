@@ -17,6 +17,8 @@ const DOING: Record<Job["kind"], string> = {
   faces: "Finding people",
   things: "Looking at what's in the photos",
   parts: "Finding the parts of the trip",
+  land: "Getting the map",
+  journey: "Making the journey",
 };
 
 const FAILED: Record<Job["kind"], string> = {
@@ -29,19 +31,24 @@ const FAILED: Record<Job["kind"], string> = {
   faces: "Finding people stopped",
   things: "Looking at what's in the photos stopped",
   parts: "Finding the parts of the trip stopped",
+  land: "Getting the map stopped",
+  journey: "Making the journey stopped",
 };
 
 /** These follow an import by themselves, so they don't make it old news. */
 const FOLLOW = ["analyze", "faces", "things", "parts"];
+/** These have a page of their own, which says how they went. */
+const ELSEWHERE = ["land", "journey"];
 
 /** Tasks that are running, plus the latest of each kind if it failed, and an import that was stopped until something else is done. */
 export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][] }) {
   const { owner } = useSession();
-  const news = jobs.find((j) => !FOLLOW.includes(j.kind));
+  const news = jobs.find((j) => !FOLLOW.includes(j.kind) && !ELSEWHERE.includes(j.kind));
   // Finding people has its own page, and search says itself how far it is.
   const shown = jobs.filter(
     (j) =>
       !isQuiet(j) &&
+      !ELSEWHERE.includes(j.kind) &&
       (!kinds || kinds.includes(j.kind)) &&
       (isActive(j) || (j.state === "failed" && jobs.find((k) => k.kind === j.kind) === j) || (owner && j.state === "stopped" && j === news)),
   );

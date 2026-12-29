@@ -59,6 +59,8 @@ class Trip(models.Model):
     # The look its copies get, and how strongly, from 0 to 100. None until the owner picks one.
     lut = models.ForeignKey(Lut, models.SET_NULL, null=True, blank=True, related_name="trips")
     lut_strength = models.IntegerField(default=100)
+    # What the owner wants in its moving map, as `journey.story.wishes` reads it. Empty until they ask for one.
+    journey = models.JSONField(default=dict, blank=True)
 
 
 class Source(models.Model):
@@ -84,6 +86,8 @@ class Part(models.Model):
     name = models.CharField(max_length=80, blank=True)
     # What Apple calls where it is, and why these photos are together. Only to help the owner name it.
     about = models.JSONField(default=dict)
+    # Where the owner said it was, as [latitude, longitude]. Only its moving map uses it.
+    spot = models.JSONField(null=True, blank=True)
     google_album_id = models.CharField(max_length=200, blank=True)
     google_album_url = models.URLField(max_length=500, blank=True)
 
@@ -249,6 +253,8 @@ class Job(models.Model):
     # Finding people and things only runs when nothing else is waiting, and nothing waits for it.
     QUIET = (FACES, THINGS)
     PARTS = "parts"
+    # Fetching the map of a trip's journey, and making its page or video.
+    LAND, JOURNEY = "land", "journey"
     # Stopping is running until the worker notices. Stopped is how it ended, because its owner asked.
     QUEUED, RUNNING, DONE, FAILED, STOPPING, STOPPED = "queued", "running", "done", "failed", "stopping", "stopped"
     trip = models.ForeignKey(Trip, models.CASCADE, null=True, related_name="jobs")

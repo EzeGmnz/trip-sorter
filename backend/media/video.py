@@ -72,6 +72,11 @@ def share(path, out, job):
     return ffmpeg("share", path, out, json.dumps(job))
 
 
+def smaller(path, out, most_bytes):
+    """A copy of a video the app made itself, of at most about this size."""
+    ffmpeg("smaller", path, out, most_bytes)
+
+
 def frame(path, out, share):
     """Saves one frame with its values as they're stored, for trying looks on. Returns how it holds its colors."""
     formats.whole(path)
