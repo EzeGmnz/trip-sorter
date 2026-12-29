@@ -105,7 +105,7 @@ def nearby():
 def listed():
     """The owner's looks for the app, with how many trips and photos were given each."""
     found = Lut.objects.annotate(on_trips=Count("trips", distinct=True), on_media=Count("media", distinct=True)).order_by("name", "id")
-    return [{"id": x.id, "name": x.name, "file": x.file, "takes": x.takes, "said": x.said, "size": x.size, "trips": x.on_trips, "photos": x.on_media} for x in found]
+    return [{"id": x.id, "key": x.sha256[:12], "name": x.name, "file": x.file, "takes": x.takes, "said": x.said, "size": x.size, "trips": x.on_trips, "photos": x.on_media} for x in found]
 
 
 def rename(lut, name):

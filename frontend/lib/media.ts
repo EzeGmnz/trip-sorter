@@ -204,23 +204,24 @@ export function changedSince(items: Item[], sources: Trip["sources"], me: number
     const vote = decision(item, me);
     const kept = isKept(vote);
     const now = kept || (vote === "reject" && managed.has(item.source)) ? vote : "";
-    return now !== item.made[0] || (kept && (item.o !== item.made[1] || item.frame !== item.made[2]));
+    return now !== item.made[0] || (kept && (item.o !== item.made[1] || item.frame !== item.made[2] || (item.look?.key ?? "") !== item.made[3]));
   });
 }
 
-export type FinishPlan = { album: number; feedAndStories: number; shareVideos: number; inGoogle: number; rejectsMoved: number; rejectsLeft: number };
+export type FinishPlan = { album: number; feedAndStories: number; shareVideos: number; /** Copies that get a look. */ looks: number; inGoogle: number; rejectsMoved: number; rejectsLeft: number };
 
 /** What the Mac does with what was decided when the trip is finished. */
 export function finishPlan(items: Item[], sources: Trip["sources"], me: number): FinishPlan {
-  const plan: FinishPlan = { album: 0, feedAndStories: 0, shareVideos: 0, inGoogle: 0, rejectsMoved: 0, rejectsLeft: 0 };
+  const plan: FinishPlan = { album: 0, feedAndStories: 0, shareVideos: 0, looks: 0, inGoogle: 0, rejectsMoved: 0, rejectsLeft: 0 };
   const byId = new Map(sources.map((s) => [s.id, s]));
   for (const item of items) {
     const vote = decision(item, me);
     const source = byId.get(item.source);
     if (vote === "reject") plan[source?.managed ? "rejectsMoved" : "rejectsLeft"] += 1;
     if (item.error || !isKept(vote)) continue;
-    if (vote === "album" && item.frame === null && (source?.kind === "takeout" || source?.kind === "google")) plan.inGoogle += 1;
+    if (vote === "album" && item.frame === null && !item.look?.key && (source?.kind === "takeout" || source?.kind === "google")) plan.inGoogle += 1;
     else plan.album += 1;
+    if (item.look?.key) plan.looks += 1;
     if (vote === "share") plan[item.kind === "video" ? "shareVideos" : "feedAndStories"] += 1;
   }
   return plan;

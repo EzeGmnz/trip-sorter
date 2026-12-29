@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, Job, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
 
@@ -74,6 +74,9 @@ export class Mac {
   /** Places and activities. Without a name they're suggestions. */
   parts: Named[] = [];
   partsChanged = false;
+  looks: Look[] = [];
+  nearby: Looks["nearby"] = [];
+  look: Trip["look"] = { id: null, strength: 100 };
   splitting: PartsAnswer["job"] | "off" = "off";
   /** Images that fail to load, by id. */
   broken = new Set<number>();
@@ -124,6 +127,8 @@ export class Mac {
       made: null,
       live: false,
       frame: null,
+      look: { id: null, strength: 100, own: false, key: "" },
+      log: "",
       ...changes,
     };
   }
@@ -148,6 +153,32 @@ export class Mac {
   /** What someone on another phone does. */
   decide(id: number, person: number, choice: Choice, tag = `p${person}-${id}-${choice}`) {
     this.change(id, { decided: { choice, by: person, tag }, votes: { ...this.items.find((m) => m.id === id)!.votes, [person]: choice } });
+  }
+
+  addLook(changes: Partial<Look> = {}) {
+    const id = this.looks.length + 1;
+    this.looks.push({ id, key: `k${id}`, name: `Look ${id}`, file: `Look_${id}.cube`, takes: "rec709", said: "Its notes say “Rec.709 gamma 2.4”", size: "33 points, 3D", trips: 0, photos: 0, ...changes });
+    return id;
+  }
+
+  /** What a look does to a photo's copies, the way the Mac works it out. */
+  private dress(m: Item) {
+    const picked = m.look!.own ? m.look! : this.look!;
+    const look = this.looks.find((l) => l.id === picked.id);
+    m.look = { ...picked, own: m.look!.own, key: look && picked.strength && (look.takes === "applelog" ? m.log === "apple" : look.takes) ? `${look.key}:${picked.strength}` : "" };
+  }
+
+  private lookAnswer(body: Record<string, unknown>) {
+    const look = this.looks.find((l) => l.id === body.id);
+    let added: number | null = null;
+    if (body.action === "add") {
+      added = this.addLook({ name: "Hill", file: "Hill.cube" });
+      this.nearby = this.nearby.filter((f) => f.path !== body.path);
+    }
+    if (body.action === "name") look!.name = body.name as string;
+    if (body.action === "takes") look!.takes = body.takes as Look["takes"];
+    if (body.action === "remove") this.looks = this.looks.filter((l) => l !== look);
+    return { looks: this.looks, nearby: this.nearby, problems: [], added } satisfies Looks;
   }
 
   /** Whatever a test did to the photos becomes a change to tell about. */
@@ -271,10 +302,20 @@ export class Mac {
     if (path === "me") return this.me;
     if (path === "people") return method === "GET" ? { people: [{ ...OWNER, devices: 1 }], address: "http://192.168.1.5:3000" } : { person: VOTER, code: this.code, address: "http://192.168.1.5:3000" };
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, cover: 1, cover_v: 0, finished: this.trip.finished }] };
-    if (path === "trips/1") return { ...this.trip, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged };
+    if (path === "trips/1") return { ...this.trip, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();
+    }
+    if (path === "looks") return this.lookAnswer(body);
+    if (path === "trips/1/look") {
+      const picked = { id: (body.look as number | null) ?? null, strength: (body.strength as number) ?? 100 };
+      if (!body.ids) this.look = picked;
+      for (const m of this.items) {
+        if ((body.ids as number[] | undefined)?.includes(m.id)) m.look = { ...m.look!, ...picked, own: !body.follow };
+        this.dress(m);
+      }
+      return { left: 0 };
     }
     if (path === "trips/1/map") return this.map(query);
     if (path === "trips/1/media") {
@@ -426,7 +467,7 @@ export class Mac {
       this.division = { ...this.division, by, made: by, changed: 0 };
       this.space.titles = by ? this.division[by].length : 0;
       Object.assign(this.trip, { finished: true, album_verified: false });
-      for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame];
+      for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame, m.look?.key ?? ""];
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
     if (action === "undo") {

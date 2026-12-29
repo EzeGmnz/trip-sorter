@@ -31,7 +31,7 @@ describe("what was decided", () => {
 
   it("is what counts, makes folders and settles sets", () => {
     const source = { id: 1, kind: "card" as const, label: "", managed: true, count: 3, problems: [] };
-    const items = [open(1, { decided: by(OTHER, "share"), group: 4, made: ["share", 1, null] }), open(2, { votes: { 1: "album" }, decided: by(OTHER, "reject"), group: 4, made: ["album", 1, null] }), open(3)];
+    const items = [open(1, { decided: by(OTHER, "share"), group: 4, made: ["share", 1, null, ""] }), open(2, { votes: { 1: "album" }, decided: by(OTHER, "reject"), group: 4, made: ["album", 1, null, ""] }), open(3)];
     expect(countChoices(items, ME)).toMatchObject({ share: 1, reject: 1, album: 0, todo: 1 });
     expect(finishPlan(items, [source], ME)).toMatchObject({ album: 1, rejectsMoved: 1 });
     expect(changedSince(items, [source], ME).map((m) => m.id)).toEqual([2]);
