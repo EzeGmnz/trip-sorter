@@ -4,6 +4,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 from media import helper
+from media.auth import UserError
 
 
 class HelperTest(SimpleTestCase):
@@ -15,7 +16,13 @@ class HelperTest(SimpleTestCase):
         self.assertEqual(out.returncode, 1)
 
     def test_a_place_that_cant_be_read_has_no_name(self):
-        self.assertEqual(helper.run("places", lines=["nowhere"]), [{"key": 0, "name": ""}])
+        self.assertEqual(helper.run("places", lines=["nowhere"]), [{"key": 0, "name": "", "area": "", "sight": ""}])
+
+    def test_a_map_needs_real_places(self):
+        """Nothing here asks Apple for a map, so the tests also pass without a connection."""
+        for lines, words in (([], "no place"), (["95\t20"], "isn't a place"), (["nowhere"], "isn't a place")):
+            with self.assertRaisesMessage(UserError, words):
+                helper.run("map", "/nope.jpg", 400, 300, lines=lines)
 
     def test_vision_reads_an_image(self):
         import tempfile

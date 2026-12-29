@@ -64,6 +64,8 @@ class Part(models.Model):
     """A place or an activity in a trip, like Sintra. Without a name it's only a suggestion."""
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="parts")
     name = models.CharField(max_length=80, blank=True)
+    # What Apple calls where it is, and why these photos are together. Only to help the owner name it.
+    about = models.JSONField(default=dict)
     google_album_id = models.CharField(max_length=200, blank=True)
     google_album_url = models.URLField(max_length=500, blank=True)
 
