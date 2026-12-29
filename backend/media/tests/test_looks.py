@@ -8,11 +8,13 @@ import av
 import cv2
 import numpy as np
 from django.conf import settings
+from django.test import override_settings
 from PIL import Image
 
 from media import analysis, cube, files, finish, looks
 from media.auth import UserError
-from media.models import Lut, Media, Source, Trip, Vote
+from media.models import Lut, Media, Source, Trip
+from media.system import linux
 
 from . import samples
 from .base import SorterTest, quiet, write_jpeg
@@ -330,6 +332,29 @@ class FinishTest(LooksTest):
                 with Image.open(io.BytesIO(looks.try_on(m, picked, small=not picked))) as im:
                     if want is not None:
                         np.testing.assert_allclose(im.getpixel((100, 100)), want[0] * 255, atol=3)
+
+
+class LinuxTest(LooksTest):
+    def test_a_server_does_the_same(self):
+        inbox = self.root / "inbox"
+        write_jpeg(inbox / "a.jpg")
+        samples.clip(inbox / "b.mp4", frame=samples.bars([.488] * 2))
+        (inbox / "Hill_Rec709_G24.cube").write_bytes(text(table(film)))
+        (inbox / "Way out.cube").symlink_to(self.cube("Sun_Rec709_G24.cube"))
+        on_linux = [mock.patch("media.system.MAC", False), mock.patch("media.system.may_import", linux.may_import), mock.patch("media.system.choose", linux.choose), override_settings(INBOX=inbox)]
+        self.bring_in(Source.FOLDER, inbox, analyze=False)
+        analysis.analyze(self.trip, quiet)
+        self.vote(["album"] * 2)
+        for p in on_linux:
+            p.__enter__()
+            self.addCleanup(p.__exit__, None, None, None)
+        self.sign_in()
+        # The only folder it may read. A way out of it isn't followed.
+        answer = self.post("/api/looks", {"action": "pick"}).json()
+        self.assertEqual(([x["name"] for x in answer["looks"]], [p["file"] for p in answer["problems"]]), (["Hill"], ["Way out.cube"]))
+        looks.choose(self.trip, Lut.objects.get(), 100)
+        self.assertEqual(finish.finish(self.fresh(), quiet)["problems"], [])
+        self.assertEqual(set(self.made()), {"Album/a.jpg", "Album/b.mov"})
 
 
 class ApiTest(LooksTest):
