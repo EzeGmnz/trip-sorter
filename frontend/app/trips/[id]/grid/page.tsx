@@ -10,6 +10,7 @@ import { Download } from "@/components/Download";
 import { ChoiceTabs, FilterParts } from "@/components/FilterBar";
 import { FilterPanel } from "@/components/FilterPanel";
 import { FramePicker } from "@/components/FramePicker";
+import { LookPicker } from "@/components/LookPicker";
 import { PartPicker } from "@/components/PartPicker";
 import { PhotoMap } from "@/components/PhotoMap";
 import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SmallerIcon, UndoIcon, WholeIcon } from "@/components/Icons";
@@ -18,7 +19,7 @@ import { ItemPicture, Shot, toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { TurnButtons } from "@/components/TurnButtons";
 import { Button, IconButton } from "@/components/ui";
-import { fileUrl, type Choice, type Item } from "@/lib/api";
+import { fileUrl, type Choice, type Item, type PickedLook } from "@/lib/api";
 import { applyFilter, describeFilter, EVERYTHING, filterQuery, reviewFlags, similarGroups, TO_SORT, type ReviewFlag } from "@/lib/filter";
 import { clock, count, dayName, duration, number } from "@/lib/format";
 import { ARROWS, neighbor, SIZES, useTiles } from "@/lib/grid";
@@ -170,6 +171,7 @@ export default function GridPage() {
   const [selecting, setSelecting] = useState(false);
   /** Choosing a part of the trip for the selected ones. */
   const [placing, setPlacing] = useState(false);
+  const [looking, setLooking] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [lastPicked, setLastPicked] = useState<number>();
   const [history, setHistory] = useState<Change[]>([]);
@@ -445,6 +447,7 @@ export default function GridPage() {
           <ChoiceTabs items={items} filter={filter} viewer={viewer} change={change} />
         </div>
       )}
+      {looking && picked.length > 0 && <LookPicker trip={id} items={picked} usual={trip?.look ?? null} onClose={() => setLooking(false)} onDone={() => setSelected(new Set())} />}
       {placing && <PartPicker trip={id} items={picked} parts={trip?.parts ?? []} onClose={() => setPlacing(false)} onDone={() => setSelected(new Set())} />}
 
       {selecting && (
@@ -469,6 +472,11 @@ export default function GridPage() {
                 {owner && (
                   <Button kind="text" onClick={() => setPlacing(true)}>
                     Part
+                  </Button>
+                )}
+                {owner && (
+                  <Button kind="text" onClick={() => setLooking(true)}>
+                    Look
                   </Button>
                 )}
                 {picked.some((m) => decision(m, me.id)) && (
@@ -517,6 +525,7 @@ export default function GridPage() {
         <Detail
           mappable={owner && !!items?.some((m) => m.place)}
           trip={id}
+          look={trip?.look ?? null}
           owner={owner}
           item={shown}
           choice={decision(shown, me.id)}
@@ -541,6 +550,8 @@ type DetailProps = {
   /** Something in the trip says where it was taken, so a map can help the owner. */
   mappable: boolean;
   trip: number;
+  /** What the trip has, for the owner. */
+  look: PickedLook | null;
   owner: boolean;
   item: Item;
   choice: Choice | null;
@@ -559,10 +570,11 @@ type DetailProps = {
 
 const sideways = (x: number, y: number) => Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y);
 
-function Detail({ trip, owner, mappable, item, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
+function Detail({ trip, look, owner, mappable, item, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
   const view = useLiveView();
   const [framing, setFraming] = useState(false);
   const [mapping, setMapping] = useState(false);
+  const [looking, setLooking] = useState(false);
   const start = useRef<{ x: number; y: number }>(undefined);
   useLayoutEffect(() => view.set(WHOLE), [item.id, view]);
   const turnIt = (turns: 1 | 3) => {
@@ -572,7 +584,7 @@ function Detail({ trip, owner, mappable, item, choice, others, place, onTurn, fi
   const turnable = item.kind === "photo" && !item.error;
 
   useKeys((e) => {
-    if (framing || mapping) return;
+    if (framing || mapping || looking) return;
     if (isUndo(e)) {
       if (canUndo) onUndo();
     } else if (hasModifier(e)) return;
@@ -592,6 +604,7 @@ function Detail({ trip, owner, mappable, item, choice, others, place, onTurn, fi
   }
 
   if (framing) return <FramePicker trip={trip} item={item} onClose={() => setFraming(false)} />;
+  if (looking) return <LookPicker trip={trip} items={[item]} usual={look} onClose={() => setLooking(false)} />;
   if (mapping) return <PhotoMap trip={trip} item={item} onClose={() => setMapping(false)} />;
   return (
     <Dialog title={item.file} onClose={onClose} full>
@@ -630,6 +643,11 @@ function Detail({ trip, owner, mappable, item, choice, others, place, onTurn, fi
           {owner && item.live && (
             <Button kind="text" onClick={() => setFraming(true)}>
               Choose frame
+            </Button>
+          )}{" "}
+          {owner && !item.error && (
+            <Button kind="text" onClick={() => setLooking(true)}>
+              Look
             </Button>
           )}{" "}
           {mappable && !item.error && (

@@ -151,6 +151,7 @@ export default function FinishPage() {
             <Line name="Album" value={plan.album}>
               Copies for Google Photos.{trip.parts.length > 0 && ` There, ${trip.parts.length === 1 ? "one part" : `each of the ${number(trip.parts.length)} parts`} of the trip also gets its own album.`}
               {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already there, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied.`}
+              {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
             </Line>
             <Line name="Share/Feed" value={plan.feedAndStories}>
               Photos cropped to 4:5 for Instagram posts.

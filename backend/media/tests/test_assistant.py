@@ -11,7 +11,7 @@ from django.test import RequestFactory
 from django.urls import get_resolver
 from PIL import Image
 
-from media import analysis, auth, choices, finish, google
+from media import analysis, auth, choices, finish, google, looks
 from media.assistant import access, look
 from media.management.commands import worker
 from media.models import Assistant, AssistantChange, Decision, Device, Group, Job, Media, Part, Person, Source, Trip, Vote
@@ -225,6 +225,39 @@ class LookTest(AssistantTest):
                 self.assertNotIn(secret, said, path)
         self.assertEqual([p["problem"] for p in self.ask("/problems")["problems"]], ["[Errno 13] Permission denied: 'notes.txt'", look.VAGUE])
         self.assertEqual(self.ask(f"/photos?ids={m.id}")["photos"][0] | {"says_where": True, "with_people": True, "part": "Sintra", "camera": "TEST CAM", "iso": 200}, self.ask(f"/photos?ids={m.id}")["photos"][0])
+
+    def test_looks_are_the_owners(self):
+        """Its addresses never mention them. A finish it may start still follows what the owner chose, without a word about it."""
+        path = self.root / "Secret_Rec709_G24.cube"
+        path.write_bytes(b"LUT_3D_SIZE 2\n0 0 0\n.5 0 0\n0 .5 0\n.5 .5 0\n0 0 .5\n.5 0 .5\n0 .5 .5\n.5 .5 .5\n")
+        lut = looks.add(path)
+        looks.choose(self.trip, lut, 70)
+        self.vote(["album"] * 4)
+        self.allow()
+        for address in ("/api/looks", f"/api/trips/{self.trip.id}/look", f"/files/{self.ids[0]}/look-{lut.id}", f"/files/{self.ids[0]}/look-{lut.id}-small"):
+            for data in (None, {"action": "remove", "id": lut.id}, {"look": None}):
+                self.client.cookies.clear()
+                headers = {"Authorization": f"Bearer {self.token}"}
+                r = self.client.get(address, headers=headers) if data is None else self.client.post(address, data, content_type="application/json", headers=headers)
+                self.assertEqual(r.status_code, 403, address)
+
+        def said():
+            return "".join(json.dumps(self.ask(p)) for p in ("/assistant/trips", "", "/photos", f"/photos?ids={self.ids[0]}", "/sets", "/problems")).lower()
+        self.assertNotIn("secret", said())
+        self.assertNotIn('"look', said())
+        self.assertNotIn("rec709", said())
+        self.ask("/finish", {})
+        self.run_jobs()
+        self.assertEqual(set(finish.made_from(Trip.objects.get())[str(self.ids[0])][3:]), {looks.key(Trip.objects.get().media.first())})
+        self.assertNotIn("secret", said())
+        # A problem with a look has its name in it.
+        (looks.folder() / f"{lut.sha256}.cube").unlink()
+        looks.table_of.cache_clear()
+        with self.assertRaisesRegex(auth.UserError, "Secret"):
+            finish.finish(Trip.objects.get(), quiet)
+        Job.objects.filter(kind="finish").update(state=Job.FAILED, error="The app's copy of the look Secret is missing or damaged")
+        self.assertNotIn("secret", said())
+        self.assertEqual((Trip.objects.get().lut_id, looks.Lut.objects.count()), (lut.id, 1))
 
     def test_messages_without_paths(self):
         for text in ("It's cut off", "Only 2.1 GB is free", "It's a JPEG/HEIC file, and/or a video", "Take 1 / 2"):

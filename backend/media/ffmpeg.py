@@ -3,7 +3,8 @@
 `video.py` runs it as a program of its own, so a damaged file can stop it without stopping the app. It answers like helper.swift does.
 
     python -m media.ffmpeg video <path> <folder> <how many frames>
-    python -m media.ffmpeg convert <path> <out> <options as JSON>
+    python -m media.ffmpeg convert <path> <out> <options as JSON: what to say "about" it, and a "look" with its path, what it takes and its strength>
+    python -m media.ffmpeg frame <path> <out> <where, as a share of its length>
 """
 import json
 import os
@@ -16,12 +17,15 @@ from itertools import count as numbers
 from pathlib import Path
 
 import av
+import numpy as np
 from av.filter import Graph
 
-from . import color, formats
+from . import color, cube, formats
 
 # Larger than 8K, and than what 360 degree cameras make.
 MOST_PIXELS = 100_000_000
+# The longest side of the frame that looks are tried on.
+FRAME = 1440
 # Previews play at most this many frames a second, so slow motion doesn't take four times as long to get ready.
 SMOOTH = 60
 CLOCK = Fraction(1, 90000)
@@ -72,8 +76,8 @@ class Video:
         scale = min(1, most / max(self.size)) if most else 1
         return [max(2, round(n * scale / 2) * 2) for n in self.size]
 
-    def shown(self, size, temp, pixels):
-        """A chain of filters that turns, shrinks and gives normal colors to each frame."""
+    def shown(self, size, temp, pixels, look=None):
+        """A chain of filters that turns, shrinks and gives normal colors to each frame, or as they're stored in 16 bits. A look goes on in the same step."""
         graph = Graph()
         steps = [graph.add_buffer(template=self.stream)]
         # FFmpeg counts turns the other way around.
@@ -82,14 +86,17 @@ class Video:
         # Without a word on its colors, players take HD for BT.709 and older sizes for BT.601.
         guess = "" if self.matrix not in (0, 2) else ":in_color_matrix=" + ("bt2020" if hdr else "bt709" if min(self.size) >= 720 else "bt601")
         steps.append(graph.add("scale", f"{size[0]}:{size[1]}:flags=bicubic{guess}"))
-        if hdr:
-            cube = Path(temp) / "normal.cube"
-            if not cube.exists():
+        if look:
+            # In 16 bits, because there's more than one step and each would round.
+            steps += [graph.add("format", "gbrp16le"), *(graph.add(*step) for step in look.steps(temp, self.shot()))]
+        elif hdr and pixels != "gbrp16le":
+            normal = Path(temp) / "normal.cube"
+            if not normal.exists():
                 primaries = color.LOGS.get(hdr, self.primaries if self.primaries in color.PRIMARIES else 9)
-                color.write_cube(cube, primaries, hdr)
-            steps += [graph.add("format", "gbrp10le"), graph.add("lut3d", f"file={cube}:interp=tetrahedral")]
-        if hdr or pixels != "rgb24":
-            steps.append(graph.add("setparams", "color_primaries=bt709:color_trc=bt709") if hdr else graph.add("null"))
+                color.write_cube(normal, primaries, hdr)
+            steps += [graph.add("format", "gbrp10le"), graph.add("lut3d", f"file={normal}:interp=tetrahedral")]
+        if look or (hdr and pixels != "gbrp16le") or pixels == "yuv420p":
+            steps.append(graph.add("setparams", "color_primaries=bt709:color_trc=bt709") if hdr or look else graph.add("null"))
             steps.append(graph.add("scale", "out_color_matrix=bt709:out_range=" + ("full" if pixels == "rgb24" else "limited")))
         steps += [graph.add("format", pixels), graph.add("buffersink")]
         for a, b in zip(steps, steps[1:]):
@@ -97,19 +104,26 @@ class Video:
         graph.configure()
         return graph
 
+    def shot(self):
+        return cube.Shot(self.transfer, self.primaries, self.log)
+
+    def at(self, seconds):
+        """The frame that shows at this time."""
+        self.file.seek(int(seconds * av.time_base))
+        start = self.stream.start_time or 0
+        frame = None
+        for frame in self.file.decode(self.stream):
+            if frame.pts is None or float((frame.pts - start) * self.stream.time_base) >= seconds - .02:
+                break
+        return frame
+
     def frames(self, folder, count, temp):
         """Pictures at even distances, for the strip and the cover."""
         graph, out = self.shown(self.fit(2048), temp, "rgb24"), []
         for i in range(count):
             alive()
-            at = self.seconds * (i + .5) / count
             try:
-                self.file.seek(int(at * av.time_base))
-                start = self.stream.start_time or 0
-                frame = None
-                for frame in self.file.decode(self.stream):
-                    if frame.pts is None or float((frame.pts - start) * self.stream.time_base) >= at - .02:
-                        break
+                frame = self.at(self.seconds * (i + .5) / count)
                 if frame is None:
                     continue
                 graph.push(frame)
@@ -122,10 +136,10 @@ class Video:
         self.file.seek(0)
         return out
 
-    def write(self, out, most, quality, temp, smooth=None, about=None):
+    def write(self, out, most, quality, temp, smooth=None, about=None, look=None):
         """An H.264 copy with normal colors that plays everywhere."""
         size = self.fit(most)
-        graph = self.shown(size, temp, "yuv420p")
+        graph = self.shown(size, temp, "yuv420p", look)
         sound = next(iter(self.file.streams.audio), None)
         streams = [self.stream, *([sound] if sound and sound.codec_context else [])]
         with av.open(str(out), "w", options={"movflags": "+faststart"}) as made:
@@ -200,10 +214,25 @@ def video(path, folder, count):
 
 
 def convert(path, out, options):
-    v = Video(path)
+    v, look = Video(path), options.get("look")
+    if look:
+        look = cube.Look(cube.read(Path(look["path"]).read_bytes()), look["takes"], look["strength"])
     with tempfile.TemporaryDirectory() as temp:
-        v.write(out, None, 17, temp, about=options)
+        v.write(out, None, 17, temp, about=options.get("about"), look=look)
     return {"ok": True}
+
+
+def frame(path, out, share):
+    """One frame with its values as they're stored, in 16 bits, and how it holds its colors. Looks are tried on it."""
+    v = Video(path)
+    found = v.at(v.seconds * share)
+    if found is None:
+        raise formats.Unreadable("No frames could be read")
+    graph = v.shown(v.fit(FRAME), None, "gbrp16le")
+    graph.push(found)
+    with open(out, "wb") as f:
+        np.save(f, graph.pull().to_ndarray())
+    return {"transfer": v.transfer, "primaries": v.primaries, "log": v.log}
 
 
 if __name__ == "__main__":
@@ -212,7 +241,7 @@ if __name__ == "__main__":
         # Its decoders report damage from threads of their own. Through Python, they and the main thread can wait for each other forever.
         av.logging.restore_default_callback()
         av.logging.set_libav_level(av.logging.PANIC)
-        answer = video(path, target, int(last)) if command == "video" else convert(path, target, json.loads(last))
+        answer = {"video": lambda: video(path, target, int(last)), "convert": lambda: convert(path, target, json.loads(last)), "frame": lambda: frame(path, target, float(last))}[command]()
     except Exception as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         answer = {"error": str(e) if isinstance(e, formats.Unreadable) else "It's damaged, or it's a kind of video this app can't open"}

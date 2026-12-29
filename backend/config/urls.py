@@ -1,5 +1,6 @@
 from django.urls import path
 
+from media import look_views as k
 from media import views as v
 from media.assistant import views as a
 from media.sources import views as s
@@ -42,6 +43,10 @@ urlpatterns = [
     path("api/trips/<int:trip_id>/space", v.space),
     path("api/trips/<int:trip_id>/trash", v.trash),
     path("api/trips/<int:trip_id>/cleanup", v.cleanup),
+    path("api/looks", k.every),
+    path("api/trips/<int:trip_id>/look", k.choose),
+    path("files/<int:media_id>/look-<int:look_id>", k.picture, {"small": False}),
+    path("files/<int:media_id>/look-<int:look_id>-small", k.picture, {"small": True}),
     path("api/votes", v.votes),
     path("api/media/<int:media_id>/vote", v.vote),
     path("api/media/rotate", v.rotate),
