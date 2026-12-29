@@ -39,3 +39,10 @@ export function daysInShort(days: string[]): string {
 }
 
 export const clock = (taken: string | null) => taken?.slice(11, 16) ?? "";
+
+/** When something arrived: "today at 14:32", or the day when it's longer ago. */
+export function arrival(at: string, now = new Date()) {
+  const day = new Date(at);
+  const days = Math.round((new Date(now).setHours(12, 0, 0, 0) - new Date(at).setHours(12, 0, 0, 0)) / 864e5);
+  return `${days === 0 ? "today" : days === 1 ? "yesterday" : day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} at ${clock(at)}`;
+}

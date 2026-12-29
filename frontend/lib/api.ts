@@ -90,7 +90,12 @@ export type JobResult = {
   already?: number;
   removed?: number;
   count?: number;
+  /** What a phone left out of the photos it handed over. */ lost?: Lost;
+  /** The phone keeps some originals only in iCloud. */ icloud?: boolean;
+  /** Nothing could be seen on it at all. */ empty?: boolean;
 };
+/** How many photos may be converted copies, are Live Photos without their video, and don't say where they were taken. */
+export type Lost = { format?: number; clip?: number; place?: number };
 
 export type Job = {
   id: number;
@@ -103,8 +108,16 @@ export type Job = {
   result: JobResult;
 };
 
-export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google";
-export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[] };
+export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google" | "dropbox" | "phone" | "airdrop";
+export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[]; /** There may be more to import from it. */ again?: boolean };
+/** A service someone signs in to. `callback` is the address to give it when setting it up. */
+export type Account = { configured: boolean; connected: boolean; name: string; callback: string };
+/** Somewhere photos can come from here. */
+export type Place = { kind: SourceKind; name: string; account?: Account };
+export type Folder = { folders: { id: string; name: string }[]; /** Directly in it. */ photos: number };
+/** What AirDrop brought together that isn't in a trip yet. */
+export type Delivery = { from: number; to: number; at: string; count: number };
+export type AirDrop = { folder: string; deliveries: Delivery[] };
 export type TripRow = { id: number; name: string; total: number; cover: number | null; cover_v: number; finished: boolean };
 export type Trip = {
   id: number;
@@ -128,7 +141,7 @@ export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<
 /** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
 export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; photos: { id: number; v: number }[] };
 export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; job: Pick<Job, "state" | "error"> | null };
-export type Device = { kind: "card" | "camera"; id: string; name: string };
+export type Device = { kind: "card" | "camera"; id: string; name: string; /** A phone that hasn't been unlocked or doesn't trust this Mac. */ locked?: boolean };
 
 export type Space = {
   originals: number;

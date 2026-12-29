@@ -1,6 +1,7 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Choice, Google, Item, Job, Mode, Named, PartsAnswer, Person, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Choice, Folder, Google, Item, Job, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
 import type { Change } from "../lib/media";
+import type { Known } from "../lib/send";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -40,6 +41,20 @@ export class Mac {
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
   trashed = 0;
+  dropbox: Account = { configured: true, connected: false, name: "", callback: "http://localhost:3000/api/sources/dropbox/callback" };
+  /** Folders in Dropbox by their ID. Nothing is the top. */
+  cloud: Record<string, Folder> = {
+    "": { folders: [{ id: "id:1", name: "Camera Uploads" }, { id: "id:2", name: "Trips" }], photos: 0 },
+    "id:1": { folders: [], photos: 38 },
+    "id:2": { folders: [{ id: "id:3", name: "Lisbon" }], photos: 0 },
+    "id:3": { folders: [], photos: 1 },
+  };
+  airdrop: AirDrop = { folder: "", deliveries: [] };
+  importResult: Job["result"] = { added: 4, duplicates: 1, problems: [] };
+  /** What phones sent, by its ID, and what to say about it. */
+  received = new Map<string, { name: string; size: number; have: number }>();
+  outcome: Partial<Known> = {};
+  inviteWorks = true;
   /** People found in the photos: which faces are whose. A face has the id of its photo. */
   found: { id: number; name: string; of: number[] }[] = [];
   finding: WhoAnswer["job"] | "off" = "off";
@@ -274,7 +289,31 @@ export class Mac {
     }
     if (path === "choose") return { path: "/Pictures/Spring" };
     if (path === "connected") return { devices: [{ kind: "camera", id: "cam-1", name: "Test camera" }] };
-    if (path === "trips/1/import") return { job: this.job("import", { added: 4, duplicates: 1, problems: [] }) };
+    if (path === "trips/1/import") return { job: this.job("import", this.importResult) };
+    if (path === "sources") return { sources: [...(["phone", "airdrop", "card", "camera", "folder", "takeout"] as const).map((kind): Place => ({ kind, name: kind })), { kind: "dropbox", name: "Dropbox", account: this.dropbox }] };
+    if (path === "sources/dropbox") {
+      if (body.action === "setup") this.dropbox = { ...this.dropbox, configured: true };
+      if (body.action === "disconnect") this.dropbox = { ...this.dropbox, connected: false, name: "" };
+      if (body.action !== "connect") return this.dropbox;
+      this.dropbox = { ...this.dropbox, connected: true, name: "sam@example.com" };
+      // Dropbox's own page is skipped: it goes straight back to where it would send someone.
+      return { page: "/trips/1/add?connected=dropbox" };
+    }
+    if (path === "sources/dropbox/folder") return this.cloud[query.get("at") ?? ""];
+    if (path === "trips/1/airdrop") {
+      if (method === "POST") this.airdrop = { ...this.airdrop, folder: (body.folder as string) || "/Users/sam/Downloads" };
+      return this.airdrop.folder ? this.airdrop : { folder: "", deliveries: [] };
+    }
+    if (path === "trips/1/invite") return { address: "http://192.168.1.5:3000/send?trip=1#pass" };
+    if (path === "trips/1/send") {
+      if (!this.inviteWorks) return "This link has expired. Scan the code on the Mac again.";
+      const files = (body.files as { id: string; name: string; size: number }[]).map(({ id, name, size }): [string, Known] => {
+        const file = this.received.get(id) ?? { name, size, have: 0 };
+        this.received.set(id, file);
+        return [id, { have: file.have, state: file.have === size ? "added" : "", ...(file.have === size && this.outcome) }];
+      });
+      return { trip: this.trip.name, piece: 1000, files: Object.fromEntries(files) };
+    }
     if (path === "trips/1/space") return this.space;
     if (path === "google") {
       if (body.action === "setup") this.google = { ...this.google, configured: true };
@@ -386,7 +425,12 @@ export class Mac {
     }
     const path = url.pathname.replace("/api/", "");
     if (/^faces\/\d+$/.test(path)) return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(path.split("/")[1]), "face") });
-    if (!this.signedIn && path !== "pair") return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
+    if (!this.signedIn && path !== "pair" && !path.startsWith("trips/1/send")) return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
+    if (request.method() === "PUT") {
+      const file = this.received.get(path.split("/")[3])!;
+      if (Number(url.searchParams.get("at")) === file.have) file.have += request.postDataBuffer()?.length ?? 0;
+      return route.fulfill({ json: { have: file.have } });
+    }
     if (request.method() !== "GET") {
       if (request.headers()["content-type"] !== "application/json") return route.fulfill({ status: 415, json: { error: "JSON only" } });
       this.requests.push({ path, body: request.postDataJSON() });

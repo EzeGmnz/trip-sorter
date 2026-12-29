@@ -1,14 +1,71 @@
-.way {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-  padding: 24px 0;
-  border-top: 1px solid var(--line);
+.ask {
+  margin: 8px 0 12px;
+  font-size: 20px;
+  line-height: 28px;
 }
 
-.way:first-of-type {
-  border-top: 0;
-  padding-top: 4px;
+.places,
+.folders {
+  width: 100%;
+}
+
+.folders {
+  max-height: 44dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--raised);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 72px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.folders .row {
+  min-height: 52px;
+}
+
+.row > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.row:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .row:hover:not(:disabled) {
+    background: var(--raised);
+  }
+
+  .folders .row:hover:not(:disabled) {
+    background: #3a3a3e;
+  }
+}
+
+.added {
+  display: grid;
+  gap: 12px;
+  margin-top: 32px;
 }
 
 .wide {
@@ -44,15 +101,87 @@
   background: var(--raised);
 }
 
-.result,
-.waiting {
+.note {
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.result {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.said {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 24px;
   padding: 16px;
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.said > p {
+  flex: 1 1 240px;
+}
+
+.ways {
+  display: flex;
+}
+
+.scan {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.found:empty {
+  display: none;
+}
+
+.steps {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+  list-style: decimal;
+}
+
+.address {
+  display: block;
+  margin-top: 4px;
+  padding: 8px 12px;
   border-radius: 8px;
-  background: var(--raised);
+  background: var(--stage);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.key {
+  display: flex;
+  gap: 8px;
+}
+
+.key input {
+  flex: 1;
+  min-width: 0;
+}
+
+.up {
+  justify-self: start;
+  margin: -8px 0 -8px -12px;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
 }
