@@ -79,8 +79,8 @@ export class Trip extends Mac {
   withPeople(named = true) {
     const of = (who: number[]) => ENTRIES.flatMap((e, i) => (e.who !== undefined && who.includes(e.who) ? [i + 1] : []));
     this.found = [
-      { id: 1, name: named ? "Alba" : "", of: of([0, 2]) },
-      { id: 2, name: named ? "Teo" : "", of: of([1, 2]) },
+      { id: 1, name: named ? "Alba" : "", of: [...of([0]), ...of([2])] },
+      { id: 2, name: named ? "Teo" : "", of: [...of([1]), ...of([2])] },
       { id: 3, name: "", of: ENTRIES.flatMap((e, i) => (e.name === "d2-c11" ? [i + 1] : [])) },
     ];
     if (named) for (const m of this.items) m.who = this.found.filter((p) => p.name && p.of.includes(m.id)).map((p) => p.id);

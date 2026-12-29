@@ -1,5 +1,5 @@
 // Checks what the review says with numbers, instead of by eye.
-import { chromium } from "@playwright/test";
+import { chromium, type Page } from "@playwright/test";
 import { idOf, Trip } from "./trip";
 
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=metal"] });
@@ -44,4 +44,34 @@ await p.screenshot({ path: "/tmp/ts-design/shots/pair-wrong.phone.png" });
 t = new Trip("all").withParts();
 p = await open("/trips/1/finish", t);
 console.log("finish page: photos on it:", await p.locator("main img").count(), "font sizes:", await p.evaluate(() => [...new Set([...document.querySelectorAll("main h1, main h2, main p, main strong, main dd")].map((e) => getComputedStyle(e).fontSize))]));
+p = await open("/trips/1/sort", new Trip(), { viewport: { width: 1440, height: 900 }, baseURL: "http://localhost:3205" });
+console.log("wide photo on a Mac:", await p.evaluate(() => { const r = document.querySelector("[data-testid=card] img")!.getBoundingClientRect(); return `${Math.round(r.width)} x ${Math.round(r.height)}`; }));
+p = await open("/trips/1/sort", new Trip());
+console.log("one choice on a phone:", await p.evaluate(() => { const r = document.querySelector("[aria-label='Your choice'] button")!.getBoundingClientRect(); return `${Math.round(r.width)} x ${Math.round(r.height)}`; }));
+
+// Contrast of all text with a color behind it. Glass can have anything under it, so there the worst case is pure white.
+const contrast = (page: Page) =>
+  page.evaluate(() => {
+    const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgb = (c: string, under: number[]) => { pen.fillStyle = `rgb(${under})`; pen.fillRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data.slice(0, 3)]; };
+    const lum = (c: number[]) => { const [r, g, b] = c.map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const found = new Set<string>(); let least = 99; let texts = 0;
+    for (const e of document.querySelectorAll<HTMLElement>("body *")) {
+      if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) || e.closest(":disabled, .visually-hidden, script, style, kbd") || !e.checkVisibility({ opacityProperty: true })) continue;
+      const back: string[] = []; let glass = false; let faded = 1;
+      for (let at: HTMLElement | null = e; at; at = at.parentElement) { const s = getComputedStyle(at); faded *= Number(s.opacity); if (s.backgroundColor === "rgba(0, 0, 0, 0)") continue; back.unshift(s.backgroundColor); if (!s.backgroundColor.startsWith("rgba")) break; if (s.backdropFilter !== "none") { glass = true; break; } }
+      let under = glass ? [255, 255, 255] : [11, 11, 12]; for (const c of back) under = rgb(c, under);
+      const [x, y] = [lum(rgb(getComputedStyle(e).color, under)), lum(under)];
+      const ratio = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+      texts++; least = Math.min(least, ratio);
+      if (ratio < 4.5 || faded < 1) found.add(`${e.textContent!.trim().slice(0, 24)} ${ratio.toFixed(2)}${faded < 1 ? ` at ${faded} opacity` : ""}`);
+    }
+    return `${least.toFixed(2)} over ${texts} texts${found.size ? `. Look at: ${[...found].slice(0, 8).join("; ")}` : ""}`;
+  });
+const whole = () => { const x = new Trip().withParts().withPeople(); x.space.album_verified = true; return x; };
+for (const path of ["/", "/people", "/pair", "/trips/1", "/trips/1/add", "/trips/1/sort", "/trips/1/grid", "/trips/1/duplicates", "/trips/1/compare", "/trips/1/who", "/trips/1/parts", "/trips/1/finish"]) {
+  p = await open(path, whole());
+  console.log("contrast", path, await contrast(p));
+  await p.close();
+}
 await browser.close();

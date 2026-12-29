@@ -17,7 +17,7 @@ type State = { name: string; path: string; progress?: Progress; first?: boolean;
 const running = (kind: Job["kind"], done: number, total: number): Job => ({ id: 90, kind, state: "running", done, total, message: "", error: "", result: {} });
 const finished = (t: Trip) => {
   Object.assign(t.trip, { finished: true });
-  for (const m of t.items) m.made = [m.votes[1] === "maybe" ? "" : m.votes[1], m.o, m.frame];
+  for (const m of t.items) m.made = [m.votes[1] === "maybe" || (m.votes[1] === "reject" && m.source === 2) ? "" : m.votes[1], m.o, m.frame];
   t.jobs = [{ ...running("finish", 9, 9), state: "done", result: { album: 172, share: 38, rejected: 131, check_crop: 3, problems: [], folder: "/Users/sam/Trip Sorter/Photos/02 Trips/Azores, September" } }];
 };
 const button = (name: string | RegExp) => (p: Page) => p.getByRole("button", { name }).first().click();
@@ -50,6 +50,7 @@ const STATES: State[] = [
   { name: "sort-wide", path: `${T}/sort?at=${idOf("d4-b03")}`, prepare: (t) => { t.withParts(); } },
   { name: "sort-tall", path: `${T}/sort`, prepare: (t) => { t.withParts(); for (const m of t.items) if (m.id < idOf("d4-b07")) m.votes[1] ??= "album"; } },
   { name: "sort-similar", path: `${T}/sort`, prepare: (t) => { t.withParts(); for (const m of t.items) if (m.id < idOf("d2-c03")) m.votes[1] ??= "album"; else if (m.id === idOf("d2-c03")) { m.votes = { 2: "album" }; m.soft = true; } } },
+  { name: "sort", path: `${T}/sort`, prepare: (t) => { t.withParts(); } },
   { name: "sort-swipe", path: `${T}/sort`, prepare: (t) => { t.withParts(); }, then: async (p) => { const b = (await p.getByTestId("card").first().boundingBox())!; const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + 90, y - 6, { steps: 8 }); } },
   { name: "sort-filters", path: `${T}/sort`, prepare: (t) => { t.withParts().withPeople(); }, then: button("Filters") },
   { name: "sort-end", path: `${T}/sort`, progress: "all", prepare: (t) => { t.groups[43] = false; } },
@@ -78,6 +79,7 @@ const STATES: State[] = [
   { name: "parts", path: `${T}/parts`, full: true, prepare: (t) => { t.withParts(); t.parts[3].name = ""; t.parts[4].name = ""; } },
   { name: "parts-edit", path: `${T}/parts`, prepare: (t) => { t.withParts(); }, then: button(/Crater lake/) },
   { name: "finish-early", path: `${T}/finish`, full: true, prepare: (t) => { t.withParts(); } },
+  { name: "finish", path: `${T}/finish`, prepare: (t) => { t.withParts(); for (const m of t.items) m.votes[1] ??= m.votes[2] ?? "album"; } },
   { name: "finish-ready", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { t.withParts(); for (const m of t.items) if (m.votes[1] === "maybe") m.votes[1] = "reject"; } },
   { name: "finish-running", path: `${T}/finish`, progress: "all", prepare: (t) => { t.jobs = [running("finish", 64, 341)]; } },
   { name: "finish-google-setup", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { t.withParts(); finished(t); } },
