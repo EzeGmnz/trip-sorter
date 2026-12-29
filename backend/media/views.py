@@ -11,7 +11,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, choices, collect, deal, faces, files, google, looks, maps, search, system
+from . import analysis, arrange, auth, choices, collect, deal, faces, files, google, looks, maps, search, system
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
@@ -182,6 +182,8 @@ def trip(request, trip_id):
             "parts": [{"id": i, "name": name} for i, name in splitting.named(t).items()],
             "collections": [{"id": c.id, "name": c.name} for c in t.collections.order_by("name", "id")],
             "look": {"id": t.lut_id, "strength": t.lut_strength} if owner else None,
+            # The order, the crops or the stories with several photos aren't as they were when the folders were made.
+            "share_changed": owner and arrange.changed(t),
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
@@ -462,6 +464,7 @@ def frame(request, media_id):
         m = live_photo(media_id)
         if seconds != m.frame:
             analysis.pick_frame(m, seconds)
+            arrange.forget(m)
     return {"media": [view_json(m)]}
 
 
@@ -550,6 +553,24 @@ def instagram(request, trip_id):
     return finishing.for_instagram(t, None if hdr is None else hdr == "1")
 
 
+@api("GET", "POST")
+def share(request, trip_id):
+    """How what's in Share is arranged for Instagram, and the owner's changes to it. Others only look, once it tells them no choice they may not know yet."""
+    t, data = get_object_or_404(Trip, id=trip_id), getattr(request, "data", {})
+    if request.method == "POST":
+        if request.person.role != Person.OWNER:
+            raise UserError("Only the trip owner can arrange this")
+        if data.get("action") == "crop":
+            arrange.crop(t, int(data["id"]), data.get("where"), data.get("crop"))
+        elif data.get("action") == "order":
+            arrange.order(t, data["seen"], **{what: data[what] for what in ("posts", "stories") if what in data})
+        else:
+            raise UserError("Unknown action")
+    elif not arrange.may_look(request.person, t):
+        return {"wait": True}
+    return arrange.as_json(t)
+
+
 @api("POST", owner=True)
 def undo(request, trip_id):
     result = alone(finishing.undo_last, get_object_or_404(Trip, id=trip_id))
@@ -606,6 +627,10 @@ def serve(request, media_id, name):
             return HttpResponse(status=404)
     elif name == "phone" and m.analyzed and not m.error:
         path = analysis.phone_view(m)
+    elif name == "hdr":
+        path = finishing.hdr_view(m)
+        if not path:
+            return HttpResponse(status=404)
     elif name in NAMES or re.fullmatch(r"frame[0-5]|moment-\d\d?", name):
         path = analysis.folder(m.id) / NAMES.get(name, f"{name}.jpg")
     else:
@@ -654,7 +679,7 @@ def download(request, m):
 def ranged(request, path):
     """Serve a file with byte ranges, which Safari needs for video."""
     size = path.stat().st_size
-    kind = "video/mp4" if path.suffix == ".mp4" else "image/jpeg"
+    kind = "video/mp4" if path.suffix in (".mp4", ".mov") else "image/jpeg"
     wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", request.headers.get("Range", ""))
     if wanted and (wanted[1] or wanted[2]):
         start = int(wanted[1]) if wanted[1] else max(0, size - int(wanted[2]))

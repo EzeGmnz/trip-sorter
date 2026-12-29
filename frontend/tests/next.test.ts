@@ -22,6 +22,7 @@ describe("the next step of a trip", () => {
     expect(first({ unsure: 1 })).toEqual(["compare", "Compare the not sure ones", "1"]);
     expect(first({})).toEqual(["finish", "Finish the trip", "2 to keep"]);
     expect(first({ trip: trip(true), changed: 3 })).toEqual(["finish", "Update the folders", "3 changed"]);
+    expect(first({ trip: { ...trip(true, true), share_changed: true } })).toEqual(["finish", "Update the folders", undefined]);
     expect(first({ trip: trip(true) })).toEqual(["finish", "Upload to Google Photos", undefined]);
     expect(first({ trip: trip(true, true) })).toEqual(["sort?choice=all", "Look through your choices", "3"]);
   });

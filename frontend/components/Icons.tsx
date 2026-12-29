@@ -40,4 +40,8 @@ export const GridIcon = () => <Icon d="M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.
 export const FinishIcon = () => <Icon d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM8.5 12.2l2.4 2.4 4.6-4.8" />;
 export const FilterIcon = () => <Icon d="M4 7h16M7 12h10M10 17h4" />;
 export const PlayIcon = () => <Icon d="M8 5l11 7-11 7z" fill />;
+export const PauseIcon = () => <Icon d="M8.5 5.5v13M15.5 5.5v13" />;
+export const SwapIcon = () => <Icon d="M4 9h15M15.5 5.5L19 9M20 15H5M8.5 18.5L5 15" />;
+/** More than one picture in a post. */
+export const SeveralIcon = () => <Icon d="M4.5 8.5h11v11h-11zM8.5 5h11v11" />;
 export const SoundIcon = ({ on }: { on: boolean }) => <Icon d={`M4 9.5v5h3.5L12 18V6L7.5 9.5z${on ? "M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" : "M16 10l4 4M20 10l-4 4"}`} />;

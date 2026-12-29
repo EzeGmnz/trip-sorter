@@ -87,7 +87,12 @@ export default function FinishPage() {
   const by = picked ?? division?.by;
   const divide = trip.finished && !!division && (by !== division.made || division.changed > 0);
   /** The folders don't match what was chosen, so making them again comes before anything else. */
-  const again = changed > 0 || divide || (trip.finished && !!share && (share.changed > 0 || hdr !== share.hdr));
+  /** What HDR videos become was changed here, so the ones in Share are another kind. */
+  const recolor = trip.finished && !!share && hdr !== share.hdr;
+  const remake = trip.finished ? (share?.changed ?? 0) : 0;
+  const shareOld = !!trip.share_changed || remake > 0 || recolor;
+  const again = changed > 0 || divide || shareOld;
+  const sharing = plan.feedAndStories + plan.shareVideos;
   const nothing = plan.album + plan.inGoogle === 0;
   const own = trip.parts.length + trip.collections.length;
   const readable = items.filter((m) => !m.error);
@@ -154,10 +159,18 @@ export default function FinishPage() {
               {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
               {stayed.length > 0 && <Problems problems={stayed} />}
               {result && <Result result={result} />}
+              {sharing > 0 && <ArrangeLink trip={id} />}
               {changed > 0 ? (
                 <Message role="status">
                   <p>
                     <strong>The folders are out of date.</strong> {count(changed, "item")} changed since you finished. Finish again to update them{space.data?.album_verified ? ", then upload the album again" : ""}.
+                  </p>
+                </Message>
+              ) : shareOld ? (
+                <Message role="status">
+                  <p>
+                    <strong>Share is out of date.</strong>{" "}
+                    {trip.share_changed ? "You arranged the stories or the feed since you finished." : recolor ? `You chose ${hdr ? "HDR" : "normal colors"} for HDR videos.` : `${count(remake, "item")} would come out differently now.`} Finish again to update it. Files you edited there stay.
                   </p>
                 </Message>
               ) : (
@@ -195,9 +208,11 @@ export default function FinishPage() {
                   <dl className={styles.plan}>
                     <Line name="Album" value={plan.album} />
                     <Line name="Share/Feed" value={plan.feedAndStories} />
-                    <Line name="Share/Stories" value={plan.feedAndStories} />
+                    {plan.shareVideos > 0 && <Line name="Share/Reels" value={plan.shareVideos} />}
+                    <Line name="Share/Stories" value={sharing} />
                     <Line name="Rejects" value={plan.rejectsMoved} />
                   </dl>
+                  {sharing > 0 && <ArrangeLink trip={id} />}
                   <details className={styles.more}>
                     <summary>What goes where</summary>
                     <ul className="stack">
@@ -206,8 +221,8 @@ export default function FinishPage() {
                         {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
                       </li>
                       <li>
-                        <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16.
-                        {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} ${plan.shareVideos === 1 ? "goes" : "go"} to Reels and Stories, cropped to 9:16.`}
+                        <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16, as you see and arrange them in Stories and feed.
+                        {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} ${plan.shareVideos === 1 ? "goes" : "go"} to Share/Reels and Share/Stories, cropped to 9:16.`}
                       </li>
                       <li>
                         <strong>Rejects</strong> {plan.rejectsMoved ? "is where rejected imports move." : "stays empty."}
@@ -300,6 +315,13 @@ export default function FinishPage() {
   );
 }
 
+/** What's in Share, before or after the folders are made. */
+const ArrangeLink = ({ trip }: { trip: number }) => (
+  <div className="actions">
+    <ButtonLink href={`/trips/${trip}/share`}>See the stories and feed</ButtonLink>
+  </div>
+);
+
 /** Rejects that only someone else said no to, or that somebody rescued. */
 function Unseen({ trip, n, split }: { trip: number; n: number; split: boolean }) {
   return (
@@ -347,7 +369,7 @@ function Result({ result }: { result: JobResult }) {
       )}
       {!!result.check_crop && (
         <p>
-          {count(result.check_crop, "photo")} may have the subject cut off by the crop. Check {result.check_crop === 1 ? "it" : "them"} in Share before posting.
+          {count(result.check_crop, "item")} may have a face cut off by the crop. Move {result.check_crop === 1 ? "it" : "them"} in Stories and feed.
         </p>
       )}
       {!!result.in_google?.length && (

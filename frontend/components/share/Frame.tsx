@@ -1,0 +1,151 @@
+"use client";
+
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { fileUrl, type InstagramPlan, type Item, type Look } from "@/lib/api";
+import { tryUrl, whyNot } from "@/lib/looks";
+import { sourceAt } from "@/lib/picture";
+import { framesOf, isWhole, spotOf, type Crop, type Share, type Shot, type Size, type Spot, type Story, type Where } from "@/lib/share";
+import { Picture } from "../Photo";
+import styles from "./share.module.css";
+
+/** What every picture here needs to know. */
+export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number> };
+const ShownContext = createContext<Shown | null>(null);
+export const ShownProvider = ({ value, children }: { value: Shown; children: ReactNode }) => <ShownContext value={value}>{children}</ShownContext>;
+export const useShown = () => useContext(ShownContext)!;
+
+export const shotOf = ({ share, itemOf }: Shown, id: number): Shot => {
+  const item = itemOf(id);
+  return { id, size: [item?.w || 1, item?.h || 1], subject: share.about[id]?.subject ?? null };
+};
+
+const percent = (v: number) => `${100 * v}%`;
+export const placeAt = ({ left, top, width, height }: Spot) => ({ left: percent(left), top: percent(top), width: percent(width), height: percent(height) });
+
+/** The look a photo's copies get, if there's a picture of it. A video has it on one frame only, so there it would stop as soon as it plays. */
+export function lookOf(item: Item, looks?: Look[]) {
+  const look = item.look?.key && item.kind === "photo" ? looks?.find((l) => l.id === item.look!.id) : undefined;
+  return look && !whyNot(look, item) ? look : undefined;
+}
+
+/** What's different about a video's copy, or can't be shown here. */
+export function clipSays({ clips, bright }: Shown, item: Item) {
+  const clip = clips?.find((c) => c.id === item.id);
+  return [
+    ...(clip?.says.map((s) => `It ${s}.`) ?? []),
+    clip?.slow && "It's in slow motion, without sound.",
+    clip?.hdr && (bright?.has(item.id) ? "It's HDR, and its copy stays that way." : "Its copy is HDR. Here it has normal colors."),
+    clip?.can_hdr && !clip.hdr && "Its copy gets normal colors, as chosen in Finish.",
+    item.look?.key && "It plays without its look here.",
+  ].filter((s) => typeof s === "string");
+}
+
+/** What plays a video: whether it's playing now, and with sound. */
+export type Playing = { on: boolean; sound: boolean };
+
+type FrameProps = {
+  item: Item;
+  /** The shape and size its copy has. */ target: Size;
+  crop?: Crop;
+  /** How wide the frame is, as a length in CSS, so only as much is loaded as shows. */ width: string;
+  lazy?: boolean;
+  /** Moved directly while a finger drags it. */ layer?: Ref<HTMLSpanElement>;
+  play?: Playing;
+  onReady?: () => void;
+};
+
+/** One photo or video as its frame cuts it. */
+export function Frame({ item, target, crop, width, lazy, layer, play, onReady }: FrameProps) {
+  const { share, looks } = useShown();
+  const about = share.about[item.id];
+  const spot = spotOf([item.w || 1, item.h || 1], target, about?.subject ?? null, crop);
+  const look = lookOf(item, looks);
+  return (
+    <span className={styles.frame} style={{ background: isWhole(crop) ? about?.around : undefined }}>
+      <span ref={layer} className={styles.layer} style={placeAt(spot)}>
+        <Picture {...sourceAt(item, `calc(${width} * ${spot.width.toFixed(3)})`)} alt="" lazy={lazy} onReady={onReady} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {look && <img src={tryUrl(item, look, lazy)} alt="" draggable={false} loading={lazy ? "lazy" : undefined} data-testid="look" style={{ opacity: item.look!.strength / 100 }} onError={(e) => (e.currentTarget.hidden = true)} />}
+        {play && item.kind === "video" && <Clip item={item} {...play} />}
+      </span>
+    </span>
+  );
+}
+
+function Clip({ item, on, sound }: { item: Item } & Playing) {
+  const { clips, bright } = useShown();
+  const video = useRef<HTMLVideoElement>(null);
+  // The HDR one can be ready in the middle of playing. It waits for the next time.
+  const [name, setName] = useState<"hdr" | "play">(bright?.has(item.id) ? "hdr" : "play");
+  const clip = clips?.find((c) => c.id === item.id);
+  // Browsers don't go slower than a sixteenth.
+  const speed = clip?.slow && item.seconds ? Math.max(item.seconds / clip.seconds, 0.0625) : 1;
+  useEffect(() => {
+    const player = video.current!;
+    player.muted = !sound || speed < 1;
+    player.defaultPlaybackRate = player.playbackRate = speed;
+    if (on) player.play().catch(() => {});
+    else player.pause();
+  }, [on, sound, speed, name]);
+  return <video ref={video} src={fileUrl(item, name)} playsInline loop muted preload="metadata" onError={() => setName("play")} />;
+}
+
+/** Where each photo of a story goes: its place as shares of the story, and the size its part is made at. */
+export function partsOf(story: Story, { sizes }: Share) {
+  const [w, h] = sizes.story;
+  const edges = story.layout && story.lines ? framesOf(story.layout, sizes.story, story.lines, story.gap, sizes.space) : [[0, 0, w, h]];
+  return story.photos.map((id, i) => {
+    const [left, top, right, bottom] = edges[i];
+    return { id, target: [right - left, bottom - top] as Size, spot: { left: left / w, top: top / h, width: (right - left) / w, height: (bottom - top) / h } };
+  });
+}
+
+export const isCut = (shown: Shown, id: number, target: Size, where: Where) => {
+  const { size, subject } = shotOf(shown, id);
+  return spotOf(size, target, subject, shown.share.crops[where][id]).cut;
+};
+
+/** Only faces are worth a mark on a small picture. Of a landscape something is nearly always cut. */
+export const cutsFace = (shown: Shown, id: number, target: Size, where: Where) => !!shown.itemOf(id)?.faces && isCut(shown, id, target, where);
+
+type StoryProps = { story: Story; width: string; lazy?: boolean; play?: Playing; onReady?: () => void };
+
+export function StoryPicture({ story, width, lazy, play, onReady }: StoryProps) {
+  const { share, itemOf } = useShown();
+  const left = useRef(story.photos.length);
+  return (
+    <span className={styles.frame} style={{ background: story.layout ? share.sizes.space_color : undefined }}>
+      {partsOf(story, share).map(({ id, target, spot }) => {
+        const item = itemOf(id);
+        return (
+          item && (
+            <span key={id} className={styles.part} style={placeAt(spot)}>
+              <Frame item={item} target={target} crop={share.crops.story[id]} width={`calc(${width} * ${spot.width.toFixed(3)})`} lazy={lazy} play={play} onReady={onReady && (() => void (--left.current || onReady()))} />
+            </span>
+          )
+        );
+      })}
+    </span>
+  );
+}
+
+/** A video is posted on its own, as a reel. That's as tall as a story. */
+export const isReel = (post: number[], itemOf: Shown["itemOf"]) => itemOf(post[0])?.kind === "video";
+export const postSize = (post: number[], { share, itemOf }: Shown) => (isReel(post, itemOf) ? share.sizes.story : share.sizes.feed);
+
+type PostProps = { id: number; post: number[]; /** The shape it's seen in. The middle of the copy fills it, as Instagram does. */ shape: Size; width: string; lazy?: boolean; play?: Playing };
+
+export function PostPicture({ id, post, shape, width, lazy, play }: PostProps) {
+  const shown = useShown();
+  const item = shown.itemOf(id);
+  const target = postSize(post, shown);
+  const [made, seen] = [target[0] / target[1], shape[0] / shape[1]];
+  const spot = made < seen ? { left: 0, width: 1, height: seen / made, top: (1 - seen / made) / 2 } : { top: 0, height: 1, width: made / seen, left: (1 - made / seen) / 2 };
+  return (
+    <span className={styles.frame}>
+      <span className={styles.part} style={placeAt(spot)}>
+        {item && <Frame item={item} target={target} crop={shown.share.crops.feed[id]} width={`calc(${width} * ${spot.width.toFixed(3)})`} lazy={lazy} play={play} />}
+      </span>
+    </span>
+  );
+}

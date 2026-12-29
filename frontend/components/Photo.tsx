@@ -237,9 +237,8 @@ export function useGestures(ref: RefObject<HTMLElement | null>, options: Gesture
     return () => element.removeEventListener("wheel", wheel);
   }, [ref, zoomable]);
 
-  function tap(at: Vector, touch: boolean) {
+  function tap(at: Vector, touch: boolean, now: number) {
     if (!touch || !zoomable) return onTap();
-    const now = performance.now();
     const last = lastTap.current;
     clearTimeout(last?.timer);
     if (last && now - last.t < DOUBLE_TAP && Math.hypot(at.x - last.at.x, at.y - last.at.y) < 32) {
@@ -258,7 +257,8 @@ export function useGestures(ref: RefObject<HTMLElement | null>, options: Gesture
     if (touch && swipe && !g.points.size && e.clientX < EDGE) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const at = { x: e.clientX, y: e.clientY };
-    const t = performance.now();
+    // When the finger did it, not when its turn came: on a busy phone a quick flick would look slow.
+    const t = e.timeStamp;
     g.points.set(e.pointerId, at);
     if (g.points.size === 1) Object.assign(g, { mode: "press", start: at, startedAt: t, samples: [{ ...at, t }], view: view.get() });
     else if (g.points.size === 2) {
@@ -287,7 +287,7 @@ export function useGestures(ref: RefObject<HTMLElement | null>, options: Gesture
     if (g.mode === "press" && Math.hypot(by.x, by.y) > (swiping ? 3 : TAP_DISTANCE)) g.mode = zoomed ? "pan" : swiping ? "swipe" : "over";
     if (g.mode === "pan") view.set(panBy(item, stage(), g.view, by, like));
     if (g.mode === "swipe") {
-      g.samples.push({ ...at, t: performance.now() });
+      g.samples.push({ ...at, t: e.timeStamp });
       if (g.samples.length > 12) g.samples.shift();
       swipe?.move(by);
     }
@@ -311,13 +311,13 @@ export function useGestures(ref: RefObject<HTMLElement | null>, options: Gesture
     const lifted = e.type === "pointerup";
     const at = lifted ? { x: e.clientX, y: e.clientY } : from;
     const by = { x: at.x - g.start.x, y: at.y - g.start.y };
-    const now = performance.now();
+    const now = e.timeStamp;
     const tapped = lifted && (mode === "press" || mode === "swipe") && Math.hypot(by.x, by.y) < TAP_DISTANCE && now - g.startedAt < TAP_TIME;
     if (mode === "swipe") {
       if (lifted && !tapped) swipe?.end(by, speedOf(g.samples, now));
       else swipe?.cancel();
     }
-    if (tapped) tap(at, e.pointerType === "touch");
+    if (tapped) tap(at, e.pointerType === "touch", now);
   }
 
   return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onLostPointerCapture: onPointerUp };
