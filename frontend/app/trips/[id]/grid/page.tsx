@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type CSSProperties, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type CSSProperties, type ReactNode } from "react";
 import { useSession } from "@/components/App";
 import { ChoiceBar, numberChoice, pressed, release } from "@/components/ChoiceBar";
 import { Dialog } from "@/components/Dialog";
@@ -26,12 +26,14 @@ import { Button, IconButton, Segmented } from "@/components/ui";
 import { fileUrl, type Choice, type Item, type PickedLook } from "@/lib/api";
 import { applyFilter, describeFilter, EVERYTHING, filterQuery, hasMore, reviewFlags, similarGroups, TO_SORT, type ReviewFlag } from "@/lib/filter";
 import { toneStyle } from "@/lib/color";
+import { land } from "@/lib/focus";
 import { clock, count, dayName, duration, number, shortDay } from "@/lib/format";
 import { ARROWS, neighbor, shapeOf, SIZES, useTiles } from "@/lib/grid";
 import { GLIDE } from "@/lib/motion";
 import { poster } from "@/lib/picture";
 import { hasModifier, isUndo, nameOf, useFilter, useFound, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { byDay, CHOICES, coverOf, decision, differs, isKept, opinions, ORDERS, ownVote, undoing, untouched, type Step } from "@/lib/media";
+import { byDay, CHOICES, coverOf, decision, differs, isKept, opinions, ORDERS, ownVote, photoName, undoing, untouched, type Step } from "@/lib/media";
+import { say } from "@/lib/say";
 import { useLiveView } from "@/lib/view";
 import { WHOLE } from "@/lib/zoom";
 import styles from "./grid.module.css";
@@ -58,7 +60,7 @@ type TileProps = { item: Item; choice: Choice | null; note?: string; selected?: 
 const FEW = 150;
 
 const Tile = memo(function Tile({ item, choice, note, selected, focusable }: TileProps) {
-  const label = `${item.kind === "video" ? "Video" : "Photo"} ${item.file}, ${item.error ? "couldn't be opened" : choice ? CHOICES[choice].label : "not sorted"}${note ? `, ${note}` : ""}`;
+  const label = [`${item.kind === "video" ? "Video" : "Photo"} ${item.file}`, item.error ? "couldn't be opened" : choice ? CHOICES[choice].label : "not sorted", note, !item.error && clock(item.taken)].filter(Boolean).join(", ");
   return (
     <button aria-label={label} aria-pressed={selected} tabIndex={focusable ? 0 : -1} data-choice={choice ?? undefined}>
       {item.error ? <span className={styles.broken}>{item.file}</span> : <ItemPicture item={item} name="thumb" alt="" lazy />}
@@ -320,6 +322,22 @@ export default function GridPage() {
     setBulk(undefined);
   }
 
+  // The filters say it themselves while they're open.
+  const told = useRef<string>(undefined);
+  const tellFound = useEffectEvent(() => {
+    if (told.current !== undefined && told.current !== key && !filtering) say(count(visible.length, "item"));
+    told.current = key;
+  });
+  const settled = !!items && !looking;
+  useEffect(() => {
+    if (settled) tellFound();
+  }, [key, settled]);
+
+  // Select and Done stand in for each other, and so do the buttons for what's selected.
+  const start = useRef<HTMLButtonElement>(null);
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => land(selecting ? bar.current?.querySelector<HTMLElement>("button:enabled") : start.current), [selecting, bulk, picked.length]);
+
   useKeys((e) => {
     if (isUndo(e)) undo();
     else if (selecting && e.key === "a" && (e.metaKey || e.ctrlKey)) selectAll();
@@ -374,7 +392,7 @@ export default function GridPage() {
                   Done
                 </button>
               ) : (
-                <IconButton className="over" aria-label="Select" onClick={() => setSelecting(true)}>
+                <IconButton ref={start} className="over" aria-label="Select" onClick={() => setSelecting(true)}>
                   <SelectIcon />
                 </IconButton>
               )}
@@ -495,7 +513,7 @@ export default function GridPage() {
       </Page>
 
       {items && !selecting && (
-        <div className={styles.tabs}>
+        <section className={styles.tabs} aria-label="What shows">
           {history.length > 0 && (
             <button className={`chip ${styles.undo}`} aria-keyshortcuts="z"
               onClick={(e) => {
@@ -511,7 +529,7 @@ export default function GridPage() {
             <SearchIcon />
           </IconButton>
           <ChoiceTabs items={items} filter={filter} viewer={viewer} change={change} />
-        </div>
+        </section>
       )}
       {dressing && picked.length > 0 && <LookPicker trip={id} items={picked} usual={trip?.look ?? null} onClose={() => setDressing(false)} onDone={() => setSelected(new Set())} />}
       {collecting && <CollectionPicker trip={id} items={picked} collections={trip?.collections ?? []} usual={filter.find} onClose={() => setCollecting(false)} onDone={() => setSelected(new Set())} />}
@@ -520,7 +538,7 @@ export default function GridPage() {
       {placing && <PartPicker trip={id} items={picked} parts={trip?.parts ?? []} onClose={() => setPlacing(false)} onDone={() => setSelected(new Set())} />}
 
       {selecting && (
-        <section className={styles.bar} aria-label="Selected photos">
+        <section ref={bar} className={styles.bar} aria-label="Selected photos">
           <div>
             <p role="status">
               {picked.length || !bulk
@@ -624,6 +642,7 @@ export default function GridPage() {
           owner={owner}
           item={shown}
           choice={decision(shown, me.id)}
+          name={photoName(shown, trip)}
           others={opinions(shown, me.id).map(([person, c]) => `${nameOf(person)}: ${CHOICES[c].label}`)}
           place={path.length > 1 && step >= 0 ? `${number(step + 1)} of ${number(path.length)}` : ""}
           onTurn={(turns) => void turn([shown.id], turns)}
@@ -649,6 +668,8 @@ type DetailProps = {
   look: PickedLook | null;
   owner: boolean;
   item: Item;
+  /** What it's called for someone who can't see it. */
+  name: string;
   choice: Choice | null;
   others: string[];
   place: string;
@@ -665,13 +686,22 @@ type DetailProps = {
 
 const sideways = (x: number, y: number) => Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y);
 
-function Detail({ trip, look, owner, mappable, item, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
+function Detail({ trip, look, owner, mappable, item, name, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
   const view = useLiveView();
   const [framing, setFraming] = useState(false);
   const [mapping, setMapping] = useState(false);
   const [looking, setLooking] = useState(false);
   const start = useRef<{ x: number; y: number }>(undefined);
   useLayoutEffect(() => view.set(WHOLE), [item.id, view]);
+  const told = useRef(item.id);
+  const tell = useEffectEvent(() => say([name, choice ? CHOICES[choice].label : "not sorted", place].filter(Boolean).join(", ")));
+  useEffect(() => {
+    if (told.current === item.id) return;
+    told.current = item.id;
+    tell();
+    // At either end, the button that got there can't be pressed anymore.
+    land();
+  }, [item.id]);
   const turnIt = (turns: 1 | 3) => {
     view.set(WHOLE);
     onTurn(turns);
@@ -727,7 +757,7 @@ function Detail({ trip, look, owner, mappable, item, choice, others, place, onTu
             <p className={styles.problem}>This file couldn&apos;t be opened. {item.error}</p>
           ) : item.kind === "video" ? (
             <div onPointerDown={(e) => (start.current = { x: e.clientX, y: e.clientY })} onPointerUp={lift}>
-              <video key={item.id} src={fileUrl(item, "play")} poster={poster(item)} controls playsInline autoPlay muted loop />
+              <video key={item.id} src={fileUrl(item, "play")} poster={poster(item)} aria-label={name} controls playsInline autoPlay muted loop />
             </div>
           ) : (
             <Shot key={item.id} item={item} view={view} onTap={() => toggleZoom(view)} swipe={{ move: () => {}, cancel: () => {}, end: (by) => sideways(by.x, by.y) && onStep(by.x < 0 ? 1 : -1) }} />

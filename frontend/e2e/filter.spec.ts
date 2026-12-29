@@ -106,7 +106,7 @@ test("the grid shares the filter and hands it to sorting", async ({ page }) => {
   await expect(page.getByText("6 items")).toBeVisible();
   await page.getByRole("button", { name: "Filters" }).click();
   await panel(page).getByLabel("May be blurry").check();
-  await expect(page.getByText("1 item", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("1 item", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Photo P1/ })).toBeHidden();
   await panel(page).getByRole("button", { name: "Show 1 item" }).click();
   await page.getByRole("link", { name: "Sort these" }).click();

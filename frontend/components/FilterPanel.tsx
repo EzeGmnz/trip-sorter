@@ -87,6 +87,9 @@ export function FilterPanel({ items, filter, viewer, split, sources, people, par
         {children}
       </div>
       <footer className={styles.footer}>
+        <p className="visually-hidden" role="status">
+          {found ? count(found, kind) : "Nothing matches"}
+        </p>
         <Button kind="text" onClick={onClear} disabled={atRest}>
           Clear filters
         </Button>
