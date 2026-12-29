@@ -3,11 +3,12 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+from django.core.management import call_command
 from PIL import Image
 
 from media import analysis, files, finish
 from media.auth import UserError
-from media.models import Media, Source, Vote
+from media.models import Job, Media, Source, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 
@@ -241,6 +242,19 @@ class FinishTest(SorterTest):
         self.vote(["share"] * 2)
         self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
         self.assertEqual([len(self.names(f)) for f in ("Originals", "Album", "Share/Feed")], [2, 2, 2])
+
+    def test_a_full_disk_is_said_in_words_and_nothing_is_lost(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        job = Job.objects.create(trip=self.trip, kind="finish")
+        with mock.patch("media.helper.build"), mock.patch("media.finish.save_jpeg", side_effect=OSError(28, "No space left on device")), \
+                mock.patch("media.finish.write_lists", side_effect=OSError(28, "No space left on device", "/a/b")):
+            call_command("worker", once=True)
+        job.refresh_from_db()
+        self.assertEqual((job.state, job.error), ("failed", "The disk is full. Free some space, then try again."))
+        for m in Media.objects.all():
+            self.assertEqual(files.hash_file(m.path), m.sha256)
 
     def test_nothing_chosen(self):
         self.photos(1)

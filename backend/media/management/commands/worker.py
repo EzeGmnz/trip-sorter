@@ -1,3 +1,4 @@
+import errno
 import time
 import traceback
 
@@ -139,4 +140,5 @@ class Command(BaseCommand):
                 end(job, state=Job.FAILED, error=str(e))
             except Exception as e:
                 traceback.print_exc()
-                end(job, state=Job.FAILED, error=f"Unexpected problem: {e}")
+                full = isinstance(e, OSError) and e.errno == errno.ENOSPC
+                end(job, state=Job.FAILED, error="The disk is full. Free some space, then try again." if full else f"Unexpected problem: {e}")
