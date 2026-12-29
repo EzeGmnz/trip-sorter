@@ -52,8 +52,10 @@
   font-weight: 650;
 }
 
-.toolbar > a {
+.toolbar > div {
+  display: flex;
   flex: none;
+  gap: 6px;
   margin-left: auto;
 }
 
@@ -71,11 +73,12 @@
   padding: 11px 0 1px 60px;
 }
 
-.toolbar[data-filtered] > a {
-  grid-column: 2;
+.toolbar[data-filtered] > div {
+  grid-column: 1 / -1;
+  margin-top: -16px;
 }
 
-.toolbar:not([data-filtered]) > a {
+.toolbar:not([data-filtered]) > div {
   display: none;
 }
 
@@ -110,6 +113,8 @@
 }
 
 .day header p button {
+  flex: none;
+  white-space: nowrap;
   min-height: 44px;
   margin: -12px 0;
 }
@@ -282,6 +287,22 @@
   right: 12px;
   bottom: calc(100% + 10px);
   background: var(--background);
+}
+
+/* Over the photos, where a thumb is. */
+.search {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 12px;
+  background: var(--background);
+}
+
+.further {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 20px;
+  text-align: center;
 }
 
 .bar {
@@ -473,8 +494,12 @@
     padding: 0 10px 0 0;
   }
 
-  .toolbar:not([data-filtered]) > a {
-    display: inline-flex;
+  .toolbar[data-filtered] > div {
+    margin-top: 0;
+  }
+
+  .toolbar:not([data-filtered]) > div {
+    display: flex;
   }
 
   .day {
@@ -539,6 +564,10 @@
 
   .undo {
     right: 0;
+  }
+
+  .search {
+    left: 0;
   }
 }
 

@@ -628,6 +628,20 @@ dialog.full .dialog-body {
   }
 }
 
+dialog.top,
+dialog.top:not(.full) {
+  width: min(560px, calc(100vw - 16px));
+  max-width: none;
+  max-height: calc(100dvh - 16px - var(--safe-top) - var(--safe-bottom));
+  margin: calc(8px + var(--safe-top)) auto auto;
+  border-radius: 24px;
+}
+
+dialog.top:not(.full) .dialog-body {
+  gap: 0;
+  padding: 0;
+}
+
 progress {
   display: block;
   width: 100%;

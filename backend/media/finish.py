@@ -1,6 +1,7 @@
 """Turns votes into folders: Album, Share/Feed, Share/Stories and Rejects.
 
 Album can be divided into numbered folders, one for each part of the trip or each day, that start with a title picture.
+What the owner put together, like "Portugal tiles", then has a folder too. Each photo is in one of them only.
 """
 import csv
 import hashlib
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, choices, clips, export, files, formats, helper, looks, platforms, titles, video
+from . import analysis, choices, clips, collect, export, files, formats, helper, looks, platforms, titles, video
 from . import parts as splitting
 from .ahead import Ahead
 from .auth import UserError
@@ -298,14 +299,17 @@ def copied(m, choice):
 
 
 def sections(trip, photos, by):
-    """The album in order, as [{"key", "title", "folder", "ids", "days", "first"}]. Without any part that has a name there's nothing to divide by."""
-    named = splitting.named(trip) if by == PARTS else {}
-    if not by or (by == PARTS and not named):
+    """The album in order, as [{"key", "title", "folder", "ids", "days", "first"}]. Without anything that has a name there's nothing to divide by."""
+    named, own = splitting.named(trip) if by == PARTS else {}, collect.sections(trip) if by else {}
+    if not by or (by == PARTS and not named and not own):
         return []
     found = {}
     for m in photos:
         day = m.taken_at and m.taken_at.date()
-        if by == PARTS:
+        if m.id in own:
+            # Not in its part or day as well, because then the album would have it twice.
+            key, title = own[m.id]
+        elif by == PARTS:
             key, title = (f"part:{m.part_id}", named[m.part_id]) if m.part_id in named else ("", "Other photos")
         else:
             key, title = (f"day:{day}", titles.day_name(day)) if day else ("", "No date")
@@ -313,8 +317,8 @@ def sections(trip, photos, by):
         s["ids"].append(m.id)
         s["days"] |= {day} if day else set()
         s["first"] = min(filter(None, (s["first"], m.taken_at)), default=None)
-    order = [f"part:{i}" for i in named] if by == PARTS else sorted(filter(None, found))
-    out = [found[k] for k in [*order, ""] if k in found]
+    order = [f"part:{i}" for i in named] if by == PARTS else sorted(k for k in found if k.startswith("day:"))
+    out = [found[k] for k in [*order, *dict.fromkeys(key for key, _ in own.values()), ""] if k in found]
     for n, s in enumerate(out, 1):
         s["folder"] = f"{n:0{max(2, len(str(len(out))))}} {files.safe_name(s['title'])[:60].strip(' .')}"
     return out

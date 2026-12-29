@@ -31,6 +31,8 @@ urlpatterns = [
     path("api/trips/<int:trip_id>/who", v.who),
     path("api/trips/<int:trip_id>/who/<int:who_id>", v.who_faces),
     path("api/trips/<int:trip_id>/parts", v.parts),
+    path("api/trips/<int:trip_id>/collections", v.collections),
+    path("api/trips/<int:trip_id>/search", v.look_for),
     path("api/trips/<int:trip_id>/map", v.trip_map),
     path("api/trips/<int:trip_id>/map/<slug:key>", v.map_picture),
     path("api/faces", v.all_faces),

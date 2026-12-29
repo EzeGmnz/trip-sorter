@@ -49,6 +49,8 @@ class Trip(models.Model):
     find_faces = models.BooleanField(default=False)
     # The owner asked to split the trip into parts, so new photos are put in one too.
     find_parts = models.BooleanField(default=False)
+    # The owner asked to find photos by what's in them. Off until then.
+    find_things = models.BooleanField(default=False)
     # The parts changed since their albums in Google Photos were last updated.
     parts_changed = models.BooleanField(default=False)
     google_album_id = models.CharField(max_length=200, blank=True)
@@ -149,6 +151,17 @@ class Media(models.Model):
         constraints = [models.UniqueConstraint(fields=["trip", "sha256"], name="one_copy_per_trip")]
 
 
+class Collection(models.Model):
+    """Photos the owner put together under a name, like "Portugal tiles". A photo can be in several, whatever part of the trip it's from."""
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="collections")
+    name = models.CharField(max_length=80)
+    media = models.ManyToManyField(Media, related_name="collections")
+    # When the album is divided, these get a section of their own instead of staying in the ones of their part or day.
+    section = models.BooleanField(default=True)
+    google_album_id = models.CharField(max_length=200, blank=True)
+    google_album_url = models.URLField(max_length=500, blank=True)
+
+
 class Vote(models.Model):
     SHARE, ALBUM, MAYBE, REJECT = "share", "album", "maybe", "reject"
     CHOICES = (SHARE, ALBUM, MAYBE, REJECT)
@@ -222,9 +235,19 @@ class Look(models.Model):
     key = models.CharField(max_length=60)
 
 
+class Gist(models.Model):
+    """What a photo or video shows, as numbers that can be compared with words. Never logged or sent anywhere."""
+    media = models.OneToOneField(Media, models.CASCADE, related_name="gist")
+    # What it was like when it was looked at.
+    key = models.CharField(max_length=60)
+    vectors = models.BinaryField()
+
+
 class Job(models.Model):
-    # Finding people only runs when nothing else is waiting, and nothing waits for it.
     FACES = "faces"
+    THINGS = "things"
+    # Finding people and things only runs when nothing else is waiting, and nothing waits for it.
+    QUIET = (FACES, THINGS)
     PARTS = "parts"
     # Stopping is running until the worker notices. Stopped is how it ended, because its owner asked.
     QUEUED, RUNNING, DONE, FAILED, STOPPING, STOPPED = "queued", "running", "done", "failed", "stopping", "stopped"

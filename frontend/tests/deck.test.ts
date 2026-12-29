@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Choice, Item } from "@/lib/api";
 import { choose, deal, newDeck, stop, takeBack, type Deck } from "@/lib/deck";
-import { applyFilter, EVERYTHING, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
+import { applyFilter, EVERYTHING, orderOf, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
 import { withChange } from "@/lib/media";
 import { make } from "./make";
 
@@ -14,7 +14,7 @@ function sorting(items: Item[], filter: Filter, keep?: number) {
     1,
     items.find((m) => m.id === keep),
   );
-  const cards = () => deal(matching(), deck, 1, filter.order, new Map(items.map((m) => [m.id, m]))).map((m) => m.id);
+  const cards = () => deal(matching(), deck, 1, orderOf(filter), new Map(items.map((m) => [m.id, m]))).map((m) => m.id);
   const set = (id: number, choice: Choice | null) => (items = items.map((m) => (m.id === id ? withChange(m, 1, { choice }, true) : m)));
   return {
     cards,

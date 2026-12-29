@@ -88,6 +88,7 @@ export default function FinishPage() {
   /** The folders don't match what was chosen, so making them again comes before anything else. */
   const again = changed > 0 || divide || (trip.finished && !!share && (share.changed > 0 || hdr !== share.hdr));
   const nothing = plan.album + plan.inGoogle === 0;
+  const own = trip.parts.length + trip.collections.length;
   const readable = items.filter((m) => !m.error);
   const kept = readable.filter((m) => isKept(decision(m, me.id)));
   const finishing = active?.kind === "finish";
@@ -161,7 +162,7 @@ export default function FinishPage() {
               {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
               {divide && !active && (
                 <p role="status">
-                  {by !== division.made ? "Finish again to divide the album this way" : `The parts changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
+                  {by !== division.made ? "Finish again to divide the album this way" : `The parts${trip.collections.length ? " or collections" : ""} changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
                   {space.data?.album_verified ? ", then upload the album again." : "."}
                 </p>
               )}
@@ -191,7 +192,7 @@ export default function FinishPage() {
                     <summary>What goes where</summary>
                     <ul className="stack">
                       <li>
-                        <strong>Album</strong> has copies for Google Photos.{trip.parts.length > 0 && ` There, ${trip.parts.length === 1 ? "one part" : `each of the ${number(trip.parts.length)} parts`} of the trip also gets its own album.`}
+                        <strong>Album</strong> has copies for Google Photos.{own > 0 && ` There, ${own === 1 ? (trip.parts.length ? "one part of the trip" : "one collection") : `each of the ${number(own)} parts and collections`} also gets its own album.`}
                         {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
                       </li>
                       <li>
