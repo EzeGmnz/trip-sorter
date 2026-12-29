@@ -411,7 +411,7 @@ export class Mac {
     if (action === "upload") {
       if (!this.trip.finished) return "Finish the trip first";
       this.trip.album_url = this.uploadResult.album_url!;
-      this.trip.album_verified = this.space.album_verified = !this.uploadResult.problems!.length;
+      this.trip.album_verified = this.space.album_verified = !this.uploadResult.problems!.length && !this.uploadResult.processing;
       return { job: this.job("upload", this.uploadResult) };
     }
     if (path === "votes") {

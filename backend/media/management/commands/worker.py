@@ -46,6 +46,8 @@ def run(job):
         return space.erase(job.trip, job.params["ids"], progress)
     if job.kind == "finish":
         return finish.finish(job.trip, progress, job.params.get("by"))
+    if job.kind == "upload" and job.params.get("check"):
+        return google.confirm(job.trip, progress)
     return {"upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
 
 

@@ -272,3 +272,18 @@ test("a task that's running shows how far it is", async ({ page, mac }) => {
   await expect(bar).toBeVisible();
   expect((await bar.boundingBox())!.width).toBeGreaterThan(100);
 });
+
+test("a video that Google is still processing can be checked again without uploading", async ({ page, mac }) => {
+  Object.assign(mac.trip, { finished: true });
+  Object.assign(mac.google, { configured: true, connected: true });
+  mac.uploadResult = { ...mac.uploadResult, processing: 1 };
+  await page.goto("/trips/1/finish");
+  await page.getByRole("button", { name: "Upload album" }).click();
+  await expect(page.getByText("Everything is uploaded, but Google is still processing 1 video.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Upload again" })).toBeHidden();
+  mac.uploadResult = { ...mac.uploadResult, processing: 0 };
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByText("Album confirmed in Google Photos")).toBeVisible();
+  expect(mac.sent("trips/1/upload")).toEqual([{}, { check: true }]);
+});

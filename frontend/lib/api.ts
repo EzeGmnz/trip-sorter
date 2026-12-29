@@ -109,6 +109,7 @@ export type JobResult = {
   already?: number;
   removed?: number;
   count?: number;
+  /** Videos that Google received but can't play yet, so the album isn't confirmed. */ processing?: number;
   /** Title pictures that went with the photos. They're never part of the other numbers. */
   titles?: number;
   /** What a phone left out of the photos it handed over. */ lost?: Lost;

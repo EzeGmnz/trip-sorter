@@ -129,7 +129,7 @@ def upload(request, trip_id):
         raise UserError("Finish the trip first")
     if not google.status()["connected"]:
         raise UserError("Sign in to Google first")
-    return queue(t, "upload")
+    return queue(t, "upload", **({"check": True} if request.data.get("check") is True else {}))
 
 
 @api("GET", "POST")
