@@ -1,5 +1,6 @@
 import base64
 import io
+import random
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -280,6 +281,50 @@ class AnalysisTest(SorterTest):
         self.assertTrue(Group.objects.get(id=second).resolved)
         self.assertNotEqual(Media.objects.get(filename="a").group_id, first)
         self.assertEqual(Group.objects.count(), 2)
+
+    def test_a_batch_only_looks_around_its_own_photos(self):
+        """An import asks after each batch, so what came before must not make every next one slower. The sets are the same as for the whole trip at once."""
+        source, rng = Source.objects.create(trip=self.trip, kind="folder", label="x", location="x"), random.Random(5)
+        made, at = [], datetime(2026, 5, 1, 10)
+        for i in range(120):
+            at += timedelta(seconds=rng.choice([1, 2, 8, 40, 170, 400]))
+            made.append(Media(trip=self.trip, source=source, filename=f"{i}.jpg", path=f"{i}", sha256=f"{i}", analyzed=True, taken_at=at, fingerprint=np.array([rng.choice([0, .3, .5, 2])] * 2, np.float32).tobytes()))
+        # They come out of order, as from two cameras.
+        rng.shuffle(made)
+
+        def sets():
+            found = {}
+            for i, g in self.trip.media.exclude(group=None).values_list("filename", "group"):
+                found.setdefault(g, set()).add(i)
+            return sorted(map(sorted, found.values()))
+        for n in range(0, 120, 12):
+            batch = Media.objects.bulk_create(made[n:n + 12])
+            analysis.regroup(self.trip, {m.id for m in batch})
+            now, numbers = sets(), set(self.trip.groups.values_list("id", flat=True))
+            self.assertEqual(analysis.regroup(self.trip), set())
+            self.assertEqual((sets(), set(self.trip.groups.values_list("id", flat=True))), (now, numbers))
+            self.trip.groups.all().delete()
+            analysis.regroup(self.trip)
+            self.assertEqual(sets(), now)
+        self.assertGreater(len(now), 10)
+        late = Media.objects.create(trip=self.trip, source=source, filename="z", path="z", sha256="z", taken_at=at + timedelta(days=1), fingerprint=made[0].fingerprint)
+        with mock.patch("media.analysis.distance") as compared:
+            self.assertEqual(analysis.regroup(self.trip, {late.id}), set())
+        compared.assert_not_called()
+
+    def test_a_set_with_a_hole_stays_whole(self):
+        """The shot in the middle went to the Trash, so the others are far apart now. A batch that comes near one of them can't forget the other."""
+        source, prints = Source.objects.create(trip=self.trip, kind="folder", label="x", location="x"), np.zeros(8, np.float32).tobytes()
+
+        def shot(name, second):
+            return Media.objects.create(trip=self.trip, source=source, filename=name, path=name, sha256=name, analyzed=True, taken_at=datetime(2026, 5, 1, 10) + timedelta(seconds=second), fingerprint=prints).id
+        a, b, _, d, e = [shot(name, second) for name, second in (("a", 0), ("b", 5), ("c", 150), ("d", 300), ("e", 305))]
+        analysis.regroup(self.trip)
+        self.assertEqual(Group.objects.get().media.count(), 5)
+        Media.objects.filter(filename="c").update(state=Media.TRASHED)
+        new = shot("f", 306)
+        analysis.regroup(self.trip, {new})
+        self.assertEqual(sorted(sorted(g.media.values_list("id", flat=True)) for g in Group.objects.all()), [[a, b], [d, e, new]])
 
     def test_rejects_stay_in_their_set(self):
         """They can still be chosen after finishing, and undoing brings them back."""
