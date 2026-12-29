@@ -284,7 +284,7 @@ def stored_frame(m):
         finally:
             part.unlink(missing_ok=True)
             part.with_suffix(".npz").unlink(missing_ok=True)
-        for old in sorted(settings.CACHE_DIR.glob("*/tryon.npz"), key=lambda p: p.stat().st_mtime)[:-40]:
+        for old in analysis.too_old(out, "tryon.npz", 40):
             old.unlink(missing_ok=True)
     with np.load(out) as found:
         return found["frame"], cube.Shot(*(int(n) for n in found["about"]), str(found["log"]))

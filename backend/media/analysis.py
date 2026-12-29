@@ -7,7 +7,7 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -637,6 +637,30 @@ def rotate(photos, turns):
         choices.touch(photos[0].trip_id, [m.id for m in photos])
 
 
+NEWEST, COUNTING = {}, threading.Lock()
+
+
+def too_old(made, called, most):
+    """Files that make room for the one that was just made, so there are never more than `most` that are called like this.
+
+    All folders are only looked through once, because a large library has one for each of ten thousands of photos.
+    """
+    with COUNTING:
+        kept = NEWEST.get((settings.CACHE_DIR, called))
+        if kept is None:
+            found = []
+            for p in settings.CACHE_DIR.glob(f"*/{called}"):
+                with suppress(FileNotFoundError):
+                    found.append((p.stat().st_mtime, p))
+            kept = NEWEST[settings.CACHE_DIR, called] = [p for _, p in sorted(found)]
+        if made in kept:
+            kept.remove(made)
+        kept.append(made)
+        old = kept[:-most]
+        del kept[:-most]
+    return old
+
+
 def moments(m):
     """Frames across a Live Photo's clip to pick one from, and the photo itself, all turned the way it stands now.
 
@@ -663,7 +687,7 @@ def moments(m):
             size, flip = (found["width"], found["height"]), files.sideways(m.orientation)
             out = {"at": found["at"], "size": size[::-1] if flip != files.sideways(tag) else size, "main": main[::-1] if flip else main, "o": m.orientation}
             listed.write_text(json.dumps(out))
-            for old in sorted(settings.CACHE_DIR.glob("*/moments.json"), key=lambda p: p.stat().st_mtime)[:-40]:
+            for old in too_old(listed, "moments.json", 40):
                 for p in [old, *old.parent.glob("moment-*.jpg")]:
                     p.unlink(missing_ok=True)
         return out
@@ -698,7 +722,6 @@ def full_image(m):
         with open_full(m) as im:
             im = files.rotated(files.to_srgb(im), m.orientation)
         save_whole(im, out, 90)
-        old = sorted(settings.CACHE_DIR.glob("*/full-*.jpg"), key=lambda p: p.stat().st_mtime)[:-150]
-        for p in old:
+        for p in too_old(out, "full-*.jpg", 150):
             p.unlink(missing_ok=True)
     return out

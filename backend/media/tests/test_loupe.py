@@ -1,5 +1,7 @@
 import io
+import os
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -38,6 +40,25 @@ class LoupeTest(SorterTest):
         im = analysis.spot(self.m, 0, 0)
         whole = Image.open(analysis.full_image(self.m)).convert("RGB")
         self.assertEqual(im.getpixel((0, 0)), whole.getpixel((0, 0)))
+
+    def test_only_the_newest_full_size_pictures_are_kept(self):
+        """Making one only looks through all folders the first time, because a large library has ten thousands of them."""
+        def cached(i, name="full-1.jpg"):
+            path = analysis.folder(i) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+            os.utime(path, (i, i))
+            return path
+        old = [cached(i) for i in range(1001, 1006)]
+        other = cached(1001, "view.jpg")
+        self.assertEqual(analysis.too_old(cached(2001), "full-*.jpg", 4), old[:2])
+        with mock.patch.object(Path, "glob", side_effect=AssertionError):
+            self.assertEqual(analysis.too_old(cached(2002), "full-*.jpg", 4), [old[2]])
+            # Made again, so it's the newest now and still only counts once.
+            self.assertEqual(analysis.too_old(old[3], "full-*.jpg", 4), [])
+            self.assertEqual(analysis.too_old(cached(2003), "full-*.jpg", 4), [old[4]])
+            self.assertTrue(analysis.full_image(self.m).exists())
+        self.assertTrue(other.exists())
 
     def test_a_missing_original_or_an_odd_address_is_not_found(self):
         for name in ("spot-1", "spot-1-2-3", "spot--5-5", "spot-12345-0"):
