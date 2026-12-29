@@ -103,3 +103,12 @@ test("someone who isn't the owner searches by name only", async ({ page, mac }) 
   expect(mac.sent("trips/1/search")).toEqual([]);
   await expect(page.getByRole("button", { name: "Put together" })).toBeHidden();
 });
+
+test("finding nothing leads to searching what photos show while that's off", async ({ page, mac }) => {
+  mac.search = { on: false, left: 0, size: 659, job: null };
+  await page.goto("/trips/1/grid?find=giraffe");
+  await page.getByRole("button", { name: "Search what photos show" }).click();
+  await expect(page.getByRole("button", { name: "Turn on" })).toBeVisible();
+  // Only the owner's own press downloads anything.
+  expect(mac.sent("trips/1/search").filter((b) => b.action)).toEqual([]);
+});

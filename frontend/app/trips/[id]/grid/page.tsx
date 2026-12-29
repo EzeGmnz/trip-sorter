@@ -432,7 +432,7 @@ export default function GridPage() {
             <div className="actions">
               {more && <Button onClick={showMore}>{filter.more ? "Look further" : "Show the closest"}</Button>}
               <Button kind="primary" onClick={() => setSearching(true)}>
-                Search again
+                {owner && !searchable ? "Search what photos show" : "Search again"}
               </Button>
               <Button kind="text" onClick={clear}>
                 Show everything

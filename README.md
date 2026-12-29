@@ -2,7 +2,7 @@
 
 Sort trip photos and videos with someone else, from your Mac or phone.
 
-1. Import from a phone, camera, card, folder, Dropbox or Google Takeout.
+1. Import from a phone, camera, card, folder, Dropbox or Google Takeout. You can start sorting while the rest comes in.
 2. Swipe right for the album, up for the best, down if unsure, left for no.
 3. Choose between similar shots.
 4. If you like, give the copies a look from a `.cube` file, such as one for DaVinci Resolve. It's under **Look** in the trip.
