@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import shutil
-import unicodedata
 from bisect import bisect_left
 from collections import Counter
 from datetime import datetime
@@ -19,6 +18,7 @@ from PIL import Image
 from . import analysis, choices, files, formats, helper, looks, titles, video
 from . import parts as splitting
 from .auth import UserError
+from .files import same
 from .models import Action, Media, Source, Vote
 
 FEED, STORY = (1080, 1350), (1080, 1920)
@@ -138,8 +138,17 @@ def crop_box(width, height, target, boxes):
 
 
 def output_names(trip, chosen):
-    stems = Counter(Path(m.filename).stem.lower() for m in trip.media.filter(still=None))
-    return {m.id: Path(m.filename).stem + (f"-{m.id}" if stems[Path(m.filename).stem.lower()] > 1 else "") for m in chosen}
+    """What each photo is called in the folders, without its ending. Never the same twice, or the second would pass for an edited version of the first."""
+    stems, out = Counter(same(Path(m.filename).stem) for m in trip.media.filter(still=None)), {}
+    for m in chosen:
+        name = Path(m.filename).stem
+        if stems[same(name)] > 1 or len(name) > 240:
+            name = f"{name[:220]}-{m.id}"
+            # Another photo can have that very name, because imports also add numbers.
+            while same(name) in stems:
+                name += f"-{m.id}"
+        out[m.id] = name
+    return out
 
 
 def album_names(trip):
@@ -202,11 +211,6 @@ def divisions(trip):
     made, now = places(details.get("sections", [])), places(plan.get(by, []))
     return {"by": by, "made": by if action else None, "changed": sum(made.get(m.id) != now.get(m.id) for m in photos if str(m.id) in details.get("names", {})),
             **{way: [{"folder": s["folder"], "count": len(s["ids"])} for s in found] for way, found in plan.items()}}
-
-
-def same(path):
-    """Disks here ignore capitals and how accents are written, so paths are compared without them."""
-    return unicodedata.normalize("NFC", str(path)).casefold()
 
 
 def made_in_album(trip):
@@ -293,7 +297,10 @@ def finish(trip, progress, by=None):
     live, chosen = load()
     if not chosen:
         raise UserError("Nothing is marked for the album yet")
-    missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists()]
+    # One that an interrupted finish was moving to Rejects is still there, and comes back below.
+    last = finishes(trip).filter(undone_at=None).first()
+    moving = {old: new for entry in (last.details["moves"] if last else []) for old, new in entry["files"]}
+    missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists() and not Path(moving.get(x.path, x.path)).exists()]
     if missing:
         raise UserError(f"{len(missing)} originals aren't available, starting with {missing[0]}. Reconnect the drive and try again.")
     # A look that can't be opened stops it here, while the folders are still as they were.
@@ -372,7 +379,7 @@ def finish(trip, progress, by=None):
 
     # A Live Photo's clip goes wherever its photo goes.
     rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed]
-    total = len(chosen) + len(rejected)
+    total, users = len(chosen) + len(rejected), Counter(map(same, trip.paths()))
     try:
         for n, m in enumerate(chosen):
             progress(n, total, m.filename)
@@ -381,13 +388,13 @@ def finish(trip, progress, by=None):
                    "share": share, "look": looks.in_words(m), "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
                 ext, look = formats.travels(m.path, m.kind), looks.used(m)
-                same = bool(ext) and not look and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
+                as_is = bool(ext) and not look and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
                 # Only opened if a file has to be made from it.
                 image = cache(lambda: looks.on_photo(upright(m), m))
                 if not copied(m, votes[m.id]):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
-                elif same:
+                elif as_is:
                     row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p), "copy")
                 elif m.kind == Media.VIDEO:
                     # In a MOV the place it was taken stays readable.
@@ -421,7 +428,8 @@ def finish(trip, progress, by=None):
             entry = {"media": m.id, "files": []}
             moves.append(entry)
             for p in [m.path, *m.companions]:
-                if Path(p).exists():
+                # A file that another photo uses too stays. The importer once let two share one.
+                if users[same(p)] == 1 and Path(p).exists():
                     # Written down before it happens, so an interruption at any point can be undone.
                     target = str(files.free_path(folder, Path(p).name))
                     entry["files"].append([p, target])
@@ -486,8 +494,8 @@ def undo_last(trip, aside=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(new, target)
                 back[new] = str(target)
-            elif Path(old).exists():
-                # An interrupted undo already moved it.
+            elif Path(old).exists() and same(old) not in map(same, trip.paths(but=m.id)):
+                # An interrupted undo already moved it. A newer photo can have its old name by now, and keeps its file.
                 back[new] = old
         m.path, m.companions, m.state = back.get(m.path, m.path), [back.get(c, c) for c in m.companions], Media.ACTIVE
         m.save(update_fields=["path", "companions", "state"])

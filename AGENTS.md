@@ -26,12 +26,14 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
+  - `media/assistant/` - what AI assistants may see and do, and the owner's switches and log. `access.py`, `look.py` and `views.py` say more at the top.
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
   - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when it changes.
 - `frontend/` - Next.js. Shared controls are in `components/ui.tsx`. Serves phones on port 3000 and passes `/api` and `/files` to Django.
   Read `frontend/AGENTS.md` first: this Next.js version differs from older ones.
+- `mcp-server/` - the MCP server for AI assistants, a project of its own. It only passes questions on to the backend, on this Mac.
 - `compose.yaml`, `backend/Dockerfile`, `frontend/Dockerfile` - the try-out on Linux. `deploy/check.py` uses it the way a browser does.
 - `data/` - database, previews and secret key. Ignored by git.
 
@@ -93,6 +95,7 @@ Needs macOS, Xcode command line tools, `uv` and Node 20.9 or later.
 
     ./start.command                                      # run everything
     cd backend && uv run python manage.py test           # backend tests
+    cd mcp-server && uv run python -m unittest          # a real MCP client, backend and worker with made-up photos
     cd frontend && npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run build
 
 On Linux, with Docker. The top of `compose.yaml` says how to add generated photos and sign in:
@@ -117,6 +120,15 @@ Use throwaway data while developing, never the real library:
 - `Media.fingerprint` from a Mac and from Linux can't be compared. A library that moves between them has to be analyzed again.
 - Anywhere but on a Mac, `SORTER_INBOX` is the only folder that can be imported from. `SORTER_ADDRESS` is where people open the app, `SORTER_HOSTS` the names
   the backend answers to, and `SORTER_FACE_FINDER` the YuNet file. A Mac needs none of them.
+- An assistant's token opens only `/assistant/`. `DeviceMiddleware` refuses it everywhere else, also at addresses added later, and `api()` refuses an
+  assistant that got in any other way. To let assistants do something, add an address in `media/assistant/views.py` and a tool in `mcp-server/server.py`.
+  Never check only in the tool: treat the token as something a careless or tricked program holds.
+- `look.py` names everything assistants get. It leaves out what gives away one choice of the owner, like the file a task is on, `state` after finishing,
+  and errors from tasks that work on chosen photos. `look.plain` drops any message with a path in it.
+- Next passes on only `/api` and `/files`, so nobody on the Wi-Fi reaches `/assistant/`. Don't add it there.
+- An assistant may stop an import, but never carries on with a phone's that was stopped.
+- An assistant's votes are only advice. `choices.reviewers()` is everyone whose choice can count: use it, not `Person.objects`, to count or list people.
+- The MCP Python SDK is version 2 (`MCPServer`, not `FastMCP`). Read its current documentation: most examples elsewhere are for version 1.
 - To add a source, write a `Kind` in `media/sources/`, or a `Cloud` if someone signs in to it. It only finds files and hands them over.
   `SOURCES.md` says what each service allows and which to build next.
 - Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real

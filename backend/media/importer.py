@@ -223,23 +223,24 @@ class Importer:
     def __init__(self, source, progress):
         self.source, self.trip, self.progress = source, source.trip, progress
         self.known = set(self.trip.media.values_list("sha256", flat=True))
-        # Cameras can reuse a name after a card is formatted, so the size has to match too.
-        self.origins = set(self.trip.media.filter(source__location=source.location).values_list("origin", "size"))
+        self.used = set(map(files.same, self.trip.paths()))
+        # Cameras can reuse a name after a card is formatted, so the size has to match too. `here` looks at the time as well, where there's one.
+        self.origins = {(origin, size): path for origin, size, path in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path")}
         self.added, self.duplicates, self.problems = 0, 0, []
         # Anything else worth telling about where the files came from.
         self.notes = {}
 
     def save(self, item):
         kind = item.kind or formats.accept(item.name, item.head())[0] or files.kind_of(item.name)
-        if self.source.kind in (Source.FOLDER, Source.TAKEOUT) and item.name.lower().endswith((".jpg", ".jpeg")):
+        if item.name.lower().endswith((".jpg", ".jpeg")):
             with item.opener() as stream:
                 if titles.marked(stream.read(titles.HEAD)):
-                    # The app made it for an album, so it isn't anybody's photo.
+                    # The app made it for an album, so it isn't anybody's photo, whoever it went around with.
                     return
         if self.source.managed:
             folder = files.originals_dir(self.trip, kind)
             with item.opener() as stream:
-                path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, lambda s: s in self.known)
+                path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, lambda s: s in self.known, self.used)
         else:
             path, size = item.path, item.size
             sha = item.sha.result() if item.sha else files.hash_file(path)
@@ -249,20 +250,21 @@ class Importer:
         companions = []
         for c in item.companions:
             if self.source.managed:
-                dst = files.free_path(folder, path.stem + c.suffix)
-                files.clone(c, dst)
-                companions.append(str(dst))
+                # The JPEG of a RAW is an original too, so it's copied and compared just as carefully. The RAW has its name by now, so there's no stopping here.
+                with stop.after(), open(c, "rb") as stream:
+                    companions.append(str(files.save_stream(stream, folder, path.stem + c.suffix, c.stat().st_mtime, used=self.used)[0]))
             else:
                 companions.append(str(c))
         extra = {k: v for k, v in item.extra.items() if k != "title"}
         Media.objects.create(trip=self.trip, source=self.source, kind=kind, managed=self.source.managed, filename=path.name, path=str(path),
                              origin=item.origin, companions=companions, size=size, sha256=sha, **extra)
         self.known.add(sha)
+        self.used.update(map(files.same, (path, *companions)))
         self.added += 1
 
     def run(self, items):
         # The earliest first, because photos can be sorted while the rest are still coming in.
-        items = sorted((i for i in items if (i.origin, i.size) not in self.origins and self.wanted(i)), key=Item.when)
+        items = sorted((i for i in items if not self.here(i) and self.wanted(i)), key=Item.when)
         if self.source.managed:
             check_space(sum(i.size or 0 for i in items))
         with ThreadPoolExecutor(READERS) as pool:
@@ -276,6 +278,17 @@ class Importer:
             finally:
                 pool.shutdown(cancel_futures=True)
         self.progress(len(items), len(items), "")
+
+    def here(self, item):
+        """Whether this very file was imported before. RAW files can all have one size, so a file on a disk needs the same time too, or it's compared by its contents."""
+        path = self.origins.get((item.origin, item.size))
+        if path is None or not item.path or item.path == Path(path):
+            return path is not None
+        try:
+            # Cards keep times in steps of two seconds.
+            return abs(os.stat(path).st_mtime - item.mtime) <= 2
+        except OSError:
+            return False
 
     def have(self, item):
         """Whether the trip already has this exact file, for a source that can tell without sending it."""

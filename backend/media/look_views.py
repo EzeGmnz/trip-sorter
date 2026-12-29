@@ -50,7 +50,9 @@ def choose(request, trip_id):
 
 def picture(request, media_id, look_id, small):
     """A photo with a look at full strength, for the owner to try. The app shows other strengths by laying it over the one without."""
-    if not request.person or request.person.role != request.person.OWNER:
+    if not request.person:
+        return HttpResponse(status=401)
+    if request.person.role != request.person.OWNER:
         return HttpResponse(status=404)
     m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED), id=media_id, analyzed=True, error="")
     lut = get_object_or_404(Lut, id=look_id) if look_id else None

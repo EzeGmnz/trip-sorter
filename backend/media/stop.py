@@ -14,7 +14,7 @@ from django.db import connection
 logger = logging.getLogger(__name__)
 EVERY = .5
 asked = threading.Event()
-cuttable = False
+cuttable = finishing = False
 
 
 class Stopped(BaseException):
@@ -22,8 +22,19 @@ class Stopped(BaseException):
 
 
 def check():
-    if asked.is_set():
+    if asked.is_set() and not finishing:
         raise Stopped
+
+
+@contextmanager
+def after():
+    """For something short that has to be finished once it's begun. Stopping waits until it's over."""
+    global finishing
+    finishing = True
+    try:
+        yield
+    finally:
+        finishing = False
 
 
 class Cut:
