@@ -8,7 +8,7 @@ import re
 from datetime import datetime
 from pathlib import PurePosixPath
 
-from .. import files
+from .. import files, stop
 from ..auth import UserError
 from ..importer import SKIP_DIRS
 from ..models import Source
@@ -89,6 +89,7 @@ class Dropbox(Cloud):
         with open(path, "rb") as f:
             while b := f.read(BLOCK):
                 whole.update(hashlib.sha256(b).digest())
+                stop.check()
         return whole.hexdigest()
 
 

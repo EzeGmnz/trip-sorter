@@ -1,13 +1,16 @@
 """Connecting to clouds, receiving from phones, and looking at what AirDrop brought."""
+import time
+
 from django.conf import settings
+from django.db import transaction
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 
-from .. import system
+from .. import importer, system
 from ..auth import UserError, api
-from ..models import Person, Source, Trip
+from ..models import Job, Person, Source, Trip
 from . import get, offered
-from .phone import PIECE
+from .phone import PIECE, Paused
 
 
 def cloud(kind):
@@ -76,22 +79,40 @@ def invite(request, trip_id):
     return {"address": f"{system.address()}/send?trip={trip_id}#{get(Source.PHONE).invite(get_object_or_404(Trip, id=trip_id))}"}
 
 
+@api("POST", owner=True)
+def stop_import(request, job_id):
+    """Stop an import, or take it out of the line. Asking again changes nothing."""
+    with transaction.atomic():
+        job = get_object_or_404(Job, id=job_id, kind="import")
+        waiting = job.state == Job.QUEUED
+        if waiting or job.state == Job.RUNNING:
+            job.state, job.params = Job.STOPPING, {**job.params, "stopped": time.time()}
+            job.save(update_fields=["state", "params"])
+        if waiting:
+            # The worker hasn't seen it, so nobody else would end it.
+            importer.stopped(job)
+            job.refresh_from_db()
+    return {"state": job.state}
+
+
 def sender(request, trip):
-    """What to call the phone, if it may send to this trip: the owner's, or one that scanned the owner's code."""
+    """What to call the phone and when its code was made, if it may send to this trip: the owner's, or one that scanned the owner's code."""
     owner = request.person and request.person.role == Person.OWNER
-    if not owner and not get(Source.PHONE).invited(trip, request.headers.get("X-Invite", "")):
+    made = get(Source.PHONE).invited(trip, request.headers.get("X-Invite", ""))
+    if not owner and not made:
         raise UserError("This link has expired. Scan the code on the Mac again.")
     agent = request.headers.get("User-Agent", "")
     model = next((name for sign, name in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android phone"), ("Mobile", "phone")) if sign in agent), "computer")
-    return f"{request.person.name}'s {model}" if request.person else {"phone": "Phone", "computer": "Computer"}.get(model, model)
+    return f"{request.person.name}'s {model}" if request.person else {"phone": "Phone", "computer": "Computer"}.get(model, model), made
 
 
 @api("POST", public=True)
 def send(request, trip_id):
     """A phone says what it wants to send, and hears what's still missing. Without files it only asks where it is."""
     trip = get_object_or_404(Trip, id=trip_id)
-    label = sender(request, trip)
-    return {"trip": trip.name, "piece": PIECE, "files": get(Source.PHONE).offer(trip, label, list(request.data.get("files", []))[:200])}
+    (label, made), phone = sender(request, trip), get(Source.PHONE)
+    phone.welcome(trip, label, made)
+    return {"trip": trip.name, "piece": PIECE, **phone.offer(trip, label, list(request.data.get("files", []))[:200])}
 
 
 def piece(request, trip_id, key):
@@ -100,12 +121,12 @@ def piece(request, trip_id, key):
         return JsonResponse({"error": "Method not allowed"}, status=405)
     trip = get_object_or_404(Trip, id=trip_id)
     try:
-        label = sender(request, trip)
+        label, _ = sender(request, trip)
         if int(request.headers.get("Content-Length") or 0) > PIECE:
             raise UserError("That piece is too big")
         have = get(Source.PHONE).receive(trip, label, key, int(request.GET["at"]), request.headers.get("X-Sum", ""), request.read())
     except UserError as e:
-        return JsonResponse({"error": str(e)}, status=400)
+        return JsonResponse({"error": str(e)}, status=409 if isinstance(e, Paused) else 400)
     except (KeyError, ValueError):
         return JsonResponse({"error": "That request didn't make sense"}, status=400)
     return JsonResponse({"have": have})

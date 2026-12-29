@@ -25,7 +25,7 @@ BUSY = "Wait for the current task to finish"
 
 def queue(trip, kind, **params):
     with transaction.atomic():
-        if trip.jobs.filter(state__in=[Job.QUEUED, Job.RUNNING]).exclude(kind=Job.FACES).exists():
+        if trip.jobs.filter(state__in=[Job.QUEUED, Job.RUNNING, Job.STOPPING]).exclude(kind=Job.FACES).exists():
             raise UserError(BUSY)
         return {"job": Job.objects.create(trip=trip, kind=kind, params=params).id}
 

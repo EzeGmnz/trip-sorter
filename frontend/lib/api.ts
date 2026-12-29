@@ -96,6 +96,8 @@ export type JobResult = {
   /** What a phone left out of the photos it handed over. */ lost?: Lost;
   /** The phone keeps some originals only in iCloud. */ icloud?: boolean;
   /** Nothing could be seen on it at all. */ empty?: boolean;
+  /** The phone whose import was stopped, and how many files it sent that aren't in the trip. */ phone?: string;
+  waiting?: number;
 };
 /** How many photos may be converted copies, are Live Photos without their video, and don't say where they were taken. */
 export type Lost = { format?: number; clip?: number; place?: number };
@@ -103,7 +105,8 @@ export type Lost = { format?: number; clip?: number; place?: number };
 export type Job = {
   id: number;
   kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "parts";
-  state: "queued" | "running" | "done" | "failed";
+  /** Stopping lasts until the Mac notices. Stopped is how it ended, because the owner asked. */
+  state: "queued" | "running" | "done" | "failed" | "stopping" | "stopped";
   done: number;
   total: number;
   message: string;
