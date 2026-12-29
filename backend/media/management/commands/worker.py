@@ -33,7 +33,9 @@ def run(job):
         return result
     if job.kind == "erase":
         return space.erase(job.trip, job.params["ids"], progress)
-    return {"finish": finish.finish, "upload": google.upload, Job.PARTS: parts.find, "check": space.check}[job.kind](job.trip, progress)
+    if job.kind == "finish":
+        return finish.finish(job.trip, progress, job.params.get("by"))
+    return {"upload": google.upload, Job.PARTS: parts.find, "check": space.check}[job.kind](job.trip, progress)
 
 
 def next_job():

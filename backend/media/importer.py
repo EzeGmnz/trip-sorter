@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 
-from . import files, helper
+from . import files, helper, titles
 from .auth import UserError
 from .models import Media, Source
 
@@ -164,6 +164,11 @@ class Importer:
 
     def save(self, item):
         kind = files.kind_of(item.name)
+        if self.source.kind in (Source.FOLDER, Source.TAKEOUT) and item.name.lower().endswith((".jpg", ".jpeg")):
+            with item.opener() as stream:
+                if titles.marked(stream.read(titles.HEAD)):
+                    # The app made it for an album, so it isn't anybody's photo.
+                    return
         if self.source.managed:
             folder = files.originals_dir(self.trip, kind)
             with item.opener() as stream:
