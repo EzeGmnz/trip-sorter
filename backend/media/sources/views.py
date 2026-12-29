@@ -7,6 +7,7 @@ from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 
 from .. import importer, system
+from ..assistant.look import plain
 from ..auth import UserError, api
 from ..models import Job, Person, Source, Trip
 from . import get, offered
@@ -116,7 +117,12 @@ def send(request, trip_id):
     trip = get_object_or_404(Trip, id=trip_id)
     (label, made), phone = sender(request, trip), get(Source.PHONE)
     phone.welcome(trip, label, made)
-    return {"trip": trip.name, "piece": PIECE, **phone.offer(trip, label, list(request.data.get("files", []))[:200])}
+    answer = phone.offer(trip, label, list(request.data.get("files", []))[:200])
+    for f in answer["files"].values():
+        if f.get("problem"):
+            # It can name a folder on the Mac, and this phone may be anyone's.
+            f["problem"] = plain(f["problem"])
+    return {"trip": trip.name, "piece": PIECE, **answer}
 
 
 def piece(request, trip_id, key):
