@@ -646,6 +646,9 @@ def run(source, progress, only=None, away=False):
     imp.problems = shorten(imp.problems)
     source.skipped = imp.problems
     source.save()
+    if imp.only_away:
+        from . import away as away_files
+        away_files.let_go(source.trip)
     if isinstance(ended, stop.Stopped):
         # Looking at what phones left out would only make someone wait who wants something else to happen.
         return imp.told()

@@ -256,7 +256,7 @@ def told(archive, all_):
     roles = set(archive.files.filter(named=True).values_list("role", flat=True).distinct())
     return {"id": archive.id, "drive": archive.drive, "name": d["name"] if d else archive.name, "folder": archive.folder, "connected": bool(d), "whole": archive.whole,
             "files": archive.files.filter(named=True).exclude(role=LIST).count(), "originals": bool(roles & {ORIGINAL, BESIDE}),
-            "archived_at": archive.archived_at and archive.archived_at.isoformat(), "checked_at": archive.checked_at and archive.checked_at.isoformat(), "problems": archive.problems, "damage": archive.damage, "away": away.told(archive)}
+            "archived_at": archive.archived_at and archive.archived_at.isoformat(), "checked_at": archive.checked_at and archive.checked_at.isoformat(), "problems": archive.problems, "damage": archive.damage, "away": away.told(archive, bool(d))}
 
 
 def connected(archive):

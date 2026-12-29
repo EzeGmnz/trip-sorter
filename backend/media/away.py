@@ -71,15 +71,38 @@ def all_here(rows):
         raise UserError(f"{n:,} {'file' if n == 1 else 'files'} of this trip {'is' if n == 1 else 'are'} {where(rows)}")
 
 
-def before_finish(trip, live, votes):
-    """Everything that's kept has to be here to make the folders. A photo that's a No by now can stay on its drive, so a drive that's lost doesn't stop
-    everything for good. What was in Album for it isn't needed anymore."""
+def made(trip):
+    """The sums of everything the app ever made for this trip."""
+    return {c["sha256"] for d in finish.finishes(trip).values_list("details", flat=True) for c in d["created"]}
+
+
+def made_again(trip):
+    """The app's own copies in Album that aren't needed from a drive, because their originals are here and finishing makes them again. As ids of rows."""
+    rows, known = trip.away.filter(gone=True, copy__role=ALBUM).exclude(media__state=Media.AWAY).select_related("copy", "media"), made(trip)
+    return [r.id for r in rows if r.copy.sha256 in known and (not r.media or os.path.exists(r.media.path))]
+
+
+def still_needed(trip, live, votes):
+    """What finishing needs from a drive. A photo that's a No by now can stay there, so a drive that's lost doesn't stop everything for good. What was in
+    Album for it isn't needed anymore."""
     no = [m.id for m in live if m.state == Media.AWAY and votes.get(m.still_id or m.id) == Vote.REJECT]
-    rows = trip.away.exclude(media__in=no)
+    rows = trip.away.exclude(media__in=no).exclude(id__in=made_again(trip))
     # A title picture alone is only made again.
-    if not no or rows.exclude(media=None).exists():
-        all_here(rows)
+    return rows if not no or rows.exclude(media=None).exists() else rows.none()
+
+
+def before_finish(trip, live, votes):
+    """Everything that's kept has to be here to make the folders."""
+    all_here(still_needed(trip, live, votes))
     trip.away.filter(copy__role=ALBUM).delete()
+
+
+def let_go(trip):
+    """Once nothing is needed from a drive anymore, what was in Album is only made again. It isn't there until then, so the trip isn't finished now, and an
+    upload can't take those photos out of the album in Google."""
+    if not still_needed(trip, trip.media.filter(state=Media.AWAY), choices.decided(trip)).exists() and trip.away.filter(id__in=made_again(trip)).delete()[0]:
+        trip.finished_at = trip.album_verified_at = None
+        trip.save(update_fields=["finished_at", "album_verified_at"])
 
 
 # Finding out what may go
@@ -525,8 +548,7 @@ def bring_back(trip, progress, archive_id):
 
 
 def fetch(trip, a, held, rows, progress, out, problems):
-    home, users = held.path / a.folder, InUse()
-    made = {c["sha256"] for d in finish.finishes(trip).values_list("details", flat=True) for c in d["created"]}
+    home, users, known = held.path / a.folder, InUse(), made(trip)
     for n, r in enumerate(rows):
         stop.check()
         progress(n, len(rows), Path(r.path).name)
@@ -543,7 +565,7 @@ def fetch(trip, a, held, rows, progress, out, problems):
             held.there()
             why = "It isn't on the drive anymore" if isinstance(e, FileNotFoundError) else (e.strerror if isinstance(e, OSError) else "") or str(e) or type(e).__name__
             if r.copy.role == ALBUM and isinstance(e, (UserError, FileNotFoundError)):
-                if r.copy.sha256 in made:
+                if r.copy.sha256 in known:
                     # Finishing again makes it from its original, so nobody has to wait for this one.
                     r.delete()
                 else:
@@ -554,10 +576,14 @@ def fetch(trip, a, held, rows, progress, out, problems):
             problems.append({"file": Path(r.path).name, "problem": why})
 
 
-def lost(archive):
-    """Edited files of Album that the last try couldn't bring back from this drive."""
+def lost(archive, connected):
+    """Edited files of Album that the last try couldn't bring back from this drive. While it isn't connected, all of those whose photo is here."""
     job = archive.trip.jobs.filter(kind="bring-back", state=Job.DONE, params__archive=archive.id).order_by("-id").first()
-    return archive.trip.away.filter(copy__archive=archive, copy__role=ALBUM, id__in=(job.result or {}).get("lost", []) if job else [])
+    rows, ids = archive.trip.away.filter(copy__archive=archive, copy__role=ALBUM), set((job.result or {}).get("lost", []) if job else [])
+    if not connected and (here := rows.filter(gone=True).exclude(media__state=Media.AWAY)).exists():
+        known = made(archive.trip)
+        ids |= {i for i, sha in here.values_list("id", "copy__sha256") if sha not in known}
+    return rows.filter(id__in=ids)
 
 
 def copy_back(row, home, held, users):
@@ -603,10 +629,10 @@ def to_linked(stream, path, exact, names):
 
 # For the page
 
-def told(a):
+def told(a, connected):
     """What's only on this archive's drive."""
     rows = a.trip.away.filter(copy__archive=a, gone=True)
-    return {"files": rows.count(), "bytes": rows.aggregate(size=Sum("copy__size"))["size"] or 0, "lost": lost(a).count()}
+    return {"files": rows.count(), "bytes": rows.aggregate(size=Sum("copy__size"))["size"] or 0, "lost": lost(a, connected).count()}
 
 
 def offered(trip):

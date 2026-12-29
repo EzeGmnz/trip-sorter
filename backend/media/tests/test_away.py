@@ -19,6 +19,7 @@ from media.system import linux
 
 from .base import quiet, write_jpeg, write_nef
 from .images import DriveTest
+from .test_google import FakeGoogle
 
 HOME = "Trip archive/Lisbon"
 
@@ -516,15 +517,98 @@ class AwayTest(AwayCase):
         self.assertEqual(self.ask(action="instead").status_code, 200)
         job = self.imported()
         self.assertEqual((job.result["restored"], job.result["added"], self.trip.media.count()), (2, 0, count))
-        # Its originals are the very same again, with the file next to one of them, and only what's in Album is still on the drive.
+        # Its originals are the very same again, with the file next to one of them. What was in Album is only made again, so nobody needs the drive for it.
         self.assertEqual({n: b for n, b in self.here().items() if n.startswith("Originals") and "NEW" not in n and n in before}, {n: b for n, b in before.items() if n.startswith("Originals")})
-        self.assertEqual({r.copy.role for r in self.trip.away.all()}, {"album"})
-        self.assertFalse(self.trip.media.filter(state=Media.AWAY).exists())
+        self.assertFalse(self.trip.away.exists() or self.trip.media.filter(state=Media.AWAY).exists())
         self.assertIsNone(away.offered(self.trip))
+        # Until it is, uploading would take those photos out of the album in Google.
+        self.trip.refresh_from_db()
+        self.assertEqual((self.trip.finished_at, self.trip.album_verified_at), (None, None))
+        with self.assertRaisesRegex(UserError, "Finish the trip"):
+            google.upload(self.trip, quiet)
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        self.assertEqual({n: b for n, b in self.here().items() if n in before}, before)
         self.disk.plug_in()
         self.asked_again()
-        self.assertEqual((away.bring_back(self.trip, quiet, a)["problems"], self.trip.away.count()), ([], 0))
-        self.assertEqual({n: b for n, b in self.here().items() if n in before}, before)
+
+    def test_the_drive_is_lost_for_good(self):
+        """Photos from the card, finishing, undoing and finishing again, uploading and then freeing the card, all without the drive."""
+        for p in (mock.patch("media.google.send", FakeGoogle()), mock.patch("media.google.time.sleep")):
+            p.start()
+            self.addCleanup(p.stop)
+        google.store("google-app.json", {"client_id": "id", "client_secret": "s"})
+        google.store("google-login.json", {"refresh_token": "r"})
+        album = lambda: {n: b for n, b in self.here().items() if not n.startswith("Originals") and b != b"edited"}  # noqa: E731
+        edited = files.photo_dir(self.trip) / "Album/DSC_0001.jpg"
+        before = album()
+        edited.write_bytes(b"edited")
+        a = self.archive()
+        self.remove(a)
+        self.disk.pull_out()
+        self.again(away=True)
+        # The one that was edited can't be made again, so the owner has to say that it's lost. Until then the page still shows what's on the drive.
+        self.trip.refresh_from_db()
+        self.assertTrue(self.trip.finished_at)
+        with self.assertRaisesRegex(UserError, "1 file of this trip is only on"):
+            finish.finish(self.trip, quiet)
+        mine, = self.client.get(f"/api/trips/{self.trip.id}/archive").json()["archives"]
+        self.assertEqual((mine["connected"], mine["away"]["lost"], mine["away"]["files"]), (False, 1, 2))
+        self.assertEqual(self.ask(action="without", archive=a).status_code, 200)
+        self.trip.refresh_from_db()
+        self.assertEqual((self.trip.finished_at, self.trip.away.count()), (None, 0))
+        for step in (finish.finish, None, finish.finish):
+            self.trip.refresh_from_db()
+            out = step(self.trip, quiet) if step else finish.undo_last(self.trip)
+            self.assertEqual((out.get("problems", []), self.trip.away.count()), ([], 0))
+            self.assertEqual({n for n in album() if n.startswith("Album")}, {n for n in before if n.startswith("Album")} if step else set())
+        self.vote(["share", "album", "reject", "album", "album"])
+        self.trip.refresh_from_db()
+        finish.finish(self.trip, quiet)
+        self.trip.refresh_from_db()
+        self.assertEqual(google.upload(self.trip, quiet)["problems"], [])
+        self.trip.refresh_from_db()
+        found = space.check(self.trip, quiet)
+        ids = [int(i) for i in found["files"]]
+        self.assertGreaterEqual(len(ids), 3)
+        space.erase(self.trip, found["files"], quiet)
+        self.assertEqual(self.trip.media.filter(id__in=ids, source_deleted_at=None).count(), 0)
+        self.disk.plug_in()
+        self.asked_again()
+
+    def test_the_drive_is_lost_and_the_card_has_only_some(self):
+        """Then the rest is still offered, until the owner says No to it."""
+        a = self.archive()
+        self.remove(a)
+        self.disk.pull_out()
+        (self.card / "DCIM/DSC_0001.NEF").unlink()
+        self.assertEqual(self.again(away=True)["restored"], 1)
+        self.trip.refresh_from_db()
+        self.assertTrue(self.trip.finished_at)
+        with self.assertRaisesRegex(UserError, "of this trip are only on"):
+            finish.finish(self.trip, quiet)
+        self.vote(["share", "reject", "reject", "album"])
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        self.assertEqual({r.media.filename for r in self.trip.away.all()}, {"DSC_0001.NEF"})
+        self.disk.plug_in()
+        self.asked_again()
+
+    def test_a_copy_in_album_is_only_let_go_with_its_original_here(self):
+        a = self.archive()
+        self.remove(a)
+        self.disk.pull_out()
+        self.again(away=True)
+        self.disk.plug_in()
+        self.asked_again()
+        # As after a phone sent one: it's here, but its row stayed.
+        m = self.trip.media.get(filename="DSC_0001.NEF")
+        row = Away.objects.create(trip=self.trip, media=m, gone=True, path=str(files.photo_dir(self.trip) / "Album/DSC_0001.jpg"), changed=1, copy=Archived.objects.get(archive=a, role="album", path__endswith="DSC_0001.jpg"))
+        self.assertEqual(away.made_again(self.trip), [row.id])
+        Path(m.path).rename(self.root / "aside.NEF")
+        self.assertEqual(away.made_again(self.trip), [])
+        with self.assertRaisesRegex(UserError, "1 file of this trip"):
+            finish.finish(self.trip, quiet)
+        (self.root / "aside.NEF").rename(m.path)
+        self.assertEqual((finish.finish(self.trip, quiet)["problems"], self.trip.away.count()), ([], 0))
 
     def imported(self):
         """The last import, once it's done."""

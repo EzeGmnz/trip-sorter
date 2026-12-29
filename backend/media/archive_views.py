@@ -49,7 +49,8 @@ def archives(request, trip_id):
         return queue(t, "remove-check", archive=a.id, linked=data.get("linked") is True)
     if action == "without":
         # Only what the app knows of it. The drive and the Trash keep whatever they have.
-        away.lost(a).delete()
+        away.lost(a, any(d["id"] == a.drive for d in drives.found())).delete()
+        away.let_go(t)
         return {"ok": True}
     if action == "back":
         return queue(t, "bring-back", archive=a.id)
