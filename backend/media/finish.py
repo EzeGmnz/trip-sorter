@@ -3,17 +3,20 @@
 Album can be divided into numbered folders, one for each part of the trip or each day, that start with a title picture.
 """
 import csv
+import hashlib
 import json
 import os
+import shutil
 import unicodedata
 from bisect import bisect_left
 from collections import Counter
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, choices, files, formats, helper, titles, video
+from . import analysis, choices, files, formats, helper, looks, titles, video
 from . import parts as splitting
 from .auth import UserError
 from .models import Action, Media, Source, Vote
@@ -23,6 +26,8 @@ PARTS, DAYS = "parts", "days"
 DIVISIONS = ("", PARTS, DAYS)
 # A file on its way into a folder. It only gets its own name once it's in the log.
 MAKING = ".making"
+# Part of what every file is made from. It goes up when the app starts making the same file differently.
+RECIPE = 1
 
 
 def outcome(m, choice):
@@ -33,7 +38,7 @@ def outcome(m, choice):
 
 
 def made_from(trip):
-    """The choice, rotation and picked frame each photo had when the folders were made, or None when that isn't known."""
+    """The choice, rotation, picked frame and look each photo had when the folders were made, or None when that isn't known."""
     action = trip.finished_at and trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
     return action.details.get("used") if action else None
 
@@ -70,28 +75,35 @@ def save_jpeg(im, m, out, place, quality=93):
     os.rename(part, out)
 
 
-def share_video(m, out):
-    """A copy without the location, at the original quality when it plays everywhere. HDR, log and editing formats get normal colors."""
+def share_video(m, out, album=None):
+    """A copy without the location, at the original quality when it plays everywhere. HDR, log and editing formats get normal colors.
+
+    `album` is the copy that was just made with the same look. It's used again, because encoding a video takes the longest of all.
+    """
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(f".{out.stem}.part.mov")
     part.unlink(missing_ok=True)
+    look = looks.for_video(m)
     try:
-        if formats.shares(m.path):
+        if look and album:
+            helper.run("video-share", album, part)
+        elif not look and formats.shares(m.path):
             helper.run("video-share", m.path, part)
         else:
-            video.convert(m.path, part, private=True)
+            video.convert(m.path, part, private=True, look=look)
         os.rename(part, out)
     finally:
         part.unlink(missing_ok=True)
 
 
 def album_video(m, out):
-    """A video that Google Photos can't take as it is, as one that it can."""
+    """A video with a look, or one that Google Photos can't take as it is, as one that it can."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    part = out.with_name(f".{out.stem}.part.mp4")
+    part = out.with_name(f".{out.stem}.part{out.suffix}")
     part.unlink(missing_ok=True)
+    look = looks.for_video(m)
     try:
-        video.convert(m.path, part, private=False, created=m.taken_at)
+        video.convert(m.path, part, private=False, created=m.taken_at, look=look, place=(m.latitude, m.longitude) if look and m.latitude is not None else None)
         os.utime(part, (m.taken_at.timestamp(),) * 2)
         os.rename(part, out)
     finally:
@@ -101,6 +113,12 @@ def album_video(m, out):
 def upright(m):
     with analysis.open_full(m) as im:
         return files.rotated(files.to_srgb(im), m.orientation)
+
+
+def recipe(m, what, *more):
+    """Names everything a file is made from. As long as that stays the same, the file is right and isn't made again."""
+    details = [RECIPE, what, m.sha256, m.orientation, m.frame, m.frame is not None and m.clip.sha256, looks.key(m), str(m.taken_at), m.camera, m.iso, m.latitude, m.longitude, *more]
+    return hashlib.sha256(json.dumps(details).encode()).hexdigest()
 
 
 def crop_box(width, height, target, boxes):
@@ -143,8 +161,8 @@ def division(trip):
 
 
 def copied(m, choice):
-    """Whether a photo gets a file in Album. One that came from Google Photos is already there, unless it's shared or has another frame."""
-    return choice == Vote.SHARE or m.source.kind not in (Source.TAKEOUT, Source.GOOGLE) or m.frame is not None
+    """Whether a photo gets a file in Album. One that came from Google Photos is already there, unless it's shared or has another frame or a look."""
+    return choice == Vote.SHARE or m.source.kind not in (Source.TAKEOUT, Source.GOOGLE) or m.frame is not None or looks.used(m) is not None
 
 
 def sections(trip, photos, by):
@@ -173,7 +191,7 @@ def sections(trip, photos, by):
 def divisions(trip):
     """What the album would be divided into, for the owner to choose, and whether the folders still match the parts."""
     votes, by = choices.decided(trip), division(trip)
-    photos = [m for m in trip.media.select_related("source").defer("fingerprint").exclude(state=Media.TRASHED)
+    photos = [m for m in trip.media.select_related("source", "lut").defer("fingerprint").exclude(state=Media.TRASHED)
               if not m.still_id and votes.get(m.id) in choices.KEPT and not m.error and copied(m, votes[m.id])]
     plan = {way: sections(trip, photos, way) for way in (PARTS, DAYS)}
     action = finishes(trip).filter(undone_at=None).first() if trip.finished_at else None
@@ -269,7 +287,7 @@ def finish(trip, progress, by=None):
     votes = choices.decided(trip)
 
     def load():
-        live = list(trip.media.select_related("source").exclude(state=Media.TRASHED))
+        live = list(trip.media.select_related("source", "lut").exclude(state=Media.TRASHED))
         return live, [m for m in live if not m.still_id and votes.get(m.id) in (Vote.SHARE, Vote.ALBUM) and not m.error]
 
     live, chosen = load()
@@ -278,8 +296,12 @@ def finish(trip, progress, by=None):
     missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists()]
     if missing:
         raise UserError(f"{len(missing)} originals aren't available, starting with {missing[0]}. Reconnect the drive and try again.")
-    # Start clean, so changed votes bring photos back from Rejects.
-    undo_last(trip)
+    # A look that can't be opened stops it here, while the folders are still as they were.
+    for lut, strength in {looks.used(m) for m in chosen} - {None}:
+        looks.open_look(lut, strength)
+    # Start clean, so changed votes bring photos back from Rejects. Files that would come out the same are set aside and put back.
+    aside = {}
+    undo_last(trip, aside)
     live, chosen = load()
     names, base = output_names(trip, chosen), files.photo_dir(trip)
     album, feed, stories, review = base / "Album", base / "Share" / "Feed", base / "Share" / "Stories", base / "Review"
@@ -295,7 +317,7 @@ def finish(trip, progress, by=None):
     action = Action.objects.create(trip=trip, kind="finish", details={
         "by": by, "sections": [{k: s[k] for k in ("key", "title", "folder", "picture", "ids")} for s in plan],
         "folders": [str(album / s["folder"]) for s in plan if not (album / s["folder"]).exists()], "carried": [],
-        "moves": [], "created": [], "names": {str(m.id): names[m.id] for m in chosen}, "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame] for m in live}})
+        "moves": [], "created": [], "names": {str(m.id): names[m.id] for m in chosen}, "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame, looks.key(m)] for m in live}})
     parts = dict(trip.parts.values_list("id", "name"))
     moves, created, rows, in_google, problems = action.details["moves"], action.details["created"], [], [], []
 
@@ -314,24 +336,29 @@ def finish(trip, progress, by=None):
             os.rename(old, path)
             del left[old]
 
-    def make(path, write, title=None):
-        """Write a file unless an edited version from an earlier finish is already there."""
+    def make(path, write, title=None, **known):
+        """Write a file unless an edited version from an earlier finish is already there. `known` is what the log keeps about it, like what it's made from."""
         if left and path.is_relative_to(album):
             carry(path, title)
         if not path.exists():
             temp = path.with_name(MAKING + path.suffix)
             temp.unlink(missing_ok=True)
-            write(temp)
+            old = aside.pop(known.get("of"), None)
+            if old and files.hash_file(old["path"]) == old["sha256"]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(old["path"], temp)
+            else:
+                write(temp)
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written.
-            created.append({"path": str(path), "sha256": files.hash_file(temp), **({} if title is None else {"title": title})})
+            created.append({"path": str(path), "sha256": files.hash_file(temp), **({} if title is None else {"title": title}), **known})
             action.save()
             os.rename(temp, path)
         return str(path)
 
-    def put(m, name, write):
+    def put(m, name, write, of):
         """Put a photo in the album, in its section if there are any. The first one brings the title picture."""
         s = section_of.get(m.id)
-        out = make((album / s["folder"] if s else album) / name, write)
+        out = make((album / s["folder"] if s else album) / name, write, of=recipe(m, of))
         if not s:
             return out
         if s["key"] not in titled:
@@ -351,32 +378,37 @@ def finish(trip, progress, by=None):
             progress(n, total, m.filename)
             share, name = votes[m.id] == Vote.SHARE, names[m.id]
             row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation, "part": parts.get(m.part_id, ""),
-                   "share": share, "album_file": "", "feed_file": "", "story_file": "", "note": ""}
+                   "share": share, "look": looks.in_words(m), "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
-                ext = formats.travels(m.path, m.kind)
-                same = bool(ext) and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
-                image = None if m.kind == Media.VIDEO or (same and not share) else upright(m)
+                ext, look = formats.travels(m.path, m.kind), looks.used(m)
+                same = bool(ext) and not look and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
+                # Only opened if a file has to be made from it.
+                image = cache(lambda: looks.on_photo(upright(m), m))
                 if not copied(m, votes[m.id]):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
                 elif same:
-                    row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p))
+                    row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p), "copy")
                 elif m.kind == Media.VIDEO:
-                    row["album_file"] = put(m, f"{name}.mp4", lambda p: album_video(m, p))
+                    # In a MOV the place it was taken stays readable.
+                    row["album_file"] = put(m, name + (".mov" if look else ".mp4"), lambda p: album_video(m, p), "album")
                 else:
-                    row["album_file"] = put(m, f"{name}.jpg", lambda p: save_jpeg(image, m, p, place=True))
+                    row["album_file"] = put(m, f"{name}.jpg", lambda p: save_jpeg(image(), m, p, place=True), "album")
                 if share and m.kind == Media.VIDEO:
                     folder = stories if m.height > m.width else feed
-                    row["story_file" if folder == stories else "feed_file"] = make(folder / f"{name}.mov", lambda p: share_video(m, p))
+                    # Only if it was made just now. One the owner edited isn't in the log.
+                    fresh = look and next((c["path"] for c in created if c["path"] == row["album_file"]), None)
+                    row["story_file" if folder == stories else "feed_file"] = make(folder / f"{name}.mov", lambda p: share_video(m, p, fresh), of=recipe(m, "share"))
                     row["note"] = "Not cropped"
                 elif share:
-                    notes = []
+                    notes, boxes = [], m.faces or ([m.focus] if m.focus else [])
                     for key, folder, size in (("feed_file", feed, FEED), ("story_file", stories, STORY)):
-                        box, cut = crop_box(*image.size, size, m.faces or ([m.focus] if m.focus else []))
+                        of = recipe(m, key, boxes)
+                        cut = aside[of]["cut"] if of in aside else crop_box(*image().size, size, boxes)[1]
                         if cut:
                             notes.append(f"check {'feed' if key == 'feed_file' else 'story'} crop")
-                        row[key] = make(folder / f"{name}.jpg", lambda p, box=box, size=size: save_jpeg(
-                            image.resize(size, Image.Resampling.LANCZOS, box=box), m, p, place=False))
+                        row[key] = make(folder / f"{name}.jpg", lambda p, size=size: save_jpeg(
+                            image().resize(size, Image.Resampling.LANCZOS, box=crop_box(*image().size, size, boxes)[0]), m, p, place=False), of=of, cut=cut)
                     row["note"] = ", ".join(notes)
             except Exception as e:
                 problems.append({"file": m.filename, "problem": str(e) or type(e).__name__})
@@ -401,6 +433,9 @@ def finish(trip, progress, by=None):
         write_lists(trip, review, rows, in_google, created, record)
     finally:
         action.save()
+        # Whatever's still aside isn't part of the folders any more.
+        shutil.rmtree(base / MAKING, ignore_errors=True)
+        looks.every_color.cache_clear()
     tidy(trip)
     trip.finished_at, trip.album_verified_at = datetime.now(), None
     trip.save(update_fields=["finished_at", "album_verified_at"])
@@ -428,8 +463,14 @@ def write_lists(trip, review, rows, in_google, created, record):
     record(review / "Picks.csv")
 
 
-def undo_last(trip):
-    """Put rejects back and remove files the app made, keeping any that were edited since."""
+def undo_last(trip, aside=None):
+    """Put rejects back and remove files the app made, keeping any that were edited since.
+
+    With `aside`, those go in a hidden folder instead and are listed there by what they're made from, so finishing again can put them back.
+    """
+    spare = files.photo_dir(trip) / MAKING
+    # Left by an interruption. Only unedited files the app made are ever in it.
+    shutil.rmtree(spare, ignore_errors=True)
     action = trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
     if not action:
         return None
@@ -454,7 +495,12 @@ def undo_last(trip):
         p = Path(c["path"])
         if p.exists():
             if files.hash_file(p) == c["sha256"]:
-                p.unlink()
+                if aside is not None and c.get("of") and c["of"] not in aside:
+                    spare.mkdir(exist_ok=True)
+                    aside[c["of"]] = {**c, "path": str(spare / c["of"])}
+                    os.rename(p, spare / c["of"])
+                else:
+                    p.unlink()
             else:
                 kept.append(str(p))
         elif c.get("title") is None and p.is_relative_to(album):

@@ -21,6 +21,18 @@ class PairCode(models.Model):
     expires_at = models.DateTimeField()
 
 
+class Lut(models.Model):
+    """A look the owner loaded, from a .cube file. The app keeps its own copy, named by its sum."""
+    name = models.CharField(max_length=80)
+    sha256 = models.CharField(max_length=64, unique=True)
+    # The name of the file it came from.
+    file = models.CharField(max_length=255)
+    # What it's made for, as in `cube.TAKES`. Empty until the owner says, when the file doesn't. And the words in the file about it.
+    takes = models.CharField(max_length=10, blank=True)
+    said = models.CharField(max_length=300, blank=True)
+    size = models.CharField(max_length=20)
+
+
 class Trip(models.Model):
     EVERYONE, SPLIT = "everyone", "split"
     name = models.CharField(max_length=120, unique=True)
@@ -41,6 +53,9 @@ class Trip(models.Model):
     google_album_id = models.CharField(max_length=200, blank=True)
     google_album_url = models.URLField(max_length=500, blank=True)
     album_verified_at = models.DateTimeField(null=True, blank=True)
+    # The look its copies get, and how strongly, from 0 to 100. None until the owner picks one.
+    lut = models.ForeignKey(Lut, models.SET_NULL, null=True, blank=True, related_name="trips")
+    lut_strength = models.IntegerField(default=100)
 
 
 class Source(models.Model):
@@ -114,6 +129,12 @@ class Media(models.Model):
     fingerprint = models.BinaryField(null=True, blank=True)
     version = models.IntegerField(default=0)
     source_deleted_at = models.DateTimeField(null=True, blank=True)
+    # The owner picked a look for this one, or none, whatever the trip has.
+    lut_own = models.BooleanField(default=False)
+    lut = models.ForeignKey(Lut, models.SET_NULL, null=True, blank=True, related_name="media")
+    lut_strength = models.IntegerField(default=100)
+    # The kind of log a video is in, as `formats.video_look` says. Nothing when nobody looked yet.
+    log = models.CharField(max_length=10, null=True, blank=True)
     # The trip's revision when anything about this last changed.
     changed = models.IntegerField(default=0)
 

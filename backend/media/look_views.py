@@ -1,0 +1,63 @@
+"""What the app asks about looks. Only the owner sees and chooses them."""
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+
+from . import looks, system
+from .auth import UserError, api
+from .models import Lut, Media, Trip
+
+
+@api("GET", "POST", owner=True)
+def every(request):
+    """The looks the owner has and the ones found nearby, and loading, naming, correcting and removing them."""
+    problems, added = [], None
+    if request.method == "POST":
+        action, lut = request.data.get("action"), None
+        if action in ("name", "takes", "remove"):
+            lut = get_object_or_404(Lut, id=int(request.data["id"]))
+        if action == "add":
+            added = looks.add(str(request.data.get("path", ""))).id
+        elif action == "pick":
+            path = system.choose("look")
+            # A server has one folder to load from, and nobody at it to pick a file.
+            if path and path.lower().endswith(".cube"):
+                added = looks.add(path).id
+            elif path:
+                _, problems = looks.add_all(path)
+        elif action == "folder":
+            path = system.choose("looks")
+            if path:
+                _, problems = looks.add_all(path)
+        elif action == "name":
+            looks.rename(lut, request.data.get("name", ""))
+        elif action == "takes":
+            looks.correct(lut, request.data.get("takes"))
+        elif action == "remove":
+            looks.remove(lut)
+        else:
+            raise UserError("Unknown action")
+    return {"looks": looks.listed(), "nearby": looks.nearby(), "problems": problems, "added": added}
+
+
+@api("POST", owner=True)
+def choose(request, trip_id):
+    """The look for a trip, or for some photos in it. No look is null, and `follow` gives photos what the trip has."""
+    t, data = get_object_or_404(Trip, id=trip_id), request.data
+    lut = get_object_or_404(Lut, id=int(data["look"])) if data.get("look") else None
+    ids = [int(i) for i in data["ids"][:5000]] if "ids" in data else None
+    return {"left": looks.choose(t, lut, data.get("strength", 100), ids, bool(data.get("follow")))}
+
+
+def picture(request, media_id, look_id, small):
+    """A photo with a look at full strength, for the owner to try. The app shows other strengths by laying it over the one without."""
+    if not request.person or request.person.role != request.person.OWNER:
+        return HttpResponse(status=404)
+    m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED), id=media_id, analyzed=True, error="")
+    lut = get_object_or_404(Lut, id=look_id) if look_id else None
+    if lut and looks.why_not(lut, m):
+        return HttpResponse(status=404)
+    try:
+        data = looks.try_on(m, lut, small)
+    except (OSError, UserError):
+        return HttpResponse(status=404)
+    return HttpResponse(data, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})

@@ -42,17 +42,28 @@ def by_mac(path):
     return system.MAC and not formats.video_look(path).log
 
 
-def convert(path, out, private, created=None):
-    """A full-size copy that plays everywhere. A private one has normal colors and says nothing about where or when. The other keeps HDR if macOS makes it."""
+def convert(path, out, private, created=None, look=None, place=None):
+    """A full-size copy that plays everywhere. A private one has normal colors and says nothing about where or when. The other keeps HDR if macOS makes it.
+
+    With a look it always has normal colors, and only FFmpeg makes it.
+    """
     formats.whole(path)
-    if by_mac(path):
+    if by_mac(path) and not look:
         try:
             helper.run("video-convert", path, out, "private" if private else "full")
             return
         except UserError:
             out.unlink(missing_ok=True)
     about = {} if private or not created else {"creation_time": created.astimezone().isoformat()}
-    ffmpeg("convert", path, out, json.dumps(about))
+    if place and not private:
+        about["location"] = "%+08.4f%+09.4f/" % place
+    ffmpeg("convert", path, out, json.dumps({"about": about, "look": look}))
+
+
+def frame(path, out, share):
+    """Saves one frame with its values as they're stored, for trying looks on. Returns how it holds its colors."""
+    formats.whole(path)
+    return ffmpeg("frame", path, out, share)
 
 
 def ffmpeg(*args):
