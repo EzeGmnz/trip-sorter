@@ -10,7 +10,7 @@ from django.core import signing
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 
-from . import choices, files, finish, google, helper
+from . import away, choices, files, finish, google, helper
 from .auth import UserError
 from .inuse import InUse
 from .models import Action, Media, Source, Trip, Vote
@@ -205,6 +205,8 @@ def lock(trip):
     again = "Finish again and upload the album, then the camera can be freed."
     if finish.made_from(trip) is None:
         return f"The app doesn't know which photos were there when the trip was finished. {again}"
+    if rows := trip.away.filter(gone=True):
+        return f"This Mac's copies are {away.where(rows)} The camera is only freed after comparing it with them here."
     missing = without_copy(trip)
     if broken := [m for m in missing if m.error]:
         return f"{broken[0].filename} is chosen for the album but can't be opened, so Google Photos has no copy of it. The camera may have the only good one. Change its choice first."

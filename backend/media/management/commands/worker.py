@@ -5,7 +5,7 @@ import traceback
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from media import analysis, archive, faces, files, finish, google, helper, importer, parts, sources, space, stop
+from media import analysis, archive, away, faces, files, finish, google, helper, importer, parts, sources, space, stop
 from media.auth import UserError
 from media.models import Job, Media, Source, Trip
 
@@ -46,7 +46,11 @@ def run(job):
         with stop.watching(lambda: asked(job)):
             if job.kind == "archive":
                 return archive.archive(job.trip, progress, job.params["drive"], job.params["folder"], job.params["originals"])
-            return archive.check(job.trip, progress, job.params["archive"])
+            if job.kind == "remove-check":
+                return may_go(job, progress)
+            if job.kind == "remove":
+                return away.remove(job.trip, progress, job.params["archive"], job.trip.jobs.get(id=job.params["check"], kind="remove-check").params["units"])
+            return {"archive-check": archive.check, "bring-back": away.bring_back}[job.kind](job.trip, progress, job.params["archive"])
     if job.kind == "erase":
         return space.erase(job.trip, job.params["ids"], progress)
     if job.kind == "finish":
@@ -54,6 +58,14 @@ def run(job):
     if job.kind == "upload" and job.params.get("check"):
         return google.confirm(job.trip, progress)
     return {"upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
+
+
+def may_go(job, progress):
+    """Check what can go to the Trash. The list stays with the task, and the browser only gets a token that names it."""
+    out, units = away.check(job.trip, progress, job.params["archive"])
+    job.params = {**job.params, "units": units}
+    job.save(update_fields=["params"])
+    return {**out, "token": "" if out["stopped"] else away.sign(job.trip, job, 0)}
 
 
 def asked(job):
@@ -106,6 +118,8 @@ def recover():
                 prepare(job)
         for trip in Trip.objects.filter(actions__kind="trash").distinct():
             space.recover(trip)
+        for trip in Trip.objects.filter(away__isnull=False).distinct():
+            away.recover(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
             finish.settle(trip)
     Job.objects.filter(state=Job.STOPPING, kind__in=Job.ARCHIVING).update(state=Job.STOPPED)

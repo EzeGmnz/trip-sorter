@@ -18,7 +18,7 @@ from django.db import transaction
 from django.db.models import Count
 from PIL import Image
 
-from . import analysis, choices, cube, files, formats, system, video
+from . import analysis, away, choices, cube, files, formats, system, video
 from .auth import UserError
 from .models import Lut, Media, Trip
 
@@ -274,6 +274,7 @@ def stored_frame(m):
     home = analysis.folder(m.id)
     out = home / "tryon.npz"
     if not out.exists():
+        away.needed(m)
         part = home / f".tryon-{os.getpid()}-{id(m)}.npy"
         try:
             about = video.frame(m.path, part, FRAME)

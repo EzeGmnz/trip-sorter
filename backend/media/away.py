@@ -1,0 +1,482 @@
+"""Moves a finished trip's photos from this Mac to its Trash, once their copies on an external drive were read again, and brings them back.
+
+Afterwards the drive has the only original, so nothing here trusts what was true before. A file goes only while the drive is held open, right after
+both files were read and are the same, and only if no other photo of any trip uses it. Everything the drive doesn't have stays. One photo at a time,
+with the files next to it and a Live Photo's clip, or one file in Album. Each file is written down first (`Away`), and `recover` settles what an
+interruption left. Nothing on the drive is ever changed.
+"""
+import hashlib
+import os
+from pathlib import Path
+
+from django.core import signing
+from django.db import transaction
+from django.db.models import Sum
+
+from . import archive, choices, drives, files, finish, helper, importer, space, stop, system
+from .auth import UserError
+from .drives import Drive
+from .files import same
+from .inuse import InUse
+from .models import Archive, Archived, Away, Job, Media, Trip, Vote
+
+ALBUM, ORIGINAL, BESIDE = Archived.ALBUM, Archived.ORIGINAL, Archived.BESIDE
+STEPS, SALT = 3, "away"
+# How many files of a kind that stays are listed by name.
+NAMED = 50
+
+
+# What's away
+
+def names(rows):
+    """Which drives have these files, in words."""
+    return " and ".join(Archive.objects.filter(files__away__in=rows).order_by("id").values_list("name", flat=True).distinct())
+
+
+def where(rows):
+    return f"only on {names(rows)}. Connect it, then bring the photos back on the Finish page."
+
+
+def needed(m):
+    """Raises UserError when something needs the original of a photo that's only on a drive."""
+    if m.state == Media.AWAY:
+        raise UserError(f"The original is {where(m.away.all())}")
+
+
+def all_here(rows):
+    """Raises UserError while any of these files are only on a drive, before something that needs them or would take them for deleted ones."""
+    if n := rows.count():
+        raise UserError(f"{n:,} {'file' if n == 1 else 'files'} of this trip {'is' if n == 1 else 'are'} {where(rows)}")
+
+
+def before_finish(trip, live, votes):
+    """Everything that's kept has to be here to make the folders. A photo that's a No by now can stay on its drive, so a drive that's lost doesn't stop
+    everything for good. What was in Album for it isn't needed anymore."""
+    no = [m.id for m in live if m.state == Media.AWAY and votes.get(m.still_id or m.id) == Vote.REJECT]
+    rows = trip.away.exclude(media__in=no)
+    # A title picture alone is only made again.
+    if not no or rows.exclude(media=None).exists():
+        all_here(rows)
+    trip.away.filter(copy__role=ALBUM).delete()
+
+
+# Finding out what may go
+
+class Unit:
+    """What goes together or not at all: a photo with the files next to it and its clip, or one file in Album."""
+
+    def __init__(self, key, name):
+        self.key, self.name, self.wishes = key, name, []
+
+    @property
+    def size(self):
+        return sum(w.size for w in self.wishes)
+
+
+def why_stays(m):
+    """Why the files of a photo can't go, whatever is on the drive, or an empty string."""
+    if m.error:
+        return "It can't be opened, so nobody can say if this is the good copy"
+    if not m.managed:
+        # Files that are read where they are on this Mac's own disk belong here once `space.py` has its rule for them. Until then they all stay.
+        return f"It's read where it is, in {m.source.label}, so it isn't Trip Sorter's to move"
+    return ""
+
+
+def units(trip):
+    """(what could go, [what stays and why])"""
+    chosen, _ = archive.picks(trip)
+    photos = {m.id: m for m in chosen}
+    # The clip of a Live Photo goes with its photo.
+    of = {**{i: i for i in photos}, **{m.clip.id: m.id for m in chosen if hasattr(m, "clip")}}
+    out, stays = {}, left_behind(trip, photos)
+    for w in archive.wishes(trip, chosen, True):
+        if w.role == ALBUM:
+            if w.media is None and not w.title:
+                stays.append({"file": w.name, "problem": "It was put in Album by hand, so the app leaves it there"})
+                continue
+            key = f"album:{w.path}"
+        else:
+            key = f"photo:{of[w.media]}"
+            if photos[of[w.media]].state == Media.AWAY:
+                continue
+            if why := why_stays(photos[of[w.media]]):
+                if w.media in photos and w.role == ORIGINAL:
+                    stays.append({"file": photos[w.media].filename, "problem": why})
+                continue
+            if w.role == BESIDE and not w.look:
+                # It was gone from this Mac before, so there's nothing to move.
+                continue
+        out.setdefault(key, Unit(key, w.source.name)).wishes.append(w)
+    return list(out.values()), stays
+
+
+def left_behind(trip, picked):
+    """Photos that aren't archived, by the reason."""
+    votes, found = choices.decided(trip), {}
+    for i, name in trip.media.filter(still=None).exclude(state__in=[Media.TRASHED, Media.AWAY]).exclude(id__in=picked).values_list("id", "filename"):
+        why = {Vote.REJECT: "It's a reject, so it isn't on the drive", Vote.MAYBE: "It's marked not sure, so it isn't on the drive", None: "It isn't sorted yet"}.get(
+            votes.get(i), "It was chosen after the trip was finished")
+        found.setdefault(why, []).append(name)
+    out = []
+    for why, those in found.items():
+        out += [{"file": name, "problem": why} for name in those[:NAMED]]
+        if more := len(those) - NAMED:
+            out += [{"file": f"{more:,} more", "problem": why, "more": more}] if more > 0 else []
+    return out
+
+
+class Comparing:
+    """An archive on a drive that's held open, and what's on this Mac."""
+
+    def __init__(self, trip, a, held):
+        held.folder(a.folder, make=False)
+        self.trip, self.held, self.work, self.users = trip, held, archive.Copying(a, held), InUse()
+
+    def compare(self, unit):
+        """Read both copies of every file. Returns (why it stays, or an empty string, [(file, its copy on the drive, how both looked)])."""
+        out, copies = [], self.work.copies
+        try:
+            for w in unit.wishes:
+                self.held.there()
+                if not files.own(w.source):
+                    return f"{w.source.name} isn't there as a file of its own", []
+                me = None if w.role == ALBUM else w.media
+                if others := self.users.others(w.source, me):
+                    return f"{self.users.elsewhere(w.source, self.trip, me) or f'{len(others)} more in this trip'} uses {w.source.name} too", []
+                before = finish.look_of(w.source)
+                sha = files.hash_file(w.source)
+                if w.sha and w.sha != sha and w.role == ORIGINAL:
+                    return f"{w.source.name} isn't the file that was imported anymore", []
+                w.sha = sha
+                rows = copies.of(w)
+                if not rows:
+                    return f"{w.source.name} changed since it was archived, or wasn't archived yet. Archive again first", []
+                row = next((r for r in rows if self.work.state(r, read=True) == archive.SAME), None)
+                self.held.there()
+                if not row:
+                    return f"The copy of {w.source.name} on the drive is missing or different", []
+                copies.taken.add(row.id)
+                out.append((w, row, before, finish.look_of(self.work.home / row.path)))
+        except drives.Gone:
+            raise
+        except (OSError, UserError) as e:
+            self.held.there()
+            return (e.strerror if isinstance(e, OSError) else "") or str(e) or type(e).__name__, []
+        return "", out
+
+    def unchanged(self, found):
+        """Whether nobody wrote to either copy since they were read, and the one on the drive still is on it."""
+        try:
+            self.held.there()
+            return all(files.own(w.source) and finish.look_of(w.source) == here and finish.look_of(self.work.home / row.path) == there
+                       and self.held.holds(os.lstat(self.work.home / row.path)) for w, row, here, there in found)
+        except OSError:
+            return False
+
+
+def ready(trip, archive_id):
+    """(the archive, its drive) if this trip's files could go at all. Raises UserError otherwise."""
+    trip.refresh_from_db()
+    finish.on_its_own(trip)
+    if not trip.finished_at:
+        raise UserError("Finish the trip first")
+    a = trip.archives.get(id=archive_id)
+    if not a.archived_at or not a.originals:
+        raise UserError("Archive the album and the originals first")
+    # Also that it's an external one still, and not where the photos came from.
+    return a, drives.usable(trip, a.drive)
+
+
+def check(trip, progress, archive_id):
+    """Read everything here and on the drive, and say what may go and what stays. Moves nothing. Returns (what the owner hears, the units that may go)."""
+    recover(trip)
+    a, d = ready(trip, archive_id)
+    every, stays = units(trip)
+    good, size, count, out = [], 0, 0, {"stopped": False}
+    with Drive(d) as held:
+        look = opened(trip, a, held)
+        try:
+            for n, u in enumerate(every):
+                stop.check()
+                progress(n, len(every), u.name)
+                why, _ = look.compare(u)
+                if why:
+                    stays.append({"file": u.name, "problem": why})
+                else:
+                    good.append(u.key)
+                    size, count = size + u.size, count + len(u.wishes)
+        except stop.Stopped:
+            return {"stopped": True, "problems": [], "archive": a.id}, []
+    left = [{**p, "left": True} for p in stays]
+    return {**out, "files": count, "bytes": size, "problems": left, "archive": a.id}, good
+
+
+def opened(trip, a, held):
+    try:
+        return Comparing(trip, a, held)
+    except FileNotFoundError:
+        raise UserError(f"{a.folder} isn't on {held.name}. If you moved or renamed it, put it back, then try again.") from None
+
+
+# Three confirmations, like for a camera
+
+def digest(keys):
+    return hashlib.sha256("\n".join(sorted(keys)).encode()).hexdigest()
+
+
+def sign(trip, job, step):
+    """Names one check of one finish, and how often the owner said yes. What was found stays on this Mac, so nobody can hand in another list."""
+    return signing.dumps({"trip": trip.id, "check": job.id, "archive": job.params["archive"], "files": digest(job.params["units"]), "made": str(trip.finished_at), "step": step}, salt=SALT)
+
+
+def confirm(trip, token, answer):
+    """Returns (step, the next token, the check). Each is only valid after the one before it, for 15 minutes."""
+    try:
+        t = signing.loads(token, salt=SALT, max_age=900)
+    except signing.BadSignature:
+        raise UserError("That check has expired. Run it again.") from None
+    job = trip.jobs.filter(id=t["check"], kind="remove-check", state=Job.DONE).first()
+    if not job or t != {"trip": trip.id, "check": job.id, "archive": job.params["archive"], "files": digest(job.params.get("units", [])), "made": str(trip.finished_at), "step": t["step"]}:
+        raise UserError("Something changed since the check. Run it again.")
+    if not job.params["units"]:
+        raise UserError("Nothing can go to the Trash")
+    ready(trip, job.params["archive"])
+    step = t["step"] + 1
+    if step >= STEPS and answer.strip() != trip.name:
+        raise UserError(f"Type the trip name exactly: {trip.name}")
+    if step < STEPS and answer != "yes":
+        raise UserError("Not confirmed")
+    return step, sign(trip, job, step), job
+
+
+# Moving to the Trash
+
+def remove(trip, progress, archive_id, keys):
+    """Move what was checked and confirmed to the Trash. Everything is asked and read once more right before each photo."""
+    recover(trip)
+    a, d = ready(trip, archive_id)
+    keys, known, kept = set(keys), None, set()
+    every, gone, size, problems, out = [u for u in units(trip)[0] if u.key in keys], 0, 0, [], {"stopped": False}
+
+    def allowed(unit):
+        """Whether the owner still keeps the photo, asked inside the transaction that votes wait for. Finding out only takes long when something changed."""
+        nonlocal known, kept
+        now = Trip.objects.values_list("revision", "mode", "finished_at").get(id=trip.id)
+        if now != known:
+            trip.refresh_from_db()
+            known, kept = now, {i for i, c in choices.decided(trip).items() if c in choices.KEPT}
+        photos = {w.media for w in unit.wishes if w.media}
+        clips = dict(trip.media.filter(id__in=photos).exclude(still=None).values_list("id", "still"))
+        return all(clips.get(i, i) in kept for i in photos)
+    # It takes a while, and nobody can vote while a photo moves.
+    helper.build()
+    with Drive(d) as held:
+        look = opened(trip, a, held)
+        try:
+            for n, u in enumerate(every):
+                stop.check()
+                progress(n, len(every), u.name)
+                why, found = look.compare(u)
+                if not why:
+                    with stop.after():
+                        why = to_trash(trip, look, u, found, allowed)
+                if why:
+                    problems.append({"file": u.name, "problem": why})
+                else:
+                    gone, size = gone + len(found), size + u.size
+        except stop.Stopped:
+            out["stopped"] = True
+        except UserError as e:
+            # The drive, or the helper: it would go wrong for the others too. What went is on the drive, so the owner hears how much that is.
+            if not gone:
+                raise
+            problems.append({"file": u.name, "problem": str(e)})
+    progress(len(every), len(every), "")
+    return {**out, "removed": gone, "bytes": size, "problems": problems, "archive": a.id}
+
+
+def to_trash(trip, look, unit, found, allowed):
+    """Move one unit, which was read just now. Returns why not, or an empty string."""
+    # Written down before anything moves. `recover` settles it if the app closes in between.
+    rows = Away.objects.bulk_create([Away(trip=trip, media_id=w.media, copy=row, path=str(w.source), changed=here[1]) for w, row, here, _ in found])
+    paths = [r.path for r in rows]
+    try:
+        with transaction.atomic():
+            if not allowed(unit):
+                why = "Its choice changed just now, so it stays"
+            elif not look.unchanged(found):
+                look.held.there()
+                why = "It changed just now, so it stays"
+            else:
+                why, moved = "", {}
+                for out in helper.stream("trash", lines=paths):
+                    if "error" in out:
+                        why = why or out["error"]
+                    else:
+                        moved[out["trashed"]] = out.get("to", "")
+                if not why and moved.keys() != set(paths):
+                    why = "It couldn't be moved to the Trash"
+                try:
+                    look.held.there()
+                except drives.Gone as e:
+                    # Pulled out in this very moment. The copy was fine, but both have to be sure.
+                    why = why or str(e)
+                if why:
+                    space.put_back(moved)
+            settle(trip, rows)
+    except UserError:
+        recover(trip)
+        raise
+    look.held.there()
+    return why
+
+
+def settle(trip, rows):
+    """Say of each file that was written down whether it went, by looking."""
+    changed = set()
+    for r in rows:
+        if os.path.lexists(r.path):
+            r.delete()
+        elif not r.gone:
+            r.gone = True
+            r.save(update_fields=["gone"])
+        changed.add(r.media_id)
+    states(trip, changed - {None})
+
+
+def states(trip, ids):
+    """A photo is away as long as its own file is. What stands next to it doesn't count."""
+    if not ids:
+        return
+    away = {(i, same(p)) for i, p in trip.away.filter(media__in=ids, gone=True).values_list("media", "path")}
+    for m in trip.media.filter(id__in=ids, state__in=[Media.ACTIVE, Media.AWAY]).only("id", "path", "state"):
+        state = Media.AWAY if (m.id, same(m.path)) in away else Media.ACTIVE
+        if m.state != state:
+            Media.objects.filter(id=m.id).update(state=state)
+    choices.touch(trip.id, ids)
+
+
+def recover(trip):
+    """Settle what was on its way to the Trash or back when the app closed, and see what the owner put back from the Trash."""
+    rows = list(trip.away.filter(gone=False).select_related("copy"))
+    # Without its folder, a file isn't gone but somewhere this Mac can't look now.
+    rows = [r for r in rows if Path(r.path).parent.is_dir()]
+    if rows:
+        with transaction.atomic():
+            settle(trip, rows)
+    for r in trip.away.filter(gone=True).select_related("copy"):
+        if is_back(r):
+            returned(trip, r, r.path)
+
+
+# Bringing back
+
+class Names:
+    """For `files.save_stream`: every name that's taken, except that a photo gets its own back."""
+
+    def __init__(self, users, row):
+        self.users, self.path, self.media = users, row.path, row.media_id
+
+    def claimed(self, path):
+        return same(path) != same(self.path) and self.users.claimed(path)
+
+    def others(self, path):
+        return self.users.others(path, self.media)
+
+    def taken(self, path):
+        return os.path.lexists(path) or self.claimed(path)
+
+
+def is_back(row):
+    """Whether the file is where it was, like after Put Back in the Trash."""
+    try:
+        return files.own(row.path) and os.path.getsize(row.path) == row.copy.size and files.hash_file(row.path) == row.copy.sha256
+    except OSError:
+        return False
+
+
+def returned(trip, row, path):
+    """The file is on this Mac again."""
+    with transaction.atomic():
+        if row.media_id and row.copy.role != ALBUM and str(path) != row.path:
+            m = trip.media.get(id=row.media_id)
+            m.path, m.companions = (str(path) if m.path == row.path else m.path), [str(path) if c == row.path else c for c in m.companions]
+            m.save(update_fields=["path", "companions"])
+        row.delete()
+        states(trip, {row.media_id} - {None})
+
+
+def bring_back(trip, progress, archive_id):
+    """Copy what's only on this drive to where it was, compared like every import. The drive keeps its copy."""
+    finish.on_its_own(trip)
+    away_before = trip.away.count()
+    recover(trip)
+    a = trip.archives.get(id=archive_id)
+    # Originals first, because Album can be made again from them.
+    rows = sorted(trip.away.filter(copy__archive=a, gone=True).select_related("copy"), key=lambda r: (r.copy.role == ALBUM, r.id))
+    out, problems, total = {"back": away_before - trip.away.count(), "bytes": 0, "stopped": False}, [], len(rows)
+    try:
+        if rows:
+            importer.check_space(sum(r.copy.size for r in rows))
+            with Drive(archive.connected(a)) as held:
+                fetch(trip, a, held, rows, progress, out, problems)
+    except stop.Stopped:
+        out["stopped"] = True
+    progress(total, total, "")
+    return {**out, "problems": problems, "archive": a.id}
+
+
+def fetch(trip, a, held, rows, progress, out, problems):
+    home, users = held.path / a.folder, InUse()
+    for n, r in enumerate(rows):
+        stop.check()
+        progress(n, len(rows), Path(r.path).name)
+        try:
+            held.there()
+            path = copy_back(r, home, held, users)
+            with stop.after():
+                returned(trip, r, path)
+            users.add(path, r.media_id, trip.id)
+            out["back"] += 1
+            out["bytes"] += r.copy.size
+        except (OSError, UserError) as e:
+            # Pulled out, everything would look missing.
+            held.there()
+            why = "It isn't on the drive anymore" if isinstance(e, FileNotFoundError) else (e.strerror if isinstance(e, OSError) else "") or str(e) or type(e).__name__
+            problems.append({"file": Path(r.path).name, "problem": why})
+            if r.copy.role == ALBUM and isinstance(e, (UserError, FileNotFoundError)):
+                # Finishing again makes it from its original, so nobody has to wait for this one.
+                r.delete()
+
+
+def copy_back(row, home, held, users):
+    """Copy one file from the drive. It only gets its name if it's exactly what went to the Trash."""
+    home_here, there = Path(row.path), home / row.copy.path
+    if row.copy.role == ALBUM and os.path.lexists(home_here):
+        raise UserError("Another file has its place in Album, so that one was kept. This one is still on the drive")
+
+    def exact(sha):
+        if sha != row.copy.sha256:
+            raise UserError("What's on the drive is different now, so it wasn't brought back. If this file is still in the Trash, put it back from there and try again")
+        return False
+    with open(os.open(there, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        if not held.holds(os.fstat(stream.fileno())):
+            raise FileNotFoundError(there)
+        system.past_cache(stream)
+        path = files.save_stream(stream, home_here.parent, home_here.name, known=exact, used=Names(users, row))[0]
+    os.utime(path, ns=(row.changed, row.changed))
+    return path
+
+
+# For the page
+
+def told(a):
+    """What's only on this archive's drive."""
+    rows = a.trip.away.filter(copy__archive=a, gone=True)
+    return {"files": rows.count(), "bytes": rows.aggregate(size=Sum("copy__size"))["size"] or 0}
+
+
+def on_camera(trip):
+    """Photos that the app could still free from a camera or card. That needs this Mac's copies, so it comes first."""
+    return space.removable(trip).exclude(state__in=[Media.TRASHED, Media.AWAY]).count()

@@ -266,7 +266,7 @@ class Importer:
         self.origins = {}
         for origin, size, path, taken, state, media in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at", "state", "id"):
             # Without the copy, when it was taken still says which photo it was. One that's gone without having been rejected is fetched again.
-            self.origins.setdefault((origin, size), []).append((path, taken if state == Media.TRASHED or Path(path).exists() else None, media))
+            self.origins.setdefault((origin, size), []).append((path, taken if state in (Media.TRASHED, Media.AWAY) or Path(path).exists() else None, media))
         self.added, self.duplicates, self.problems = 0, 0, []
         # Photos whose copy was gone and is back, and rejects in the Trash that were left out.
         self.restored, self.rejected = 0, 0
@@ -327,6 +327,9 @@ class Importer:
         if m.state == Media.TRASHED:
             # The owner didn't want it, and it's still where this came from. What a phone sent is only here, so that comes back instead of being thrown away.
             return self.source.kind != Source.PHONE
+        if m.state == Media.AWAY:
+            # The owner moved it to a drive on purpose, and only bringing it back from there ends that.
+            return True
         try:
             if (files.own(m.path) if m.managed else Path(m.path).is_file()) and os.path.getsize(m.path) == m.size and files.hash_file(m.path) == sha:
                 return True
@@ -370,6 +373,10 @@ class Importer:
         for c in map(Path, companions):
             if m.state == Media.TRASHED:
                 return
+            if m.state == Media.AWAY:
+                if not any(Path(p).suffix.lower() == c.suffix.lower() for p in m.companions):
+                    self.problems.append({"file": c.name, "problem": "It belongs to a photo that's only on a drive now. Bring that one back first, then import this again", "left": True})
+                continue
             st = c.stat()
             near = [p for p in m.companions if Path(p).suffix.lower() == c.suffix.lower() and Path(p).is_file()]
             if any(like(p, st) or files.hash_file(p) == files.hash_file(c) for p in near):

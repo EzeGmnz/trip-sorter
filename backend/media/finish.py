@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, choices, files, formats, helper, looks, titles, video
+from . import analysis, away, choices, files, formats, helper, looks, titles, video
 from . import parts as splitting
 from .ahead import Ahead
 from .auth import UserError
@@ -361,6 +361,7 @@ def finish(trip, progress, by=None):
     live, chosen = load()
     if not chosen:
         raise UserError("Nothing is marked for the album yet")
+    away.before_finish(trip, live, votes)
     # One that an interrupted finish was moving to Rejects is still there, and comes back below.
     last = finishes(trip).filter(undone_at=None).first()
     entries = last.details["moves"] if last else []
@@ -478,7 +479,7 @@ def finish(trip, progress, by=None):
                 yield m.id, m.width * m.height, (m, work, wanted)
 
     # A Live Photo's clip goes wherever its photo goes.
-    rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed]
+    rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed and m.state != Media.AWAY]
     total = len(chosen) + len(rejected)
     ahead = Ahead(draw, pictures())
     try:
@@ -625,7 +626,7 @@ def settle(trip):
     action = finishes(trip).filter(undone_at=None).first()
     users = InUse() if action else None
     for entry in action.details["moves"] if action else []:
-        m = trip.media.filter(id=entry["media"]).exclude(state=Media.TRASHED).first()
+        m = trip.media.filter(id=entry["media"]).exclude(state__in=[Media.TRASHED, Media.AWAY]).first()
         if not m or all(Path(p).exists() for p in [m.path, *m.companions]):
             continue
         now = {}
@@ -674,6 +675,8 @@ def undo_last(trip, aside=None, work=None):
     With `aside`, those go in the hidden folder `work` instead and are listed there by what they're made from, so finishing again can put them back.
     """
     unsettled = ready_to_move(trip)
+    if aside is None:
+        away.all_here(trip.away.all())
     clear(trip)
     action = trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
     if not action:
@@ -683,7 +686,7 @@ def undo_last(trip, aside=None, work=None):
     action.details["making"] = work.name
     action.save()
     for entry in action.details["moves"]:
-        m = Media.objects.filter(id=entry["media"]).exclude(state=Media.TRASHED).first()
+        m = Media.objects.filter(id=entry["media"]).exclude(state__in=[Media.TRASHED, Media.AWAY]).first()
         if not m:
             continue
         back = {}

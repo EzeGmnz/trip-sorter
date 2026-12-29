@@ -18,7 +18,7 @@ from pathlib import Path
 
 from django.conf import settings
 
-from . import files, finish, system
+from . import away, files, finish, system
 from .auth import UserError
 from .models import Part, Trip, Upload
 
@@ -333,6 +333,7 @@ def upload(trip, progress, client=None):
     client = client or Client()
     if not trip.finished_at:
         raise UserError("Finish the trip first")
+    away.all_here(trip.away.filter(copy__role=away.ALBUM))
     photos, cards = album_files(trip)
     if not photos:
         raise UserError("The Album folder is empty")
@@ -490,6 +491,8 @@ def remove(album_id, client, ids):
 
 def verify(trip, client=None):
     """Ask Google whether every file now in the Album folder is in the album, and ready if it's a video. Raises UserError if not."""
+    # Google still has what it had, so that isn't forgotten because of this.
+    away.all_here(trip.away.filter(copy__role=away.ALBUM))
     client = client or Client()
     (photos, _), saved = album_files(trip), {u.name: u for u in trip.uploads.all()}
     try:

@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from secrets import token_hex
 
-from . import choices, drives, files, finish, stop, system
+from . import away, choices, drives, files, finish, stop, system
 from .auth import UserError
 from .drives import Drive
 from .files import same
@@ -186,7 +186,7 @@ def overview(trip):
             free, block = shutil.disk_usage(d["path"]).free, os.statvfs(d["path"]).f_frsize
         except OSError:
             continue
-        why, folder = drives.why_not(trip, d, all_), usual_folder(trip, d["id"])
+        why, folder = drives.why_not(trip, d, all_) or elsewhere(trip, d["id"]), usual_folder(trip, d["id"])
         archive = None if why else on(trip, d["id"], folder)
         # Quick, so without reading anything. Archiving itself looks properly before it begins.
         copies, drive = Copies(archive if archive and Path(d["path"], archive.folder).is_dir() else None), Drive(d)
@@ -195,7 +195,13 @@ def overview(trip):
                     "too_big": 0 if why else sum(bool(drive.too_big(w.size)) for w in every)})
     return {"cant": cant, "drives": sorted(out, key=lambda d: (bool(d["why"]), d["name"])), "left_out": left,
             "sizes": {what: {"files": len(some), "bytes": sum(w.size for w in some)} for what, some in sizes.items()},
-            "archives": [told(a, all_) for a in trip.archives.order_by("-id")]}
+            "archives": [told(a, all_) for a in trip.archives.order_by("-id")], "on_camera": away.on_camera(trip)}
+
+
+def elsewhere(trip, drive):
+    """Why a trip can't go to a drive while another one has the only originals, or an empty string."""
+    rows = trip.away.exclude(copy__archive__drive=drive)
+    return f"The originals are {away.where(rows)}".rstrip(".") if rows.exists() else ""
 
 
 def told(archive, all_):
@@ -203,7 +209,7 @@ def told(archive, all_):
     roles = set(archive.files.filter(named=True).values_list("role", flat=True).distinct())
     return {"id": archive.id, "drive": archive.drive, "name": d["name"] if d else archive.name, "folder": archive.folder, "connected": bool(d), "whole": archive.whole,
             "files": archive.files.filter(named=True).exclude(role=LIST).count(), "originals": bool(roles & {ORIGINAL, BESIDE}),
-            "archived_at": archive.archived_at and archive.archived_at.isoformat(), "checked_at": archive.checked_at and archive.checked_at.isoformat(), "problems": archive.problems, "damage": archive.damage}
+            "archived_at": archive.archived_at and archive.archived_at.isoformat(), "checked_at": archive.checked_at and archive.checked_at.isoformat(), "problems": archive.problems, "damage": archive.damage, "away": away.told(archive)}
 
 
 def connected(archive):
@@ -292,7 +298,9 @@ class Copying:
             state = self.state(row)
             if state == MISSING:
                 self.copies.drop(row)
-                row.delete()
+                # One that this Mac doesn't have either stays listed, so nobody forgets that it's lost.
+                if not row.away.exists():
+                    row.delete()
             elif state == SAME or wish.role == ALBUM:
                 # An album photo that was edited on the drive is the owner's version of it. An original has to be the very same.
                 if state == SAME:
@@ -459,6 +467,8 @@ def archive(trip, progress, drive, folder, originals):
     if not every:
         raise UserError("There's nothing to archive yet")
     d = drives.usable(trip, drive)
+    if why := elsewhere(trip, drive):
+        raise UserError(f"{why}.")
     with Drive(d) as held:
         a = on(trip, drive, folder)
         if not a:
@@ -507,7 +517,10 @@ def check(trip, progress, archive_id):
                     # Pulled out just now, everything would look missing.
                     held.there()
                     out["missing" if state == MISSING else "different"] += 1
-                    work.problems.append({"file": row.path, "problem": "It isn't there anymore" if state == MISSING else "It isn't what was archived anymore. It was edited since, or it's damaged"})
+                    why = "It isn't there anymore" if state == MISSING else "It isn't what was archived anymore. It was edited since, or it's damaged"
+                    if row.away.exists():
+                        why += ". This Mac doesn't have it either. If it's still in the Trash, put it back from there now"
+                    work.problems.append({"file": row.path, "problem": why})
         except stop.Stopped:
             out["stopped"] = True
         a.name = d["name"]

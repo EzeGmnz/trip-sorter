@@ -88,7 +88,8 @@ class Part(models.Model):
 
 class Media(models.Model):
     PHOTO, VIDEO = "photo", "video"
-    ACTIVE, REJECTED, TRASHED = "active", "rejected", "trashed"
+    # Away means that only a drive still has the file, and `Away` says which. It's looked at and chosen like any other.
+    ACTIVE, REJECTED, TRASHED, AWAY = "active", "rejected", "trashed", "away"
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="media")
     source = models.ForeignKey(Source, models.CASCADE, related_name="media")
     group = models.ForeignKey(Group, models.SET_NULL, null=True, blank=True, related_name="media")
@@ -224,7 +225,7 @@ class Job(models.Model):
     FACES = "faces"
     PARTS = "parts"
     # Copying a trip to a drive and reading it again there. Like an import, these can be stopped.
-    ARCHIVING = ("archive", "archive-check")
+    ARCHIVING = ("archive", "archive-check", "remove-check", "remove", "bring-back")
     # Stopping is running until the worker notices. Stopped is how it ended, because its owner asked.
     QUEUED, RUNNING, DONE, FAILED, STOPPING, STOPPED = "queued", "running", "done", "failed", "stopping", "stopped"
     trip = models.ForeignKey(Trip, models.CASCADE, null=True, related_name="jobs")
@@ -289,6 +290,20 @@ class Archived(models.Model):
     # What tells whether the file there, and the one here it was made from, were written to since.
     look = models.JSONField(default=list)
     source = models.JSONField(default=list)
+
+
+class Away(models.Model):
+    """A file that went from this Mac to the Trash, because its copy on a drive was just read and is the same. Only `away.py` makes and ends these."""
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="away")
+    # Nothing for a title picture.
+    media = models.ForeignKey(Media, models.CASCADE, null=True, blank=True, related_name="away")
+    # The only copy the app knows of, so it can't be forgotten while this is here.
+    copy = models.ForeignKey(Archived, models.RESTRICT, related_name="away")
+    # Where it was on this Mac, and when it was last changed, in nanoseconds.
+    path = models.TextField()
+    changed = models.BigIntegerField()
+    # It really went. Before that it's only written down, so `away.recover` can tell what an interruption left.
+    gone = models.BooleanField(default=False)
 
 
 class Assistant(models.Model):

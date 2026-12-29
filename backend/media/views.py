@@ -11,7 +11,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, choices, deal, faces, files, google, looks, maps, system
+from . import analysis, auth, away, choices, deal, faces, files, google, looks, maps, system
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
@@ -415,6 +415,7 @@ def live_photo(media_id):
     m = get_media(media_id)
     if not hasattr(m, "clip"):
         raise UserError("This isn't a Live Photo")
+    away.needed(m)
     if not (Path(m.path).exists() and Path(m.clip.path).exists()):
         raise UserError("This Live Photo's files aren't available. If they're on a drive, connect it and try again.")
     return m
@@ -444,7 +445,7 @@ def rotate_neighbors(request, media_id):
     with analysis.TURNING:
         m = get_media(media_id)
         old, run = analysis.turned(m.orientation, -turns), []
-        rows = list(m.trip.media.filter(Q(id=m.id) | Q(state=Media.ACTIVE, kind=Media.PHOTO, analyzed=True, error="")))
+        rows = list(m.trip.media.filter(Q(id=m.id) | Q(state__in=[Media.ACTIVE, Media.AWAY], kind=Media.PHOTO, analyzed=True, error="")))
         at = next(i for i, x in enumerate(rows) if x.id == m.id)
         for other in reversed(rows[:at]) if earlier else rows[at + 1:]:
             if other.orientation_source not in ("guessed", "likely") or other.orientation != old:
@@ -587,6 +588,7 @@ def prepare(request, media_id):
     """Get a photo ready to download, so any problem shows before the download starts."""
     m = get_media(media_id)
     if m.kind != Media.PHOTO or m.error or not full_or_none(m):
+        away.needed(m)
         raise UserError("The original isn't available on the Mac. If it's on a drive, connect it and try again.")
     return {"ok": True}
 
