@@ -1,7 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { ApiError } from "@/lib/api";
+import { land } from "@/lib/focus";
 import { Button } from "./ui";
 
 export const Loading = ({ label = "Loading" }: { label?: string }) => (
@@ -19,7 +20,18 @@ export const ErrorNote = ({ error, retry }: { error: ApiError; retry: () => void
 
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => (
   <div className="state">
-    <h2>{title}</h2>
+    <Landing>{title}</Landing>
     {children}
   </div>
 );
+
+/** A title that comes or changes in place of what someone was working on. If that had the keyboard, it goes on from here. */
+export function Landing({ className, children }: { className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => land(ref.current), [children]);
+  return (
+    <h2 ref={ref} className={className}>
+      {children}
+    </h2>
+  );
+}

@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type Job } from "@/lib/api";
 import { count, number } from "@/lib/format";
 import { isActive, isQuiet, useAction } from "@/lib/hooks";
+import { say } from "@/lib/say";
 import { useSession } from "./App";
 import { Button } from "./ui";
 
@@ -68,9 +69,19 @@ const FOLLOW = ["analyze", "faces", "things", "parts"];
 /** These have a page of their own, which says how they went. */
 const ELSEWHERE = ["land", "journey"];
 
+/** Tasks that were running when they last showed. The page often looks quite different once one is done, so this outlives the list. */
+const running = new Set<number>();
+
 /** Tasks that are running, plus the latest of each kind if it failed, and an import that was stopped until something else is done. */
 export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][] }) {
   const { owner } = useSession();
+  useEffect(() => {
+    for (const job of jobs) {
+      if (isActive(job)) running.add(job.id);
+      // One that failed says so itself.
+      else if (running.delete(job.id) && job.state === "done" && !isQuiet(job)) say(`${DOING[job.kind]}: done.`);
+    }
+  }, [jobs]);
   const news = jobs.find((j) => !FOLLOW.includes(j.kind) && !ELSEWHERE.includes(j.kind));
   // Finding people has its own page, and search says itself how far it is.
   const shown = jobs.filter(
