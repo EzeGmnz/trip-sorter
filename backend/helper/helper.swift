@@ -1,8 +1,9 @@
-// Gives the Python backend access to Apple's Vision, AVFoundation and ImageCaptureCore.
+// Gives the Python backend access to Apple's Vision, AVFoundation, MapKit and ImageCaptureCore.
 import AVFoundation
 import AppKit
 import CoreLocation
 import ImageCaptureCore
+import MapKit
 import Vision
 
 let printLock = NSLock()
@@ -262,9 +263,51 @@ func places() async {
         // No name is fine: the owner can write one. Asked one at a time, because Apple refuses many at once.
         let found = at.count == 2 ? try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: at[0], longitude: at[1])).first : nil
         let name = found?.locality ?? found?.areasOfInterest?.first ?? found?.subAdministrativeArea ?? found?.administrativeArea ?? found?.inlandWater ?? found?.ocean ?? ""
-        emit(["key": line, "name": name])
+        emit(["key": line, "name": name, "area": found?.subLocality ?? "", "sight": found?.areasOfInterest?.first ?? ""])
         line += 1
     }
+}
+
+// MARK: map: "latitude<tab>longitude" on stdin. Draws a map with all of them on it, and says where each one is, in points from its top left corner.
+
+func map(_ out: String, _ width: Double, _ height: Double) async throws {
+    let world = MKMapRect.world.width
+    var at: [MKMapPoint] = [], text = readLine()
+    while let line = text {
+        let p = line.split(separator: "\t").compactMap { Double($0) }
+        guard p.count == 2, CLLocationCoordinate2DIsValid(.init(latitude: p[0], longitude: p[1])) else { fail("That isn't a place") }
+        at.append(MKMapPoint(CLLocationCoordinate2D(latitude: p[0], longitude: p[1])))
+        text = readLine()
+    }
+    guard let first = at.first else { fail("There's no place to show") }
+    // Fiji is one place, not both ends of the map.
+    let wide = { (p: [MKMapPoint]) in p.map(\.x).max()! - p.map(\.x).min()! }
+    let across = at.map { MKMapPoint(x: $0.x < world / 2 ? $0.x + world : $0.x, y: $0.y) }
+    if wide(across) < wide(at) { at = across }
+    let around = at.reduce(MKMapRect.null) { $0.union(MKMapRect(origin: $1, size: MKMapSize(width: 0, height: 0))) }
+    // Room for the pins at the edges, and never closer than a few streets.
+    let least = 900 * MKMapPointsPerMeterAtLatitude(first.coordinate.latitude)
+    let scale = max(around.width / max(width - 96, 1), around.height / max(height - 96, 1), least / width)
+    let options = MKMapSnapshotter.Options()
+    options.size = CGSize(width: width, height: height)
+    options.mapRect = MKMapRect(x: around.midX - scale * width / 2, y: around.midY - scale * height / 2, width: scale * width, height: scale * height)
+    options.appearance = NSAppearance(named: .darkAqua)
+    let look = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+    look.pointOfInterestFilter = .excludingAll
+    options.preferredConfiguration = look
+    // Without a connection it can wait for a very long time.
+    let patience = Task { try await Task.sleep(nanoseconds: 25_000_000_000); fail("Apple didn't send the map. Check the connection and try again.") }
+    let shot = try await MKMapSnapshotter(options: options).start()
+    patience.cancel()
+    guard let image = shot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { fail("The map couldn't be drawn") }
+    try NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.85])!.write(to: URL(fileURLWithPath: out), options: .atomic)
+    // What was drawn can cover less than was asked for, because the world is only so tall. Its points count from the bottom.
+    let middle = MKMapPoint(x: around.midX, y: around.midY), next = MKMapPoint(x: around.midX + scale * 10, y: around.midY)
+    let center = shot.point(for: middle.coordinate), step = (shot.point(for: next.coordinate).x - center.x) / (scale * 10)
+    emit(["pins": at.map { p -> Any in
+        let x = center.x + (p.x - middle.x) * step, y = height - center.y + (p.y - middle.y) * step
+        return x >= 0 && x <= width && y >= 0 && y <= height ? [Double(x), Double(y)] : NSNull()
+    }])
 }
 
 let a = CommandLine.arguments
@@ -275,6 +318,7 @@ case "video-share": do { try await videoShare(a[2], a[3]) } catch { fail(error.l
 case "moments": do { try await moments(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "moment": do { try await moment(a[2], a[3], Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "places": await places()
+case "map": do { try await map(a[2], Double(a[3])!, Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "trash": trash()
 case "camera-list": cameraList()
 case "camera-fetch": let skip = lines(); cameraFetch(a[2], a[3], only: nil, skip: skip)

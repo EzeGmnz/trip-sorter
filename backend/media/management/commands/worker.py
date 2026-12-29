@@ -31,11 +31,13 @@ def run(job):
         parts.later(job.trip)
         faces.later(job.trip)
         return result
+    if job.kind == Job.PARTS:
+        return parts.find(job.trip, progress, again=job.params.get("again", False))
     if job.kind == "erase":
         return space.erase(job.trip, job.params["ids"], progress)
     if job.kind == "finish":
         return finish.finish(job.trip, progress, job.params.get("by"))
-    return {"upload": google.upload, Job.PARTS: parts.find, "check": space.check}[job.kind](job.trip, progress)
+    return {"upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
 
 
 def next_job():

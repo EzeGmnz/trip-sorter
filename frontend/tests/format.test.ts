@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cleanCode, count, daysInShort, duration, formatSize, showCode } from "@/lib/format";
+import { behind, cleanCode, count, daysInShort, duration, formatSize, showCode } from "@/lib/format";
 
 it("cleans up typed and pasted codes", () => {
   expect(cleanCode("abcd-efgh")).toBe("ABCDEFGH");
@@ -37,3 +37,7 @@ it.each([
   [["2026-05-01", "2026-05-03", "2026-05-05", "2026-05-07"], "4 days, 1 to 7 May"],
   [[], "No date"],
 ])("says %j as %s", (days, said) => expect(daysInShort(days)).toBe(said));
+
+it("how far off a clock is", () => {
+  expect([120, -60, 90, -30].map(behind)).toEqual(["2 h behind", "1 h ahead", "1 h 30 min behind", "30 min ahead"]);
+});

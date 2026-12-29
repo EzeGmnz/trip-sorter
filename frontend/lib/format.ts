@@ -25,7 +25,7 @@ export const dayName = (day: string) =>
 export const shortDay = (day: string, weekday = false) =>
   day ? new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(weekday && { weekday: "short" }) }).replace(",", "") : "No date";
 
-const list = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? ""));
+export const inWords = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? ""));
 
 /** Days as people say them: "1 to 3 May", "1 and 4 May", or how many there were when that gets long. */
 export function daysInShort(days: string[]): string {
@@ -35,7 +35,13 @@ export function daysInShort(days: string[]): string {
   const start = month ? String(Number(first.slice(8))) : shortDay(first);
   if ((Date.parse(last) - Date.parse(first)) / 864e5 === days.length - 1 && days.length > 2) return `${start} to ${shortDay(last)}`;
   if (days.length > 3) return `${days.length} days, ${start} to ${shortDay(last)}`;
-  return list([...days.slice(0, -1).map((d) => (month ? String(Number(d.slice(8))) : shortDay(d))), shortDay(last)]);
+  return inWords([...days.slice(0, -1).map((d) => (month ? String(Number(d.slice(8))) : shortDay(d))), shortDay(last)]);
 }
 
 export const clock = (taken: string | null) => taken?.slice(11, 16) ?? "";
+
+/** How far off a clock is: "2 h behind" or "30 min ahead". */
+export function behind(minutes: number) {
+  const [h, m] = [Math.floor(Math.abs(minutes) / 60), Math.abs(minutes) % 60];
+  return `${[h && `${h} h`, m && `${m} min`].filter(Boolean).join(" ")} ${minutes < 0 ? "ahead" : "behind"}`;
+}

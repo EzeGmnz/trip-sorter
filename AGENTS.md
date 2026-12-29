@@ -15,13 +15,14 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
   - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
+  - `media/maps.py` - maps of the parts and of where photos were, drawn by the helper, with the pins in pixels.
   - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
-  - `helper/helper.swift` - Apple Vision, AVFoundation, place names and camera access. Compiled to `data/helper` when it changes.
+  - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when it changes.
 - `frontend/` - Next.js. Shared controls are in `components/ui.tsx`. Serves phones on port 3000 and passes `/api` and `/files` to Django.
   Read `frontend/AGENTS.md` first: this Next.js version differs from older ones.
 - `compose.yaml`, `backend/Dockerfile`, `frontend/Dockerfile` - the try-out on Linux. `deploy/check.py` uses it the way a browser does.
@@ -157,10 +158,19 @@ Use throwaway data while developing, never the real library:
 - `Person` is someone who uses the app, and `Lookalike` is someone found in photos. `Media.faces` comes from Apple Vision and only
   says where faces are. `Face.vector` must never be logged or sent to the browser.
 - A `Part` with a name is part of the trip. One without is only a suggestion, which only the owner sees. `Media.part_fixed` means the
-  owner put it there, and nothing found later moves it. Parts go by place first and breaks in time second, and cameras without
-  GPS borrow the place of a photo from a phone taken close in time. That goes wrong if their clocks differ.
+  owner put it there, and nothing found later moves it. The steps are at the top of `parts.py`. Photos close in both time and
+  place are one moment, where "close" follows the pace of that moment, and moments around one spot are one activity, also days later.
+  Only a break of 3 to 6 hours in one spot on one day makes two of it. Those two can't share a name, so the owner names them.
+- Cameras without GPS borrow the place of a phone photo taken close in time. If a camera's photos only line up with the phone's some
+  half hours later or earlier, its clock is taken to be off by that much, and the page says so. `taken_at` never changes for that.
+- `tests/made_up.py` has made-up trips with known activities, and `test_activities.py` prints how well they're found. Look at those
+  numbers after changing anything in `parts.py`. They're made up, so also check real trips. The only real trip so far has no GPS.
+- "Look again" starts over with parts the owner never changed, unless they have an album in Google Photos. An import never does.
 - Finding parts is off until the owner asks, because it sends Apple the middle of each place, rounded to 3 decimals, to get its
-  name. Nothing else about the photos is sent, and coordinates never reach the browser.
+  name, and asks it for maps of those areas. Nothing else about the photos is sent, and coordinates never reach the browser: it gets
+  the picture and where the pins are on it. Maps are kept in `data/cache/maps` for 30 days, named so the name says nothing.
+- Apple's snapshots show at most about 178 degrees of longitude, and macOS counts their points from the bottom. The helper turns that
+  around and answers nothing for a pin that doesn't fit.
 - Each named part gets its own Google album with the items already uploaded for the trip's album, so nothing uploads twice. Only the
   trip's album counts for `album_verified_at`: a problem with a part never unlocks or blocks freeing a camera. An app can't
   delete an album, so one from a removed part stays in Google Photos.

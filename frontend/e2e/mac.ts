@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Choice, Division, Divisions, Google, Item, Job, Mode, Named, PartsAnswer, Person, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
+import type { Choice, Division, Divisions, Google, Item, Job, MapAnswer, Mode, Named, PartsAnswer, Person, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
 import type { Change } from "../lib/media";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
@@ -214,14 +214,26 @@ export class Mac {
   }
   /** Photos of a suggestion. The list of photos doesn't mention a part before it has a name. */
   guesses = new Map<number, number>();
+  /** What else is known about a part. */
+  about = new Map<number, Partial<PartsAnswer["parts"][number]>>();
+  clocks: PartsAnswer["clocks"] = [];
+  places = true;
+  /** Answers for each thing a map was asked for, by its address without the width. A message is a problem. */
+  maps: Record<string, Partial<MapAnswer> | string> = {};
+  private map(query: URLSearchParams): MapAnswer | string {
+    const { wide, ...ask } = Object.fromEntries(query);
+    if (!Number(wide)) throw new Error("A map needs a width");
+    const found = this.maps[new URLSearchParams(ask).toString()] ?? { map: null };
+    return typeof found === "string" ? found : { map: { key: "m1", w: 400, h: 300 }, pins: [], ...found };
+  }
   private placed = (m: Item) => m.part ?? this.guesses.get(m.id) ?? null;
 
   private partsAnswer(): PartsAnswer {
     const parts = this.parts.map((p) => {
       const own = this.items.filter((m) => this.placed(m) === p.id);
-      return { ...p, count: own.length, days: [...new Set(own.map((m) => m.taken!.slice(0, 10)))], from: own[0].taken, to: own.at(-1)!.taken, album: "", photos: own.slice(0, 4).map(({ id, v }) => ({ id, v })) };
+      return { ...p, count: own.length, days: [...new Set(own.map((m) => m.taken!.slice(0, 10)))], from: own[0].taken, to: own.at(-1)!.taken, album: "", near: "", why: "place" as const, ...this.about.get(p.id), photos: own.slice(0, 4).map(({ id, v }) => ({ id, v })) };
     });
-    return { on: this.splitting !== "off", parts, left: this.items.filter((m) => this.placed(m) === null).length, places: true, job: this.splitting === "off" ? null : this.splitting };
+    return { on: this.splitting !== "off", parts, left: this.items.filter((m) => this.placed(m) === null).length, places: this.places, clocks: this.clocks, job: this.splitting === "off" ? null : this.splitting };
   }
 
   private turned = ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame }: Item): Turned => ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame });
@@ -247,6 +259,7 @@ export class Mac {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();
     }
+    if (path === "trips/1/map") return this.map(query);
     if (path === "trips/1/media") {
       this.notice();
       return { media: this.items.map(this.seen), groups: this.groups, me: this.me.id, mode: this.mode, revision: this.revision };
@@ -403,6 +416,7 @@ export class Mac {
     }
     const path = url.pathname.replace("/api/", "");
     if (/^faces\/\d+$/.test(path)) return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(path.split("/")[1]), "face") });
+    if (path === "trips/1/map/m1") return route.fulfill({ contentType: "image/svg+xml", body: picture(1, "map") });
     if (!this.signedIn && path !== "pair") return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
     if (request.method() !== "GET") {
       if (request.headers()["content-type"] !== "application/json") return route.fulfill({ status: 415, json: { error: "JSON only" } });

@@ -1,0 +1,61 @@
+.whole {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.pin {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--raised);
+  cursor: pointer;
+}
+
+.pin img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.pin[data-lent] {
+  border-style: dashed;
+}
+
+.pin span {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: #fff;
+  color: var(--on-light);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.here {
+  background: var(--raised);
+}
+
+.here button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
