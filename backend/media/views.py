@@ -10,7 +10,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, choices, deal, faces, files, google, looks, maps, system
+from . import analysis, arrange, auth, choices, deal, faces, files, google, looks, maps, system
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
@@ -176,6 +176,8 @@ def trip(request, trip_id):
             "color": cover.color or None if cover else None,
             "parts": [{"id": i, "name": name} for i, name in splitting.named(t).items()],
             "look": {"id": t.lut_id, "strength": t.lut_strength} if owner else None,
+            # The order, the crops or the stories with several photos aren't as they were when the folders were made.
+            "share_changed": owner and arrange.changed(t),
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
@@ -494,6 +496,24 @@ def finish(request, trip_id):
     if by not in (None, *finishing.DIVISIONS):
         raise UserError("Unknown way to divide the album")
     return queue(t, "finish", by=by)
+
+
+@api("GET", "POST")
+def share(request, trip_id):
+    """How what's in Share is arranged for Instagram, and the owner's changes to it. Others only look, once it tells them no choice they may not know yet."""
+    t, data = get_object_or_404(Trip, id=trip_id), getattr(request, "data", {})
+    if request.method == "POST":
+        if request.person.role != Person.OWNER:
+            raise UserError("Only the trip owner can arrange this")
+        if data.get("action") == "crop":
+            arrange.crop(t, int(data["id"]), data.get("where"), data.get("crop"))
+        elif data.get("action") == "order":
+            arrange.order(t, data["posts"], data["stories"], data["seen"])
+        else:
+            raise UserError("Unknown action")
+    elif not arrange.may_look(request.person, t):
+        return {"wait": True}
+    return arrange.as_json(t)
 
 
 @api("POST", owner=True)

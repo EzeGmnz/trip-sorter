@@ -58,6 +58,7 @@ ADDRESSES = {
     "api/trips/<int:trip_id>/mode": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/groups/<int:group_id>": {"POST": PEOPLE},
     "api/trips/<int:trip_id>/finish": {"GET": OWNER, "POST": OWNER},
+    "api/trips/<int:trip_id>/share": {"GET": PEOPLE, "POST": OWNER},
     "api/trips/<int:trip_id>/upload": {"POST": OWNER},
     "api/trips/<int:trip_id>/undo": {"POST": OWNER},
     "api/trips/<int:trip_id>/space": {"GET": OWNER},

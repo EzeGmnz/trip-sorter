@@ -175,6 +175,18 @@ class Decision(models.Model):
     earlier = models.JSONField(default=list)
 
 
+class Arrangement(models.Model):
+    """How the owner arranged what's in Share, as they left it. `arrange.py` says what of it is used."""
+    trip = models.OneToOneField(Trip, models.CASCADE, related_name="arrangement")
+    # The posts as lists of photos, in order. And the stories, as {"photos", "layout", "lines", "gap"}.
+    posts = models.JSONField(default=list)
+    stories = models.JSONField(default=list)
+    # {"feed" or "story": {photo: crop}}, as `instagram.read_crop` makes them. Photos that aren't in it are cropped by the app.
+    crops = models.JSONField(default=dict)
+    # Goes up with every change, so an older page can't undo what another device did.
+    revision = models.IntegerField(default=0)
+
+
 class Upload(models.Model):
     """A file from the Album folder that Google Photos confirmed receiving."""
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="uploads")

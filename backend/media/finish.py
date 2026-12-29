@@ -16,15 +16,16 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, choices, files, formats, helper, looks, titles, video
+from . import analysis, arrange, choices, files, formats, helper, instagram, looks, titles, video
 from . import parts as splitting
 from .ahead import Ahead
 from .auth import UserError
 from .files import same
+from .instagram import FEED, STORY, crop_box  # noqa: F401
 from .models import Action, Media, Source, Vote
 
-FEED, STORY = (1080, 1350), (1080, 1920)
-CROPS = ("feed_file", "story_file")
+# What's drawn for Share: a post, a story, and a photo's own place in a story with several, which are put together afterwards.
+POST, ALONE, PLACE = "feed_file", "story_file", "place"
 PARTS, DAYS = "parts", "days"
 DIVISIONS = ("", PARTS, DAYS)
 # How the hidden folder starts where files are made. They only get their place and their name once they're in the log.
@@ -130,32 +131,19 @@ def recipe(m, what, *more):
     return hashlib.sha256(json.dumps(details).encode()).hexdigest()
 
 
-def crop_box(width, height, target, boxes):
-    """Largest crop of the target shape, centered on the subject. Says if a face doesn't fit."""
-    ratio = target[0] / target[1]
-    w, h = (width, width / ratio) if width / height < ratio else (height * ratio, height)
-    if boxes:
-        x0, y0 = min(b[0] for b in boxes) * width, min(b[1] for b in boxes) * height
-        x1, y1 = max(b[0] + b[2] for b in boxes) * width, max(b[1] + b[3] for b in boxes) * height
-        # Faces sit better a little above the middle.
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2 + h * .08
-    else:
-        x0, y0, x1, y1, cx, cy = 0, 0, 0, 0, width / 2, height / 2
-    left, top = min(max(cx - w / 2, 0), width - w), min(max(cy - h / 2, 0), height - h)
-    cut = bool(boxes) and (x0 < left - 1 or y0 < top - 1 or x1 > left + w + 1 or y1 > top + h + 1)
-    return (round(left), round(top), round(left + w), round(top + h)), cut
-
-
-def crop_size(what):
-    return FEED if what == "feed_file" else STORY
-
-
-def subject(m):
-    return m.faces or ([m.focus] if m.focus else [])
+def share_frames(share):
+    """{photo or video: {what's made of it for Share: (its size, the owner's crop)}}. Copies of videos don't follow theirs yet: `instagram.VIDEOS`."""
+    out = {m.id: {POST: (STORY if arrange.is_reel(m, post) else FEED, share.crop(m, arrange.FEED))} for post in share.posts for m in post}
+    for story in share.stories:
+        for m, (left, top, right, bottom) in story.frames(STORY):
+            out.setdefault(m.id, {})[PLACE if story.layout else ALONE] = (right - left, bottom - top), share.crop(m, arrange.STORY)
+    return out
 
 
 def draw(m, folder, wanted):
     """Make the pictures of one photo that are wanted, under hidden names. Each of them, and the photo's "size", is a path or what went wrong.
+
+    `wanted` is {what: its size and the owner's crop}, or nothing for the album, which isn't cropped.
 
     Several of these run at the same time, so it doesn't ask the database or write anywhere else.
     """
@@ -164,18 +152,29 @@ def draw(m, folder, wanted):
     except Exception as e:
         return dict.fromkeys((*wanted, "size"), e)
     out = {"size": image.size}
-    for what in wanted:
-        path = folder / f"{m.id}-{what}.jpg"
+    for what, frame in wanted.items():
+        path = folder / f"{m.id}-{what}.{'png' if what == PLACE else 'jpg'}"
         try:
             if what == "album":
                 save_jpeg(image, m, path, place=True)
             else:
-                box = crop_box(*image.size, crop_size(what), subject(m))[0]
-                save_jpeg(image.resize(crop_size(what), Image.Resampling.LANCZOS, box=box), m, path, place=False)
+                size, crop = frame
+                cropped = instagram.picture(image, size, arrange.subject(m), crop, instagram.around(m.color))
+                # A place in a story is only encoded once, with the rest of that story.
+                cropped.save(path, compress_level=1) if what == PLACE else save_jpeg(cropped, m, path, place=False)
             out[what] = path
         except Exception as e:
             out[what] = e
     return out
+
+
+def put_together(story, folder, out):
+    """Make a story of several photos from what was drawn of each."""
+    whole = Image.new("RGB", STORY, instagram.SPACE_COLOR)
+    for m, (left, top, _, _) in story.frames(STORY):
+        with Image.open(folder / f"{m.id}-{PLACE}.png") as im:
+            whole.paste(im, (left, top))
+    save_jpeg(whole, story.photos[0], out, place=False)
 
 
 def output_names(trip, chosen):
@@ -283,6 +282,22 @@ def left_in_album(trip):
     return {**moved, **{p: key for p, key in made.items() if Path(p).exists()}}
 
 
+def left_in_share(trip):
+    """Files from an earlier finish that are still in Share because they were edited, as {path: what it shows}. For a photo that's "feed" or "story" and its number."""
+    found, top = {}, same(files.photo_dir(trip) / "Share") + "/"
+
+    def before(path, names):
+        # From before files said what they show. Each had the name of its photo.
+        i = names.get(same(Path(path).stem))
+        return i and f"{arrange.FEED if Path(path).parent.name == 'Feed' else arrange.STORY}:{i}"
+    for details in finishes(trip).values_list("details", flat=True):
+        names = {same(name): i for i, name in details.get("names", {}).items()}
+        for path, key in [(new, key) for _, new, key in details.get("carried", [])] + [(c["path"], c.get("share") or before(c["path"], names)) for c in details["created"]]:
+            if same(path).startswith(top) and key:
+                found.setdefault(same(path), (path, key))
+    return {path: key for path, key in found.values() if Path(path).exists()}
+
+
 def title_names(trip):
     """Title pictures by where they are in Album, including ones from before."""
     album = files.photo_dir(trip) / "Album"
@@ -365,11 +380,15 @@ def finish(trip, progress, by=None):
             zeros += "0"
         s["picture"] = f"{zeros} {title}.jpg"
     section_of, titled = {i: s for s in plan for i in s["ids"]}, set()
-    left = left_in_album(trip)
+    left, left_shared = left_in_album(trip), left_in_share(trip)
+    share = arrange.plan(trip, [m for m in chosen if votes[m.id] == Vote.SHARE])
+    frames, feed_names, story_names = share_frames(share), arrange.feed_names(share, names), arrange.story_names(share, names)
+    # The name of each story with one photo or video in it. Those with several are made at the end.
+    alone = {s.photos[0].id: name for s, name in zip(share.stories, story_names) if not s.layout}
     action = Action.objects.create(trip=trip, kind="finish", details={
         "by": by, "making": work.name, "sections": [{k: s[k] for k in ("key", "title", "folder", "picture", "ids")} for s in plan],
         "folders": [str(album / s["folder"]) for s in plan if not (album / s["folder"]).exists()], "carried": [],
-        "moves": [], "created": [], "names": {str(m.id): names[m.id] for m in chosen}, "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame, looks.key(m)] for m in live}})
+        "moves": [], "created": [], "share": share.says(), "names": {str(m.id): names[m.id] for m in chosen}, "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame, looks.key(m)] for m in live}})
     work.mkdir(parents=True, exist_ok=True)
     parts, given = dict(trip.parts.values_list("id", "name")), set()
     moves, created, rows, in_google, problems = action.details["moves"], action.details["created"], [], [], []
@@ -420,6 +439,24 @@ def finish(trip, progress, by=None):
                 raise UserError(f"Another app saved {path.name} there while the folders were being made. That file was kept. Finish again to use it.") from None
         return str(path)
 
+    def put_shared(path, key, write, **known):
+        """Write a file in Share. `key` says what it shows. Its edited version gets the new name when the order changed, and one of something else is left alone."""
+        old = next((p for p, k in left_shared.items() if k == key), None)
+        there = next((k for p, k in left_shared.items() if same(p) == same(path)), key)
+        if there != key:
+            path = files.free_path(path.parent, path.name)
+        if old and there == key and same(old) == same(path):
+            path = Path(old)
+        elif old and not path.exists():
+            action.details["carried"].append([old, str(path), key])
+            action.save()
+            try:
+                files.give_name(old, path)
+                left_shared[str(path)] = left_shared.pop(old)
+            except FileExistsError:
+                action.details["carried"].pop()
+        return make(path, write, share=key, **known)
+
     def put(m, name, write, of):
         """Put a photo in the album, in its section if there are any. The first one brings the title picture."""
         s = section_of.get(m.id)
@@ -442,15 +479,27 @@ def finish(trip, progress, by=None):
         return ext, look, bool(ext) and not look and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
 
     def crop_recipe(m, what):
-        return recipe(m, what, subject(m))
+        size, crop = frames[m.id][what]
+        # As before for a photo the owner didn't crop, so those aren't made again.
+        more = [*([crop] if crop else []), *([instagram.around(m.color)] if instagram.is_whole(crop) else []), *([size] if what == PLACE else [])]
+        return recipe(m, what, arrange.subject(m), *more)
+
+    def story_recipe(story):
+        return hashlib.sha256(json.dumps([RECIPE, [crop_recipe(m, PLACE) for m in story.photos], instagram.frames(story.layout, STORY, story.lines, story.gap), instagram.SPACE_COLOR]).encode()).hexdigest()
+
+    def missing(m):
+        """What still has to be drawn of a photo for Share, because it isn't set aside."""
+        return {what: frame for what, frame in frames[m.id].items() if (story_recipes[m.id] if what == PLACE else crop_recipe(m, what)) not in aside}
+
+    story_recipes = {m.id: of for s in share.stories if s.layout for of in [story_recipe(s)] for m in s.photos}
 
     def pictures():
         """What to draw a little ahead. It only guesses: an edited file is found later, and a problem shows when its turn comes."""
         for m in chosen:
             try:
-                wanted = [] if m.kind == Media.VIDEO else [
-                    *(["album"] if copied(m, votes[m.id]) and not way(m)[2] and recipe(m, "album") not in aside else []),
-                    *([what for what in CROPS if crop_recipe(m, what) not in aside] if votes[m.id] == Vote.SHARE else [])]
+                wanted = {} if m.kind == Media.VIDEO else {
+                    **({"album": None} if copied(m, votes[m.id]) and not way(m)[2] and recipe(m, "album") not in aside else {}),
+                    **(missing(m) if votes[m.id] == Vote.SHARE else {})}
             except Exception:
                 continue
             if wanted:
@@ -458,22 +507,22 @@ def finish(trip, progress, by=None):
 
     # A Live Photo's clip goes wherever its photo goes.
     rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed]
-    total, users = len(chosen) + len(rejected), Counter(map(same, trip.paths()))
+    total, users, sizes = len(chosen) + len(rejected), Counter(map(same, trip.paths())), {}
     ahead = Ahead(draw, pictures())
     try:
         for n, m in enumerate(chosen):
             progress(n, total, m.filename)
             begun = ahead.take(m.id)
-            share, name = votes[m.id] == Vote.SHARE, names[m.id]
+            is_shared, name = votes[m.id] == Vote.SHARE, names[m.id]
             row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation, "part": parts.get(m.part_id, ""),
-                   "share": share, "look": looks.in_words(m), "album_file": "", "feed_file": "", "story_file": "", "note": ""}
+                   "share": is_shared, "look": looks.in_words(m), "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
                 ext, look, as_is = way(m)
 
                 def drawn(what):
                     found = begun.result() if begun else {}
                     if what not in found:
-                        found = draw(m, work, [what] if what != "size" else [])
+                        found = draw(m, work, {what: frames.get(m.id, {}).get(what)} if what != "size" else {})
                     if isinstance(found[what], Exception):
                         raise found[what]
                     return found[what]
@@ -491,25 +540,47 @@ def finish(trip, progress, by=None):
                     row["album_file"] = put(m, name + (".mov" if look else ".mp4"), lambda p: album_video(m, p), "album")
                 else:
                     row["album_file"] = put(m, f"{name}.jpg", ready("album"), "album")
-                if share and m.kind == Media.VIDEO:
-                    folder = stories if m.height > m.width else feed
+                if is_shared and m.kind == Media.VIDEO:
+                    folder, called, key = (stories, alone, arrange.STORY) if arrange.goes(m, arrange.STORY) else (feed, feed_names, arrange.FEED)
                     # Only if it was made just now. One the owner edited isn't in the log.
                     fresh = look and next((c["path"] for c in created if c["path"] == row["album_file"]), None)
-                    row["story_file" if folder == stories else "feed_file"] = make(folder / f"{name}.mov", lambda p: share_video(m, p, fresh), of=recipe(m, "share"))
+                    row["story_file" if folder == stories else "feed_file"] = put_shared(folder / f"{called[m.id]}.mov", f"{key}:{m.id}", lambda p: share_video(m, p, fresh), of=recipe(m, "share"))
                     row["note"] = "Not cropped"
-                elif share:
+                elif is_shared:
                     notes = []
-                    for key, folder in (("feed_file", feed), ("story_file", stories)):
-                        of = crop_recipe(m, key)
-                        cut = aside[of]["cut"] if of in aside else crop_box(*drawn("size"), crop_size(key), subject(m))[1]
+                    if PLACE in missing(m):
+                        # Drawn now, for the story it's in.
+                        drawn(PLACE)
+                        sizes[m.id] = drawn("size")
+                    for what, folder, called, where in ((POST, feed, feed_names, arrange.FEED), (ALONE, stories, alone, arrange.STORY)):
+                        if what not in frames[m.id]:
+                            continue
+                        of, (size, crop) = crop_recipe(m, what), frames[m.id][what]
+                        cut = aside[of]["cut"] if of in aside else instagram.cuts_a_face(*drawn("size"), size, arrange.subject(m), crop)
                         if cut:
-                            notes.append(f"check {'feed' if key == 'feed_file' else 'story'} crop")
-                        row[key] = make(folder / f"{name}.jpg", ready(key), of=of, cut=cut)
+                            notes.append(f"check {where} crop")
+                        row[what] = put_shared(folder / f"{called[m.id]}.jpg", f"{where}:{m.id}", ready(what), of=of, cut=cut)
                     row["note"] = ", ".join(notes)
             except Exception as e:
                 problems.append({"file": m.filename, "problem": str(e) or type(e).__name__})
                 continue
             rows.append(row)
+        by_id = {r["id"]: r for r in rows}
+        for story, name in zip(share.stories, story_names):
+            if not story.layout:
+                continue
+            of = story_recipes[story.photos[0].id]
+            try:
+                if of not in aside and (gone := [m.filename for m in story.photos if m.id not in sizes]):
+                    raise UserError(f"This story wasn't made, because {gone[0]} couldn't be drawn")
+                cut = aside[of]["cut"] if of in aside else [m.id for m in story.photos if instagram.cuts_a_face(*sizes[m.id], frames[m.id][PLACE][0], arrange.subject(m), frames[m.id][PLACE][1])]
+                path = put_shared(stories / f"{name}.jpg", story.key, lambda p: put_together(story, work, p), of=of, cut=cut)
+            except Exception as e:
+                problems.append({"file": f"Story {name}", "problem": str(e) or type(e).__name__})
+                continue
+            for m in story.photos:
+                if row := by_id.get(m.id):
+                    row["story_file"], row["note"] = path, ", ".join(filter(None, [row["note"], "check story crop" if m.id in cut else ""]))
         for n, m in enumerate(rejected):
             progress(len(chosen) + n, total, m.filename)
             folder = files.rejects_dir(trip, m.kind)
