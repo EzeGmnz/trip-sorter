@@ -37,6 +37,11 @@ def rescued(trip):
     return Decision.objects.filter(media__trip=trip, choice__in=KEPT).exclude(person__role=Person.OWNER)
 
 
+def reviewers():
+    """Everyone whose choice can count. An assistant's is only advice, so it never decides anything or stands in for a person."""
+    return Person.objects.exclude(role=Person.ASSISTANT)
+
+
 def touch(trip_id, ids=None):
     """Tell every phone that these photos changed, or the whole trip. Call it after the change, or together with it."""
     with transaction.atomic():
@@ -106,6 +111,8 @@ def save(person, wanted):
     with transaction.atomic():
         found = list(Media.objects.exclude(state=Media.TRASHED).filter(id__in=wanted).values_list("id", "trip_id", "trip__mode"))
         shared = [i for i, _, mode in found if mode == Trip.SPLIT]
+        if person.role == Person.ASSISTANT and any(wanted[i].choice for i in shared):
+            raise UserError("This trip is a split deck, where the first choice stands. Assistants can't choose in it.")
         before = {d.media_id: steps_of(d) for d in Decision.objects.filter(media__in=shared)}
         votes, decisions, open_ = {}, [], []
         for i, trip_id, mode in found:
@@ -159,13 +166,14 @@ def shown(person, media):
     if Trip.SPLIT in ids.values():
         made = {i: {"choice": c, "by": p, "tag": t} for i, c, p, t in
                 Decision.objects.filter(media__in=media.order_by().values("id")).exclude(choice="").values_list("media_id", "choice", "person_id", "tag")}
-    enough = min(2, Person.objects.count())
+    people = set(reviewers().values_list("id", flat=True))
+    enough = min(2, len(people))
     for i, mode in ids.items():
         v = votes.get(i, {})
         out[i] = {"votes": v if person.role == Person.OWNER or person.id in v else {}}
         if mode == Trip.SPLIT:
             # Two people weren't sure, so it waits for the owner instead of going round again.
-            out[i].update(decided=made.get(i), stuck=i not in made and sum(c == Vote.MAYBE for c in v.values()) >= enough)
+            out[i].update(decided=made.get(i), stuck=i not in made and sum(c == Vote.MAYBE for p, c in v.items() if p in people) >= enough)
     return out
 
 
@@ -173,7 +181,7 @@ def split_plan(trip):
     """The decisions a split deck would start with, as {photo: (person, choice)}: the owner's, then others' where the owner has none."""
     owners, others = {}, {}
     # In the order people first chose, so the first of several stands.
-    for media_id, person_id, role, choice in Vote.objects.filter(media__trip=trip).order_by("id").values_list("media_id", "person_id", "person__role", "choice"):
+    for media_id, person_id, role, choice in Vote.objects.filter(media__trip=trip, person__in=reviewers()).order_by("id").values_list("media_id", "person_id", "person__role", "choice"):
         if role == Person.OWNER:
             owners[media_id] = person_id, choice
         elif choice in FIRM:
