@@ -341,6 +341,10 @@
   flex-grow: 0;
 }
 
+.tools > div button {
+  border-radius: 0;
+}
+
 .tools > div button + button {
   border-left: 1px solid var(--line);
 }
