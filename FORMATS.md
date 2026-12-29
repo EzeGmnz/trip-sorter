@@ -105,6 +105,8 @@ isn't opened: the largest from phones have 200. FFmpeg runs as a program of its 
 ## What gets lost
 
 - Turning a photo by hand, or picking another frame, makes a new JPEG for Album. A gain map or a motion photo's clip isn't in it.
+- A photo with a look is a new JPEG too, so its HDR, a motion photo's clip or a Live Photo's video isn't in it. A video with a look is encoded again in
+  normal colors as H.264. The originals never change.
 - A GIF is shared as a still picture.
 - ProRes, log and WebM in Album are smaller, newly encoded copies. The original stays in `Video/Media`.
 

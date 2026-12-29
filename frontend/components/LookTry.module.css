@@ -1,0 +1,168 @@
+.try {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+.picture:disabled {
+  cursor: default;
+}
+
+.picture img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.said {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 8px 16px;
+  border-radius: 20px;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.step {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.looks {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.looks button {
+  flex: 0 0 96px;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 0 4px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.looks img {
+  display: block;
+  width: 100%;
+  height: 64px;
+  border-radius: 12px;
+  background: var(--raised);
+  object-fit: cover;
+}
+
+.looks span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.looks button[data-faint] {
+  color: var(--muted);
+}
+
+.looks button[data-faint] img {
+  opacity: 0.4;
+}
+
+.looks button[aria-checked="true"] {
+  font-weight: 600;
+}
+
+.looks button[aria-checked="true"] img {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.strength {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.strength label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.strength input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+.strength output {
+  width: 44px;
+  text-align: right;
+}
+
+.strength button[aria-pressed="true"] {
+  background: var(--glass-on);
+  font-weight: 600;
+}
+
+/* The Mac's keyboard and mouse get by with the slider. On a narrow phone the usual strengths go below it. */
+@media (max-width: 480px) {
+  .strength {
+    flex-wrap: wrap;
+  }
+
+  .strength label {
+    flex-basis: calc(100% - 56px);
+  }
+
+  .strength button {
+    flex: 1;
+  }
+}

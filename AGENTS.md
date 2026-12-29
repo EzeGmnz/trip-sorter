@@ -20,6 +20,8 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/choices.py` - saves votes and says what was decided for each photo, in both ways of reviewing.
   - `media/deal.py` - who is on which photos in a split deck. Only a courtesy, so it's kept in memory.
   - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
+  - `media/cube.py` - reads looks (`.cube` files) and works out their colors, for photos and as filters for FFmpeg.
+  - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
   - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
   - `media/maps.py` - maps of the parts and of where photos were, drawn by the helper, with the pins in pixels.
@@ -156,7 +158,7 @@ Use throwaway data while developing, never the real library:
   against real photos with sidecars the same way.
 - Cameras tag photos with rotations 1 to 8, and 2, 4, 5 and 7 are mirrored. `files.ROTATE`, `turn_box` and `turned`
   handle all of them. When the camera recorded one, faces are only looked for that way up.
-- `Action.details["used"]` holds the choice and rotation each photo had when the folders were made. The app compares it
+- `Action.details["used"]` holds the choice, rotation, frame and look each photo had when the folders were made. The app compares it
   with the choices now to say when the folders are out of date.
 - A Live Photo is a HEIC or JPEG and a clip with the same Apple ID in both (`live_id`). The clip keeps its own row, so its
   file is still checked and tracked, but `still` ties it to its photo: it's never listed or voted on, and moves with it.
@@ -174,6 +176,24 @@ Use throwaway data while developing, never the real library:
   Google listing an album in its order, which its documentation doesn't promise. Albums that were never divided are never put in order.
 - In `finish`, a file is written under a hidden name and logged with its hash before it gets its own, so one that can be seen is always known.
   Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
+- A look is a `.cube` file: a table of colors, which only works on the kind of picture it was made for. `cube.says` reads that from the notes, title or
+  name in the file, and leaves it empty when they aren't clear, so the owner has to say. Never fill it in by guessing: the wrong answer gives wrong colors
+  that look like a choice. The app keeps a copy in `data/looks`, named by its sum. In the code it's `Lut`, because `Look` was already about faces.
+- Colors go to what a look takes, through it, and back: photos from sRGB, HDR and log by the light they show. SDR video already is Rec.709 with gamma 2.4,
+  so it goes straight in, as in Resolve. Against stills that Resolve rendered with both of the owner's looks, that was off by 0.9 and 1.5 of 255 levels on average. A look
+  for Apple Log gets the log itself, and only goes on that. Strength mixes in the values the look gives, like key output gain in Resolve.
+- Converted HDR and log go back on the sRGB curve that `color.py` gives them, so a look at 0% is the same as none and a photo and a video of one scene
+  match. Resolve writes gamma 2.4 there, so the same clip from Resolve has somewhat higher numbers in its middle tones.
+- `Look.table` works a look out for all 16.7 million colors a photo can have (1 to 2 s, once for each look and strength) and then only looks pixels up:
+  about .3 s for 24 megapixels instead of 8, with exactly the same numbers. `test_cube.py` compares everything with FFmpeg's `lut3d` and prints the difference.
+- FFmpeg ignores where a look's range starts, so `Look.filter` writes those again from 0 to 1. Don't hand it the owner's file.
+- Looks only go in the files for Album and Share. Sort, Grid and downloads show photos without them, so they cost nothing there. The page to try them lays
+  the picture with the look over the one without, so its strength changes without asking the Mac.
+- A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the
+  original, like the JPEG of a RAW. `looks.key` names what a look does to a photo, and is in `used` like the
+  rotation. Assistants hear nothing about looks and can't choose them, but a finish they start still follows them.
+- Every file in the log has `of`, which names all it's made from (`finish.recipe`). Finishing again sets files aside in a hidden `.making` folder and puts
+  back those with the same `of`, so only what changed is made. Raise `RECIPE` when the app starts making the same file differently.
 - `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the
   clip through `analysis.open_full`. Nothing is written to `Originals`. Only the owner picks, because it decides what's made.
 - Groups of similar shots keep their number until their photos change, because someone may be choosing between them.

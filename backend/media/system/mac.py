@@ -5,6 +5,8 @@ from pathlib import Path
 PROMPTS = {
     "folder": 'folder with prompt "Choose a folder of photos"',
     "zip": 'file of type {"zip"} with prompt "Choose a Google Takeout zip"',
+    "look": 'file of type {"cube"} with prompt "Choose a look, a file that ends in .cube"',
+    "looks": 'folder with prompt "Choose a folder of looks"',
     "google": 'file of type {"json"} with prompt "Choose the file you downloaded from Google"',
 }
 

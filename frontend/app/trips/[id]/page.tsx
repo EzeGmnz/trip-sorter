@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useSession } from "@/components/App";
 import { ContactStrip } from "@/components/ContactStrip";
 import { ChoiceIcon, NextIcon, PlaceIcon, PlusIcon } from "@/components/Icons";
@@ -14,7 +14,8 @@ import { Empty, ErrorNote, Loading } from "@/components/States";
 import { ButtonLink, IconLink } from "@/components/ui";
 import { fileUrl, type Item } from "@/lib/api";
 import { count, number, shortDay } from "@/lib/format";
-import { useMedia, useReloadAfterJobs, useTrip, useTripId } from "@/lib/hooks";
+import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
+import { looksStore, lookInWords } from "@/lib/looks";
 import { byDay, changedSince, CHOICES, countChoices, groupsOf, highlights, swipesSaved } from "@/lib/media";
 import { pictureOf } from "@/lib/picture";
 import styles from "./home.module.css";
@@ -29,6 +30,14 @@ export default function TripPage() {
   const { trip, error, busy, reload } = useTrip(id);
   const { items, groups, split, error: mediaError, reload: reloadMedia } = useMedia(id);
   useReloadAfterJobs(trip, reloadMedia);
+
+  const { data: known } = useStore(looksStore);
+  const looks = known?.looks;
+  // Its name, which only a trip with a look needs.
+  const named = owner && !!trip?.look?.id;
+  useEffect(() => {
+    if (named) void looksStore.refresh();
+  }, [named]);
 
   const readable = useMemo(() => (items ?? NOTHING).filter((m) => !m.error), [items]);
   const days = useMemo(() => byDay(readable), [readable]);
@@ -195,6 +204,11 @@ export default function TripPage() {
           {owner && (
             <Link href={`${base}/who`}>
               People in photos <span>{trip.who.length ? count(trip.who.length, "person", "people") : "Filter by who's in them"}</span>
+            </Link>
+          )}
+          {owner && (
+            <Link href={`${base}/look`}>
+              Look <span>{lookInWords(looks, trip.look) || "Colors for the copies, from a .cube file"}</span>
             </Link>
           )}
           {owner && (

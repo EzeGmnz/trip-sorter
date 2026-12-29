@@ -1,0 +1,27 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+}
+
+.page h2 {
+  margin-bottom: 8px;
+}
+
+.page h3 {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.trip > div {
+  min-height: 0;
+}
+
+.trip > div > :first-child {
+  flex: none;
+  height: min(56dvh, 560px);
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--stage);
+}
