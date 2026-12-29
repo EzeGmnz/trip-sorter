@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, messageOf, type Archive, type JobResult, type Trip } from "@/lib/api";
+import { api, messageOf, type Archive, type Archives, type JobResult, type Trip } from "@/lib/api";
 import { count, formatSize } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
 import { Dialog } from "./Dialog";
@@ -17,7 +17,7 @@ type Folders = NonNullable<JobResult["places"]>;
 const PAUSE = 900;
 
 /** What of a trip is only on this drive, and the way back. */
-export function OnlyThere({ archive: a, busy, ask }: { archive: Archive; busy: boolean; ask: (body: object) => Promise<unknown> }) {
+export function OnlyThere({ archive: a, offered, busy, ask }: { archive: Archive; offered: Archives["offered"]; busy: boolean; ask: (body: object) => Promise<unknown> }) {
   const { files, bytes } = a.away;
   if (!files) return null;
   return (
@@ -28,9 +28,16 @@ export function OnlyThere({ archive: a, busy, ask }: { archive: Archive; busy: b
         </strong>{" "}
         That&apos;s {formatSize(bytes)}. You can still look through the trip and sort it here. To finish it again, bring {files === 1 ? "it" : "them"} back first{a.connected ? "" : `, with ${a.name} connected`}.
       </p>
-      <Button onClick={() => void ask({ action: "back", archive: a.id })} disabled={busy || !a.connected}>
-        Bring back to this Mac
-      </Button>
+      <div className="actions">
+        <Button onClick={() => void ask({ action: "back", archive: a.id })} disabled={busy || !a.connected}>
+          Bring back to this Mac
+        </Button>
+        {offered && (
+          <Button onClick={() => void ask({ action: "instead" })} disabled={busy}>
+            Get {files === 1 ? "it" : "them"} from {offered.label} instead
+          </Button>
+        )}
+      </div>
     </>
   );
 }

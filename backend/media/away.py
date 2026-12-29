@@ -579,6 +579,20 @@ def told(a):
     return {"files": rows.count(), "bytes": rows.aggregate(size=Sum("copy__size"))["size"] or 0}
 
 
+def offered(trip):
+    """Where photos that only a drive has can come from instead: the last card, camera or folder that offered some of them, or nothing. One that was just
+    asked for them doesn't have the rest."""
+    if not trip.away.filter(gone=True, media__state=Media.AWAY).exists():
+        return None
+    last = {}
+    for job in trip.jobs.filter(kind="import", state=Job.DONE).order_by("id"):
+        last[job.params.get("source")] = job
+    for job in sorted(last.values(), key=lambda j: -j.id):
+        if (job.result or {}).get("on_drive") and not job.params.get("away") and (s := trip.sources.filter(id=job.params["source"]).first()):
+            return {"source": s.id, "label": s.label}
+    return None
+
+
 def on_camera(trip):
     """Photos that the app could still free from a camera or card. That needs this Mac's copies, so it comes first."""
     return space.removable(trip).exclude(state__in=[Media.TRASHED, Media.AWAY]).count()

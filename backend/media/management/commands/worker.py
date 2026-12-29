@@ -29,7 +29,7 @@ def run(job):
         try:
             # Sorting can start on the first photos while the rest come in.
             with analysis.alongside(source.trip), stop.watching(lambda: asked(job)):
-                result = importer.run(source, progress, job.params.get("only"))
+                result = importer.run(source, progress, job.params.get("only"), job.params.get("away", False))
         except importer.Lost:
             # What arrived before the connection was lost can be sorted already.
             prepare(job)

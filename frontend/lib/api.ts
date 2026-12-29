@@ -94,6 +94,7 @@ export type JobResult = {
   /** Photos whose copy was gone from the Mac and is back. */ restored?: number;
   /** Files that came later than the photo they belong to, like a RAW's JPEG. */ attached?: number;
   /** Rejects that went to the Trash before, so they weren't added again. */ rejected_before?: number;
+  /** Photos that were offered and that only a drive has. */ on_drive?: { count: number; name: string };
   problems?: Problem[];
   /** Folders with originals that can go to the Trash. */ places?: { folder: string; synced: string; files: number; size: number }[];
   analyzed?: number;
@@ -300,6 +301,7 @@ export type Archives = {
   sizes: Record<"album" | "originals", { files: number; bytes: number }>;
   /** Photos that aren't archived. `later` were chosen after the trip was finished. */ left_out: { unsure?: number; unsorted?: number; later?: number };
   /** Files that the app could still free from a camera or card. */ on_camera: number;
+  /** The card or folder that photos only a drive has can come from instead. */ offered: { source: number; label: string } | null;
 };
 
 export type Google = { configured: boolean; connected: boolean; account: string };

@@ -16,7 +16,7 @@ from django.conf import settings
 from . import choices, files, formats, helper, linked, pairs, stop, system, titles
 from .auth import UserError
 from .inuse import InUse
-from .models import Job, Media, Source
+from .models import Archived, Job, Media, Source
 
 # Linked files are only read. Reading several at once takes under half the time.
 READERS = 4
@@ -263,16 +263,32 @@ def like(path, st):
     return here.st_size == st.st_size and (st.st_mtime is None or abs(here.st_mtime - st.st_mtime) <= 2)
 
 
+def drives_with(trip, ids):
+    """The drives that have these photos, in words."""
+    from . import away
+    return away.names(trip.away.filter(media__in=ids))
+
+
+def its_own(used, row):
+    """The names that are taken, except the one that a file on a drive had here."""
+    from . import away
+    return away.Names(used, row)
+
+
 class Importer:
-    def __init__(self, source, progress):
-        self.source, self.trip, self.progress = source, source.trip, progress
+    """`away` means that the owner only wants the photos that a drive has now, from here instead."""
+    def __init__(self, source, progress, away=False):
+        self.source, self.trip, self.progress, self.only_away = source, source.trip, progress, away
         self.known = set(self.trip.media.values_list("sha256", flat=True))
+        # What's only on a drive: {photo: (its sum, its size)}, and the ones that were offered and stay there.
+        self.away, self.stay = {i: (sha, size) for i, sha, size in self.trip.media.filter(state=Media.AWAY).values_list("id", "sha256", "size")}, set()
         self.used = InUse()
         # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken, photo)]}.
         self.origins = {}
         for origin, size, path, taken, state, media in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at", "state", "id"):
             # Without the copy, when it was taken still says which photo it was. One that's gone without having been rejected is fetched again.
-            self.origins.setdefault((origin, size), []).append((path, taken if state in (Media.TRASHED, Media.AWAY) or Path(path).exists() else None, media))
+            if not (away and state == Media.AWAY):
+                self.origins.setdefault((origin, size), []).append((path, taken if state in (Media.TRASHED, Media.AWAY) or Path(path).exists() else None, media))
         self.added, self.duplicates, self.problems = 0, 0, []
         # Photos whose copy was gone and is back, and rejects in the Trash that were left out.
         self.restored, self.rejected = 0, 0
@@ -296,10 +312,14 @@ class Importer:
             path, size = item.path, item.size
             sha = item.sha.result() if item.sha else files.hash_file(path)
             item.whole(size)
+        if self.only_away and not self.wants(sha):
+            return
         if sha in self.known:
             m = self.trip.media.get(sha256=sha)
             if (path is None or not self.source.managed) and self.held(sha):
-                self.duplicates += m.state != Media.TRASHED and not self.here(item)
+                if m.state == Media.AWAY:
+                    self.stay.add(m.id)
+                self.duplicates += m.state not in (Media.TRASHED, Media.AWAY) and not self.here(item)
                 self.rejected += m.state == Media.TRASHED
             else:
                 self.bring_back(m, item, path)
@@ -328,8 +348,14 @@ class Importer:
             self.used.add(p, m.id, self.trip.id)
         self.added += 1
 
+    def wants(self, sha):
+        """Whether these are the exact contents of a photo that only a drive has."""
+        return any(sha == known for known, _ in self.away.values())
+
     def held(self, sha):
         """Whether a file with these contents can be left out, because the trip has it. The database saying so isn't enough: its copy has to be here and still be the same."""
+        if self.only_away:
+            return not self.wants(sha)
         if sha not in self.known:
             return False
         m = self.trip.media.get(sha256=sha)
@@ -337,8 +363,8 @@ class Importer:
             # The owner didn't want it, and it's still where this came from. What a phone sent is only here, so that comes back instead of being thrown away.
             return self.source.kind != Source.PHONE
         if m.state == Media.AWAY:
-            # The owner moved it to a drive on purpose, and only bringing it back from there ends that.
-            return True
+            # The owner moved it to a drive on purpose, so they say when it comes back. What a phone sent is only here, so that counts.
+            return self.source.kind != Source.PHONE
         try:
             if (files.own(m.path) if m.managed else Path(m.path).is_file()) and os.path.getsize(m.path) == m.size and files.hash_file(m.path) == sha:
                 return True
@@ -356,6 +382,10 @@ class Importer:
             with open(item.path, "rb") as stream:
                 path = files.save_stream(stream, files.originals_dir(self.trip, m.kind), item.name, item.mtime, used=self.used, whole=item.whole)[0]
         home = Path(m.path)
+        if m.state == Media.AWAY:
+            # The drive keeps its copy. What stood next to the photo is still only there.
+            m.away.filter(path=m.path).delete()
+            self.away.pop(m.id, None)
         if m.managed and home.parent == Path(path).parent and not os.path.lexists(home) and not self.used.others(home, m.id) and files.same(home) not in self.used.moving:
             # Its own name was kept for it.
             try:
@@ -366,19 +396,23 @@ class Importer:
         if not m.managed:
             # It was linked, and its original went to the Trash. This one is a copy of the app's.
             m.managed, m.source, m.origin, m.companions, m.beside = True, self.source, item.origin, [], {}
+            for row in m.away.filter(copy__role=Archived.BESIDE):
+                row.path = str(Path(path).with_suffix(Path(row.path).suffix))
+                row.save(update_fields=["path"])
+                m.companions.append(row.path)
         m.path, m.state = str(path), Media.ACTIVE
         m.save(update_fields=["path", "state", "managed", "source", "origin", "companions", "beside"])
         self.used.add(path, m.id, self.trip.id)
         choices.touch(self.trip.id, [m.id])
         self.restored += 1
 
-    def copy_companion(self, c, stream, folder, stem):
+    def copy_companion(self, c, stream, folder, stem, used=None):
         st = os.fstat(stream.fileno())
 
         def whole(size):
             if size != st.st_size or not still(c, st.st_size, st.st_mtime):
                 raise UserError(f"{c.name} next to it changed or was cut off while it was being read. Import again to add it")
-        path, sha, size = files.save_stream(stream, folder, stem + c.suffix, st.st_mtime, used=self.used, whole=whole)
+        path, sha, size = files.save_stream(stream, folder, stem + c.suffix, st.st_mtime, used=used or self.used, whole=whole)
         return str(path), self.noted(c, sha, size)
 
     def noted(self, c, sha, size):
@@ -401,10 +435,16 @@ class Importer:
         for c in map(Path, companions):
             if m.state == Media.TRASHED:
                 return
-            if m.state == Media.AWAY:
-                if not any(Path(p).suffix.lower() == c.suffix.lower() for p in m.companions):
+            there = next((r for r in m.away.filter(copy__role=Archived.BESIDE).select_related("copy") if Path(r.path).suffix.lower() == c.suffix.lower()), None)
+            if there or m.state == Media.AWAY:
+                if there and files.hash_file(c) != there.copy.sha256:
+                    self.problems.append({"file": c.name, "problem": f"It's another version than the one on {there.copy.archive.name}, so it was left out. Bring its photo back first, then import this again", "left": True})
+                    continue
+                if not there:
                     self.problems.append({"file": c.name, "problem": "It belongs to a photo that's only on a drive now. Bring that one back first, then import this again", "left": True})
-                continue
+                    continue
+                if m.state == Media.AWAY:
+                    continue
             st = c.stat()
             near = [p for p in m.companions if Path(p).suffix.lower() == c.suffix.lower() and Path(p).is_file()]
             if any(like(p, st) or files.hash_file(p) == files.hash_file(c) for p in near):
@@ -416,15 +456,18 @@ class Importer:
                 continue
             if m.managed:
                 with stop.after(), open(c, "rb") as stream:
-                    path, known = self.copy_companion(c, stream, files.originals_dir(self.trip, m.kind), Path(m.path).stem)
+                    path, known = self.copy_companion(c, stream, files.originals_dir(self.trip, m.kind), Path(m.path).stem, there and its_own(self.used, there))
             else:
                 path, known = str(c), self.noted(c, files.hash_file(c), st.st_size)
             # In place of one with that ending that's gone.
             m.companions = [p for p in m.companions if Path(p).suffix.lower() != c.suffix.lower()] + [path]
             m.beside = {**m.beside, **known}
             m.save(update_fields=["companions", "beside"])
+            if there:
+                # The very same one that was only on the drive, so it's back with its photo.
+                there.delete()
             self.used.add(path, m.id, self.trip.id)
-            self.attached += 1
+            self.attached += not there
 
     def beside(self, media, item):
         """Whether something belongs to a photo that was imported before, and came since. Only a quick look: `attach` compares."""
@@ -438,14 +481,22 @@ class Importer:
 
     def told(self):
         """What the owner hears about it."""
-        return {"added": self.added, "duplicates": self.duplicates, "problems": self.problems, **self.notes,
+        if self.only_away:
+            # Whatever this didn't have.
+            self.stay = set(self.away)
+        on_drive = {"on_drive": {"count": len(self.stay), "name": drives_with(self.trip, self.stay)}} if self.stay else {}
+        return {"added": self.added, "duplicates": self.duplicates, "problems": self.problems, **self.notes, **on_drive,
                 **{k: n for k, n in (("restored", self.restored), ("rejected_before", self.rejected), ("attached", self.attached)) if n}}
 
     def run(self, items):
         # The earliest first, because photos can be sorted while the rest are still coming in.
         new, late, trashed = [], [], set(self.trip.media.filter(state=Media.TRASHED).values_list("id", flat=True))
         for i in items:
+            if self.only_away and i.size is not None and i.size not in {size for _, size in self.away.values()}:
+                continue
             known = self.here(i)
+            if known in self.away:
+                self.stay.add(known)
             if known in trashed:
                 # It's there again, or still. The owner hears that it stays out.
                 self.rejected += 1
@@ -527,6 +578,10 @@ class Importer:
         coming = stop.arriving(helper.stream("camera-fetch", self.source.location, temp, lines=self.on_camera()))
         try:
             for out in coming:
+                if "skipped" in out:
+                    # It was imported before, and the trip may only have it on a drive.
+                    self.stay |= {m for _, _, m in self.origins.get((out["skipped"], out["size"]), []) if m in self.away}
+                    continue
                 if "total" in out:
                     total, self.notes = out["total"], {k: True for k in ("icloud", "empty") if out.get(k)}
                 if "key" not in out:
@@ -541,7 +596,7 @@ class Importer:
                     self.problems.append({"file": out["name"], "problem": "The download was incomplete"})
                 else:
                     item = Item(out["name"], out["key"], lambda: open(path, "rb"), out.get("created"))
-                    if self.wanted(item):
+                    if (not self.only_away or self.wants(files.hash_file(path))) and self.wanted(item):
                         self.attempt(item)
                 path.unlink(missing_ok=True)
         finally:
@@ -579,10 +634,10 @@ def shorten(problems):
                   if n > LISTED and any(p.get("left") and p["problem"] == reason for p in out)]
 
 
-def run(source, progress, only=None):
+def run(source, progress, only=None, away=False):
     # They describe their files with what's in here.
     from . import sources
-    kind, imp, ended = sources.get(source.kind), Importer(source, progress), None
+    kind, imp, ended = sources.get(source.kind), Importer(source, progress, away), None
     source.only, before = only, source.media.order_by("-id").values_list("id", flat=True).first() or 0
     try:
         kind.bring(imp)

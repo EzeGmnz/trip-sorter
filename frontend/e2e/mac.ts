@@ -60,6 +60,7 @@ export class Mac {
     sizes: { album: { files: 143, bytes: 2e8 }, originals: { files: 420, bytes: 9e9 } },
     left_out: { unsure: 1, unsorted: 2, later: 0 },
     on_camera: 0,
+    offered: null,
   };
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };

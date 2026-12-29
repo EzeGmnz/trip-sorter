@@ -326,6 +326,7 @@ function Result({ result, live, tripId }: { result: JobResult; live: number; tri
           {!!result.restored && ` ${count(result.restored, "photo")} of this trip had gone missing on this Mac and ${result.restored === 1 ? "is" : "are"} back.`}
           {!!result.attached && ` ${count(result.attached, "file was", "files were")} added next to the photo ${result.attached === 1 ? "it belongs" : "they belong"} to.`}
           {!!result.rejected_before && ` ${count(result.rejected_before, "reject")} you moved to the Trash before ${result.rejected_before === 1 ? "wasn't" : "weren't"} added again.`}
+          {!!result.on_drive && ` ${count(result.on_drive.count, "photo is", "photos are")} only on ${result.on_drive.name} now, so ${result.on_drive.count === 1 ? "it stays" : "they stay"} there. You can bring ${result.on_drive.count === 1 ? "it" : "them"} back on the Finish page.`}
           {!!result.duplicates && ` Left out ${count(result.duplicates, "exact copy", "exact copies")}.`}
           {failed > 0 && ` ${count(failed, "file")} had a problem.`}
           {left > 0 && ` ${count(left, "file was", "files were")} left out. You can see why under Already added.`}

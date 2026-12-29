@@ -623,7 +623,14 @@ case "journey-video": do { try await journeyVideo(a[2], a[3], Int(a[4])!, Int(a[
 case "trash": trash(a.count > 2 ? a[2] : "")
 case "packages": packages()
 case "camera-list": cameraList()
-case "camera-fetch": let before = imported(); cameraFetch(a[2], a[3]) { !known($0, before) }
+case "camera-fetch":
+    let before = imported()
+    // One that's left out is named, because the trip may only have it on a drive.
+    cameraFetch(a[2], a[3]) { f in
+        guard known(f, before) else { return true }
+        emit(["skipped": Camera.key(f), "size": Int(f.fileSize)])
+        return false
+    }
 case "camera-check": let only = Set(lines()); cameraFetch(a[2], a[3]) { only.contains(sized($0)) }
 case "camera-free": let keys = first(); cameraFree(a[2], a[3], keys)
 default: fail("Unknown command")

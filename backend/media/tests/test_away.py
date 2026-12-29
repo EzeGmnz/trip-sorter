@@ -10,10 +10,11 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import analysis, archive, arrange, away, choices, drives, files, finish, google, importer, looks, space, stop, system, tell
+from media import analysis, archive, arrange, away, choices, drives, files, finish, google, importer, looks, sources, space, stop, system, tell
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Archived, Away, Job, Media, Source, Trip, Vote
+from media.sources.phone import fingerprint
 from media.system import linux
 
 from .base import quiet, write_jpeg, write_nef
@@ -255,7 +256,11 @@ class AwayTest(AwayCase):
             with self.subTest(after=p.name):
                 back = linked(p, self.disk.at / "Moved")
                 try:
-                    out = away.remove(self.trip, quiet, a, {f"photo:{m.id}": keys[f"photo:{m.id}"]})
+                    with self.assertRaisesRegex(UserError, "still be in one place"):
+                        away.remove(self.trip, quiet, a, keys)
+                    # Each file is asked about as well, right before it goes.
+                    with mock.patch.object(drives, "why_not", return_value=""):
+                        out = away.remove(self.trip, quiet, a, {f"photo:{m.id}": keys[f"photo:{m.id}"]})
                     self.assertEqual((out["removed"], self.trashed), (0, []))
                 finally:
                     back()
@@ -489,6 +494,99 @@ class AwayTest(AwayCase):
             source = Source.objects.create(trip=self.trip, kind=Source.FOLDER, label="Again", location=str(place))
             out = importer.run(source, quiet)
             self.assertEqual((out["added"], out["problems"], self.trip.media.count(), self.here()), (0, [], count, before))
+            # The owner hears that they aren't copies on this Mac.
+            self.assertEqual((out["on_drive"], out["duplicates"]), ({"count": 2, "name": "Old photos"}, 0 if place == self.card else 3))
+
+    def again(self, **more):
+        return importer.run(self.trip.sources.get(kind=Source.CARD), quiet, **more)
+
+    def test_from_the_card_instead_of_a_drive_that_is_lost(self):
+        before, a = self.here(), self.archive()
+        self.remove(a)
+        self.assertIsNone(away.offered(self.trip))
+        self.disk.pull_out()
+        (self.card / "DCIM/DSC_0002.NEF").write_bytes((self.card / "DCIM/DSC_0002.NEF").read_bytes() + b"another photo")
+        write_nef(self.card / "DCIM/NEW.NEF", 70, when=datetime(2026, 6, 1))
+        self.assertEqual(self.ask(action="instead").status_code, 400)
+        source = self.trip.sources.get(kind=Source.CARD)
+        self.assertEqual(self.client.post(f"/api/trips/{self.trip.id}/import", json.dumps({"again": source.id}), content_type="application/json").status_code, 200)
+        self.assertEqual(self.imported().result["on_drive"]["count"], 2)
+        count = self.trip.media.count()
+        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}/archive").json()["offered"], {"source": source.id, "label": "Test"})
+        self.assertEqual(self.ask(action="instead").status_code, 200)
+        job = self.imported()
+        self.assertEqual((job.result["restored"], job.result["added"], self.trip.media.count()), (2, 0, count))
+        # Its originals are the very same again, with the file next to one of them, and only what's in Album is still on the drive.
+        self.assertEqual({n: b for n, b in self.here().items() if n.startswith("Originals") and "NEW" not in n and n in before}, {n: b for n, b in before.items() if n.startswith("Originals")})
+        self.assertEqual({r.copy.role for r in self.trip.away.all()}, {"album"})
+        self.assertFalse(self.trip.media.filter(state=Media.AWAY).exists())
+        self.assertIsNone(away.offered(self.trip))
+        self.disk.plug_in()
+        self.asked_again()
+        self.assertEqual((away.bring_back(self.trip, quiet, a)["problems"], self.trip.away.count()), ([], 0))
+        self.assertEqual({n: b for n, b in self.here().items() if n in before}, before)
+
+    def imported(self):
+        """The last import, once it's done."""
+        for _ in range(5):
+            job = self.trip.jobs.filter(kind="import").latest("id")
+            if job.state == Job.DONE:
+                break
+            self.work()
+        return job
+
+    def test_only_the_very_same_comes_from_the_card(self):
+        a, m = self.archive(), self.trip.media.get(filename="DSC_0001.NEF")
+        self.remove(a)
+        p = Path(m.origin)
+        st, data = p.stat(), bytearray(p.read_bytes())
+        data[len(data) // 2] ^= 1
+        p.write_bytes(data)
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        out = self.again(away=True)
+        self.assertEqual((out["restored"], out["added"], out["on_drive"]["count"]), (1, 0, 1))
+        self.assertEqual((self.trip.media.get(id=m.id).state, self.trip.away.filter(path=m.path).count(), Path(m.path).exists()), (Media.AWAY, 1, False))
+
+    def test_a_phone_sends_one_that_only_a_drive_has(self):
+        before, a = self.here(), self.archive()
+        self.remove(a)
+        m = self.trip.media.get(filename="DSC_0001.NEF")
+        data, key, phone = Path(m.origin).read_bytes(), fingerprint(m.origin), sources.get(Source.PHONE)
+        offer = [{"id": key, "name": m.filename, "size": len(data)}]
+        self.assertEqual(phone.offer(self.trip, "Phone", offer)["files"][key]["state"], "")
+        phone.receive(self.trip, "Phone", key, 0, files.hashlib.sha256(data).hexdigest(), data)
+        self.assertEqual(importer.run(Source.objects.get(kind=Source.PHONE), quiet)["restored"], 1)
+        self.assertEqual(phone.offer(self.trip, "Phone", offer)["files"][key]["state"], "there")
+        self.assertEqual((Path(m.path).read_bytes(), self.trip.media.get(id=m.id).state, self.trip.away.filter(path=m.path).count()), (data, Media.ACTIVE, 0))
+        self.assertEqual(away.bring_back(self.trip, quiet, a)["problems"], [])
+        self.assertEqual(self.here(), before)
+
+    def test_a_sidecar_that_was_edited_while_its_photo_is_away(self):
+        note = self.card / "DCIM/DSC_0001.xmp"
+        note.write_text("first")
+        self.bring_in()
+        finish.finish(self.trip, quiet)
+        self.trip.refresh_from_db()
+        a = self.archive()
+        self.remove(a)
+        self.assertEqual(self.again()["problems"], [])
+        note.write_text("the owner's edits")
+        (self.card / "DCIM/DSC_0000.xmp").write_text("new")
+        said = {p["file"]: p["problem"] for p in self.again()["problems"]}
+        self.assertIn("another version than the one on Old photos", said["DSC_0001.xmp"])
+        self.assertIn("only on a drive now", said["DSC_0000.xmp"])
+        # Also when the photo comes from the card: the drive's version isn't forgotten.
+        self.assertIn("DSC_0001.xmp", [p["file"] for p in self.again(away=True)["problems"]])
+        self.assertTrue(self.trip.away.filter(path__endswith="DSC_0001.xmp").exists())
+        away.bring_back(self.trip, quiet, a)
+        self.assertEqual((files.originals_dir(self.trip, "photo") / "DSC_0001.xmp").read_text(), "first")
+
+    def ask(self, **body):
+        return self.client.post(f"/api/trips/{self.trip.id}/archive", json.dumps(body), content_type="application/json")
+
+    def work(self):
+        call_command("worker", once=True)
+        return self.trip.jobs.order_by("-id").first()
 
     def test_put_back_from_the_trash_by_hand(self):
         before, a = self.here(), self.archive()

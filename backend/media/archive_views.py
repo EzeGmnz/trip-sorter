@@ -1,7 +1,7 @@
 """What the app asks about archives on external drives. Only the owner makes and sees them."""
 from django.shortcuts import get_object_or_404
 
-from . import archive, away, drives, system
+from . import archive, away, drives, sources, system
 from .auth import UserError, api
 from .models import Trip
 from .views import queue
@@ -10,7 +10,7 @@ from .views import queue
 @api("GET", "POST", owner=True)
 def archives(request, trip_id):
     """The drives and archives of a trip, picking a folder, archiving, checking an archive and showing it in the Finder. Then moving what's on a drive
-    from this Mac to the Trash, after a check and three confirmations, and bringing it back."""
+    from this Mac to the Trash, after a check and three confirmations, and bringing it back from there or from the card it came from."""
     t = get_object_or_404(Trip, id=trip_id)
     if request.method == "GET":
         return archive.overview(t)
@@ -30,6 +30,13 @@ def archives(request, trip_id):
     if action == "confirm":
         step, token, job = away.confirm(t, str(data.get("token", "")), str(data.get("answer", "")))
         return {"step": step, **(queue(t, "remove", archive=job.params["archive"], check=job.id) if step >= away.STEPS else {"token": token})}
+    if action == "instead":
+        # What only a drive has, from the card or folder that offered it.
+        s = t.sources.filter(id=(away.offered(t) or {}).get("source")).first()
+        if not s:
+            raise UserError("Nothing offered these photos. Import the card or folder they came from first")
+        sources.get(s.kind).check(s.location)
+        return queue(t, "import", source=s.id, away=True)
     if action not in ("check", "show", "remove", "back"):
         raise UserError("Unknown action")
     a = get_object_or_404(t.archives, id=int(data.get("archive", 0)))

@@ -97,10 +97,10 @@ export function ArchiveDrive({ trip, changed, reload }: { trip: Trip; changed: b
   return (
     // It's optional, so it only gets the color of the trip once the album is safe in Google Photos.
     <Stop title="Archive on a drive" state={trip.finished && done ? "done" : trip.finished && drive && trip.album_verified ? "now" : "later"}>
-      <JobProgress jobs={trip.jobs} kinds={["archive", "archive-check", "remove-check", "remove", "bring-back"]} />
+      <JobProgress jobs={trip.jobs} kinds={["archive", "archive-check", "remove-check", "remove", "bring-back", "import"]} />
       {!data && trip.finished && (error ? <ErrorNote error={error} retry={store.load} /> : <Loading label="Looking for drives" />)}
       {data?.archives.map((a) => (
-        <Kept key={a.id} archive={a} busy={busy || active} ask={ask}>
+        <Kept key={a.id} archive={a} offered={data.offered} busy={busy || active} ask={ask}>
           {/* Not while the folders are out of date, because then part of it was never archived. */}
           {a.connected && a.originals && a.archived_at && !changed && <FreeMac trip={trip} archive={a} onCamera={data.on_camera} reload={reload} />}
         </Kept>
@@ -192,7 +192,7 @@ function Drives({ drives, value, onChange }: { drives: Drive[]; value?: string; 
 }
 
 /** One place the trip was archived. */
-function Kept({ archive: a, busy, ask, children }: { archive: Archive; busy: boolean; ask: (body: object) => Promise<unknown>; children: ReactNode }) {
+function Kept({ archive: a, offered, busy, ask, children }: { archive: Archive; offered: Archives["offered"]; busy: boolean; ask: (body: object) => Promise<unknown>; children: ReactNode }) {
   return (
     <div className={styles.archive}>
       <h3>On {a.name}</h3>
@@ -226,7 +226,7 @@ function Kept({ archive: a, busy, ask, children }: { archive: Archive; busy: boo
           </Button>
         </div>
       )}
-      <OnlyThere archive={a} busy={busy} ask={ask} />
+      <OnlyThere archive={a} offered={offered} busy={busy} ask={ask} />
       {children}
     </div>
   );

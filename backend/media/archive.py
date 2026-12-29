@@ -195,7 +195,7 @@ def overview(trip):
                     "too_big": 0 if why else sum(bool(drive.too_big(w.size)) for w in every)})
     return {"cant": cant, "drives": sorted(out, key=lambda d: (bool(d["why"]), d["name"])), "left_out": left,
             "sizes": {what: {"files": len(some), "bytes": sum(w.size for w in some)} for what, some in sizes.items()},
-            "archives": [told(a, all_) for a in trip.archives.order_by("-id")], "on_camera": away.on_camera(trip)}
+            "archives": [told(a, all_) for a in trip.archives.order_by("-id")], "on_camera": away.on_camera(trip), "offered": away.offered(trip)}
 
 
 def elsewhere(trip, drive):
