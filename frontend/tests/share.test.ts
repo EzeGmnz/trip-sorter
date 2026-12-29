@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Box } from "@/lib/api";
-import { asStories, cropPlace, framesOf, holds, joinPosts, joinStories, leavePost, leaveStory, lost, moveCrop, moved, moveLine, spotOf, suggestions, swapped, type Layout, type Lines, type Place, type Shot, type Size, type Story } from "@/lib/share";
+import { asStories, cropPlace, framesOf, holds, joinPosts, joinStories, leavePost, leaveStory, linesOf, lost, moveCrop, moved, moveLine, spotOf, suggestions, swapped, type Layout, type Lines, type Place, type Shot, type Size, type Story } from "@/lib/share";
 import { make } from "./make";
 
 type Examples = {
@@ -84,6 +84,21 @@ describe("layouts", () => {
     expect(moveLine(lines, { band: null, at: 0 }, -0.1, 0.15).bands).toEqual([0.5, 0.5]);
     expect(moveLine(lines, { band: null, at: 0 }, 9, 0.15).bands).toEqual([0.85, 0.15]);
     expect(moveLine(lines, { band: 1, at: 0 }, -9, 0.15)).toEqual({ bands: [0.6, 0.4], cells: [[1], [0.15, 0.85]] });
+  });
+
+  it("has a line to drag exactly between two photos", () => {
+    const size: Size = [1000, 1000];
+    for (const layout of layouts) {
+      const frames = framesOf(layout.key, size, layout, false, 0);
+      const lines = linesOf(layout.key, layout);
+      expect(lines).toHaveLength(frames.length - 1);
+      for (const { upright, x, y, length } of lines) {
+        const [near, far, from, to] = upright ? [2, 0, 1, 3] : [3, 1, 0, 2];
+        const [at, start] = upright ? [x, y] : [y, x];
+        const touching = (edge: number) => frames.filter((f) => Math.abs(f[edge] - at * 1000) <= 1 && f[from] >= start * 1000 - 1 && f[to] <= (start + length) * 1000 + 1);
+        expect([touching(near).length, touching(far).length].every(Boolean), `${layout.key} ${x} ${y}`).toBe(true);
+      }
+    }
   });
 
   it("puts wide photos on top of each other and tall ones side by side", () => {
