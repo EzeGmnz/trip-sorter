@@ -73,6 +73,32 @@ class LastCopyTest(SorterTest):
         finish.undo_last(self.trip)
         self.assertEqual(self.there(), {f"Album/{p.stem}.jpg": was})
 
+    def test_a_raw_that_went_bad_without_changing_size(self):
+        """Its JPEG isn't the same file, so only the original itself can say that it's bad."""
+        self.made("share", "share", maker=write_nef)
+        a, _ = self.all()
+        before = self.there()
+        mine = {n: d for n, d in before.items() if Path(a.path).stem in n}
+        self.assertEqual(len(mine), 3)
+        Path(a.path).write_bytes(b"\0" * a.size)
+        self.finish("share", "share")
+        # Nothing was made again, so they still say how the original looked when they were made.
+        self.assertEqual(self.there(), before)
+        finish.undo_last(self.trip)
+        self.assertEqual(self.there(), mine)
+        self.assertIn("isn't the file it was", self.told()[0][1])
+
+    def test_a_log_that_never_said_how_a_raw_looked(self):
+        self.made("album", "album", maker=write_nef)
+        a, b = self.all()
+        action, before = finish.finishes(self.trip).get(), self.there()
+        for entry in action.details["created"]:
+            entry.pop("was", None)
+        action.save()
+        Path(a.path).write_bytes(b"\0" * a.size)
+        finish.undo_last(self.trip)
+        self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(a.path).stem in n})
+
     def test_only_what_changed_is_read(self):
         """Hashing every original again would take minutes for a big trip."""
         self.made("album", "share", "album")

@@ -236,9 +236,11 @@ class Originals:
         if m.state == Media.AWAY:
             return f"Its original is only on {away.names(m.away.all())}"
         try:
-            st = os.stat(m.path)
+            st, was = os.stat(m.path), c.get("was")
             look = [st.st_size, st.st_mtime_ns, st.st_ino]
-            if not stat.S_ISREG(st.st_mode) or st.st_size != m.size or c["sha256"] == m.sha256 != self.sum(m, look, c.get("was")):
+            # Exact copies noted only this one look before the others did too.
+            was = was.get(str(m.id)) if isinstance(was, dict) else was
+            if not stat.S_ISREG(st.st_mode) or st.st_size != m.size or look != was and self.sum(m, look) != m.sha256:
                 return f"Its original in {Path(m.path).parent} isn't the file it was"
         except FileNotFoundError:
             return f"Its original isn't in {Path(m.path).parent} now"
@@ -246,10 +248,8 @@ class Originals:
             return f"Its original in {Path(m.path).parent} can't be read ({e.strerror})"
         return ""
 
-    def sum(self, m, look, was):
-        """What's in an original. It's only read if it isn't as it was when the app last knew that."""
-        if look == was:
-            return m.sha256
+    def sum(self, m, look):
+        """What's in an original now. Only asked if it doesn't look as it did when the copy was made, or if nobody noted that."""
         key = (m.path, *look)
         if key not in self.sums:
             self.sums[key] = files.hash_file(m.path)
@@ -662,9 +662,15 @@ def finish(trip, progress, by=None, hdr=None):
                     return old
         return None
 
-    def make(path, write, title=None, copy_of=None, **known):
-        """Write a file unless an edited version from an earlier finish is already there. `known` is what the log keeps about it, like what it's made from.
-        `copy_of` is the photo or video that it's an exact copy of."""
+    # How each original looks before anything is made of it, so undoing only reads one that's different by then.
+    looked = {}
+    for x in (x for m in chosen for x in ([m] if m.frame is None else [m, m.clip])):
+        with suppress(OSError):
+            st = os.stat(x.path)
+            looked[x.id] = [st.st_size, st.st_mtime_ns, st.st_ino]
+
+    def make(path, write, title=None, **known):
+        """Write a file unless an edited version from an earlier finish is already there. `known` is what the log keeps about it, like what it's made from."""
         if same(path) in given:
             # The second would pass for an edited version of the first, and be left out without a word.
             raise UserError(f"Another file already got the name {path.name}, so this one wasn't made")
@@ -690,12 +696,9 @@ def finish(trip, progress, by=None, hdr=None):
                 known |= {"was": old["was"]} if "was" in old else {}
             else:
                 temp.unlink(missing_ok=True)
-                look = copy_of and look_of(copy_of.path)
                 write(temp)
                 sha = files.hash_file(temp)
-                if copy_of and sha == copy_of.sha256 and look_of(copy_of.path) == look:
-                    # How the original looked with exactly these contents, so undoing only reads it if that's different.
-                    known["was"] = look
+                known |= {"was": {str(i): looked[i] for i in known["media"] if i in looked}} if "media" in known else {}
             path.parent.mkdir(parents=True, exist_ok=True)
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written. Saved each time, because one that's
             # forgotten in an interruption would look edited, and never be removed or updated.
@@ -735,10 +738,10 @@ def finish(trip, progress, by=None, hdr=None):
                     path = Path(old)
         return make(path, write, share=key, **known)
 
-    def put(m, name, write, of, copy_of=None):
+    def put(m, name, write, of):
         """Put a photo in the album, in its section if there are any. The first one brings the title picture."""
         s = section_of.get(m.id)
-        out = make((album / s["folder"] if s else album) / name, write, copy_of=copy_of, of=recipe(m, of), media=sources_of(m))
+        out = make((album / s["folder"] if s else album) / name, write, of=recipe(m, of), media=sources_of(m))
         if not s:
             return out
         if s["key"] not in titled:
@@ -807,7 +810,7 @@ def finish(trip, progress, by=None, hdr=None):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
                 elif as_is:
-                    row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p), "copy", copy_of=m)
+                    row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p), "copy")
                 elif m.kind == Media.VIDEO:
                     # In a MOV the place it was taken stays readable.
                     row["album_file"] = put(m, name + (".mov" if look else ".mp4"), lambda p: album_video(m, p), "album")
