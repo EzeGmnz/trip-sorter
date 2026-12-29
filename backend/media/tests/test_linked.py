@@ -8,7 +8,7 @@ from unittest import mock
 from django.conf import settings
 from django.core import signing
 
-from media import choices, files, finish, importer, linked, space
+from media import choices, files, finish, importer, linked, space, tell
 from media.auth import UserError
 from media.models import Media, Rescue, Source, Trip, Vote
 from media.system import linux
@@ -177,6 +177,50 @@ class LinkedTest(SorterTest):
         self.link()
         (self.folder / "P.NEF").write_bytes(b"something else")
         self.assertEqual((self.let_go()["trashed"], self.here()), (0, everything))
+
+    def test_a_crash_with_half_of_it_gone(self):
+        """What went is noted at once, so it comes back and the photo is whole. Also one that somebody chose since."""
+        write_nef(self.folder / "P.NEF", 1)
+        write_jpeg(self.folder / "P.JPG", 1)
+        (self.folder / "P.xmp").write_text("<x/>")
+        write_jpeg(self.folder / "K.JPG", 2, when=datetime(2026, 5, 2))
+        self.link()
+        self.decide("reject", "album")
+        everything, photo = self.here(), self.trip.media.get(filename="P.NEF")
+        for stop, then, why in ((1, "reject", "was interrupted"), (2, "reject", "was interrupted"), (2, "album", "was interrupted"), (3, "album", "was chosen")):
+            with self.subTest(stop=stop, then=then):
+                self.vote(["reject", "album"])
+
+                def dies(command, *args, lines=()):
+                    for n, out in enumerate(self.trash(command, lines=lines), 1):
+                        yield out
+                        if n == stop:
+                            raise KeyboardInterrupt
+                with mock.patch("media.helper.stream", dies), self.assertRaises(KeyboardInterrupt):
+                    self.let_go()
+                self.assertEqual(len(self.here()), len(everything) - stop)
+                self.vote([then, "album"])
+                told, = space.recover(self.trip)
+                self.assertIn(f"{why}" if then == "reject" else "back where it was", told["problem"])
+                tell.seen(self.trip, [told["id"]])
+                photo.refresh_from_db()
+                self.assertEqual((self.here(), photo.state, space.recover(self.trip)), (everything, Media.ACTIVE, []))
+        self.vote(["reject", "album"])
+        self.assertEqual(self.let_go(), {"trashed": 1, "problems": []})
+
+    def test_another_file_has_its_name_after_a_crash(self):
+        self.linked("album", "reject")
+        i, = self.ids()
+        path = Path(Media.objects.get(id=i).path)
+
+        def dies(command, *args, lines=()):
+            yield from self.trash(command, lines=lines)
+            raise KeyboardInterrupt
+        with mock.patch("media.helper.stream", dies), self.assertRaises(KeyboardInterrupt):
+            self.let_go()
+        path.write_bytes(b"new")
+        self.assertEqual(space.recover(self.trip), [])
+        self.assertEqual((Media.objects.get(id=i).state, path.read_bytes()), (Media.TRASHED, b"new"))
 
     def test_where_it_has_to_stay(self):
         """Other disks, links, folders of the app and what someone else uses. Asked at the page and again when it goes."""
@@ -351,6 +395,9 @@ class LinkedTest(SorterTest):
         with self.assertRaisesMessage(UserError, "aren't available"):
             finish.finish(self.trip, quiet)
         os.rename(self.root / m.filename, m.path)
+        # It's said until the owner has seen it, and not twice.
+        self.assertEqual(space.recover(self.trip), problems)
+        tell.seen(self.trip, [p["id"] for p in problems])
         self.assertEqual(space.recover(self.trip), [])
 
     def test_where_it_is_says_who_else_has_it(self):

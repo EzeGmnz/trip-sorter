@@ -10,7 +10,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import analysis, archive, arrange, away, choices, drives, files, finish, google, importer, looks, space, stop, system
+from media import analysis, archive, arrange, away, choices, drives, files, finish, google, importer, looks, space, stop, system, tell
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Archived, Away, Job, Media, Source, Trip, Vote
@@ -342,7 +342,9 @@ class AwayTest(AwayCase):
             away.remove(self.trip, quiet, a, keys)
         worker.recover()
         self.nothing_lost(before)
-        self.assertEqual(self.trip.media.get(filename="DSC_0000.NEF").state, Media.AWAY)
+        # Only one of its files went, so that one is back, and the owner hears so until they've seen it.
+        self.assertEqual((self.trip.media.get(filename="DSC_0000.NEF").state, self.trip.away.filter(media__filename="DSC_0000.NEF").count()), (Media.ACTIVE, 0))
+        self.assertIn("all of it is back", tell.unseen(self.trip)[0]["problem"])
         self.meanwhile = lambda path: None
         for what in ("returned", "states"):
             for after in (False, True):
@@ -474,7 +476,8 @@ class AwayTest(AwayCase):
         self.vote(["reject", "reject", "reject", "album", "album"])
         self.assertEqual(finish.finish(self.trip, quiet)["album"], 2)
         self.assertEqual(self.trip.media.filter(state=Media.AWAY).count(), 2)
-        self.assertEqual({n for n in self.here() if n.startswith("Album")}, {"Album/DSC_0003.jpg", "Album/DSC_0004.jpg"})
+        # Their copies in Album are the last ones, so those stay.
+        self.assertEqual({n for n in self.here() if n.startswith("Album")}, {f"Album/DSC_000{n}.jpg" for n in (0, 1, 3, 4)})
 
     def test_another_file_took_the_place(self):
         a, base = self.archive(), files.photo_dir(self.trip)
@@ -807,7 +810,7 @@ class LastMomentTest(AwayCase):
         with mock.patch("media.helper.stream", failing):
             out = away.remove(self.trip, quiet, a, yes)
         self.assertIn("DSC_0001.NEF is in the Trash. Put it back from there.", self.why(out, m.filename))
-        self.assertEqual((path.read_bytes(), [p.read_bytes() for p in self.bin.iterdir()], self.trip.away.count()), (b"newer", [was], 0))
+        self.assertEqual((path.read_bytes(), [p.read_bytes() for p in self.bin.iterdir()], self.trip.away.count()), (b"newer", [was], 1))
 
     def test_the_helper_knows_exactly_which_file_is_meant(self):
         m = self.link("album")[0]

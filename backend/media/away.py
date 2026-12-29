@@ -21,7 +21,7 @@ from django.core import signing
 from django.db import transaction
 from django.db.models import Sum
 
-from . import archive, choices, drives, files, finish, helper, importer, linked, space, stop, system
+from . import archive, choices, drives, files, finish, helper, importer, linked, space, stop, system, tell
 from .auth import UserError
 from .drives import Drive
 from .files import same
@@ -349,7 +349,7 @@ def to_trash(trip, look, unit, found, allowed):
     """Move one unit, which was read just now. Returns why not, or an empty string."""
     # Written down before anything moves. `recover` settles it if the app closes in between.
     rows = Away.objects.bulk_create([Away(trip=trip, media_id=w.media, copy=row, path=str(w.source), changed=here[-1]) for w, row, here, _ in found])
-    paths = [r.path for r in rows]
+    paths, key, there = [r.path for r in rows], f"away-{rows[0].id}", set()
     try:
         with transaction.atomic():
             if not allowed(unit):
@@ -358,7 +358,7 @@ def to_trash(trip, look, unit, found, allowed):
                 look.held.there()
                 why = "It changed just now, so it stays"
             else:
-                moved, why = space.send(paths, looks)
+                moved, why = space.send(key, paths, looks)
                 if not why and moved.keys() != set(paths):
                     why = "It couldn't be moved to the Trash"
                 try:
@@ -368,25 +368,35 @@ def to_trash(trip, look, unit, found, allowed):
                     why = why or str(e)
                 if why:
                     why = " ".join([f"{why}. All of it stays.", *space.put_back(moved)])
-            settle(trip, rows)
+                there = {p for p, to in moved.items() if not why or os.path.lexists(to)}
+            settle(trip, rows, there)
     except UserError:
         recover(trip)
         raise
+    space.forget(key)
     look.held.there()
     return why
 
 
-def settle(trip, rows):
-    """Say of each file that was written down whether it went, by looking."""
+def settle(trip, rows, went):
+    """Say of each file that was written down whether it's gone, by looking. `went` are the ones that may be in the Trash: if there's another file at their place
+    now, the photo's own is still gone."""
     changed = set()
     for r in rows:
-        if os.path.lexists(r.path):
+        if os.path.lexists(r.path) and (r.path not in went or is_back(r)):
             r.delete()
-        elif not r.gone:
+        elif r.path in went or Path(r.path).parent.is_dir():
             r.gone = True
             r.save(update_fields=["gone"])
+        # Otherwise its folder isn't there, which says nothing about the file.
         changed.add(r.media_id)
     states(trip, changed - {None})
+
+
+def waiting(trip):
+    """The files that were handed to the helper and can't be looked at now."""
+    paths = [p for at in space.sent_note("x").parent.glob("away-*.json") for p in (space.sent(at.stem) or {"looks": ()})["looks"]]
+    return list(trip.away.filter(path__in=paths, gone=False).values_list("id", flat=True))
 
 
 def states(trip, ids):
@@ -403,12 +413,26 @@ def states(trip, ids):
 
 def recover(trip):
     """Settle what was on its way to the Trash or back when the app closed, and see what the owner put back from the Trash."""
-    rows = list(trip.away.filter(gone=False).select_related("copy"))
-    # Without its folder, a file isn't gone but somewhere this Mac can't look now.
-    rows = [r for r in rows if Path(r.path).parent.is_dir()]
-    if rows:
+    for at in sorted(space.sent_note("x").parent.glob("away-*.json")):
+        note = space.sent(at.stem) or {"looks": {}, "to": {}}
+        rows = list(trip.away.filter(path__in=list(note["looks"]), gone=False).select_related("copy", "media"))
+        if rows and all(r.path in note["to"] or Path(r.path).parent.is_dir() for r in rows):
+            gone, said = space.missing(note, [r.path for r in rows]), []
+            if 0 < len(gone) < len(rows):
+                # A photo only goes with everything that belongs to it.
+                still = space.bring_back(note, gone)
+                said = [{"file": Path(rows[0].path).name, "problem": f"Moving it to the Trash was interrupted, and {' and '.join(Path(p).name for p in still)} couldn't be put back. "
+                         f"It's on {names(trip.away.filter(path__in=still))}, so bring it back from there on the Finish page" if still else
+                         "Moving it to the Trash was interrupted, so all of it is back where it was"}]
+            with transaction.atomic():
+                tell.say(trip, said)
+                settle(trip, rows, note["looks"])
+        if not Away.objects.filter(path__in=list(note["looks"]), gone=False).exists():
+            space.forget(at.stem)
+    if rows := list(trip.away.filter(gone=False).exclude(id__in=waiting(trip)).select_related("copy", "media")):
+        # The app closed before the helper heard of these.
         with transaction.atomic():
-            settle(trip, rows)
+            settle(trip, rows, ())
     for r in trip.away.filter(gone=True).select_related("copy", "media"):
         if is_back(r):
             returned(trip, r, r.path)

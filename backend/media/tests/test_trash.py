@@ -43,7 +43,7 @@ class RealTrashTest(DriveTest):
                     n.mkdir()
                     (n / "kept.jpg").write_bytes(b"kept")
                 looks = {str(p): space.look_of(os.lstat(p))}
-                moved, why = space.send([str(p)], looks)
+                moved, why = space.send("test", [str(p)], looks)
                 self.assertEqual((why, list(moved), p.exists()), ("", [str(p)], False))
                 self.assertTrue(moved[str(p)].startswith(str(self.disk.at / ".Trashes")), moved)
                 self.assertEqual(Path(moved[str(p)]).read_bytes(), name.encode())

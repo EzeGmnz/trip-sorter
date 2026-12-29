@@ -573,7 +573,7 @@ def ready_to_move(trip):
     """Before files move: the folder is this trip's alone, and what an interruption left on its way to the Trash is settled."""
     from . import space
     on_its_own(trip)
-    return space.recover(trip)
+    space.recover(trip)
 
 
 def finish(trip, progress, by=None, hdr=None):
@@ -988,7 +988,7 @@ def undo_last(trip, aside=None, work=None):
 
     With `aside`, those go in the hidden folder `work` instead and are listed there by what they're made from, so finishing again can put them back.
     """
-    unsettled = ready_to_move(trip)
+    ready_to_move(trip)
     if aside is None:
         away.all_here(trip.away.all())
     kept, lost = clear(trip)
@@ -1003,7 +1003,7 @@ def undo_last(trip, aside=None, work=None):
                     set_aside(c, aside, work)
         tell.say(trip, lost)
         return None
-    problems, album, moves, users = unsettled, files.photo_dir(trip) / "Album", None, InUse()
+    problems, album, moves, users = [], files.photo_dir(trip) / "Album", None, InUse()
     work = work or workshop(trip)
     action.details["making"] = work.name
     action.save()
