@@ -1,6 +1,7 @@
 """Arranging what's in Share: crops, layouts and the order, and that the files come out as the preview shows them."""
 import json
 import random
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -98,7 +99,7 @@ class ArrangeTest(SorterTest):
 
     def order(self, posts=None, stories=None):
         found = Arrangement.objects.filter(trip=self.trip).first()
-        arrange.order(self.trip, posts, stories, found.revision if found else 0)
+        arrange.order(self.trip, found.revision if found else 0, posts=posts, stories=stories)
 
     def story(self, *photos, layout="", lines=None, gap=True):
         return {"photos": [self.ids[n] for n in photos], "layout": layout, "lines": lines or (instagram.usual_lines(layout) if layout else None), "gap": gap}
@@ -166,7 +167,7 @@ class PlanTest(ArrangeTest):
         self.assertFalse(any(x.posts or x.stories for x in Arrangement.objects.all()))
         self.order([[c], [a, b]], None)
         with self.assertRaisesMessage(UserError, "another device"):
-            arrange.order(self.trip, [[a]], None, 0)
+            arrange.order(self.trip, 0, posts=[[a]])
 
     def test_videos_go_where_their_shape_fits_and_stay_out_of_layouts(self):
         self.share(3)
@@ -288,6 +289,18 @@ class MadeTest(ArrangeTest):
         self.assertEqual(self.names("Stories"), ["01 DSC_0001.jpg", "02 DSC_0003 +1.jpg", "03 DSC_0002.jpg"])
         listed = {p["file"]: Path(p["story_file"]).name for p in json.loads((self.base / "Review/To edit.json").read_text())["photos"]}
         self.assertEqual((listed["DSC_0000.NEF"], listed["DSC_0003.NEF"]), ("02 DSC_0003 +1.jpg",) * 2)
+        # The order of one of them leaves the other as it is.
+        arrange.order(self.trip, Arrangement.objects.get().revision, posts=[[a], [b], [c], [d]])
+        self.finish()
+        self.assertEqual((self.names("Feed")[0], self.names("Stories")[1]), ("DSC_0000.jpg", "02 DSC_0003 +1.jpg"))
+        # Names that aren't in the order they were taken stay as they are until someone puts them in order.
+        Media.objects.filter(id=a).update(taken_at=Media.objects.get(id=d).taken_at + timedelta(hours=1))
+        self.order(None, None)
+        self.finish()
+        self.assertEqual(self.names("Feed"), [f"DSC_000{n}.jpg" for n in range(4)])
+        self.order([[b], [c], [d], [a]], None)
+        self.finish()
+        self.assertEqual(self.names("Feed")[-1], "04 DSC_0000.jpg")
         # Back to how they were taken.
         self.order(None, None)
         self.assertTrue(arrange.changed(self.trip))
@@ -344,7 +357,7 @@ class AgainTest(ArrangeTest):
         # Turning one that's in it too.
         analysis.rotate([Media.objects.get(id=self.ids[3])], 1)
         self.assertEqual(self.drawn(), [1, 2, 3])
-        arrange.order(self.trip, None, [self.story(4), self.story(3, 2, 1, layout="rows-1-2"), self.story(0)], Arrangement.objects.get().revision)
+        arrange.order(self.trip, Arrangement.objects.get().revision, stories=[self.story(4), self.story(3, 2, 1, layout="rows-1-2"), self.story(0)])
         self.assertEqual(self.drawn(), [1, 2, 3])
 
     def test_taking_one_of_them_back_to_no(self):
@@ -421,7 +434,7 @@ class StoppedTest(Drawing):
         super().trip_of(choices_)
         shared = [m.id for m, c in zip(self.trip.media.order_by("taken_at"), choices_) if c == "share"]
         if len(shared) > 1:
-            arrange.order(self.trip, [shared[::-1]], [{"photos": shared[:2], "layout": "rows-1-1", "lines": instagram.usual_lines("rows-1-1"), "gap": True}, *({"photos": [i]} | {"layout": ""} for i in shared[:1:-1])], 0)
+            arrange.order(self.trip, 0, posts=[shared[::-1]], stories=[{"photos": shared[:2], "layout": "rows-1-1", "lines": instagram.usual_lines("rows-1-1"), "gap": True}, *({"photos": [i]} | {"layout": ""} for i in shared[:1:-1])])
 
     def test_one_that_fails_leaves_the_others_as_they_are(self):
         self.skipTest("Counts stories with one photo each")
@@ -431,7 +444,7 @@ class StoppedTest(Drawing):
         self.finish()
         ids = [m.id for m in self.trip.media.order_by("taken_at")]
         (self.base / "Share/Feed" / self.names("Share/Feed")[0]).write_bytes(b"edited")
-        arrange.order(self.trip, [[i] for i in ids[1:] + ids[:1]], None, Arrangement.objects.get().revision)
+        arrange.order(self.trip, Arrangement.objects.get().revision, posts=[[i] for i in ids[1:] + ids[:1]])
         step = 1
         while self.stop_at(step):
             left = [p for p in (self.base / "Share/Feed").iterdir() if p.read_bytes() == b"edited"]
@@ -449,7 +462,7 @@ class LookTest(LooksTest):
         self.vote(["share"] * 2)
         a, b = self.trip.media.order_by("taken_at")
         looks.choose(self.trip, looks.add(self.cube()), 100, [a.id])
-        arrange.order(self.trip, None, [{"photos": [a.id, b.id], "layout": "rows-1-1", "lines": instagram.usual_lines("rows-1-1"), "gap": False}], 0)
+        arrange.order(self.trip, 0, stories=[{"photos": [a.id, b.id], "layout": "rows-1-1", "lines": instagram.usual_lines("rows-1-1"), "gap": False}])
         finish.finish(self.trip, quiet)
         [made] = (files.photo_dir(self.trip) / "Share/Stories").iterdir()
         with Image.open(made) as im:

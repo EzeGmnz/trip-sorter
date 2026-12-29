@@ -314,18 +314,16 @@ class FinishTest(LooksTest):
             made = self.finish()
         # Encoded once, though each is both in Album and in Share.
         self.assertEqual(converted.call_count, 3)
-        # In Share their names say the order they're shown in, because the names from the camera don't.
-        called = {"Album": {n: n for n in shots}, "Share/Feed": {"plain": "01 plain", "log": "02 log", "log2": "03 log2"}}
-        self.assertEqual(set(made), {f"{f}/{n}.mov" for f, names in called.items() for n in names.values()})
+        self.assertEqual(set(made), {f"{f}/{n}.mov" for n in shots for f in ("Album", "Share/Feed")})
         for name, (lut, shot) in shots.items():
             want = looks.open_look(lut).on_frame(color, shot)[0] * 255
             for folder in ("Album", "Share/Feed"):
-                with av.open(str(self.base / folder / f"{called[folder][name]}.mov")) as f:
+                with av.open(str(self.base / folder / f"{name}.mov")) as f:
                     self.assertEqual((f.streams.video[0].codec_context.name, bool(f.streams.audio)), ("h264", name == "plain"))
                     got = next(f.decode(video=0)).to_image().getpixel((100, 100))
                 np.testing.assert_allclose(got, want, atol=3, err_msg=f"{folder}/{name}")
         self.assertIn(b"+01.5000-002.5000", (self.base / "Album/plain.mov").read_bytes())
-        self.assertNotIn(b"+01.5", (self.base / "Share/Feed/01 plain.mov").read_bytes())
+        self.assertNotIn(b"+01.5", (self.base / "Share/Feed/plain.mov").read_bytes())
         self.assertEqual({p: files.hash_file(p) for p in originals}, originals)
         # What the owner tried on is what came out.
         for m in self.trip.media.all():

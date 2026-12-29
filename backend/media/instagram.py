@@ -17,10 +17,10 @@ FEED = (1080, 1350)
 STORY = (1080, 1920)
 # The profile shows the middle of every post at 3:4. The same page of Buffer. The crop of a 4:5 post, 3% off each side, follows from that.
 GRID = (3, 4)
-# How much of a story is under the name at the top, the answer field at the bottom, and too near the sides, as shares of its height and width.
-# Top and sides: https://www.facebook.com/business/ads-guide/update/image/instagram-story. It asks for 35% at the bottom, but that's for the button of an ad.
+# How much of a story is under the name at the top and the answer field at the bottom, as shares of its height.
+# Top: https://www.facebook.com/business/ads-guide/update/image/instagram-story. It asks for 35% at the bottom, but that's for the button of an ad.
 # Bottom: about 250 of 1920, from Buffer.
-COVERED = {"top": .14, "bottom": .13, "side": .06}
+COVERED = {"top": .14, "bottom": .13}
 # Photos and videos in one post. Both pages of the feed say so.
 MOST_IN_POST = 20
 # How long a photo in a story shows. Meta doesn't say. Others say 5 to 7: https://techyorker.com/?p=212339 and https://www.movavi.com/support/how-to/how-long-is-an-instagram-story

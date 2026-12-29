@@ -5,6 +5,7 @@ joined goes next to the one taken before it. Without anything saved each photo i
 """
 import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from django.db import transaction
 
@@ -40,6 +41,8 @@ class Plan:
     posts: list
     stories: list
     crops: dict = field(default_factory=dict)
+    # Where the owner put things in an order. Only there the names of the files have to say it.
+    ordered: tuple = ()
 
     def crop(self, m, where):
         """The owner's crop as a part of the photo the way it stands now, or nothing for the automatic one."""
@@ -52,8 +55,11 @@ class Plan:
     def says(self):
         """Everything the owner can arrange, to tell whether the folders still match it. The crop of a video only counts once its copy gets it."""
         media = [m for post in self.posts for m in post] + [m for s in self.stories for m in s.photos]
+        stems = {m.id: Path(m.filename).stem for m in media}
+        # The same order can be in the names or not, when it was put back to how it was taken.
+        named = [where for where, groups in ((FEED, self.posts), (STORY, [s.photos for s in self.stories])) if groups and numbered(groups, stems, where in self.ordered)[0][0] != stems[groups[0][0].id]]
         ids = {str(m.id) for m in media if m.kind == Media.PHOTO or instagram.VIDEOS["cropped"]}
-        return json.loads(json.dumps({"posts": [[m.id for m in post] for post in self.posts], "stories": [[[m.id for m in s.photos], s.layout, s.layout and [s.lines or instagram.usual_lines(s.layout), s.gap]] for s in self.stories],
+        return json.loads(json.dumps({"posts": [[m.id for m in post] for post in self.posts], "stories": [[[m.id for m in s.photos], s.layout, s.layout and [s.lines or instagram.usual_lines(s.layout), s.gap]] for s in self.stories], "named": named,
                                       "crops": {where: {i: c for i, c in sorted(self.crops.get(where, {}).items()) if i in ids} for where in WHERE}}))
 
 
@@ -117,13 +123,14 @@ def plan(trip, media=None):
     media, saved = shared(trip) if media is None else media, Arrangement.objects.filter(trip=trip).first()
     posts = merged([(ids, True) for ids in saved.posts] if saved else [], [m for m in media if goes(m, FEED)])
     stories = merged([(s["photos"], s) for s in saved.stories] if saved else [], [m for m in media if goes(m, STORY)])
-    return Plan([photos for photos, _ in posts], [s for photos, known in stories for s in as_stories(photos, known)], saved.crops if saved else {})
+    return Plan([photos for photos, _ in posts], [s for photos, known in stories for s in as_stories(photos, known)], saved.crops if saved else {},
+                tuple(where for where, found in ((FEED, saved and saved.posts), (STORY, saved and saved.stories)) if found))
 
 
-def numbered(groups, names):
-    """What the files of posts or stories are called, so that sorting them by name gives the order. Numbers only go in front when the names alone don't."""
+def numbered(groups, names, ordered):
+    """What the files of posts or stories are called. Once the owner put them in order, sorting them by name gives it. Numbers only go in front when the names alone don't."""
     plain = [names[m.id] for group in groups for m in group]
-    if all(len(group) == 1 for group in groups) and plain == sorted(plain, key=same):
+    if all(len(group) == 1 for group in groups) and (not ordered or plain == sorted(plain, key=same)):
         return [[n] for n in plain]
     wide = max(2, len(str(len(groups))))
     return [[f"{n:0{wide}} {names[group[0].id]}"] if len(group) == 1 else [f"{n:0{wide}}-{k:0{len(str(len(group)))}} {names[m.id]}" for k, m in enumerate(group, 1)] for n, group in enumerate(groups, 1)]
@@ -131,13 +138,13 @@ def numbered(groups, names):
 
 def feed_names(plan, names):
     """{photo: name} in Share/Feed."""
-    return {m.id: name for post, called in zip(plan.posts, numbered(plan.posts, names)) for m, name in zip(post, called)}
+    return {m.id: name for post, called in zip(plan.posts, numbered(plan.posts, names, FEED in plan.ordered)) for m, name in zip(post, called)}
 
 
 def story_names(plan, names):
     """The name of each story. One with several photos has the name of its first, and how many more there are."""
     if not any(s.layout for s in plan.stories):
-        return [name for name, in numbered([s.photos for s in plan.stories], names)]
+        return [name for name, in numbered([s.photos for s in plan.stories], names, STORY in plan.ordered)]
     wide = max(2, len(str(len(plan.stories))))
     return [f"{n:0{wide}} {names[s.photos[0].id]}{f' +{len(s.photos) - 1}' if s.layout else ''}" for n, s in enumerate(plan.stories, 1)]
 
@@ -234,8 +241,9 @@ def read_ids(groups, known):
         raise UserError("Those photos aren't in this trip, or are in it twice")
 
 
-def order(trip, posts, stories, seen):
-    """The posts and the stories as the owner put them. Nothing for one of them goes back to how they were taken. `seen` is the revision this was made from."""
+def order(trip, seen, **sent):
+    """The `posts` or the `stories` as the owner put them. None goes back to how they were taken, and what isn't sent stays. `seen` is the revision this was made from."""
+    posts, stories = sent.get("posts"), sent.get("stories")
     kinds = dict(trip.media.filter(still=None).values_list("id", "kind"))
     read_ids(posts or [], kinds.keys())
     read_ids([s["photos"] for s in stories or []], kinds.keys())
@@ -256,5 +264,8 @@ def order(trip, posts, stories, seen):
     def change(found):
         if found.revision != seen:
             raise UserError("The order was just changed on another device. Take another look and try again.")
-        found.posts, found.stories = posts or [], made
+        if "posts" in sent:
+            found.posts = posts or []
+        if "stories" in sent:
+            found.stories = made
     save(trip, change)
