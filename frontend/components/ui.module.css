@@ -1,29 +1,31 @@
 .segmented {
   display: flex;
   flex: none;
+  gap: 2px;
   padding: 2px;
-  border-radius: 24px;
-  background: var(--glass-on);
+  border-radius: var(--round);
+  background: var(--raised);
 }
 
 .segmented button {
   position: relative;
+  flex: 1 1 auto;
   min-width: 48px;
-  min-height: 44px;
-  padding: 0 12px;
+  min-height: 48px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 22px;
+  border-radius: 14px;
   background: none;
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
-  font-weight: 500;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .segmented button[aria-pressed="true"] {
   color: var(--on-light);
-  font-weight: 600;
 }
 
 .segmented button > span:last-child {
@@ -33,8 +35,8 @@
 .thumb {
   position: absolute;
   inset: 0;
-  border-radius: 22px;
-  background: var(--text);
+  border-radius: 14px;
+  background: var(--soft);
 }
 
 .message {
@@ -42,8 +44,8 @@
   justify-items: start;
   gap: 12px;
   width: 100%;
-  padding: 16px;
-  border-radius: var(--round);
+  padding: 16px 20px;
+  border-radius: var(--card);
   background: var(--surface);
   overflow-wrap: anywhere;
 }
@@ -51,7 +53,7 @@
 .toast {
   position: fixed;
   z-index: 20;
-  top: calc(8px + var(--safe-top));
+  top: calc(12px + var(--safe-top));
   right: calc(12px + var(--safe-right));
   left: calc(12px + var(--safe-left));
   display: grid;
@@ -66,10 +68,19 @@
   gap: 8px;
   max-width: 560px;
   padding: 4px 4px 4px 20px;
-  border-radius: 28px;
-  background: var(--raised);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+  border-radius: var(--card);
+  background: #ffffff;
+  color: var(--on-light);
+  font-weight: 550;
   pointer-events: auto;
+}
+
+.toast button {
+  color: inherit;
+}
+
+.toast button:hover {
+  background: #e4e4e4 !important;
 }
 
 .sheet {
@@ -89,7 +100,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 8px 4px 20px;
+  padding: 12px 12px 4px 20px;
+}
+
+.sheetTop h2 {
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 30px;
+  font-weight: 800;
 }
 
 @media (max-width: 760px) and (orientation: portrait) {
@@ -98,13 +116,13 @@
     width: auto;
     height: var(--sheet);
     padding: 0 0 var(--safe-bottom);
-    border-radius: 28px 28px 0 0;
+    border-radius: 24px 24px 0 0;
   }
 
   /* The grip says it can be pulled down. */
   .sheetTop {
     position: relative;
-    padding-top: 12px;
+    padding-top: 16px;
     touch-action: none;
   }
 

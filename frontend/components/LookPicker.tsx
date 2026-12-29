@@ -39,7 +39,7 @@ export function LookPicker({ trip, items, usual, onClose, onDone }: Props) {
   }
 
   return (
-    <Dialog title="Choose a look" onClose={onClose} full>
+    <Dialog title="Choose a look" onClose={onClose} full color={items[0]?.color}>
       <div className={styles.picker}>
         <header>
           <IconButton onClick={onClose} aria-label="Close without changing" data-autofocus>

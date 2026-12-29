@@ -1,15 +1,14 @@
+/* Along the bottom of a phone, in reach of a thumb. */
 .nav {
-  composes: glass from global;
   position: fixed;
-  z-index: 6;
-  right: calc(12px + var(--safe-right));
-  bottom: calc(12px + var(--safe-bottom));
-  left: calc(12px + var(--safe-left));
+  z-index: 7;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
-  max-width: 480px;
-  margin: 0 auto;
-  padding: 4px;
-  border-radius: 32px;
+  gap: 2px;
+  padding: 6px calc(8px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(8px + var(--safe-left));
+  background: var(--background);
 }
 
 .nav a {
@@ -18,19 +17,30 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
-  height: 56px;
-  border-radius: 28px;
+  height: 54px;
+  border-radius: var(--round);
   font-size: 12px;
   line-height: 16px;
-  font-weight: 500;
+  font-weight: 550;
   text-decoration: none;
 }
 
 .nav a[aria-current] {
-  background: var(--glass-on);
-  font-weight: 600;
+  background: var(--soft);
+  color: var(--on-light);
+  font-weight: 650;
+}
+
+@media (min-width: 560px) and (max-width: 899px) {
+  .nav {
+    justify-content: center;
+  }
+
+  .nav a {
+    max-width: 120px;
+  }
 }
 
 @media (min-width: 900px) {
@@ -40,16 +50,17 @@
     bottom: auto;
     left: 0;
     width: fit-content;
-    max-width: none;
+    margin: 0 auto;
     padding: 2px;
-    border-radius: 24px;
+    border-radius: var(--round);
+    background: var(--surface);
   }
 
   .nav a {
     flex: none;
     height: 44px;
     padding: 0 18px;
-    border-radius: 22px;
+    border-radius: 14px;
     font-size: 14px;
     line-height: 20px;
   }
@@ -61,6 +72,6 @@
 
 @media (hover: hover) {
   .nav a:not([aria-current]):hover {
-    background: rgb(255 255 255 / 0.08);
+    background: var(--hover);
   }
 }

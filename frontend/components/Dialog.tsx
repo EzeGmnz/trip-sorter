@@ -2,13 +2,14 @@
 
 import { motion } from "motion/react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { toneStyle, type Color } from "@/lib/color";
 import { GLIDE } from "@/lib/motion";
 import { Button } from "./ui";
 
-type Props = { title: string; onClose: () => void; children: ReactNode; full?: boolean };
+type Props = { title: string; onClose: () => void; children: ReactNode; full?: boolean; /** Of the photo it shows. */ color?: Color | null };
 
 /** The browser's own modal: it keeps focus inside and gives it back when it closes. */
-export function Dialog({ title, onClose, children, full }: Props) {
+export function Dialog({ title, onClose, children, full, color }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useLayoutEffect(() => {
@@ -29,6 +30,8 @@ export function Dialog({ title, onClose, children, full }: Props) {
       animate={full ? { opacity: 1 } : { opacity: 1, y: 0 }}
       transition={full ? { duration: 0.12 } : GLIDE}
       className={full ? "full" : undefined}
+      data-tone={color ? "" : undefined}
+      style={toneStyle(color)}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();

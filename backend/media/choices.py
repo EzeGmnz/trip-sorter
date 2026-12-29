@@ -5,7 +5,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import Count, F, Q
 
 from .auth import UserError
 from .models import Decision, Media, Person, Trip, Vote
@@ -175,6 +175,15 @@ def shown(person, media):
             # Two people weren't sure, so it waits for the owner instead of going round again.
             out[i].update(decided=made.get(i), stuck=i not in made and sum(c == Vote.MAYBE for p, c in v.items() if p in people) >= enough)
     return out
+
+
+def left(person, trip):
+    """How many photos this person still has to look at. `decision` in `lib/media.ts` counts the same way."""
+    todo = trip.media.filter(analyzed=True, still=None, error="").exclude(state=Media.TRASHED)
+    if trip.mode == Trip.EVERYONE:
+        return todo.exclude(votes__person=person).count()
+    todo = todo.exclude(decision__choice__in=FIRM).exclude(id__in=Vote.objects.filter(person=person, choice=Vote.MAYBE).values("media"))
+    return todo.annotate(unsure=Count("votes", filter=Q(votes__choice=Vote.MAYBE, votes__person__in=reviewers()))).filter(unsure__lt=min(2, reviewers().count())).count()
 
 
 def split_plan(trip):

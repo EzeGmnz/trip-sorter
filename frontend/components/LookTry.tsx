@@ -68,16 +68,16 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
           )}
         </button>
         {said && (
-          <p className={`glass ${styles.said}`} role="status">
+          <p className={`chip ${styles.said}`} role="status">
             {said}
           </p>
         )}
         {items.length > 1 && (
           <div className={styles.step}>
-            <IconButton className="glass" aria-label="Try it on the one before" disabled={at === 0} onClick={pressed(() => setAt(at - 1))}>
+            <IconButton className="over" aria-label="Try it on the one before" disabled={at === 0} onClick={pressed(() => setAt(at - 1))}>
               <BackIcon />
             </IconButton>
-            <IconButton className="glass" aria-label="Try it on the next one" disabled={at >= items.length - 1} onClick={pressed(() => setAt(at + 1))}>
+            <IconButton className="over" aria-label="Try it on the next one" disabled={at >= items.length - 1} onClick={pressed(() => setAt(at + 1))}>
               <NextIcon />
             </IconButton>
           </div>

@@ -9,7 +9,7 @@ test("duplicates: keep the best, reject the rest", async ({ page, mac, isMobile 
   await page.goto("/trips/1");
   await page.getByRole("link", { name: /Similar shots/ }).click();
   await expect(page.getByText("1 of 2")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Choose what to keep" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Press the ones to keep" })).toBeDisabled();
   await page.keyboard.press("2");
   await expect(page.getByText("Sharpest")).toBeVisible();
   await page.getByRole("button", { name: "Keep 1, reject 2" }).click();

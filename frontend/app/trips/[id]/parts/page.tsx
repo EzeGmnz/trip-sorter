@@ -4,13 +4,13 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/App";
 import { Confirm, Dialog } from "@/components/Dialog";
-import { NextIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
 import { PartsMap } from "@/components/PartsMap";
 import { ErrorNote, Loading } from "@/components/States";
 import { Dot, TripMap } from "@/components/TripMap";
 import { Button, ButtonLink, Message } from "@/components/ui";
 import { api, fileUrl, type ApiError, type MapAnswer, type PartsAnswer, type TripPart } from "@/lib/api";
+import { toneStyle } from "@/lib/color";
 import { EVERYTHING, filterQuery, NO_PART } from "@/lib/filter";
 import { behind, clock, count, daysInShort } from "@/lib/format";
 import { useLoadWhenVisible, useParts, useTrip, useTripId } from "@/lib/hooks";
@@ -78,7 +78,7 @@ export default function PartsPage() {
   const suggested = answer.parts.filter((p) => !p.name);
   const shown = answer.parts.find((p) => p.id === open);
   return (
-    <Page title="Parts" back={back}>
+    <Page title="Parts" back={back} color={trip?.color}>
       <div className={styles.page}>
         {!answer.on && !finding && (
           <section className="stack">
@@ -122,17 +122,16 @@ export default function PartsPage() {
         )}
 
         {named.length > 0 && (
-          <ul className="list" aria-label="Parts of the trip">
+          <ul className={styles.parts} aria-label="Parts of the trip">
             {named.map((p) => (
-              <li key={p.id}>
+              <li key={p.id} data-tone style={toneStyle(p.photos[0]?.color)}>
                 <button className={styles.part} onClick={() => setOpen(p.id)}>
-                  <Shots part={p} few />
                   <span>
-                    <strong>{p.name}</strong>
-                    <span className="muted small">{when(p)}</span>
+                    <strong className="display">{p.name}</strong>
+                    <span>{when(p)}</span>
+                    <span>{count(p.count, "item")}</span>
                   </span>
-                  <span className="muted small">{count(p.count, "item")}</span>
-                  <NextIcon />
+                  <Shots part={p} few />
                 </button>
               </li>
             ))}
@@ -189,6 +188,8 @@ function Suggestion({ part, names, busy, onName, onRemove }: { part: TripPart; n
   return (
     <form
       className={styles.card}
+      data-tone
+      style={toneStyle(part.photos[0]?.color)}
       onSubmit={(e) => {
         e.preventDefault();
         if (name.trim()) onName(name);
@@ -197,14 +198,14 @@ function Suggestion({ part, names, busy, onName, onRemove }: { part: TripPart; n
       <div className={styles.shots}>
         <Shots part={part} />
       </div>
-      <p className="small">
-        {when(part)}{" "}
-        <span className="muted">
+      <p>
+        <strong>{when(part)}</strong>{" "}
+        <span className={`small ${styles.soft}`}>
           {count(part.count, "item")}
           {part.near && `, near ${part.near}`}
         </span>
       </p>
-      {WHY[part.why] && <p className="muted small">{WHY[part.why]}</p>}
+      {WHY[part.why] && <p className={`small ${styles.soft}`}>{WHY[part.why]}</p>}
       <div className={styles.name}>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Place or activity" aria-label={`Name for ${when(part)}`} maxLength={80} autoComplete="off" list={`names-${part.id}`} />
         {/* Choosing a name that's already there joins the two. */}

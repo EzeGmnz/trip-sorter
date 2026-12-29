@@ -1,0 +1,13 @@
+.ground,
+.ground span {
+  position: absolute;
+  inset: 0;
+}
+
+.ground {
+  overflow: hidden;
+}
+
+.ground span {
+  background: var(--surface);
+}

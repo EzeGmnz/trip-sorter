@@ -15,7 +15,8 @@
   content: counter(step);
   position: absolute;
   left: 0;
-  color: var(--muted);
+  color: var(--soft);
+  font-weight: 700;
 }
 
 .steps button {

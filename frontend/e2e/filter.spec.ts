@@ -35,7 +35,9 @@ test("facets combine, count each other and live in the address", async ({ page }
   await page.reload();
   await shows(page, 3);
   await expect(page.getByText("2 left")).toBeVisible();
-  await page.getByRole("button", { name: "Clear filters" }).click();
+  const clear = page.getByRole("button", { name: "Clear filters" });
+  expect((await clear.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  await clear.click();
   await expect(page.getByText("2 of 6 sorted")).toBeVisible();
   expect(query(page)).toBe("");
 });

@@ -74,8 +74,9 @@
   display: flex;
   align-items: center;
   padding: 2px;
-  border-radius: 24px;
-  font-size: 13px;
+  border-radius: var(--round);
+  background: var(--background);
+  font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
   transform: translateX(-50%);
@@ -83,8 +84,8 @@
 
 .shots {
   display: flex;
-  gap: 12px;
-  padding: 12px 16px 4px;
+  gap: 14px;
+  padding: 14px 16px 4px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -103,49 +104,65 @@
 }
 
 .shots button {
-  position: relative;
-  display: block;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
   margin: 0 auto;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--round);
   background: none;
-  box-shadow: 0 0 0 2px var(--edge);
   cursor: pointer;
 }
 
-.shots button[aria-current] {
-  box-shadow: 0 0 0 2px var(--text);
+.shots .round {
+  box-shadow: 0 0 0 2px var(--edge);
 }
 
-.shots button[aria-pressed="true"] {
-  box-shadow: 0 0 0 4px var(--album);
+.shots button[aria-current] .round {
+  box-shadow: 0 0 0 3px var(--text);
+}
+
+.shots button[aria-pressed="true"] .round {
+  box-shadow: 0 0 0 5px var(--album);
 }
 
 .shots button:disabled {
-  opacity: 0.5;
+  opacity: 0.6;
   cursor: default;
 }
 
 .shots button:focus-visible {
-  outline-offset: 5px;
+  outline-offset: 6px;
 }
 
-.kept {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
+/* The word is part of the button, so it's clear what a press does. */
+.keep {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 84px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--raised);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.keep svg {
+  width: 18px;
+  height: 18px;
+}
+
+.shots button[aria-pressed="true"] .keep {
   background: var(--album);
   color: var(--on-light);
 }
 
 .shots p {
-  margin-top: 8px;
+  margin-top: 4px;
   font-size: 13px;
   line-height: 20px;
   text-align: center;

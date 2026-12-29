@@ -132,6 +132,8 @@ class Media(models.Model):
     faces = models.JSONField(default=list)
     focus = models.JSONField(default=list)
     fingerprint = models.BinaryField(null=True, blank=True)
+    # The color it's remembered by, as [lightness, strength, hue]. Nothing until it's known, and empty if there's no preview to see it in.
+    color = models.JSONField(null=True, blank=True)
     version = models.IntegerField(default=0)
     source_deleted_at = models.DateTimeField(null=True, blank=True)
     # The owner picked a look for this one, or none, whatever the trip has.

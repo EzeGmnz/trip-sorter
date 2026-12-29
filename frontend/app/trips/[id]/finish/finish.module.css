@@ -1,21 +1,69 @@
-.first {
+.kept {
+  --row: 88px;
+  height: 184px;
+}
+
+.big {
   display: grid;
-  justify-items: start;
-  gap: 16px;
-  padding-bottom: 32px;
+  padding: 18px 20px 20px;
+}
+
+.number {
+  font-size: clamp(96px, 30vw, 124px);
+  line-height: 0.82;
+}
+
+.number + p {
+  margin-top: 10px;
+  font-size: 19px;
+  line-height: 26px;
+  font-weight: 600;
+}
+
+.strip {
+  height: 36px;
+  margin-top: 14px;
 }
 
 .plan {
-  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
 }
 
-.plan dt {
-  display: grid;
-  gap: 0;
+.plan > div {
+  display: flex;
+  flex-direction: column-reverse;
 }
 
 .plan dd {
+  font-size: 28px;
+  line-height: 32px;
+  font-weight: 750;
+}
+
+.plan dt {
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.more summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.more summary::-webkit-details-marker {
+  display: none;
+}
+
+.more[open] {
+  padding-bottom: 8px;
 }
 
 .path {
@@ -26,20 +74,67 @@
 
 .space {
   display: grid;
-  gap: 12px;
-  margin: 12px 0 20px;
+  justify-items: start;
+  gap: 14px;
+  padding: 28px 20px 20px;
 }
 
-.space > div {
+.space > :global(.state) {
+  width: 100%;
+  min-height: 0;
+}
+
+.space dl {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+
+.space dl > div {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 4px 16px;
 }
 
-.space span {
+.space dl span {
   grid-column: 1 / -1;
-  height: 4px;
-  min-width: 1px;
-  border-radius: 2px;
-  background: #8a8a8a;
+  height: 6px;
+  min-width: 2px;
+  border-radius: 3px;
+  background: var(--soft);
+}
+
+/* On a Mac the photos stay beside the steps. */
+@media (min-width: 900px) {
+  .page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(420px, 540px);
+    align-items: start;
+  }
+
+  .kept {
+    --row: 190px;
+    position: sticky;
+    top: calc(72px + var(--safe-top));
+    height: calc(100dvh - 72px - var(--safe-top));
+  }
+
+  .side {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  .big {
+    padding: 4px 32px 24px;
+  }
+
+  .number {
+    font-size: 168px;
+    line-height: 0.8;
+  }
+
+  .space {
+    padding-right: 32px;
+    padding-left: 32px;
+  }
 }

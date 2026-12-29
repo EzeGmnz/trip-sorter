@@ -130,6 +130,7 @@ export class Mac {
       made: null,
       live: false,
       frame: null,
+      color: null,
       look: { id: null, strength: 100, own: false, key: "" },
       log: "",
       ...changes,
@@ -282,12 +283,12 @@ export class Mac {
   private partsAnswer(): PartsAnswer {
     const parts = this.parts.map((p) => {
       const own = this.items.filter((m) => this.placed(m) === p.id);
-      return { ...p, count: own.length, days: [...new Set(own.map((m) => m.taken!.slice(0, 10)))], from: own[0].taken, to: own.at(-1)!.taken, album: "", near: "", why: "place" as const, ...this.about.get(p.id), photos: own.slice(0, 4).map(({ id, v }) => ({ id, v })) };
+      return { ...p, count: own.length, days: [...new Set(own.map((m) => m.taken!.slice(0, 10)))], from: own[0].taken, to: own.at(-1)!.taken, album: "", near: "", why: "place" as const, ...this.about.get(p.id), photos: own.slice(0, 4).map(({ id, v, color }) => ({ id, v, color })) };
     });
     return { on: this.splitting !== "off", parts, left: this.items.filter((m) => this.placed(m) === null).length, places: this.places, clocks: this.clocks, job: this.splitting === "off" ? null : this.splitting };
   }
 
-  private turned = ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame }: Item): Turned => ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame });
+  private turned = ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame, color }: Item): Turned => ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame, color });
 
   private turn(items: Item[], turns: number) {
     const right = [1, 6, 3, 8];
@@ -311,8 +312,8 @@ export class Mac {
       if (body.action === "undo") Object.assign(it.log.find((c) => c.id === body.change)!, { undone: true, can_undo: false });
       return { ...it, ...(body.action === "undo" && { left: 1 }) };
     }
-    if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, cover: 1, cover_v: 0, finished: this.trip.finished }] };
-    if (path === "trips/1") return { ...this.trip, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
+    if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();

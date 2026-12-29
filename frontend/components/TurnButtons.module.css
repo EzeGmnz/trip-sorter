@@ -25,5 +25,6 @@
 }
 
 .corners button {
+  background: var(--background);
   pointer-events: auto;
 }

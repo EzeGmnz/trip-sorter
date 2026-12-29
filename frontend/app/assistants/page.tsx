@@ -57,7 +57,7 @@ export default function AssistantsPage() {
               <p>It never gets exact places, the names of people found in photos, or your choice for a photo before it has suggested one.</p>
               <p className="muted small">This only limits what it does through Trip Sorter. An assistant that can run commands on this Mac, like Claude Code, may be able to open your files without it.</p>
             </Message>
-            <Button kind={data.on ? "plain" : "primary"} disabled={busy} onClick={() => void send({ action: data.on ? "off" : "on" })}>
+            <Button kind={data.on ? "plain" : "primary"} big={!data.on} disabled={busy} onClick={() => void send({ action: data.on ? "off" : "on" })}>
               {data.on ? "Turn off" : "Turn on"}
             </Button>
           </section>

@@ -31,7 +31,9 @@ export function ReviewMode({ trip, mode, reload }: { trip: number; mode: Mode; r
 
   return (
     <section className={styles.mode} aria-labelledby="mode">
-      <h2 id="mode">How you review</h2>
+      <h2 id="mode" className="display">
+        How you review
+      </h2>
       {owner ? (
         <div className="list" role="radiogroup" aria-labelledby="mode">
           {(Object.keys(MODES) as Mode[]).map((m) => (

@@ -2,18 +2,15 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { Choice, Item } from "@/lib/api";
+import { tickOf } from "@/lib/color";
 import { useSize } from "@/lib/hooks";
 import { dayOf, decision } from "@/lib/media";
 import styles from "./ContactStrip.module.css";
 
-/** Height as well as color tells the choices apart. */
-const TICKS: Record<Choice | "todo", { color: string; height: number }> = {
-  share: { color: "--share", height: 1 },
-  album: { color: "--album", height: 0.7 },
-  maybe: { color: "--maybe", height: 0.45 },
-  reject: { color: "--reject", height: 0.25 },
-  todo: { color: "--unsorted", height: 0.25 },
-};
+/** Height says what was chosen, because the color is the photo's own. */
+const HEIGHTS: Record<Choice, number> = { share: 1, album: 0.72, maybe: 0.48, reject: 0.22 };
+/** One that's still to sort. It's faint as well, so it can't pass for a choice. */
+const TODO = { height: 0.36, alpha: 0.45 };
 
 const DAY_GAP = 4;
 
@@ -47,7 +44,7 @@ type Props = {
   onAim?: (at?: number) => void;
 };
 
-/** Every photo as one tick in the order they were taken, drawn on a single canvas. */
+/** Every photo as one tick in its own color, in the order they were taken. Together they look like the trip. */
 export function ContactStrip({ items, me, currentId, label, className, onJump, onAim }: Props) {
   const [aim, setAim] = useState<number>();
   const box = useRef<HTMLDivElement>(null);
@@ -62,15 +59,15 @@ export function ContactStrip({ items, me, currentId, label, className, onJump, o
     canvas.current.width = Math.round(w * sharpness);
     canvas.current.height = Math.round(h * sharpness);
     pen.scale(sharpness, sharpness);
-    const theme = getComputedStyle(canvas.current);
     const { step, at } = layout(items, w);
     const width = step > 3 ? step - 1 : step;
-    for (const [choice, tick] of Object.entries(TICKS)) {
-      pen.fillStyle = theme.getPropertyValue(tick.color);
-      items.forEach((item, i) => {
-        if ((decision(item, me) ?? "todo") === choice) pen.fillRect(at[i], h * (1 - tick.height), width, h * tick.height);
-      });
-    }
+    items.forEach((item, i) => {
+      const choice = decision(item, me);
+      const height = choice ? HEIGHTS[choice] : TODO.height;
+      pen.globalAlpha = choice ? 1 : TODO.alpha;
+      pen.fillStyle = tickOf(item.color);
+      pen.fillRect(at[i], h * (1 - height), width, h * height);
+    });
   }, [items, me, w, h]);
 
   useEffect(() => {

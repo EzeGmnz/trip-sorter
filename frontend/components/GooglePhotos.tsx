@@ -9,6 +9,7 @@ import { Store } from "@/lib/store";
 import { JobProgress } from "./JobProgress";
 import { Problems } from "./Problems";
 import { ErrorNote, Loading } from "./States";
+import { Stop } from "./Stop";
 import { Button } from "./ui";
 import styles from "./GooglePhotos.module.css";
 
@@ -63,8 +64,7 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
     });
 
   return (
-    <section className="section stack">
-      <h2>Google Photos</h2>
+    <Stop title="Google Photos" state={trip.album_verified && !trip.parts_changed ? "done" : "now"}>
       {!data && (error ? <ErrorNote error={error} retry={google.load} /> : <Loading label="Checking Google Photos" />)}
       {data && !data.configured && (
         <>
@@ -118,7 +118,7 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
           </Button>
         </p>
       )}
-    </section>
+    </Stop>
   );
 }
 

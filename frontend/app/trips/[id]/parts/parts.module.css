@@ -4,70 +4,92 @@
 }
 
 .page h2 {
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+  font-family: var(--display);
+  font-size: 30px;
+  line-height: 32px;
+  font-weight: 800;
 }
 
 .page img {
   display: block;
   width: 100%;
-  aspect-ratio: 1;
-  border-radius: 12px;
   background: var(--raised);
   object-fit: cover;
 }
 
+/* The same bands as on the trip page, so it's clear these are the same places. */
+.parts {
+  overflow: hidden;
+  border-radius: var(--card);
+}
+
 .part {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px;
+  align-items: stretch;
   width: 100%;
-  min-height: 72px;
-  padding: 8px 12px 8px 8px;
+  min-height: 112px;
+  padding: 0;
   border: 0;
-  background: none;
+  background: var(--band);
   text-align: left;
   cursor: pointer;
 }
 
 .part img {
-  width: 56px;
+  height: 112px;
 }
 
-.part > span:first-of-type {
-  flex: 1;
+.part > span {
   display: grid;
-  min-width: 0;
+  align-content: center;
+  padding: 12px 12px 12px 20px;
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.part strong {
+  margin-bottom: 4px;
+  color: var(--text);
+  font-size: 28px;
+  line-height: 28px;
   overflow-wrap: anywhere;
-}
-
-.part > span:last-of-type {
-  white-space: nowrap;
-}
-
-.part svg {
-  flex: none;
-  color: var(--muted);
 }
 
 .suggested {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 12px;
 }
 
 .card {
   display: grid;
+  align-content: start;
   justify-items: start;
-  gap: 12px;
-  padding: 12px;
-  border-radius: 20px;
-  background: var(--surface);
+  gap: 10px;
+  height: 100%;
+  padding: 0 16px 8px;
+  overflow: hidden;
+  border-radius: var(--card);
+  background: var(--band);
+}
+
+.soft {
+  color: var(--soft);
 }
 
 .shots {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  width: 100%;
+  gap: 3px;
+  width: calc(100% + 32px);
+  margin: 0 -16px 4px;
+}
+
+.shots img {
+  aspect-ratio: 1;
 }
 
 .name {
@@ -82,7 +104,9 @@
 }
 
 @media (hover: hover) {
-  .part:hover {
-    background: var(--raised);
+  .part:hover strong {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
   }
 }

@@ -57,7 +57,7 @@ export default function AddPage() {
       </Page>
     );
   return (
-    <Page title="Add photos" back={back}>
+    <Page title="Add photos" back={back} color={trip.color}>
       <Add trip={trip} reload={reload} />
     </Page>
   );
