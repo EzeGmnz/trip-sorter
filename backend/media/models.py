@@ -188,7 +188,8 @@ class Job(models.Model):
     # Finding people only runs when nothing else is waiting, and nothing waits for it.
     FACES = "faces"
     PARTS = "parts"
-    QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
+    # Stopping is running until the worker notices. Stopped is how it ended, because its owner asked.
+    QUEUED, RUNNING, DONE, FAILED, STOPPING, STOPPED = "queued", "running", "done", "failed", "stopping", "stopped"
     trip = models.ForeignKey(Trip, models.CASCADE, null=True, related_name="jobs")
     kind = models.CharField(max_length=20)
     params = models.JSONField(default=dict)

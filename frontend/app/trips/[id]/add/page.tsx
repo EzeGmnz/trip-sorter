@@ -128,14 +128,15 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
   }, [waiting, until]);
 
   const running = trip.jobs.some((j) => isActive(j) && (j.kind === "import" || j.kind === "analyze"));
-  const last = trip.jobs.find((j) => j.kind === "import" && j.state === "done");
+  // One that was stopped tells about itself, next to its progress.
+  const last = trip.jobs.find((j) => j.kind === "import" && (j.state === "done" || j.state === "stopped"));
   const live = trip.jobs.find((j) => j.kind === "analyze" && j.state === "done")?.result.live ?? 0;
   const blocked = busy || choosing;
 
   return (
     <>
       <JobProgress jobs={trip.jobs} kinds={["import", "analyze"]} />
-      {!running && last && <Result result={last.result} live={live} tripId={id} />}
+      {!running && last?.state === "done" && <Result result={last.result} live={live} tripId={id} />}
       {choosing && (
         <p role="status" className={styles.note}>
           A window opened on your Mac. Choose there to continue.

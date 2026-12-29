@@ -12,6 +12,7 @@ urlpatterns = [
     path("api/choose", v.choose),
     path("api/google", v.google_account),
     path("api/sources", s.sources),
+    path("api/jobs/<int:job_id>/stop", s.stop_import),
     path("api/trips/<int:trip_id>/airdrop", s.airdrop),
     path("api/trips/<int:trip_id>/invite", s.invite),
     path("api/trips/<int:trip_id>/send", s.send),

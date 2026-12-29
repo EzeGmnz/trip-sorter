@@ -124,3 +124,52 @@ test("an old code says to scan again", async ({ page, mac }) => {
   await page.goto("/send?trip=1#old");
   await expect(page.getByRole("alert").filter({ hasText: "Scan the code on the Mac again" })).toBeVisible();
 });
+
+const importing = (state: "running" | "queued") => ({ id: 1, kind: "import" as const, state, done: 12, total: 400, message: "", error: "", result: {} });
+
+test("an import can be stopped, and says what stays", async ({ page, mac }) => {
+  mac.jobs = [importing("running")];
+  await page.goto("/trips/1");
+  await expect(page.getByText("12 of 400")).toBeVisible();
+  await expect(page.getByText(/keeps what's already here/)).toBeVisible();
+  await page.getByRole("button", { name: "Stop adding photos" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByText("Stopping", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop adding photos" })).toBeDisabled();
+  mac.jobs = [{ ...importing("running"), id: 2, kind: "analyze", state: "done" }, { ...importing("running"), state: "stopped" as const, result: { added: 12 } }];
+  await expect(page.getByText(/Stopped. 12 items were added and stay in the trip/)).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "stopped" })).toBeHidden();
+  // Old news once something else was done.
+  mac.jobs = [{ ...importing("running"), id: 3, kind: "finish", state: "done" }, ...mac.jobs];
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Days" })).toBeVisible();
+  await expect(page.getByText(/Stopped/)).toBeHidden();
+});
+
+test("one that waits its turn can be stopped too, and a phone's says how to carry on", async ({ page, mac }) => {
+  mac.jobs = [importing("queued")];
+  await add(page);
+  await page.getByRole("button", { name: "Stop adding photos" }).click();
+  await expect(page.getByText(/Stopped. Nothing was added/)).toBeVisible();
+  mac.jobs = [{ ...importing("running"), state: "stopped" as const, result: { added: 1, phone: "Alex's iPhone", waiting: 3 } }];
+  await page.reload();
+  await expect(page.getByText(/3 more items from Alex's iPhone wait on this Mac.*won't start it again by itself/)).toBeVisible();
+});
+
+test("only the owner can stop an import", async ({ page, mac }) => {
+  mac.me = { id: 2, name: "Alex", role: "voter" };
+  mac.jobs = [importing("running")];
+  await page.goto("/trips/1");
+  await expect(page.getByText("12 of 400")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop adding photos" })).toBeHidden();
+});
+
+test("a phone says when the Mac stopped, and goes on once it's allowed to", async ({ page, mac }) => {
+  mac.paused = true;
+  await page.goto("/send?trip=1#pass");
+  await page.getByLabel("Photos and videos").setInputFiles([photo("a.jpg", 2500)]);
+  await expect(page.getByText("Stopped on the Mac")).toBeVisible();
+  await expect(page.getByText(/press Import again/)).toBeVisible();
+  mac.paused = false;
+  await expect(page.getByText("1 item added to the trip.")).toBeVisible();
+});

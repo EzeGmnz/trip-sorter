@@ -18,7 +18,7 @@ from django.conf import settings
 from PIL import Image
 from pillow_heif import register_heif_opener
 
-from . import formats, raw, system
+from . import formats, raw, stop, system
 from .formats import PHOTO, RAW, VIDEO, kind_of  # noqa: F401
 
 register_heif_opener()
@@ -78,6 +78,7 @@ def hash_file(path):
     with open(path, "rb") as f:
         while b := f.read(CHUNK):
             h.update(b)
+            stop.check()
     return h.hexdigest()
 
 
@@ -92,6 +93,7 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False):
                 h.update(b)
                 out.write(b)
                 size += len(b)
+                stop.check()
             out.flush()
             os.fsync(out.fileno())
         sha = h.hexdigest()
