@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('media', '0010_photo_color'),
+        ('media', '0011_rescues_and_vote_tags'),
     ]
 
     operations = [

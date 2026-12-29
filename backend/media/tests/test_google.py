@@ -5,18 +5,22 @@ import urllib.parse
 from unittest import mock
 
 from django.conf import settings
+from django.core.management import call_command
 
 from media import files, finish, google, space
 from media.auth import UserError
-from media.models import Media, Part, Upload
+from media.models import Job, Media, Part, Upload
 
 from .base import SorterTest, quiet
+from .samples import clip
 
 
 class FakeGoogle:
     """Stands in for Google's servers at the level of single requests."""
     def __init__(self):
         self.items, self.albums, self.bytes, self.calls, self.fail, self.titles, self.names, self.covers = {}, {}, {}, [], [], {}, {}, {}
+        # How far it is with each video, by file name. They're ready unless a test says so.
+        self.videos = {}
 
     def __call__(self, request, timeout=0):
         url, body, h = request.full_url, request.data, {k.lower(): v for k, v in request.header_items()}
@@ -52,7 +56,8 @@ class FakeGoogle:
         if path == "mediaItems:search":
             ids = self.albums.get(data["albumId"], [])
             start = int(data.get("pageToken") or 0)
-            page = [{"id": i, "filename": self.names[i]} for i in ids[start:start + 2]]
+            page = [{"id": i, "filename": self.names[i], **({"mediaMetadata": {"video": self.videos.get(self.names[i], {"status": "READY"})}} if files.kind_of(self.names[i]) == "video" else {})}
+                    for i in ids[start:start + 2]]
             return {"mediaItems": page, **({"nextPageToken": str(start + 2)} if start + 2 < len(ids) else {})}
         if path == "mediaItems:batchCreate":
             out, album = [], self.albums[data["albumId"]]
@@ -122,6 +127,43 @@ class GoogleTest(SorterTest):
         self.assertEqual((r["uploaded"], r["already"], r["count"], r["problems"]), (3, 0, 3, []))
         self.assertTrue(self.verified())
         self.assertEqual(sorted(self.google.items.values()), sorted(p.read_bytes() for p in self.album.iterdir()))
+
+    def test_a_video_counts_once_google_can_play_it(self):
+        self.photos(1)
+        clip(self.card / "movie.mp4")
+        self.bring_in(analyze=False)
+        self.vote(["album", "album"])
+        finish.finish(self.trip, quiet)
+        for said in ({"status": "PROCESSING"}, {"status": "UNSPECIFIED"}, {}):
+            self.google.videos["movie.mp4"] = said
+            r = self.upload()
+            self.assertEqual((r["count"], r["uploaded"] + r["already"], r["processing"], r["problems"], self.verified()), (2, 2, 1, [], False))
+            with self.assertRaisesMessage(UserError, "still processing 1 video"):
+                space.check(self.trip, quiet)
+        # Asking again sends nothing, and what the upload said stays.
+        Job.objects.create(trip=self.trip, kind="upload", state="done", result=r)
+        self.google.calls.clear()
+        self.assertEqual(google.confirm(self.trip, quiet)["processing"], 1)
+        self.google.videos.clear()
+        found = google.confirm(self.trip, quiet)
+        self.assertEqual((found["processing"], found["count"], self.verified()), (0, 2, True))
+        self.assertFalse([u for _, u in self.google.calls if "upload" in u or "batch" in u])
+        # One that failed after all isn't there.
+        self.google.videos["movie.mp4"] = {"status": "FAILED"}
+        with self.assertRaisesMessage(UserError, "missing"):
+            google.confirm(self.trip, quiet)
+        self.assertFalse(self.verified())
+
+    def test_checking_again_goes_through_the_worker(self):
+        self.finished()
+        self.upload()
+        self.google.calls.clear()
+        self.sign_in()
+        self.assertIn("job", self.post(f"/api/trips/{self.trip.id}/upload", {"check": True}).json())
+        with mock.patch("media.helper.build"):
+            call_command("worker", once=True)
+        self.assertEqual(Job.objects.get().state, "done")
+        self.assertFalse([u for _, u in self.google.calls if "upload" in u or "batch" in u])
 
     def test_large_files_go_in_parts(self):
         self.finished(["album"])
@@ -299,8 +341,10 @@ class GoogleTest(SorterTest):
         self.assertEqual(self.post(f"/api/trips/{self.trip.id}/upload").status_code, 400)
         self.assertEqual(set(self.client.get("/api/google").json()), {"configured", "connected", "account"})
 
-    def test_trashed_rejects_are_counted(self):
+    def test_trashed_rejects_stay_on_the_camera(self):
         self.finished()
         self.upload()
-        Media.objects.filter(state="rejected").update(state="trashed")
-        self.assertEqual(space.check(self.trip, quiet)["trashed"], 1)
+        Media.objects.filter(state=Media.REJECTED).update(state=Media.TRASHED)
+        self.trip.refresh_from_db()
+        found = space.check(self.trip, quiet)
+        self.assertEqual((len(found["ids"]), space.usage(self.trip)["only_there"]), (3, 1))

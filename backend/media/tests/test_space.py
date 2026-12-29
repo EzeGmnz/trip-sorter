@@ -1,11 +1,12 @@
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from media import choices, files, finish, google, space
+from media import choices, files, finish, google, importer, space
 from media.auth import UserError
-from media.models import Job, Media, Source, Vote
+from media.models import Job, Media, Source, Trip, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 from .test_google import FakeGoogle
@@ -16,6 +17,41 @@ def fake_trash(command, *args, lines=()):
     for p in lines:
         Path(p).unlink()
         yield {"trashed": p}
+
+
+class FakeCamera:
+    """Answers `camera-free` like the helper: it hands over a file, waits, and deletes that very one. Files are (name, size, contents)."""
+    def __init__(self, files, unplugged_after=None, meanwhile=lambda key: None):
+        self.files, self.after, self.meanwhile = list(files), unplugged_after, meanwhile
+
+    def __enter__(self):
+        self.mock = mock.patch("media.helper.talk", self.talk)
+        self.mock.start()
+        return self
+
+    def __exit__(self, *args):
+        self.mock.stop()
+
+    def talk(self, command, device, folder, lines=()):
+        assert command == "camera-free"
+        wanted, here = set(lines), list(self.files)
+        for n, f in enumerate(here):
+            key, size, data = f
+            if n == self.after:
+                raise UserError("The camera was disconnected")
+            if f"{size}\t{key}" not in wanted:
+                continue
+            about, said = {"key": key, "size": size}, []
+            if sum(other[:2] == f[:2] for other in here) > 1:
+                yield {**about, "twice": True}, None
+                continue
+            p = Path(folder) / f"{n}-{Path(key).name}"
+            p.write_bytes(data)
+            self.meanwhile(key)
+            yield {**about, "path": str(p)}, said.append
+            if said == ["delete"]:
+                self.files.remove(f)
+                yield {**about, "deleted": True}, None
 
 
 class SpaceTest(SorterTest):
@@ -74,6 +110,104 @@ class SpaceTest(SorterTest):
     def test_a_file_two_photos_share_stays_as_long_as_one_is_kept(self):
         """An earlier version of the importer let them."""
         self.raw_rejected_jpeg_kept(shared=True)
+
+    def test_folders_made_again_after_the_trash_was_interrupted(self):
+        """The part that empties Rejects died and the rest of the app went on, so nothing was settled by starting again."""
+        def dies(command, *args, lines=()):
+            for p in lines:
+                Path(p).unlink()
+            raise KeyboardInterrupt
+            yield
+        for again in (lambda: finish.finish(self.trip, quiet), lambda: finish.undo_last(self.trip)):
+            m = self.in_rejects(*("album" if x.state == Media.TRASHED or n == 0 else "reject" for n, x in enumerate(Media.objects.order_by("taken_at"))))[0]
+            with mock.patch("media.helper.stream", dies), self.assertRaises(KeyboardInterrupt):
+                space.trash_rejects(self.trip)
+            again()
+            m.refresh_from_db()
+            self.assertEqual(m.state, Media.TRASHED)
+            self.assertTrue(all(Path(x.path).exists() for x in Media.objects.exclude(state=Media.TRASHED)))
+
+    def in_rejects(self, *votes):
+        self.vote(votes)
+        finish.finish(self.trip, quiet)
+        return list(Media.objects.filter(state=Media.REJECTED).order_by("taken_at"))
+
+    def test_a_choice_that_comes_first_keeps_a_photo_out_of_the_trash(self):
+        """It's looked at again for each photo, whatever was true when the list was made."""
+        a, b = self.in_rejects("album", "reject", "reject")
+
+        def chosen(command, *args, lines=()):
+            choices.save(self.owner, {b.id: choices.read_change({"choice": "album"})})
+            yield from fake_trash(command, *args, lines=lines)
+        with mock.patch("media.helper.stream", chosen):
+            result = space.trash_rejects(self.trip)
+        self.assertEqual((result["trashed"], [p["file"] for p in result["problems"]]), (1, [b.filename]))
+        self.assertTrue(Path(b.path).exists())
+        self.assertEqual(list(Media.objects.filter(state=Media.TRASHED)), [a])
+
+    def test_a_choice_made_while_it_moves_puts_it_back(self):
+        """The database makes votes wait for this, so here one comes from inside."""
+        a, = self.in_rejects("album", "reject", "album")
+
+        def chosen(command, *args, lines=()):
+            choices.save(self.owner, {a.id: choices.read_change({"choice": "album"})})
+            for p in lines:
+                to = self.root / Path(p).name
+                Path(p).rename(to)
+                yield {"trashed": p, "to": str(to)}
+        with mock.patch("media.helper.stream", chosen):
+            self.assertEqual(space.trash_rejects(self.trip)["trashed"], 0)
+        a.refresh_from_db()
+        self.assertEqual((a.state, files.hash_file(a.path)), (Media.REJECTED, a.sha256))
+
+    def test_another_file_with_the_name_of_a_reject_stays(self):
+        write_nef(self.root / "more/PAIR.NEF", 80, when=datetime(2026, 5, 2))
+        write_jpeg(self.root / "more/PAIR.JPG", 80, when=datetime(2026, 5, 2))
+        self.bring_in(Source.FOLDER, self.root / "more")
+        a, b, pair = self.in_rejects("album", "reject", "reject", "reject")
+        Path(a.path).rename(self.root / "taken out.NEF")
+        write_nef(Path(a.path), 81)
+        Path(b.path).rename(self.root / "too.NEF")
+        Path(b.path).symlink_to(self.root / "too.NEF")
+        write_jpeg(Path(pair.companions[0]), 82)
+        with mock.patch("media.helper.stream", side_effect=AssertionError):
+            result = space.trash_rejects(self.trip)
+        self.assertEqual((result["trashed"], len(result["problems"])), (0, 3))
+        self.assertFalse(Media.objects.filter(state=Media.TRASHED).exists())
+
+    def test_a_pair_from_before_its_files_were_noted_has_to_be_finished_again(self):
+        write_nef(self.root / "more/PAIR.NEF", 80, when=datetime(2026, 5, 2))
+        write_jpeg(self.root / "more/PAIR.JPG", 80, when=datetime(2026, 5, 2))
+        self.bring_in(Source.FOLDER, self.root / "more")
+        self.in_rejects("album", "album", "album", "reject")
+        action = finish.finishes(self.trip).first()
+        del action.details["moves"][0]["sums"]
+        action.save()
+        with mock.patch("media.helper.stream", fake_trash):
+            self.assertIn("Finish again", space.trash_rejects(self.trip)["problems"][0]["problem"])
+            finish.finish(self.trip, quiet)
+            self.assertEqual(space.trash_rejects(self.trip), {"trashed": 1, "problems": []})
+
+    def test_closing_the_app_while_a_photo_goes_to_the_trash(self):
+        a, b = self.in_rejects("album", "reject", "reject")
+
+        def dies(command, *args, lines=()):
+            for p in lines:
+                Path(p).unlink()
+            raise KeyboardInterrupt
+            yield
+        for m, then in ((a, "reject"), (b, "album")):
+            with mock.patch("media.helper.stream", dies), self.assertRaises(KeyboardInterrupt):
+                space.trash_rejects(self.trip)
+            m.refresh_from_db()
+            self.assertEqual((m.state, Path(m.path).exists()), (Media.REJECTED, False))
+            Vote.objects.filter(media=m).update(choice=then)
+            problems = space.recover(self.trip)
+            m.refresh_from_db()
+            # One that was chosen since is still in the trip, and the owner hears where it is.
+            self.assertEqual((m.state, len(problems)), (Media.TRASHED, 0) if then == "reject" else (Media.REJECTED, 1))
+        Path(b.path).write_bytes(Path(b.origin).read_bytes())
+        self.assertEqual(space.recover(self.trip), [])
 
     def test_locked_until_the_album_is_confirmed(self):
         for step in (lambda: space.check(self.trip, quiet), lambda: space.erase(self.trip, [1], quiet), lambda: space.confirm(self.trip, [], space.sign(self.trip, [], 0), "yes")):
@@ -136,51 +270,38 @@ class SpaceTest(SorterTest):
     def test_camera_erase_checks_again_first(self):
         self.verified()
         Source.objects.update(kind=Source.CAMERA)
-        items, deleted = list(Media.objects.all()), []
-
-        def stream(command, device, temp, lines=()):
-            for i, m in enumerate(items):
-                p = Path(temp) / str(m.id)
-                p.write_bytes(Path(m.path).read_bytes() if i else b"different")
-                yield {"key": m.origin, "name": m.filename, "path": str(p)}
-
-        def run(command, device, lines=()):
-            lines = list(lines)
-            deleted.extend(lines)
-            return [{"deleted": [l.split("\t")[1] for l in lines], "problem": ""}]
-        with mock.patch("media.helper.stream", stream), mock.patch("media.helper.run", run):
-            self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 2)
-        self.assertEqual(deleted, [f"{m.size}\t{m.origin}" for m in items[1:]])
+        items = list(Media.objects.all())
+        camera = FakeCamera([(m.origin, m.size, Path(m.path).read_bytes() if i else b"different") for i, m in enumerate(items)])
+        with camera:
+            result = space.erase(self.trip, [m.id for m in items], quiet)
+        self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]]), (2, [items[0].filename]))
+        self.assertEqual([key for key, *_ in camera.files], [items[0].origin])
 
     def test_only_the_photo_that_is_on_the_camera_now_is_freed(self):
         """Two photos can have the same name and size there, one after the other. Or at once, on two cards: then neither is touched."""
         self.verified()
         Source.objects.update(kind=Source.CAMERA)
         Media.objects.update(origin="DCIM/DSC_1.NEF", size=5)
-        items, deleted = list(Media.objects.all()), []
+        items = list(Media.objects.all())
+        for here in ([b"new"], [Path(items[2].path).read_bytes(), b"new"], [Path(m.path).read_bytes() for m in items[1:]]):
+            with FakeCamera([("DCIM/DSC_1.NEF", 5, data) for data in here]) as camera:
+                self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 0)
+            self.assertEqual(len(camera.files), len(here))
+        for m in items[:2]:
+            with FakeCamera([("DCIM/DSC_1.NEF", 5, Path(m.path).read_bytes())]) as camera:
+                self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 1)
+            self.assertEqual(camera.files, [])
+            m.refresh_from_db()
+            self.assertIsNotNone(m.source_deleted_at)
 
-        def on_camera(*contents):
-            def stream(command, device, temp, lines=()):
-                for i, data in enumerate(contents):
-                    p = Path(temp) / str(i)
-                    p.write_bytes(data)
-                    yield {"key": "DCIM/DSC_1.NEF", "name": "DSC_1.NEF", "path": str(p)}
-            return mock.patch("media.helper.stream", stream)
-
-        def run(command, device, lines=()):
-            deleted.extend(lines)
-            return [{"deleted": ["DCIM/DSC_1.NEF"], "problem": ""}]
-        with mock.patch("media.helper.run", run):
-            for here in ([b"new"], [Path(items[2].path).read_bytes(), b"new"], [Path(m.path).read_bytes() for m in items[1:]]):
-                with on_camera(*here):
-                    self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 0)
-            self.assertEqual(deleted, [])
-            for m in items[:2]:
-                with on_camera(Path(m.path).read_bytes()):
-                    self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 1)
-                m.refresh_from_db()
-                self.assertIsNotNone(m.source_deleted_at)
-        self.assertEqual(deleted, ["5\tDCIM/DSC_1.NEF"] * 2)
+    def test_what_a_camera_freed_before_it_was_unplugged_counts(self):
+        self.verified()
+        Source.objects.update(kind=Source.CAMERA)
+        items = list(Media.objects.all())
+        with FakeCamera([(m.origin, m.size, Path(m.path).read_bytes()) for m in items], unplugged_after=1):
+            result = space.erase(self.trip, [m.id for m in items], quiet)
+        self.assertEqual((result["deleted"], result["problems"]), (1, [{"file": "Test", "problem": "The camera was disconnected"}]))
+        self.assertEqual(Media.objects.exclude(source_deleted_at=None).count(), 1)
 
     def test_through_the_api(self):
         self.sign_in()
@@ -322,12 +443,42 @@ class LockTest(SorterTest):
         self.finish_and_upload("album", "album", "reject", "album")
         self.assert_freed(1)
 
-    def test_rejects_that_left_for_the_trash_before_a_later_finish_can_still_go(self):
+    def test_rejects_in_the_trash_stay_on_the_camera(self):
+        """The Mac's copy can be gone at any moment. Freeing the camera first avoids it."""
         self.finish_and_upload("album", "album", "reject")
+        self.assertEqual(space.usage(self.trip)["rejects_there"], 1)
         with mock.patch("media.helper.stream", fake_trash):
             self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
-        self.finish_and_upload("album", "album")
+        for _ in range(2):
+            used = space.usage(self.trip)
+            self.assertEqual((used["only_there"], used["removable"], used["rejects_there"], used["locked"], used["later"]), (1, 2, 0, "", 0))
+            self.assertNotIn(self.ids()[2], space.check(self.trip, quiet)["ids"])
+            self.finish_and_upload("album", "album")
+        self.assertEqual(space.erase(self.trip, self.ids(), quiet), {"deleted": 2, "problems": []})
+        self.assertEqual([p.exists() for p in self.originals], [False, False, True])
+        self.assertEqual(space.usage(self.trip)["locked"], "")
+
+    def test_rejects_that_are_still_in_rejects_can_be_freed(self):
+        self.finish_and_upload("album", "album", "reject")
         self.assert_freed(3)
+        with mock.patch("media.helper.stream", fake_trash):
+            self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
+
+    def test_the_macs_copy_has_to_be_a_file_of_its_own(self):
+        """A link to the card, a hard link, and a folder that leads there all read the same as a copy."""
+        self.finish_and_upload("album", "album", "album")
+        a, b, c = Media.objects.order_by("taken_at")
+        for m, link in ((a, os.symlink), (b, os.link)):
+            Path(m.path).unlink()
+            link(m.origin, m.path)
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        Path(c.path).rename(elsewhere / "c.NEF")
+        (Path(c.path).parent / "linked").symlink_to(elsewhere)
+        Media.objects.filter(id=c.id).update(path=str(Path(c.path).parent / "linked/c.NEF"))
+        self.assertEqual(space.check(self.trip, quiet)["ids"], [])
+        self.assertEqual(space.erase(self.trip, self.ids(), quiet)["deleted"], 0)
+        self.assertTrue(all(p.exists() for p in self.originals))
 
     def test_a_finish_that_didnt_note_what_was_there_frees_nothing(self):
         self.finish_and_upload("album", "album", "album")
@@ -336,21 +487,105 @@ class LockTest(SorterTest):
         action.save()
         self.assert_locked("doesn't know which photos were there")
 
-    def test_a_choice_made_while_files_are_compared_stops_it_just_before_deleting(self):
+    def test_a_choice_made_while_files_are_compared_stops_it_before_the_next_one(self):
+        def choose(*_):
+            choices.save(self.owner, {self.ids()[2]: choices.read_change({"choice": "album"})})
         self.finish_and_upload("album", "album", None)
         ids, real = space.check(self.trip, quiet)["ids"], space.matches
 
-        def slowly(source, items, tick):
-            good = real(source, items, tick) if source.kind == Source.CARD else items
-            self.vote([None, None, "album"])
+        def slowly(*args):
+            good = real(*args)
+            choose()
             return good
         for kind in (Source.CARD, Source.CAMERA):
             Source.objects.update(kind=kind)
             Vote.objects.filter(media=self.ids()[2]).delete()
-            with self.subTest(kind=kind), mock.patch("media.space.matches", slowly), mock.patch("media.helper.run") as asked:
+            choices.touch(self.trip.id)
+            camera = FakeCamera([(m.origin, m.size, Path(m.path).read_bytes()) for m in Media.objects.all()], meanwhile=choose)
+            with self.subTest(kind=kind), mock.patch("media.space.matches", slowly), camera:
                 result = space.erase(self.trip, ids, quiet)
                 self.assertEqual(result["deleted"], 0)
-                self.assertIn("DSC_0002.NEF is chosen", result["problems"][0]["problem"])
-                asked.assert_not_called()
+                self.assertIn("DSC_0002.NEF is chosen", result["problems"][-1]["problem"])
+                self.assertEqual(len(camera.files), 3)
         self.assertTrue(all(p.exists() for p in self.originals))
         self.assertFalse(Media.objects.exclude(source_deleted_at=None).exists())
+
+    def test_what_changes_on_the_card_after_the_comparison_stays(self):
+        """Each case happens between comparing everything and removing the first file."""
+        self.finish_and_upload("album", "album", "album")
+        ids, real = space.check(self.trip, quiet)["ids"], space.matches
+        a, copy = self.originals[0], Path(Media.objects.order_by("taken_at").first().path)
+        data = a.read_bytes()
+
+        def replaced():
+            write_nef(self.root / "other.NEF", 70).rename(a)
+
+        def rewritten():
+            a.write_bytes(data[:-1] + b"x")
+
+        def linked():
+            a.rename(self.root / "aside.NEF")
+            a.symlink_to(self.root / "aside.NEF")
+
+        def copy_lost():
+            copy.rename(self.root / "copy.NEF")
+        for change in (replaced, rewritten, linked, copy_lost):
+            def then(*args, change=change):
+                good = real(*args)
+                change()
+                return good
+            with self.subTest(change=change.__name__), mock.patch("media.space.matches", then):
+                result = space.erase(self.trip, [i for i in ids if i == self.ids()[0]], quiet)
+                self.assertEqual((result["deleted"], len(result["problems"])), (0, 1))
+                self.assertTrue(os.path.lexists(a))
+            if (self.root / "copy.NEF").exists():
+                (self.root / "copy.NEF").rename(copy)
+            a.unlink()
+            a.write_bytes(data)
+        self.assert_freed(3)
+
+    def test_what_changes_while_a_file_is_compared_for_the_last_time_stays(self):
+        self.finish_and_upload("album", "album", "album")
+        ids, real, a = space.check(self.trip, quiet)["ids"], files.hash_open, self.originals[0]
+
+        def swapped(f):
+            sha = real(f)
+            if isinstance(f.name, int) and not swapped.done:
+                swapped.done = True
+                write_nef(self.root / "other.NEF", 71).rename(a)
+            return sha
+        swapped.done = False
+        with mock.patch("media.files.hash_open", swapped):
+            result = space.erase(self.trip, ids, quiet)
+        self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]]), (2, [a.name]))
+        self.assertTrue(a.exists())
+
+    def test_what_another_trip_reads_from_the_card_stays_on_it(self):
+        other = Trip.objects.create(name="Porto")
+        self.originals[0].parent.rename(self.root / "apart")
+        self.originals[0].parent.mkdir()
+        (self.root / "apart" / self.originals[0].name).rename(self.originals[0])
+        importer.run(Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location=str(self.card)), quiet)
+        for p in (self.root / "apart").iterdir():
+            p.rename(self.originals[0].parent / p.name)
+        self.finish_and_upload("album", "album", "album")
+        result = space.erase(self.trip, space.check(self.trip, quiet)["ids"], quiet)
+        self.assertEqual((result["deleted"], result["problems"]), (2, [{"file": self.originals[0].name, "problem": "Porto uses this file on the card, so it was left alone"}]))
+        self.assertTrue(self.originals[0].exists())
+
+    def test_another_card_in_its_place_is_left_alone(self):
+        self.finish_and_upload("album", "album", "album")
+        ids, real = space.check(self.trip, quiet)["ids"], space.matches
+
+        def then(*args):
+            good = real(*args)
+            self.card.rename(self.root / "pulled out")
+            shutil.copytree(self.root / "pulled out", self.card)
+            return good
+        with mock.patch("media.space.matches", then), mock.patch("media.space.look_of", lambda st: (st.st_dev + (st.st_ino in self.new_disk()), st.st_ino, st.st_size, st.st_mtime_ns)):
+            self.assertEqual(space.erase(self.trip, ids, quiet)["deleted"], 0)
+        self.assertTrue(all(p.exists() for p in self.originals))
+
+    def new_disk(self):
+        """Files that are there after the cards were changed. Both are folders here, so they'd have the same number for the disk."""
+        return {p.stat().st_ino for p in self.card.rglob("*")} if (self.root / "pulled out").exists() else set()

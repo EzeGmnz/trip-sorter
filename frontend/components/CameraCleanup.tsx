@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useState } from "react";
 import { api, messageOf, type Space, type Trip } from "@/lib/api";
-import { count, formatSize, number } from "@/lib/format";
+import { count, formatSize } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
 import { Dialog } from "./Dialog";
 import { JobProgress } from "./JobProgress";
@@ -34,7 +34,7 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
   const check = trip.jobs.find((j) => j.id === checkId);
   const erase = trip.jobs.find((j) => j.id === eraseId);
   const active = trip.jobs.some(isActive);
-  const { ids = [], skipped = 0, bytes = 0, token = "", trashed = 0 } = (check?.state === "done" && check.result) || {};
+  const { ids = [], skipped = 0, bytes = 0, token = "" } = (check?.state === "done" && check.result) || {};
   const files = count(ids.length, "file");
 
   const startCheck = () =>
@@ -81,6 +81,11 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
             </p>
           )}
           {!space.locked && space.later > 0 && <p>{count(space.later, "file was", "files were")} added after the trip was finished. {space.later === 1 ? "It stays" : "They stay"} on the camera until you finish again and upload the album.</p>}
+          {space.only_there > 0 && (
+            <p>
+              {count(space.only_there, "reject")} went to the Trash, so this Mac may have no copy of {space.only_there === 1 ? "it" : "them"} anymore. {space.only_there === 1 ? "It stays" : "They stay"} on the camera. Next time, free up the camera before moving rejects to the Trash.
+            </p>
+          )}
           {!space.locked && check?.state === "done" && (
             <div role="status" className="stack">
               <p>
@@ -110,8 +115,6 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
           tripName={trip.name}
           files={files}
           size={formatSize(bytes)}
-          total={ids.length}
-          trashed={trashed}
           looks={looks}
           onAnswer={(text) => answer(confirming, text)}
           onClose={() => setConfirming(undefined)}
@@ -121,9 +124,9 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
   );
 }
 
-type StepProps = { step: 1 | 2 | 3; tripName: string; files: string; size: string; total: number; trashed: number; looks: number; onAnswer: (text: string) => Promise<void>; onClose: () => void };
+type StepProps = { step: 1 | 2 | 3; tripName: string; files: string; size: string; looks: number; onAnswer: (text: string) => Promise<void>; onClose: () => void };
 
-function CleanupStep({ step, tripName, files, size, total, trashed, looks, onAnswer, onClose }: StepProps) {
+function CleanupStep({ step, tripName, files, size, looks, onAnswer, onClose }: StepProps) {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
@@ -153,13 +156,7 @@ function CleanupStep({ step, tripName, files, size, total, trashed, looks, onAns
   return (
     <Dialog title={title} onClose={onClose}>
       <p className="muted small">Step {step} of 3</p>
-      {step < 3 && trashed > 0 && (
-        <p>
-          <strong>{trashed === total ? `${trashed === 1 ? "This is a reject" : "All of these are rejects"}` : `${number(trashed)} of these ${trashed === 1 ? "is a reject" : "are rejects"}`} you moved to the Trash.</strong> After this{" "}
-          {trashed === 1 ? "it" : "they"} can only be recovered from there, and not at all once the Trash is emptied.
-        </p>
-      )}
-      {step === 2 && total > trashed && <p>{trashed ? `The other ${count(total - trashed, "original")} ${total - trashed === 1 ? "stays" : "stay"} on this Mac.` : "The originals stay on this Mac."}</p>}
+      {step === 2 && <p>The originals stay on this Mac.</p>}
       {step === 2 && <Changed looks={looks} />}
       {step === 3 && (
         <label className="field">

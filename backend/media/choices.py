@@ -8,10 +8,11 @@ from django.db import transaction
 from django.db.models import Count, F, Q
 
 from .auth import UserError
-from .models import Decision, Media, Person, Trip, Vote
+from .models import Decision, Media, Person, Rescue, Trip, Vote
 
 KEPT = (Vote.SHARE, Vote.ALBUM)
 FIRM = (*KEPT, Vote.REJECT)
+UNSAID = "unsaid"
 PERSON, CHOICE, TAG = range(3)
 # How many changes of mind about one photo can be undone.
 REMEMBERED = 20
@@ -26,14 +27,13 @@ def decided(trip):
 
 def confirmed_rejects(trip):
     """Photos that were decided against and that the owner said no to as well. Only these may ever go to the Trash."""
-    no = Vote.objects.filter(media__trip=trip, person__role=Person.OWNER, choice=Vote.REJECT)
-    if trip.mode == Trip.SPLIT:
-        return no.filter(media__decision__choice=Vote.REJECT).values("media")
-    # One that somebody rescued from a split deck stays safe until the owner looks at it again.
-    return no.exclude(media__in=rescued(trip).values("media")).values("media")
+    # One that somebody rescued from a split deck stays safe until the owner looks at it again, whatever was decided since.
+    no = Vote.objects.filter(media__trip=trip, person__role=Person.OWNER, choice=Vote.REJECT, media__rescue=None)
+    return (no.filter(media__decision__choice=Vote.REJECT) if trip.mode == Trip.SPLIT else no).values("media")
 
 
-def rescued(trip):
+def kept_by_others(trip):
+    """What someone else's choice to keep it still decides, or would in a split deck."""
     return Decision.objects.filter(media__trip=trip, choice__in=KEPT).exclude(person__role=Person.OWNER)
 
 
@@ -58,32 +58,46 @@ def new_tag():
 
 
 def read_change(data):
-    """One choice as it was sent: the choice, a name for it, the decisions it may replace, and whether it's an undo."""
-    choice, tag, seen = data["choice"], data.get("tag"), data.get("seen") or []
-    if choice is not None and choice not in Vote.CHOICES:
+    """One choice as it was sent: the choice, a name for it, the decisions it may replace, and whether it's an undo.
+
+    For an undo, `tag` is the decision to go back to and `seen` names what it takes back. `from` is there if that may never have got here: because it was
+    still waiting to be sent, or because it cleared a vote, which leaves nothing with a name. It's the vote there was, or None, before any of it.
+    """
+    choice, tag, seen, start = data["choice"], data.get("tag"), data.get("seen") or [], data.get("from", UNSAID)
+    if choice is not None and choice not in Vote.CHOICES or start not in (UNSAID, None, *Vote.CHOICES):
         raise UserError("Unknown choice")
     if not isinstance(seen, list) or not all(isinstance(t, str) and re.fullmatch(r"[\w-]{1,40}", t) for t in [*seen, *([tag] if tag else [])]):
         raise UserError("Unknown decision")
     undo = bool(data.get("undo"))
-    return SimpleNamespace(choice=choice, tag=tag or (None if undo else new_tag()), seen=set(seen), undo=undo)
+    return SimpleNamespace(choice=choice, tag=tag or (None if undo else new_tag()), seen=set(seen), undo=undo, start=start)
 
 
 def steps_of(decision):
     return [*decision.earlier, [decision.person_id, decision.choice, decision.tag, decision.decided_at.isoformat()]] if decision else []
 
 
+def taken_back(steps, change, me):
+    """The decisions after an undo. It only counts while the newest is one it takes back, or the one it goes back to. Any other was made since, by whoever."""
+    if steps and steps[-1][TAG] not in {*change.seen, change.tag}:
+        return None
+    there = change.tag in [s[TAG] for s in steps]
+    while steps and steps[-1][TAG] != change.tag and (there or steps[-1][TAG] in change.seen) and (change.tag or steps[-1][CHOICE]):
+        if steps[-1][PERSON] != me:
+            if there or not change.tag:
+                return None
+            break
+        steps = steps[:-1]
+    if not change.tag or there:
+        return steps
+    # The choice it goes back to isn't known: it never got here, because the next one replaced it while it waited to be sent, or it's too long ago.
+    return [*steps, step(me, change)] if change.choice in FIRM else None
+
+
 def resolve(steps, change, me):
     """The decisions a photo has after one person's change, newest last. None means the one it has stands."""
     now = steps[-1] if steps else None
     if change.undo:
-        while steps and steps[-1][TAG] != change.tag and (change.tag or steps[-1][CHOICE]):
-            if steps[-1][PERSON] != me:
-                return None
-            steps = steps[:-1]
-        if change.tag and not steps:
-            # Their own earlier choice never got here, because the next one replaced it while it waited to be sent.
-            return [step(me, change)] if change.choice in FIRM else None
-        return steps
+        return taken_back(steps, change, me)
     if any(s[TAG] == change.tag for s in steps):
         # Sent twice, because the answer got lost.
         return steps
@@ -102,6 +116,15 @@ def step(me, change):
     return [me, change.choice if change.choice in FIRM else "", change.tag, datetime.now().isoformat()]
 
 
+def may_change(vote, change, steps):
+    """Whether someone's own vote, as (choice, tag), can become this. Not by an undo of an older one, or by an older one that's sent again."""
+    if not change.undo:
+        return not any(s[TAG] == change.tag for s in steps[:-1]) or bool(vote) and vote[1] == change.tag
+    if vote and (not vote[1] or vote[1] in change.seen):
+        return True
+    return change.start == (vote[0] if vote else None)
+
+
 def save(person, wanted):
     """Save one person's choices, given as {photo: change}. Returns the ids of photos where an earlier decision stood.
 
@@ -114,7 +137,9 @@ def save(person, wanted):
         if person.role == Person.ASSISTANT and any(wanted[i].choice for i in shared):
             raise UserError("This trip is a split deck, where the first choice stands. Assistants can't choose in it.")
         before = {d.media_id: steps_of(d) for d in Decision.objects.filter(media__in=shared)}
+        mine = {i: (choice, tag) for i, choice, tag in Vote.objects.filter(person=person, media__in=wanted).values_list("media_id", "choice", "tag")}
         votes, decisions, open_ = {}, [], []
+        owner = Person.objects.filter(role=Person.OWNER).values_list("id", flat=True).first()
         for i, trip_id, mode in found:
             change = wanted[i]
             touched.setdefault(trip_id, []).append(i)
@@ -128,14 +153,18 @@ def save(person, wanted):
                     decisions.append(row(i, steps))
                 elif not steps and old:
                     open_.append(i)
-            votes[i] = change.choice
+            if may_change(mine.get(i), change, before.get(i, [])):
+                votes[i] = change.choice
         Decision.objects.filter(media__in=open_).delete()
         Decision.objects.bulk_create(decisions, update_conflicts=True, unique_fields=["media"], update_fields=["person", "choice", "tag", "decided_at", "earlier"])
-        write_votes(person, votes)
-        # Once the owner looks again and says no, or whoever rescued it does, a rescue from a split deck no longer protects it.
-        again = [i for i, c in votes.items() if i not in shared and c == Vote.REJECT and not wanted[i].undo]
-        rescues = Decision.objects.filter(media__in=again)
-        (rescues if person.role == Person.OWNER else rescues.filter(person=person)).delete()
+        write_votes(person, votes, {i: "" if wanted[i].undo else wanted[i].tag for i in votes})
+        rescues = [Rescue(media_id=d.media_id, person_id=d.person_id) for d in decisions if d.choice in KEPT and d.person_id != owner]
+        Rescue.objects.bulk_create(rescues, update_conflicts=True, unique_fields=["media"], update_fields=["person"])
+        # Once the owner looks again and says no, or whoever rescued it does, that no longer protects it. A No that came too late in a split deck was
+        # said without knowing, and an undo says nothing new.
+        again = [i for i, c in votes.items() if c == Vote.REJECT and i not in kept and not wanted[i].undo]
+        for ended in (Rescue.objects.filter(media__in=again), Decision.objects.filter(media__in=[i for i in again if i not in shared])):
+            (ended if person.role == Person.OWNER else ended.filter(person=person)).delete()
         for trip_id, ids in touched.items():
             touch(trip_id, ids)
     return kept
@@ -146,10 +175,10 @@ def row(media_id, steps):
     return Decision(media_id=media_id, person_id=who, choice=choice, tag=tag, decided_at=datetime.fromisoformat(at), earlier=steps[-1 - REMEMBERED:-1])
 
 
-def write_votes(person, votes):
+def write_votes(person, votes, tags):
     Vote.objects.filter(person=person, media__in=[i for i, c in votes.items() if c is None]).delete()
-    Vote.objects.bulk_create([Vote(person=person, media_id=i, choice=c, updated_at=datetime.now()) for i, c in votes.items() if c],
-                             update_conflicts=True, unique_fields=["person", "media"], update_fields=["choice", "updated_at"])
+    Vote.objects.bulk_create([Vote(person=person, media_id=i, choice=c, tag=tags[i], updated_at=datetime.now()) for i, c in votes.items() if c],
+                             update_conflicts=True, unique_fields=["person", "media"], update_fields=["choice", "tag", "updated_at"])
 
 
 def shown(person, media):
@@ -197,7 +226,7 @@ def split_plan(trip):
             others.setdefault(media_id, (person_id, choice))
     plan = {**others, **owners}
     # A photo somebody rescued in an earlier split deck stays rescued until the owner looks at it again.
-    plan.update((d.media_id, (d.person_id, d.choice)) for d in rescued(trip) if plan.get(d.media_id, (0, ""))[1] == Vote.REJECT)
+    plan.update((d.media_id, (d.person_id, d.choice)) for d in kept_by_others(trip) if plan.get(d.media_id, (0, ""))[1] == Vote.REJECT)
     return {i: (p, c) for i, (p, c) in plan.items() if c in FIRM}
 
 

@@ -1,5 +1,6 @@
 import io
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from . import parts as splitting
 from . import space as storage
 from . import sources as kinds
 from .auth import UserError, api
-from .models import Face, Job, Media, Person, Source, Trip, Vote
+from .models import Face, Job, Media, Person, Rescue, Source, Trip, Vote
 
 
 logger = logging.getLogger(__name__)
@@ -130,7 +131,7 @@ def upload(request, trip_id):
         raise UserError("Finish the trip first")
     if not google.status()["connected"]:
         raise UserError("Sign in to Google first")
-    return queue(t, "upload")
+    return queue(t, "upload", **({"check": True} if request.data.get("check") is True else {}))
 
 
 @api("GET", "POST")
@@ -139,10 +140,14 @@ def trips(request):
         if request.person.role != Person.OWNER:
             raise UserError("Only the trip owner can add trips")
         name = files.safe_name(str(request.data.get("name", "")).strip())
-        # By how the disk compares names, because each trip needs a folder of its own.
-        if files.same(name) in map(files.same, Trip.objects.values_list("name", flat=True)) or files.photo_dir(Trip(name=name)).exists():
-            raise UserError("A trip with that name already exists")
-        return {"id": Trip.objects.create(name=name).id}
+        # By how the disk compares names, because each trip needs a folder of its own. Of two people adding one at the same moment, the second waits
+        # here until the first one's is there.
+        with transaction.atomic():
+            new = Trip(name=name)
+            if any(files.one_folder(new, t) for t in Trip.objects.all()) or os.path.lexists(files.photo_dir(new)):
+                raise UserError("A trip with that name already exists")
+            new.save()
+        return {"id": new.id}
     rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None))).order_by("-id")
     shown = covers(request.person, rows)
     return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at),
@@ -181,6 +186,7 @@ def trip(request, trip_id):
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
+            "shares_folder": finishing.sharing(t) if owner else [],
             "people": [person_json(p) for p in people_in(t)], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
                          "again": owner and s.kind in kinds.KINDS and kinds.get(s.kind).again(s)}
@@ -219,11 +225,14 @@ def list_json(trip, person, media):
     made, items = finishing.made_from(trip) if owner else None, []
     media = media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED)
     known, inside, parts = choices.shown(person, media), faces.named(trip), splitting.named(trip)
+    # Only the owner has to look at those again.
+    rescued = set(Rescue.objects.filter(media__trip=trip).values_list("media", flat=True)) if owner else ()
     for m in media.select_related("clip", "lut").defer("fingerprint", "clip__fingerprint"):
         if m.id not in known:
             continue
         items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
                       "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.",
+                      "rescued": m.id in rescued,
                       # A photo in Rejects gives away the owner's No, so it says so only where that shows too.
                       "state": m.state if owner or trip.mode == Trip.SPLIT or known[m.id]["votes"] else Media.ACTIVE,
                       "place": m.latitude is not None, "source": m.source_id, "part": m.part_id if m.part_id in parts else None, "who": inside.get(m.id, []), **known[m.id],
@@ -466,18 +475,19 @@ def settle_group(request, trip_id, group_id):
         kept = [i for i, d in before.items() if d and d["by"] != me]
         current = {i: k["votes"].get(me) for i, k in known.items() if i not in kept}
         new = {i: (c if c == Vote.SHARE else choice) if i in keep else Vote.REJECT for i, c in current.items()}
-        choices.save(request.person, {i: choices.read_change({"choice": c, "seen": [before[i]["tag"]] if before[i] else []}) for i, c in new.items()})
+        made = {i: choices.read_change({"choice": c, "seen": [before[i]["tag"]] if before[i] else []}) for i, c in new.items()}
+        choices.save(request.person, made)
         if request.person.role == Person.OWNER and not kept:
             # Not save(), which would bring back a set that was replaced meanwhile.
             t.groups.filter(id=g.id).update(resolved=True)
-    return {"undo": {"votes": {i: [new[i], current[i]] for i in new}, "tags": {i: before[i] and before[i]["tag"] for i in new}, "resolved": g.resolved}, "kept": kept}
+    return {"undo": {"votes": {i: [new[i], current[i]] for i in new}, "tags": {i: before[i] and before[i]["tag"] for i in new}, "made": {i: c.tag for i, c in made.items()}, "resolved": g.resolved}, "kept": kept}
 
 
 def unsettle(person, trip, group, undo):
     """Put back the choices a set had before, except any that changed again since."""
     changes = {int(i): (new, old) for i, (new, old) in undo["votes"].items()}
-    tags = {int(i): tag for i, tag in undo.get("tags", {}).items()}
-    wanted = {i: choices.read_change({"choice": old, "tag": tags.get(i), "undo": True}) for i, (_, old) in changes.items()}
+    tags, made = ({int(i): tag for i, tag in undo.get(name, {}).items()} for name in ("tags", "made"))
+    wanted = {i: choices.read_change({"choice": old, "tag": tags.get(i), "seen": [made[i]] if i in made else [], "undo": True}) for i, (_, old) in changes.items()}
     with transaction.atomic():
         same = [i for i, c in Vote.objects.filter(person=person, media__trip=trip, media__in=changes).values_list("media_id", "choice") if c == changes[i][0]]
         choices.save(person, {i: wanted[i] for i in same})

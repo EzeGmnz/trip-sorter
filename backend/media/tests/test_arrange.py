@@ -400,6 +400,25 @@ class AgainTest(ArrangeTest):
         self.assertEqual(finish.undo_last(self.trip)["kept_edited"], [])
         self.assertEqual((self.names("Feed"), self.names("Stories")), (["DSC_0001.jpg"], ["01 DSC_0001 +1.jpg"]))
 
+    def test_a_file_that_another_trip_uses_keeps_its_name(self):
+        self.share(3)
+        a, b, c = self.ids
+        self.finish()
+        used, claimed = self.base / "Share/Feed/DSC_0001.jpg", self.base / "Share/Feed/03 DSC_0002.jpg"
+        used.write_bytes(b"edited")
+        (self.base / "Share/Feed/DSC_0002.jpg").write_bytes(b"edited too")
+        other = Trip.objects.create(name="Other")
+        source = other.sources.create(label="Folder", location=str(used.parent))
+        # One is read where it is, and the other had the name that the third photo gets, but is gone for now.
+        for i, path in enumerate((used, claimed)):
+            Media.objects.create(trip=other, source=source, path=str(path), filename=path.name, sha256=f"{i}" * 64, size=6, kind=Media.PHOTO, managed=False)
+        self.order([[b], [a], [c]], None)
+        found = finish.finish(self.trip, quiet)
+        self.assertEqual((used.read_bytes(), claimed.exists()), (b"edited", False))
+        self.assertEqual(self.names("Feed"), ["02 DSC_0000.jpg", "03 DSC_0002-2.jpg", "DSC_0001.jpg"])
+        self.assertEqual((self.base / "Share/Feed/03 DSC_0002-2.jpg").read_bytes(), b"edited too")
+        self.assertEqual([(p["file"], p["problem"][:20]) for p in found["problems"]], [("DSC_0001.jpg", "Other uses this file")])
+
     def test_folders_from_before_there_was_anything_to_arrange(self):
         self.share(3)
         self.finish()
