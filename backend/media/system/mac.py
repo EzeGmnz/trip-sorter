@@ -1,4 +1,6 @@
 """The Mac's side of `system`, using the programs that come with macOS."""
+import ctypes
+import os
 import subprocess
 from pathlib import Path
 
@@ -13,6 +15,13 @@ PROMPTS = {
 
 def clone(src, dst):
     return not subprocess.run(["cp", "-cp", str(src), str(dst)], capture_output=True).returncode
+
+
+def rename_new(src, dst):
+    c = ctypes.CDLL(None, use_errno=True)
+    # The 4 is RENAME_EXCL.
+    if c.renamex_np(os.fsencode(src), os.fsencode(dst), 4):
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), str(dst))
 
 
 def choose(what):
