@@ -405,6 +405,23 @@ def draw(m, folder, wanted):
     return out
 
 
+def exact(m, out, problems):
+    """An exact copy of an original for the album. Returns the sum of what it wrote."""
+    files.clone(m.path, out)
+    sha = files.hash_file(out)
+    if sha != m.sha256:
+        # Someone edited it, or the disk is failing. What can't be opened is of no use to anybody.
+        try:
+            formats.whole(out)
+            if m.kind != Media.VIDEO:
+                with files.open_photo(out) as im:
+                    im.load()
+        except Exception as e:
+            raise UserError(f"It isn't the file that was imported anymore. {formats.why(e) or e}") from e
+        problems.append({"file": m.filename, "problem": "It isn't the file that was imported anymore: it was edited, or it's damaged. Album has it as it is now, so take a look at it"})
+    return sha
+
+
 def put_together(story, folder, out):
     """Make a story of several photos from what was drawn of each."""
     whole = Image.new("RGB", STORY, instagram.SPACE_COLOR)
@@ -729,7 +746,9 @@ def finish(trip, progress, by=None, hdr=None):
             looked[x.id] = [st.st_size, st.st_mtime_ns, st.st_ino]
 
     def make(path, write, title=None, **known):
-        """Write a file unless an edited version from an earlier finish is already there. `known` is what the log keeps about it, like what it's made from."""
+        """Write a file unless an edited version from an earlier finish is already there. `known` is what the log keeps about it, like what it's made from.
+
+        `write` can return the sum of what it wrote, if it knows it."""
         if same(path) in given:
             # The second would pass for an edited version of the first, and be left out without a word.
             raise UserError(f"Another file already got the name {path.name}, so this one wasn't made")
@@ -755,8 +774,7 @@ def finish(trip, progress, by=None, hdr=None):
                 known |= {"was": old["was"]} if "was" in old else {}
             else:
                 temp.unlink(missing_ok=True)
-                write(temp)
-                sha = files.hash_file(temp)
+                sha = write(temp) or files.hash_file(temp)
                 known |= {"was": {str(i): looked[i] for i in known["media"] if i in looked}} if "media" in known else {}
             path.parent.mkdir(parents=True, exist_ok=True)
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written. Saved each time, because one that's
@@ -870,7 +888,7 @@ def finish(trip, progress, by=None, hdr=None):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
                 elif as_is:
-                    row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p), "copy")
+                    row["album_file"] = put(m, name + ext, lambda p: exact(m, p, problems), "copy")
                 elif m.kind == Media.VIDEO:
                     # In a MOV the place it was taken stays readable.
                     row["album_file"] = put(m, name + (".mov" if look else ".mp4"), lambda p: album_video(m, p), "album")

@@ -480,6 +480,19 @@ class FinishTest(SorterTest):
             call_command("worker")
         self.assertEqual(recover.call_count, 2)
 
+    def test_an_original_that_was_cut_short_since_never_gets_into_the_album(self):
+        self.photos(3, maker=write_jpeg)
+        self.bring_in()
+        self.vote(["album"] * 3)
+        bad, edited, _ = self.trip.media.order_by("taken_at")
+        Path(bad.path).write_bytes(Path(bad.path).read_bytes()[:-3000])
+        write_jpeg(Path(edited.path), 9)
+        problems = finish.finish(self.trip, quiet)["problems"]
+        self.assertEqual(self.names("Album"), ["DSC_0001.jpg", "DSC_0002.jpg"])
+        self.assertEqual([p["file"] for p in problems], [bad.filename, edited.filename])
+        self.assertIn("copy it again", problems[0]["problem"])
+        self.assertIn("isn't the file that was imported anymore", problems[1]["problem"])
+
     def test_nothing_chosen(self):
         self.photos(1)
         self.bring_in()
