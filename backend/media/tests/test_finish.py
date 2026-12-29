@@ -160,6 +160,16 @@ class FinishTest(SorterTest):
         self.assertEqual(Path(later.path).name, gone.filename)
         self.assertNotEqual(gone.path, later.path)
 
+    def test_a_photo_can_be_rescued_after_a_crash_while_moving_it(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            finish.finish(self.trip, quiet)
+        self.vote(["album", "album"])
+        self.assertEqual(finish.finish(self.trip, quiet)["album"], 2)
+        self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (2, []))
+
     def save_until_dead(self, n):
         """A killed process never reaches its cleanup, so nothing is saved after the interruption."""
         real, before = finish.Action.save, []

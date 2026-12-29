@@ -270,7 +270,10 @@ def finish(trip, progress, by=None):
     live, chosen = load()
     if not chosen:
         raise UserError("Nothing is marked for the album yet")
-    missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists()]
+    # One that an interrupted finish was moving to Rejects is still there, and comes back below.
+    last = finishes(trip).filter(undone_at=None).first()
+    moving = {old: new for entry in (last.details["moves"] if last else []) for old, new in entry["files"]}
+    missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists() and not Path(moving.get(x.path, x.path)).exists()]
     if missing:
         raise UserError(f"{len(missing)} originals aren't available, starting with {missing[0]}. Reconnect the drive and try again.")
     # Start clean, so changed votes bring photos back from Rejects.
