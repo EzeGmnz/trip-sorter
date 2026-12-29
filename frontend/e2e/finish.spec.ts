@@ -51,8 +51,8 @@ test("freeing the camera takes a check and three separate confirmations", async 
   mac.space.album_verified = true;
   await page.goto("/trips/1/finish");
   await page.getByRole("button", { name: "Check the camera or card" }).click();
-  await expect(page.getByText("3 files (2.5 GB) match this Mac's copy exactly and can be deleted.")).toBeVisible();
-  await expect(page.getByText("1 file didn't match or couldn't be found")).toBeVisible();
+  await expect(page.getByText("5 files (2.5 GB) match this Mac's copy exactly and can be deleted.")).toBeVisible();
+  await expect(page.getByText("1 photo didn't match or couldn't be found")).toBeVisible();
   const dialog = page.getByRole("dialog");
   const cancel = dialog.getByRole("button", { name: "Cancel" });
   const answers = () => mac.sent("trips/1/cleanup").slice(1);
@@ -65,7 +65,7 @@ test("freeing the camera takes a check and three separate confirmations", async 
   expect(answers()).toEqual([]);
 
   await page.getByRole("button", { name: "Delete from camera or card" }).click();
-  await expect(dialog.getByRole("heading")).toHaveText("Delete 3 files (2.5 GB) from the camera or card?");
+  await expect(dialog.getByRole("heading")).toHaveText("Delete 5 files (2.5 GB) from the camera or card?");
   await dialog.getByRole("button", { name: "Continue" }).dblclick();
   await expect(dialog.getByRole("heading")).toHaveText("These files can't be recovered from the camera");
   await expect(dialog.getByText("The originals stay on this Mac.")).toBeVisible();
@@ -74,7 +74,7 @@ test("freeing the camera takes a check and three separate confirmations", async 
 
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(cancel).toBeFocused();
-  const last = dialog.getByRole("button", { name: "Delete 3 files" });
+  const last = dialog.getByRole("button", { name: "Delete 5 files" });
   await dialog.getByRole("textbox").fill("test trip");
   await page.waitForTimeout(1000);
   await expect(last).toBeDisabled();
@@ -82,7 +82,7 @@ test("freeing the camera takes a check and three separate confirmations", async 
   await page.keyboard.press("Enter");
   expect(answers()).toHaveLength(2);
   await last.click();
-  await expect(page.getByText("Deleted 3 files from the camera or card.")).toBeVisible();
+  await expect(page.getByText("Deleted 5 files from the camera or card.")).toBeVisible();
   expect(answers()).toEqual([
     { ids: [1, 2, 3], token: "t0", answer: "yes" },
     { ids: [1, 2, 3], token: "t1", answer: "yes" },
@@ -286,4 +286,11 @@ test("a video that Google is still processing can be checked again without uploa
   await page.getByRole("button", { name: "Check again" }).click();
   await expect(page.getByText("Album confirmed in Google Photos")).toBeVisible();
   expect(mac.sent("trips/1/upload")).toEqual([{}, { check: true }]);
+});
+
+test("what an earlier version left next to deleted RAWs can still be looked for", async ({ page, mac }) => {
+  Object.assign(mac.space, { album_verified: true, removable: 0, leftovers: 2 });
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("An earlier version of the app deleted 2 RAWs from the card without their JPEGs or sidecars.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeEnabled();
 });

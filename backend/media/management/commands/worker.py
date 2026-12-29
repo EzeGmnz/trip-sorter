@@ -43,7 +43,7 @@ def run(job):
     if job.kind == Job.PARTS:
         return parts.find(job.trip, progress, again=job.params.get("again", False))
     if job.kind == "erase":
-        return space.erase(job.trip, job.params["ids"], progress)
+        return space.erase(job.trip, job.params["files"], progress)
     if job.kind == "finish":
         return finish.finish(job.trip, progress, job.params.get("by"))
     if job.kind == "upload" and job.params.get("check"):

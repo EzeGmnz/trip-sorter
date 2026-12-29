@@ -58,6 +58,9 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 4. A camera or card file can be deleted only after all of these: Google confirms every file in the album, the Mac's
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.
+   What belongs to a RAW there, its JPEG and sidecar, goes with it under the same checks, each against its own copy on the Mac. A photo goes whole or not at
+   all: if one of its files isn't the same, all stay. They go before the RAW, and it's only noted as freed once nothing of it is left. Where a file next to a RAW
+   came from is in `Media.beside`. For older photos only the one file with its name, ending and exact contents counts.
    Nothing can be deleted while a photo that's chosen for the album has no confirmed copy in Google, unless it counts as already
    there. A file whose photo was added after the last finish stays until the next finish and upload are confirmed.
    The Mac's copy has to be there now, as a real file of its own (`files.own`) and not a link. So what went to the Trash stays on the camera.

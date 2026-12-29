@@ -208,6 +208,8 @@ export type Space = {
   /** Rejects that wait for the owner to say no too. */
   rejected_unconfirmed: number;
   removable: number;
+  /** RAWs that an earlier version deleted from the card without the JPEG or sidecar next to them. Those may still be there. */
+  leftovers: number;
   /** Why nothing on the camera can be freed although the album is confirmed, or nothing. */
   locked: string;
   /** Files on the camera that were added after the trip was finished, so they wait for the next upload. */

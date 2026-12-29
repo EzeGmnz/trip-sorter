@@ -299,21 +299,24 @@ class Importer:
                 self.bring_back(m, item, path)
             self.attach(m, item.companions)
             return
-        companions = []
+        companions, beside = [], {}
         for c in item.companions:
             if self.source.managed:
                 # The JPEG of a RAW is an original too, so it's copied and compared just as carefully. The RAW has its name by now, so there's no stopping here.
                 try:
                     with stop.after(), open(c, "rb") as stream:
-                        companions.append(str(self.copy_companion(c, stream, folder, path.stem)))
+                        copy, known = self.copy_companion(c, stream, folder, path.stem)
+                        companions.append(copy)
+                        beside |= known
                 except (OSError, UserError) as e:
                     # The photo itself is here, so it counts. Importing again adds this one to it.
                     self.problems.append({"file": Path(c).name, "problem": str(e)})
             else:
                 companions.append(str(c))
+                beside |= self.noted(c, files.hash_file(c), Path(c).stat().st_size)
         extra = {k: v for k, v in item.extra.items() if k != "title"}
         m = Media.objects.create(trip=self.trip, source=self.source, kind=kind, managed=self.source.managed, filename=path.name, path=str(path),
-                             origin=item.origin, companions=companions, size=size, sha256=sha, **extra)
+                             origin=item.origin, companions=companions, beside=beside, size=size, sha256=sha, **extra)
         self.known.add(sha)
         for p in (path, *companions):
             self.used.add(p, m.id, self.trip.id)
@@ -363,7 +366,12 @@ class Importer:
         def whole(size):
             if size != st.st_size or not still(c, st.st_size, st.st_mtime):
                 raise UserError(f"{c.name} next to it changed or was cut off while it was being read. Import again to add it")
-        return files.save_stream(stream, folder, stem + c.suffix, st.st_mtime, used=self.used, whole=whole)[0]
+        path, sha, size = files.save_stream(stream, folder, stem + c.suffix, st.st_mtime, used=self.used, whole=whole)
+        return str(path), self.noted(c, sha, size)
+
+    def noted(self, c, sha, size):
+        """What to remember of a companion, so exactly that file can be removed from where it came from."""
+        return {Path(c).suffix.lower(): {"sha": sha, "size": size, "source": self.source.id, "origin": str(c)}}
 
     def attach(self, m, companions):
         """Add the files next to a photo that came later than the photo itself. A different one with the same ending is left out, and said so."""
@@ -378,13 +386,15 @@ class Importer:
                 why = "the trip already has another version of it, and keeps that one" if near else f"the trip reads that photo where it is, in {m.source.label}" if not m.managed else "the trip has its own copy of that photo. Add this folder as copies to get this file too"
                 self.problems.append({"file": c.name, "problem": f"It belongs to a photo that's here, but {why}", "left": True})
                 continue
-            path = str(c)
             if m.managed:
                 with stop.after(), open(c, "rb") as stream:
-                    path = str(self.copy_companion(c, stream, files.originals_dir(self.trip, m.kind), Path(m.path).stem))
+                    path, known = self.copy_companion(c, stream, files.originals_dir(self.trip, m.kind), Path(m.path).stem)
+            else:
+                path, known = str(c), self.noted(c, files.hash_file(c), st.st_size)
             # In place of one with that ending that's gone.
             m.companions = [p for p in m.companions if Path(p).suffix.lower() != c.suffix.lower()] + [path]
-            m.save(update_fields=["companions"])
+            m.beside = {**m.beside, **known}
+            m.save(update_fields=["companions", "beside"])
             self.used.add(path, m.id, self.trip.id)
             self.attached += 1
 

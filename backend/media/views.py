@@ -535,7 +535,7 @@ def cleanup(request, trip_id):
     ids = [int(i) for i in request.data.get("ids", [])]
     step, token = storage.confirm(t, ids, str(request.data.get("token", "")), str(request.data.get("answer", "")))
     if step == storage.STEPS:
-        return {"step": step, **queue(t, "erase", ids=ids)}
+        return {"step": step, **queue(t, "erase", files=storage.signed(token))}
     return {"step": step, "token": token}
 
 

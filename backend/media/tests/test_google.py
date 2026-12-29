@@ -221,7 +221,7 @@ class GoogleTest(SorterTest):
         self.assertEqual(len(ids), 4)
         self.google.albums["A1"].pop()
         with self.assertRaisesMessage(UserError, "missing from the Google Photos album"):
-            space.erase(self.trip, ids, quiet)
+            space.erase(self.trip, dict.fromkeys(ids, [""]), quiet)
         self.assertFalse(self.verified())
         self.assertEqual(len(list((self.card / "DCIM").iterdir())), 4)
 

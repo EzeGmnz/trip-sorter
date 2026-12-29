@@ -54,6 +54,11 @@ class FakeCamera:
                 yield {**about, "deleted": True}, None
 
 
+def erase(trip, ids, progress):
+    """As if everything of these photos was confirmed."""
+    return space.erase(trip, {i: ["", ".jpg", ".xmp"] for i in ids}, progress)
+
+
 class SpaceTest(SorterTest):
     def setUp(self):
         super().setUp()
@@ -210,7 +215,7 @@ class SpaceTest(SorterTest):
         self.assertEqual(space.recover(self.trip), [])
 
     def test_locked_until_the_album_is_confirmed(self):
-        for step in (lambda: space.check(self.trip, quiet), lambda: space.erase(self.trip, [1], quiet), lambda: space.confirm(self.trip, [], space.sign(self.trip, [], 0), "yes")):
+        for step in (lambda: space.check(self.trip, quiet), lambda: erase(self.trip, [1], quiet), lambda: space.confirm(self.trip, [], space.sign(self.trip, {}, 0), "yes")):
             with self.assertRaises(UserError):
                 step()
         self.assertTrue(all(p.exists() for p in self.originals))
@@ -239,7 +244,7 @@ class SpaceTest(SorterTest):
     def test_expired_check(self):
         self.verified()
         with mock.patch("django.core.signing.time.time", return_value=0):
-            token = space.sign(self.trip, [], 0)
+            token = space.sign(self.trip, {}, 0)
         with self.assertRaisesMessage(UserError, "expired"):
             space.confirm(self.trip, [], token, "yes")
 
@@ -249,7 +254,7 @@ class SpaceTest(SorterTest):
         ids = space.check(self.trip, quiet)["ids"]
         Path(a.path).write_bytes(b"damaged on the Mac")
         Path(b.origin).write_bytes(b"new photo with the same name")
-        result = space.erase(self.trip, ids, quiet)
+        result = erase(self.trip, ids, quiet)
         self.assertEqual((result["deleted"], len(result["problems"])), (1, 2))
         self.assertEqual([p.exists() for p in self.originals], [True, True, False])
         self.assertTrue(Path(c.path).exists())
@@ -273,7 +278,7 @@ class SpaceTest(SorterTest):
         items = list(Media.objects.all())
         camera = FakeCamera([(m.origin, m.size, Path(m.path).read_bytes() if i else b"different") for i, m in enumerate(items)])
         with camera:
-            result = space.erase(self.trip, [m.id for m in items], quiet)
+            result = erase(self.trip, [m.id for m in items], quiet)
         self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]]), (2, [items[0].filename]))
         self.assertEqual([key for key, *_ in camera.files], [items[0].origin])
 
@@ -285,11 +290,11 @@ class SpaceTest(SorterTest):
         items = list(Media.objects.all())
         for here in ([b"new"], [Path(items[2].path).read_bytes(), b"new"], [Path(m.path).read_bytes() for m in items[1:]]):
             with FakeCamera([("DCIM/DSC_1.NEF", 5, data) for data in here]) as camera:
-                self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 0)
+                self.assertEqual(erase(self.trip, [m.id for m in items], quiet)["deleted"], 0)
             self.assertEqual(len(camera.files), len(here))
         for m in items[:2]:
             with FakeCamera([("DCIM/DSC_1.NEF", 5, Path(m.path).read_bytes())]) as camera:
-                self.assertEqual(space.erase(self.trip, [m.id for m in items], quiet)["deleted"], 1)
+                self.assertEqual(erase(self.trip, [m.id for m in items], quiet)["deleted"], 1)
             self.assertEqual(camera.files, [])
             m.refresh_from_db()
             self.assertIsNotNone(m.source_deleted_at)
@@ -299,7 +304,7 @@ class SpaceTest(SorterTest):
         Source.objects.update(kind=Source.CAMERA)
         items = list(Media.objects.all())
         with FakeCamera([(m.origin, m.size, Path(m.path).read_bytes()) for m in items], unplugged_after=1):
-            result = space.erase(self.trip, [m.id for m in items], quiet)
+            result = erase(self.trip, [m.id for m in items], quiet)
         self.assertEqual((result["deleted"], result["problems"]), (1, [{"file": "Test", "problem": "The camera was disconnected"}]))
         self.assertEqual(Media.objects.exclude(source_deleted_at=None).count(), 1)
 
@@ -360,7 +365,7 @@ class LockTest(SorterTest):
         """Everywhere it can be asked, and nothing leaves the card."""
         ids, there = self.ids(), {p for p in self.card.rglob("*") if p.is_file()}
         self.assertIn(words, space.usage(self.trip)["locked"])
-        for step in (lambda: space.check(self.trip, quiet), lambda: space.confirm(self.trip, ids, space.sign(self.trip, ids, 2), self.trip.name), lambda: space.erase(self.trip, ids, quiet)):
+        for step in (lambda: space.check(self.trip, quiet), lambda: space.confirm(self.trip, ids, space.sign(self.trip, dict.fromkeys(ids, [""]), 2), self.trip.name), lambda: erase(self.trip, ids, quiet)):
             with self.assertRaisesMessage(UserError, words):
                 step()
         self.sign_in()
@@ -370,8 +375,8 @@ class LockTest(SorterTest):
     def assert_freed(self, count):
         self.assertEqual(space.usage(self.trip)["locked"], "")
         found = space.check(self.trip, quiet)
-        self.assertEqual(len(found["ids"]), count)
-        self.assertEqual(space.erase(self.trip, found["ids"], quiet), {"deleted": count, "problems": []})
+        self.assertEqual(found["count"], count)
+        self.assertEqual(space.erase(self.trip, found["files"], quiet), {"deleted": count, "problems": []})
 
     def test_a_copy_that_failed_locks_it_until_it_arrives(self):
         real = finish.save_jpeg
@@ -434,7 +439,7 @@ class LockTest(SorterTest):
         found = space.check(self.trip, quiet)["ids"]
         self.assertEqual((len(found), new.id in found), (3, False))
         # Also when it's asked for by name.
-        self.assertEqual(space.erase(self.trip, [*found, new.id], quiet)["deleted"], 3)
+        self.assertEqual(erase(self.trip, [*found, new.id], quiet)["deleted"], 3)
         self.assertEqual([p.exists() for p in (*self.originals, later)], [False, False, False, True])
         self.assert_locked("Everything left on the camera was added after the trip was finished")
         # Choosing it isn't enough, and neither is the upload that's there.
@@ -454,7 +459,7 @@ class LockTest(SorterTest):
             self.assertEqual((used["only_there"], used["removable"], used["rejects_there"], used["locked"], used["later"]), (1, 2, 0, "", 0))
             self.assertNotIn(self.ids()[2], space.check(self.trip, quiet)["ids"])
             self.finish_and_upload("album", "album")
-        self.assertEqual(space.erase(self.trip, self.ids(), quiet), {"deleted": 2, "problems": []})
+        self.assertEqual(erase(self.trip, self.ids(), quiet), {"deleted": 2, "problems": []})
         self.assertEqual([p.exists() for p in self.originals], [False, False, True])
         self.assertEqual(space.usage(self.trip)["locked"], "")
 
@@ -463,6 +468,156 @@ class LockTest(SorterTest):
         self.assert_freed(3)
         with mock.patch("media.helper.stream", fake_trash):
             self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
+
+    # What belongs to a RAW
+
+    def pair(self, name="PAIR", seed=60, **when):
+        """A RAW with a JPEG and a sidecar on the card."""
+        when = when or {"when": datetime(2026, 5, 2)}
+        raw = write_nef(self.card / f"DCIM/{name}.NEF", seed, **when)
+        jpeg = write_jpeg(self.card / f"DCIM/{name}.JPG", seed, **when)
+        (raw.with_suffix(".xmp")).write_text("<x/>")
+        return raw, jpeg, raw.with_suffix(".xmp")
+
+    def confirmed(self):
+        """Everything the owner does, from the check to the last answer. Returns what the task was given."""
+        self.sign_in()
+        url, found = f"/api/trips/{self.trip.id}/cleanup", space.check(self.trip, quiet)
+        token = found["token"]
+        for answer in ("yes", "yes", self.trip.name):
+            token = self.post(url, {"ids": found["ids"], "token": token, "answer": answer}).json().get("token")
+        return found, Job.objects.latest("id").params["files"]
+
+    def test_the_jpeg_and_the_sidecar_of_a_raw_go_with_it(self):
+        """Picks and rejects alike, so the card is empty after."""
+        self.pair(), self.pair("OTHER", 61, when=datetime(2026, 5, 3))
+        self.bring_in()
+        self.finish_and_upload("album", "reject", "album", "album", "reject")
+        found, which = self.confirmed()
+        on_card = [p for p in self.card.rglob("*") if p.is_file()]
+        self.assertEqual((len(found["ids"]), found["count"], found["bytes"]), (5, 9, sum(p.stat().st_size for p in on_card)))
+        self.assertEqual(space.erase(self.trip, which, quiet), {"deleted": 9, "problems": []})
+        self.assertEqual([p for p in self.card.rglob("*") if p.is_file()], [])
+        self.assertFalse(space.removable(self.trip).exists())
+        for m in Media.objects.all():
+            self.assertTrue(all(files.own(p) for p in (m.path, *m.companions)))
+
+    def test_what_wasnt_noted_is_only_taken_when_its_the_very_same_file(self):
+        """Photos from before, when it wasn't written down where a JPEG came from."""
+        raw, jpeg, note = self.pair()
+        self.bring_in()
+        Media.objects.update(beside={})
+        self.finish_and_upload(*["album"] * 4)
+        data = jpeg.read_bytes()
+        jpeg.write_bytes(data + b"edited")
+        found = space.check(self.trip, quiet)
+        self.assertEqual((len(found["ids"]), found["skipped"], [p["file"] for p in found["problems"]]), (3, 1, ["PAIR.NEF"]))
+        self.assertIn("PAIR.JPG next to it isn't the same", found["problems"][0]["problem"])
+        jpeg.write_bytes(data)
+        self.assert_freed(6)
+        self.assertFalse(raw.exists() or jpeg.exists() or note.exists())
+
+    def test_when_two_could_be_it_all_stay(self):
+        raw, jpeg, note = self.pair()
+        self.bring_in()
+        Media.objects.update(beside={})
+        shutil.copy2(note, raw.with_name("PAIR.NEF.xmp"))
+        self.finish_and_upload(*["album"] * 4)
+        self.assertIn("more than one .xmp", space.check(self.trip, quiet)["problems"][0]["problem"])
+        self.assertEqual(erase(self.trip, [self.ids()[3]], quiet)["deleted"], 0)
+        self.assertTrue(all(p.exists() for p in (raw, jpeg, note, raw.with_name("PAIR.NEF.xmp"))))
+
+    def test_a_pair_goes_whole_or_not_at_all(self):
+        """A JPEG that was changed on the card, or whose copy is gone from the Mac, keeps the RAW there too."""
+        raw, jpeg, note = self.pair()
+        self.bring_in()
+        self.finish_and_upload(*["album"] * 4)
+        m, data = Media.objects.get(filename="PAIR.NEF"), jpeg.read_bytes()
+        copy = Path(next(c for c in m.companions if c.endswith(".JPG")))
+        which = {m.id: ["", ".jpg", ".xmp"]}
+
+        def changed():
+            jpeg.write_bytes(data[:-1] + b"x")
+
+        def gone_from_the_mac():
+            copy.rename(self.root / "away.JPG")
+
+        def a_link_on_the_mac():
+            copy.symlink_to(jpeg)
+        for change in (changed, gone_from_the_mac, a_link_on_the_mac):
+            with self.subTest(change=change.__name__):
+                change()
+                self.assertNotIn(m.id, space.check(self.trip, quiet)["ids"])
+                result = space.erase(self.trip, which, quiet)
+                self.assertEqual((result["deleted"], len(result["problems"])), (0, 1))
+                self.assertTrue(raw.exists() and jpeg.exists() and note.exists())
+                jpeg.write_bytes(data)
+                if copy.is_symlink():
+                    copy.unlink()
+        (self.root / "away.JPG").rename(copy)
+        self.assert_freed(6)
+
+    def test_one_that_was_half_done_is_finished_later(self):
+        raw, jpeg, note = self.pair()
+        self.bring_in()
+        self.finish_and_upload(*["album"] * 4)
+        real, m = space.remove_from_card, Media.objects.get(filename="PAIR.NEF")
+        for name, left in ((".JPG", [True, True]), (".NEF", [True, False])):
+            def fails(f, root, disk, name=name):
+                if f.name.endswith(name):
+                    raise OSError(5, "Input/output error")
+                return real(f, root, disk)
+            with mock.patch("media.space.remove_from_card", fails):
+                result = space.erase(self.trip, {m.id: ["", ".jpg", ".xmp"]}, quiet)
+            self.assertIn("Input/output error", result["problems"][0]["problem"])
+            self.assertEqual(([raw.exists(), jpeg.exists()], note.exists()), (left, False))
+            m.refresh_from_db()
+            self.assertIsNone(m.source_deleted_at)
+        self.assert_freed(4)
+        m.refresh_from_db()
+        self.assertIsNotNone(m.source_deleted_at)
+
+    def test_a_file_that_wasnt_confirmed_stays(self):
+        raw, jpeg, _ = self.pair()
+        self.bring_in()
+        self.finish_and_upload(*["album"] * 4)
+        result = space.erase(self.trip, {self.ids()[3]: ["", ".xmp"]}, quiet)
+        self.assertEqual((result["deleted"], raw.exists(), jpeg.exists()), (0, True, True))
+
+    def test_a_jpeg_that_was_left_by_an_earlier_version_can_go(self):
+        raw, jpeg, note = self.pair()
+        self.bring_in()
+        Media.objects.update(beside={}, source_deleted_at=datetime.now())
+        for p in (*self.originals, raw):
+            p.unlink()
+        self.finish_and_upload(*["album"] * 4)
+        used = space.usage(self.trip)
+        self.assertEqual((used["removable"], used["leftovers"], used["later"], used["locked"]), (0, 1, 0, ""))
+        self.assert_freed(2)
+        self.assertFalse(jpeg.exists() or note.exists())
+        self.assertEqual(space.usage(self.trip)["leftovers"], 0)
+
+    def test_looking_for_what_was_left_settles_it_when_nothing_was(self):
+        raw, jpeg, note = self.pair()
+        self.bring_in()
+        Media.objects.update(beside={}, source_deleted_at=datetime.now())
+        self.finish_and_upload(*["album"] * 4)
+        for p in (raw, jpeg, note):
+            p.unlink()
+        found = space.check(self.trip, quiet)
+        self.assertEqual((found["ids"], found["skipped"], space.usage(self.trip)["leftovers"]), ([], 0, 0))
+
+    def test_a_jpeg_from_another_card_goes_from_that_one(self):
+        raw, jpeg, _ = self.pair()
+        second = self.root / "CARD2/DCIM"
+        second.mkdir(parents=True)
+        jpeg.rename(second / jpeg.name)
+        self.bring_in()
+        shutil.copy2(raw, second)
+        self.bring_in("card", self.root / "CARD2")
+        self.finish_and_upload(*["album"] * 4)
+        self.assert_freed(6)
+        self.assertEqual([p.name for p in second.iterdir()], ["PAIR.NEF"])
 
     def test_the_macs_copy_has_to_be_a_file_of_its_own(self):
         """A link to the card, a hard link, and a folder that leads there all read the same as a copy."""
@@ -477,7 +632,7 @@ class LockTest(SorterTest):
         (Path(c.path).parent / "linked").symlink_to(elsewhere)
         Media.objects.filter(id=c.id).update(path=str(Path(c.path).parent / "linked/c.NEF"))
         self.assertEqual(space.check(self.trip, quiet)["ids"], [])
-        self.assertEqual(space.erase(self.trip, self.ids(), quiet)["deleted"], 0)
+        self.assertEqual(erase(self.trip, self.ids(), quiet)["deleted"], 0)
         self.assertTrue(all(p.exists() for p in self.originals))
 
     def test_a_finish_that_didnt_note_what_was_there_frees_nothing(self):
@@ -491,7 +646,7 @@ class LockTest(SorterTest):
         def choose(*_):
             choices.save(self.owner, {self.ids()[2]: choices.read_change({"choice": "album"})})
         self.finish_and_upload("album", "album", None)
-        ids, real = space.check(self.trip, quiet)["ids"], space.matches
+        ids, real = space.check(self.trip, quiet)["ids"], space.on_card
 
         def slowly(*args):
             good = real(*args)
@@ -502,8 +657,8 @@ class LockTest(SorterTest):
             Vote.objects.filter(media=self.ids()[2]).delete()
             choices.touch(self.trip.id)
             camera = FakeCamera([(m.origin, m.size, Path(m.path).read_bytes()) for m in Media.objects.all()], meanwhile=choose)
-            with self.subTest(kind=kind), mock.patch("media.space.matches", slowly), camera:
-                result = space.erase(self.trip, ids, quiet)
+            with self.subTest(kind=kind), mock.patch("media.space.on_card", slowly), camera:
+                result = erase(self.trip, ids, quiet)
                 self.assertEqual(result["deleted"], 0)
                 self.assertIn("DSC_0002.NEF is chosen", result["problems"][-1]["problem"])
                 self.assertEqual(len(camera.files), 3)
@@ -513,7 +668,7 @@ class LockTest(SorterTest):
     def test_what_changes_on_the_card_after_the_comparison_stays(self):
         """Each case happens between comparing everything and removing the first file."""
         self.finish_and_upload("album", "album", "album")
-        ids, real = space.check(self.trip, quiet)["ids"], space.matches
+        ids, real = space.check(self.trip, quiet)["ids"], space.on_card
         a, copy = self.originals[0], Path(Media.objects.order_by("taken_at").first().path)
         data = a.read_bytes()
 
@@ -534,8 +689,8 @@ class LockTest(SorterTest):
                 good = real(*args)
                 change()
                 return good
-            with self.subTest(change=change.__name__), mock.patch("media.space.matches", then):
-                result = space.erase(self.trip, [i for i in ids if i == self.ids()[0]], quiet)
+            with self.subTest(change=change.__name__), mock.patch("media.space.on_card", then):
+                result = erase(self.trip, [i for i in ids if i == self.ids()[0]], quiet)
                 self.assertEqual((result["deleted"], len(result["problems"])), (0, 1))
                 self.assertTrue(os.path.lexists(a))
             if (self.root / "copy.NEF").exists():
@@ -556,7 +711,7 @@ class LockTest(SorterTest):
             return sha
         swapped.done = False
         with mock.patch("media.files.hash_open", swapped):
-            result = space.erase(self.trip, ids, quiet)
+            result = erase(self.trip, ids, quiet)
         self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]]), (2, [a.name]))
         self.assertTrue(a.exists())
 
@@ -569,21 +724,21 @@ class LockTest(SorterTest):
         for p in (self.root / "apart").iterdir():
             p.rename(self.originals[0].parent / p.name)
         self.finish_and_upload("album", "album", "album")
-        result = space.erase(self.trip, space.check(self.trip, quiet)["ids"], quiet)
+        result = erase(self.trip, space.check(self.trip, quiet)["ids"], quiet)
         self.assertEqual((result["deleted"], result["problems"]), (2, [{"file": self.originals[0].name, "problem": "Porto uses this file on the card, so it was left alone"}]))
         self.assertTrue(self.originals[0].exists())
 
     def test_another_card_in_its_place_is_left_alone(self):
         self.finish_and_upload("album", "album", "album")
-        ids, real = space.check(self.trip, quiet)["ids"], space.matches
+        ids, real = space.check(self.trip, quiet)["ids"], space.on_card
 
         def then(*args):
             good = real(*args)
             self.card.rename(self.root / "pulled out")
             shutil.copytree(self.root / "pulled out", self.card)
             return good
-        with mock.patch("media.space.matches", then), mock.patch("media.space.look_of", lambda st: (st.st_dev + (st.st_ino in self.new_disk()), st.st_ino, st.st_size, st.st_mtime_ns)):
-            self.assertEqual(space.erase(self.trip, ids, quiet)["deleted"], 0)
+        with mock.patch("media.space.on_card", then), mock.patch("media.space.look_of", lambda st: (st.st_dev + (st.st_ino in self.new_disk()), st.st_ino, st.st_size, st.st_mtime_ns)):
+            self.assertEqual(erase(self.trip, ids, quiet)["deleted"], 0)
         self.assertTrue(all(p.exists() for p in self.originals))
 
     def new_disk(self):
