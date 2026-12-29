@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 # YuNet finds faces. Without its file no photo has any, so a rotation the camera didn't record is mostly a guess.
 FACE_FINDER = os.environ.get("SORTER_FACE_FINDER", "")
-SURE, LOOK_AT = .8, 1280
+SURE = .8
+# It misses close faces in a large picture and small ones in a small picture, so it looks at both sizes.
+SIZES = (1280, 480)
 # A face leaning further than this isn't upright, the same as on the Mac.
 UPRIGHT = .8
 # Similar shots are told apart by their colors and light at this size.
@@ -86,6 +88,8 @@ def owner_name():
 # What helper.swift answers on a Mac
 
 def stream(command, *args, lines=()):
+    if command not in COMMANDS:
+        raise UserError("This server can't do that yet.")
     yield from COMMANDS[command](*args, lines=list(lines))
 
 
@@ -94,17 +98,23 @@ def upright(o, picture):
     from ..files import rotated
     if not Path(FACE_FINDER).is_file():
         return []
-    im = np.asarray(rotated(picture, o))[:, :, ::-1]
-    scale = min(1, LOOK_AT / max(im.shape[:2]))
-    im = cv2.resize(im, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else im.copy()
-    h, w = im.shape[:2]
+    im, kept = np.asarray(rotated(picture, o))[:, :, ::-1], []
     # A detector can't be shared between threads.
     if not hasattr(mine, "finder"):
         mine.finder = cv2.FaceDetectorYN.create(FACE_FINDER, "", (320, 320), SURE, .3, 500)
-    mine.finder.setInputSize((w, h))
-    _, found = mine.finder.detect(im)
-    return [[float(f[0] / w), float(f[1] / h), float(f[2] / w), float(f[3] / h), float(f[14])]
-            for f in (found if found is not None else []) if abs(math.atan2(f[7] - f[5], f[6] - f[4])) < UPRIGHT]
+    for size in SIZES:
+        scale = min(1, size / max(im.shape[:2]))
+        small = cv2.resize(im, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else im.copy()
+        h, w = small.shape[:2]
+        mine.finder.setInputSize((w, h))
+        _, found = mine.finder.detect(small)
+        for f in found if found is not None else []:
+            box = [float(f[0] / w), float(f[1] / h), float(f[2] / w), float(f[3] / h), float(f[14])]
+            middle = box[0] + box[2] / 2, box[1] + box[3] / 2
+            again = any(k[0] < middle[0] < k[0] + k[2] and k[1] < middle[1] < k[1] + k[3] for k in kept)
+            if abs(math.atan2(f[7] - f[5], f[6] - f[4])) < UPRIGHT and not again:
+                kept.append(box)
+    return kept
 
 
 def fingerprint(picture):
