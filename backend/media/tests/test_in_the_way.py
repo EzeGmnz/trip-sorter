@@ -69,9 +69,55 @@ class LockedTest(InTheWay):
         out = finish.undo_last(self.trip)
         m.refresh_from_db()
         self.assertEqual(([p["file"] for p in out["problems"]], Path(m.path).exists(), self.names()), ([m.filename], True, []))
+        # It says so again while it's locked, also when it's a No once more.
+        for vote in ("album", "reject"):
+            out = self.finish("album", vote, "album")
+            m.refresh_from_db()
+            self.assertEqual(([p["file"] for p in out["problems"]], self.names("Rejects")), ([m.filename] if vote == "album" else [], [m.filename]))
         self.lock(m.path, False)
-        self.finish("album", "album", "album")
-        self.assertEqual(len(self.names()), 3)
+        # Unlocked, it's back with the others, with the file next to it, and undoing leaves it there.
+        self.assertEqual(self.finish("album", "album", "album")["problems"], [])
+        m.refresh_from_db()
+        self.assertEqual((len(self.names()), Path(m.path).parent.name, Path(m.path).exists(), self.names("Rejects")), (3, "Originals", True, []))
+        finish.undo_last(self.trip)
+        m.refresh_from_db()
+        self.assertEqual((Path(m.path).parent.name, Path(m.path).exists(), files.hash_file(m.path) == m.sha256), ("Originals", True, True))
+
+    def test_a_reject_that_was_locked_and_is_still_a_no(self):
+        self.finish("album", "reject", "album")
+        m = self.trip.media.order_by("taken_at")[1]
+        self.lock(m.path)
+        finish.undo_last(self.trip)
+        self.lock(m.path, False)
+        self.assertEqual((self.finish("album", "reject", "album")["problems"], len(self.names("Rejects"))), ([], 1))
+        self.assertEqual(finish.undo_last(self.trip)["kept_edited"], [])
+        m.refresh_from_db()
+        self.assertEqual((m.path, files.hash_file(m.path), self.names("Rejects")), (str(self.base / "Originals" / m.filename), m.sha256, []))
+
+    def test_closed_while_an_original_comes_out_of_rejects(self):
+        self.finish("album", "reject", "album")
+        m = self.trip.media.order_by("taken_at")[1]
+        note = Path(m.path).with_suffix(".xmp")
+        note.write_text("<x/>")
+        Media.objects.filter(id=m.id).update(companions=[str(note)])
+        for p in (m.path, note):
+            self.lock(p)
+        finish.undo_last(self.trip)
+        for p in (m.path, note):
+            self.lock(p, False)
+        real, left = files.give_name, [2]
+
+        def closes(temp, path):
+            real(temp, path)
+            if Path(temp).parent.name == "Rejects":
+                left[0] -= 1
+                if not left[0]:
+                    raise KeyboardInterrupt
+        with mock.patch("media.files.give_name", closes), self.assertRaises(KeyboardInterrupt):
+            self.finish("album", "album", "album")
+        self.assertEqual(self.finish("album", "album", "album")["problems"], [])
+        m.refresh_from_db()
+        self.assertEqual(([Path(p).parent.name for p in (m.path, *m.companions)], [Path(p).exists() for p in (m.path, *m.companions)], self.names("Rejects")), (["Originals"] * 2, [True] * 2, []))
 
     def test_all_of_a_photo_stays_when_one_of_its_files_is_locked(self):
         m = self.trip.media.order_by("taken_at")[1]

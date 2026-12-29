@@ -770,8 +770,9 @@ class AwayTest(AwayCase):
         self.vote(["reject", "reject", "reject", "album", "album"])
         self.assertEqual(finish.finish(self.trip, quiet)["album"], 2)
         self.assertEqual(self.trip.media.filter(state=Media.AWAY).count(), 2)
-        # Their copies in Album are the last ones, so those stay.
-        self.assertEqual({n for n in self.here() if n.startswith("Album")}, {f"Album/DSC_000{n}.jpg" for n in (0, 1, 3, 4)})
+        # Their copies in Album are the last ones, so those stay, but not where they'd be uploaded.
+        self.assertEqual({n for n in self.here() if n.startswith("Album")}, {f"Album/DSC_000{n}.jpg" for n in (3, 4)})
+        self.assertTrue({f"Kept copies/DSC_000{n}.jpg" for n in (0, 1)} <= self.here().keys())
 
     def test_another_file_took_the_place(self):
         a, base = self.archive(), files.photo_dir(self.trip)

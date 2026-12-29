@@ -691,6 +691,36 @@ def finish(trip, progress, by=None, hdr=None):
                     return old
         return None
 
+    def come_home(m):
+        """Move an original out of Rejects that an undo left there, because it was locked."""
+        stuck_there = [p for p in [m.path, *m.companions] if same(Path(p).parent) == same(files.rejects_dir(trip, m.kind)) and Path(p).exists() and not in_use.who(p, trip, m.id)]
+        if not stuck_there:
+            return
+        entry, home = {"media": m.id, "files": [], "back": {}, "looks": {p: look_of(p) for p in stuck_there}, "sums": {p: files.hash_file(p) for p in stuck_there if p != m.path}}, files.originals_dir(trip, m.kind)
+        moves.append(entry)
+        home.mkdir(parents=True, exist_ok=True)
+        for p in stuck_there:
+            before = list(entry["files"])
+
+            def note(target, p=p, before=before):
+                # As if undoing had moved it, which is what the next undo or an interruption makes of it.
+                entry["files"], entry["back"][p] = [*before, [str(target), p]], str(target)
+                action.save()
+            try:
+                files.give_free_name(p, home, Path(p).name, in_use.taken, note)
+            except OSError as e:
+                entry["files"] = before
+                entry["back"].pop(p)
+                if votes.get(m.still_id or m.id) != Vote.REJECT:
+                    problems.append({"file": Path(p).name, "problem": files.not_moved(p, e, "it stays in Rejects")})
+        if entry["back"]:
+            m.path, m.companions = entry["back"].get(m.path, m.path), [entry["back"].get(c, c) for c in m.companions]
+            m.save(update_fields=["path", "companions"])
+        action.save()
+    for m in live:
+        if m.managed and m.state != Media.AWAY:
+            come_home(m)
+
     # How each original looks before anything is made of it, so undoing only reads one that's different by then.
     looked = {}
     for x in (x for m in chosen for x in ([m] if m.frame is None else [m, m.clip])):
@@ -912,7 +942,8 @@ def finish(trip, progress, by=None, hdr=None):
                     entries.append({"media": m.id, "files": []})
                     moves.append(entries[-1])
                 # The photo's own sum is known. Those of the files next to it are noted here, so nothing else can go to the Trash in their place.
-                if not Path(p).exists():
+                if not Path(p).exists() or same(Path(p).parent) == same(folder):
+                    # Gone, or still in Rejects from before because it's locked.
                     continue
                 # A file that another photo uses too stays, whichever trip that's in and however it gets there.
                 if shared or users.others(p, m.id):
