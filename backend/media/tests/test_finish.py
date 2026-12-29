@@ -6,10 +6,12 @@ from pathlib import Path
 from unittest import mock
 
 from django.core.management import call_command
+from django.db import OperationalError
 from PIL import Image
 
 from media import analysis, files, finish, importer, space
 from media.auth import UserError
+from media.management.commands import worker
 from media.models import Job, Media, Source, Trip, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
@@ -443,6 +445,40 @@ class FinishTest(SorterTest):
         self.assertEqual((job.state, job.error), ("failed", "The disk is full. Free some space, then try again."))
         for m in Media.objects.all():
             self.assertEqual(files.hash_file(m.path), m.sha256)
+
+    def test_the_worker_goes_on_after_a_disk_so_full_that_it_could_not_even_note_that(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        job, saved, waits = Job.objects.create(trip=self.trip, kind="finish"), worker.end, []
+
+        def end(*args, **how):
+            if not waits:
+                raise OperationalError("database or disk is full")
+            saved(*args, **how)
+
+        def wait(seconds):
+            waits.append(seconds)
+            if len(waits) == 1:
+                job.refresh_from_db()
+                self.assertEqual(job.state, "running")
+            elif len(waits) == 2:
+                # Noted as interrupted, like after the app was closed, so the owner can start it again.
+                job.refresh_from_db()
+                self.assertEqual((job.state, job.error), ("failed", "Interrupted. Start it again to continue."))
+                Job.objects.filter(id=job.id).update(state="queued")
+            else:
+                raise SystemExit
+        with mock.patch("media.helper.build"), mock.patch.object(worker, "end", end), mock.patch.object(worker.time, "sleep", wait), self.assertRaises(SystemExit):
+            call_command("worker")
+        job.refresh_from_db()
+        self.assertEqual((job.state, self.names("Album")), ("done", ["DSC_0000.jpg"]))
+
+    def test_the_worker_waits_when_the_disk_is_full_as_it_starts(self):
+        with mock.patch("media.helper.build"), mock.patch.object(worker, "recover", side_effect=[OperationalError("database or disk is full"), None]) as recover, \
+                mock.patch.object(worker.time, "sleep", side_effect=[None, SystemExit]), self.assertRaises(SystemExit):
+            call_command("worker")
+        self.assertEqual(recover.call_count, 2)
 
     def test_nothing_chosen(self):
         self.photos(1)
