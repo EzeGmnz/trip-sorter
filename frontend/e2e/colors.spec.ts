@@ -76,8 +76,9 @@ test("the page takes the color of each photo, also one that's only known later",
   const neutral = await surface(page);
   await page.keyboard.press("ArrowRight");
   await expect(card(page)).toHaveAttribute("data-id", "2");
+  // It follows a moment after the photo, so it never holds up a swipe.
+  await expect.poll(() => surface(page)).not.toBe(neutral);
   const blue = await surface(page);
-  expect(blue).not.toBe(neutral);
   await page.keyboard.press("ArrowRight");
   await expect(card(page)).toHaveAttribute("data-id", "3");
   await expect.poll(() => surface(page)).toBe(neutral);
