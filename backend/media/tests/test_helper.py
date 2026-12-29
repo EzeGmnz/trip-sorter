@@ -1,6 +1,7 @@
 import subprocess
+import tempfile
 from pathlib import Path
-from unittest import skipUnless
+from unittest import mock, skipUnless
 
 from django.test import SimpleTestCase
 
@@ -17,6 +18,20 @@ class HelperTest(SimpleTestCase):
         self.assertIn("error", out.stdout)
         self.assertEqual(out.returncode, 1)
 
+    def test_one_from_another_version_is_compiled_again(self):
+        """The data folder of an older copy of the app can hold a helper that's newer than this source, and knows less."""
+        with tempfile.TemporaryDirectory() as d:
+            old = Path(d) / "helper"
+            old.write_text("#!/bin/sh\n")
+            with mock.patch.object(helper, "BINARY", old), mock.patch("media.helper.subprocess.run", side_effect=self.compile) as run:
+                for _ in range(2):
+                    helper.build()
+                self.assertEqual((run.call_count, old.read_text()), (1, "new"))
+
+    def compile(self, command, **how):
+        Path(command[-1]).write_text("new")
+        return subprocess.CompletedProcess(command, 0)
+
     def test_a_place_that_cant_be_read_has_no_name(self):
         self.assertEqual(helper.run("places", lines=["nowhere"]), [{"key": 0, "name": "", "area": "", "sight": ""}])
 
@@ -27,8 +42,6 @@ class HelperTest(SimpleTestCase):
                 helper.run("map", "/nope.jpg", 400, 300, lines=lines)
 
     def test_vision_reads_an_image(self):
-        import tempfile
-
         from .base import picture
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "a.jpg"
@@ -41,8 +54,6 @@ class HelperTest(SimpleTestCase):
         self.assertEqual(known["print"], out["print"])
 
     def test_faces_are_looked_for_in_every_file_it_can_open(self):
-        import tempfile
-
         from .base import picture
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "a.jpg"
