@@ -228,10 +228,10 @@ class Importer:
 
     def save(self, item):
         kind = item.kind or formats.accept(item.name, item.head())[0] or files.kind_of(item.name)
-        if self.source.kind in (Source.FOLDER, Source.TAKEOUT) and item.name.lower().endswith((".jpg", ".jpeg")):
+        if item.name.lower().endswith((".jpg", ".jpeg")):
             with item.opener() as stream:
                 if titles.marked(stream.read(titles.HEAD)):
-                    # The app made it for an album, so it isn't anybody's photo.
+                    # The app made it for an album, so it isn't anybody's photo, whoever it went around with.
                     return
         if self.source.managed:
             folder = files.originals_dir(self.trip, kind)
