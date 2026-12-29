@@ -7,6 +7,7 @@ import hashlib
 import io
 import os
 import re
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -235,6 +236,9 @@ def choose(trip, lut, strength, ids=None, follow=False):
 
 # Putting it on
 
+TABLES = threading.Lock()
+
+
 @lru_cache(2)
 def every_color(sha256, takes, strength):
     return cube.Look(table_of(sha256), takes, strength).table()
@@ -246,13 +250,15 @@ def on_photo(im, m):
     if not found:
         return im
     lut, strength = found
-    colors, a = every_color(lut.sha256, lut.takes, strength), np.asarray(im.convert("RGB"))
-    out = np.empty_like(a)
-    # A strip at a time, which takes less memory and is quicker. With a fourth byte each pixel is one number: its place in the table.
+    # Photos are drawn several at a time, and one table is enough for all of them.
+    with TABLES:
+        colors = every_color(lut.sha256, lut.takes, strength)
+    a = np.array(im)
+    # A strip at a time and in place, which takes less memory and is quicker. With a fourth byte each pixel is one number: its place in the table.
     for i in range(0, len(a), 64):
         strip = cv2.cvtColor(a[i:i + 64], cv2.COLOR_RGB2RGBA).view("<u4")[..., 0] & 0xFFFFFF
-        out[i:i + 64] = cv2.cvtColor(colors[strip].view(np.uint8).reshape(*strip.shape, 4), cv2.COLOR_RGBA2RGB)
-    return Image.fromarray(out)
+        a[i:i + 64] = cv2.cvtColor(colors[strip].view(np.uint8).reshape(*strip.shape, 4), cv2.COLOR_RGBA2RGB)
+    return Image.fromarray(a)
 
 
 def for_video(m):
