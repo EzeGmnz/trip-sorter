@@ -124,8 +124,8 @@ def output_names(trip, chosen):
     stems, out = Counter(same(Path(m.filename).stem) for m in trip.media.filter(still=None)), {}
     for m in chosen:
         name = Path(m.filename).stem
-        if stems[same(name)] > 1:
-            name += f"-{m.id}"
+        if stems[same(name)] > 1 or len(name) > 240:
+            name = f"{name[:220]}-{m.id}"
             # Another photo can have that very name, because imports also add numbers.
             while same(name) in stems:
                 name += f"-{m.id}"

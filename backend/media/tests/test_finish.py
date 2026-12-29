@@ -214,6 +214,15 @@ class FinishTest(SorterTest):
         finish.finish(self.trip, quiet)
         self.assertEqual([len(self.names(f)) for f in ("Album", "Share/Feed", "Share/Stories")], [5, 5, 5])
 
+    def test_the_longest_names_there_are(self):
+        long = "x" * 251 + ".jpg"
+        for i in (1, 2):
+            write_jpeg(self.root / "in" / str(i) / long, i)
+        self.assertEqual(self.bring_in(Source.FOLDER, self.root / "in"), {"added": 2, "duplicates": 0, "problems": []})
+        self.vote(["share"] * 2)
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        self.assertEqual([len(self.names(f)) for f in ("Originals", "Album", "Share/Feed")], [2, 2, 2])
+
     def test_nothing_chosen(self):
         self.photos(1)
         self.bring_in()

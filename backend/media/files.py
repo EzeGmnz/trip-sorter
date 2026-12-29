@@ -75,7 +75,8 @@ def free_path(folder, name):
     stem, ext = os.path.splitext(name)
     out, n = folder / name, 2
     while out.exists():
-        out, n = folder / f"{stem}-{n}{ext}", n + 1
+        # Names have at most 255 letters, so a very long one makes room for the number.
+        out, n = folder / f"{stem[:240]}-{n}{ext}", n + 1
     return out
 
 
@@ -90,7 +91,7 @@ def hash_file(path):
 def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=()):
     """Copy a stream to folder and re-read it from disk to verify. `used` are the files that belong to a photo, by `same`. Returns (path or None if known, sha, size)."""
     folder.mkdir(parents=True, exist_ok=True)
-    part = folder / f".{name}.part"
+    part = folder / f".{name[:240]}.part"
     h, size = hashlib.sha256(), 0
     try:
         with open(part, "wb") as out:
