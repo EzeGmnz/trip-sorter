@@ -32,7 +32,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
-  - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when it changes.
+  - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when its contents change.
 - `frontend/` - Next.js. Shared controls are in `components/ui.tsx`. Serves phones on port 3000 and passes `/api` and `/files` to Django.
   Read `frontend/AGENTS.md` first: this Next.js version differs from older ones.
 - `mcp-server/` - the MCP server for AI assistants, a project of its own. It only passes questions on to the backend, on this Mac.
@@ -131,6 +131,12 @@ Use throwaway data while developing, never the real library:
 - An assistant may stop an import, but never carries on with a phone's that was stopped.
 - An assistant's votes are only advice. `choices.reviewers()` is everyone whose choice can count: use it, not `Person.objects`, to count or list people.
 - The MCP Python SDK is version 2 (`MCPServer`, not `FastMCP`). Read its current documentation: most examples elsewhere are for version 1.
+- Two photos must never share a file, because one of them can go to the Trash. `Trip.paths()` lists every file in use: check it before giving a photo a
+  file that's already there. Compare paths and names with `files.same`, because the disk ignores capitals and how accents are written.
+- A card or USB camera can use a name again after it's formatted, and many cameras make every RAW the same size. So `importer.py` only passes over a file
+  when its time is the same too, and otherwise compares its contents. On a USB camera this hasn't been tried with a real one.
+- Every name in `Album` has to be its own (`finish.output_names`), or the second photo passes for an edited version of the first and is left out without a word.
+- Inside an import, `stop.after()` is for something short that comes after a file has its real name, like the JPEG of a RAW.
 - To add a source, write a `Kind` in `media/sources/`, or a `Cloud` if someone signs in to it. It only finds files and hands them over.
   `SOURCES.md` says what each service allows and which to build next.
 - Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real
