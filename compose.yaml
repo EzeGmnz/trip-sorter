@@ -1,0 +1,59 @@
+# A try-out of Trip Sorter on Linux, only reachable from this computer. It isn't ready for the internet: PLAN.md says what's missing.
+#
+#   mkdir -p inbox
+#   docker compose run --rm --build -v ./inbox:/made worker python manage.py made_up /made   # generated photos to try it with
+#   docker compose up --build --wait
+#   docker compose exec backend python manage.py owner_code                          # enter it at http://localhost:3305/pair
+#
+# Photos to import go in ./inbox. The app can read that folder but never change it.
+name: trip-sorter
+
+x-app: &app
+  build: ./backend
+  image: trip-sorter-backend
+  environment:
+    SORTER_HOSTS: backend
+    SORTER_ADDRESS: ${SORTER_ADDRESS:-http://localhost:3305}
+    # Videos from most cameras only say when they were taken in UTC, so the app has to know which time to show.
+    TZ: ${TZ:-UTC}
+  volumes:
+    - data:/data
+    - trips:/trips
+    - ./inbox:/inbox:ro
+  tmpfs: /tmp
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  backend:
+    <<: *app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"]
+      interval: 5s
+      start_period: 30s
+
+  worker:
+    <<: *app
+    command: python manage.py worker
+    depends_on:
+      backend: { condition: service_healthy }
+
+  frontend:
+    build: ./frontend
+    image: trip-sorter-frontend
+    ports: ["127.0.0.1:3305:3000"]
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/pair').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      start_period: 30s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  data:
+  trips:

@@ -1,25 +1,29 @@
 """Previews, orientation, sharpness and similar-shot groups."""
 import base64
 import json
+import logging
 import math
 import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
 import numpy as np
 from django.conf import settings
-from django.db import transaction
-from PIL import Image, UnidentifiedImageError
+from django.db import connection, transaction
+from PIL import Image
 
-from . import choices, files, helper
+from . import choices, files, formats, helper, video
 from .auth import UserError
 from .models import Group, Media
 
+logger = logging.getLogger(__name__)
 TILES = 24
 # The longest side of a phone's view. A third of the bytes of the large one, and still over two pixels for each point.
 PHONE = 1440
@@ -39,6 +43,8 @@ TURNING = threading.Lock()
 # A Live Photo is about 3 seconds long, so this many frames are a tenth of a second apart.
 MOMENTS = 30
 LISTING = threading.Lock()
+# What an import already did for photos it didn't get to show, by trip. The analysis right after it goes on from there.
+STARTED = {}
 # How much of a photo's longest side the loupe shows. `lib/loupe.ts` draws it, so it has the same number.
 SPOT = .12
 
@@ -47,14 +53,26 @@ def folder(media_id):
     return settings.CACHE_DIR / str(media_id)
 
 
+@lru_cache(16)
+def shares(length):
+    """How much of each tile every pixel along one side takes up. Pixels on an edge between two tiles count for both."""
+    edges, at = np.arange(TILES + 1) * length / TILES, np.arange(length)
+    return (np.clip(np.minimum(edges[1:, None], at + 1) - np.maximum(edges[:-1, None], at), 0, None) * TILES / length).astype(np.float32)
+
+
+def tile_means(a):
+    """The mean of each tile, the same as OpenCV's area resize in a tenth of the time."""
+    return shares(a.shape[0]) @ (a @ shares(a.shape[1]).T)
+
+
 def tile_sharpness(im):
     """Two grids: fine detail relative to contrast (so plain skies don't count as blur), and brightness."""
     gray = np.asarray(im.convert("L"), dtype=np.float32)
     gray = cv2.GaussianBlur(gray, (0, 0), 0.8)
     fine = cv2.Laplacian(gray, cv2.CV_32F) ** 2
-    mean = cv2.resize(gray, (TILES, TILES), interpolation=cv2.INTER_AREA)
-    spread = cv2.resize(gray ** 2, (TILES, TILES), interpolation=cv2.INTER_AREA) - mean ** 2
-    detail = cv2.resize(fine, (TILES, TILES), interpolation=cv2.INTER_AREA)
+    mean = tile_means(gray)
+    spread = tile_means(gray ** 2) - mean ** 2
+    detail = tile_means(fine)
     return np.stack([np.where(spread > 25, detail / (spread + 40), 0), mean])
 
 
@@ -118,11 +136,9 @@ def open_full(m):
 def write_views(m):
     """Make the rotated thumbnail and screen-size view from the stored base image."""
     with Image.open(base_path(m)) as base:
-        base.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-        view = files.rotated(files.to_srgb(base), m.orientation)
+        view = files.rotated(files.shrunk(files.to_srgb(base), 2048), m.orientation)
     save_whole(view, folder(m.id) / "view.jpg", 88)
-    view.thumbnail((520, 520), Image.Resampling.LANCZOS)
-    save_whole(view, folder(m.id) / "thumb.jpg", 82)
+    save_whole(files.shrunk(view, 520), folder(m.id) / "thumb.jpg", 82)
 
 
 def phone_view(m):
@@ -131,8 +147,7 @@ def phone_view(m):
     out = home / f"phone-{m.version}.jpg"
     if not out.exists() and (home / "view.jpg").exists():
         with Image.open(home / "view.jpg") as im:
-            im.thumbnail((PHONE, PHONE), Image.Resampling.LANCZOS)
-            save_whole(im, out, 80)
+            save_whole(files.shrunk(im.convert("RGB"), PHONE), out, 80)
         for old in home.glob("phone-*.jpg"):
             if old != out:
                 old.unlink(missing_ok=True)
@@ -143,9 +158,9 @@ def prepare(m):
     """Read details and make the base image. Returns True when the orientation still needs detecting."""
     d = folder(m.id)
     d.mkdir(parents=True, exist_ok=True)
-    raw = Path(m.path).suffix.lower() in files.RAW
+    raw = formats.is_raw(m.path)
     exif = files.read_exif(m.path)
-    m.taken_at = exif.get("taken_at") or m.taken_at or datetime.fromtimestamp(Path(m.path).stat().st_mtime)
+    m.taken_at = exif.get("taken_at") or m.taken_at or formats.file_time(m.path)
     m.camera, m.iso = exif.get("camera", ""), exif.get("iso")
     if exif.get("latitude") is not None:
         m.latitude, m.longitude = exif["latitude"], exif["longitude"]
@@ -153,7 +168,7 @@ def prepare(m):
     side = files.sidecar_orientation(xmp) if xmp and raw else None
     tag = exif.get("orientation", 1)
     m.live_id = exif.get("live_id", "")
-    m.orientation, m.orientation_source = (side, "sidecar") if side else (tag, "camera" if tag != 1 or not raw else "")
+    m.orientation, m.orientation_source = (side, "sidecar") if side else (tag, "camera" if tag != 1 or not raw or exif.get("phone") else "")
     with files.open_photo(m.path, 3000) as im:
         m.width, m.height = im.size
         # A JPEG can be opened at a half or a quarter of its size, which is far quicker than shrinking it afterwards.
@@ -162,24 +177,22 @@ def prepare(m):
         im = files.to_srgb(im)
     im.thumbnail((3000, 3000), Image.Resampling.BOX)
     np.save(d / "tiles.npy", tile_sharpness(im))
-    im.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-    im.save(d / "base.jpg", quality=92)
+    files.shrunk(im, 2048).save(d / "base.jpg", quality=92)
     return m.orientation_source in ("", "sidecar") and m.orientation in (1, 6, 8)
 
 
 def prepare_video(m):
     d = folder(m.id)
     d.mkdir(parents=True, exist_ok=True)
-    info = helper.run("video", m.path, d, 6)[-1]
+    info = video.read(m.path, d, 6)
     m.duration, m.width, m.height, m.camera = info["duration"], info["width"], info["height"], info.get("camera", "")
     m.live_id = info.get("live_id", "")
     created = re.match(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(Z|[+-]\d\d:?\d\d)?", info.get("created", ""))
-    if created:
+    # Some phones write a zero for the time, which is in 1904.
+    if created and created[1] >= "1990":
         when = datetime.fromisoformat(f"{created[1]}T{created[2]}")
-        if created[3] == "Z":
-            when = datetime.fromisoformat(f"{created[1]}T{created[2]}+00:00").astimezone().replace(tzinfo=None)
-        m.taken_at = when
-    m.taken_at = m.taken_at or datetime.fromtimestamp(Path(m.path).stat().st_mtime)
+        m.taken_at = formats.video_time(when, m.filename, m.duration) if created[3] == "Z" else when
+    m.taken_at = m.taken_at or formats.file_time(m.path)
     place = re.match(r"([+-]\d+\.?\d*)([+-]\d+\.?\d*)", info.get("location", ""))
     if place:
         m.latitude, m.longitude = float(place[1]), float(place[2])
@@ -307,9 +320,7 @@ def problem(e):
     """Why a file couldn't be opened, in words that help."""
     if isinstance(e, FileNotFoundError):
         return "It isn't where it was. If it's on a card or drive, connect that and add the same folder again."
-    if isinstance(e, UnidentifiedImageError):
-        return "It's damaged, or it isn't really a photo."
-    return str(e) or type(e).__name__
+    return formats.why(e) or str(e) or type(e).__name__
 
 
 def describe(m, out):
@@ -322,13 +333,16 @@ def batches(items):
     """Split photos in time order. Each batch ends at the longest pause near its end, because neighbors help each other."""
     out = []
     while items:
-        size = BATCH if out else FIRST
-        end = len(items)
-        if end > size:
-            end = max(range(size // 2 + 1, size + 1), key=lambda i: (items[i].taken_at - items[i - 1].taken_at, i))
+        end = pause(items, BATCH if out else FIRST)
         out.append(items[:end])
         items = items[end:]
     return out
+
+
+def pause(items, size):
+    if len(items) <= size:
+        return len(items)
+    return max(range(size // 2 + 1, size + 1), key=lambda i: (items[i].taken_at - items[i - 1].taken_at, i))
 
 
 def first_look(m):
@@ -339,17 +353,91 @@ def first_look(m):
         except Exception:
             pass  # It gets its proper error when it's opened.
     try:
-        m.taken_at = m.taken_at or datetime.fromtimestamp(Path(m.path).stat().st_mtime)
+        m.taken_at = m.taken_at or formats.file_time(m.path)
     except OSError:
         m.taken_at = datetime.fromtimestamp(0)
     return m
 
 
+def attempt(m):
+    try:
+        return m, (prepare(m) if m.kind == Media.PHOTO else prepare_video(m)), ""
+    except Exception as e:
+        # One unreadable file must never stop the rest.
+        return m, None, problem(e)
+
+
+class Early:
+    """Gets photos ready while an import is still bringing in the rest, so nobody waits for a whole card.
+
+    Only full batches, because shots close in time help each other with rotation. Only photos, because a clip can't be told from
+    an ordinary video until its Live Photo is here. `analyze` does everything that's left.
+    """
+
+    def __init__(self, trip, pool, before=None):
+        self.trip, self.pool, self.waiting, self.last = trip, pool, [], 0
+        # Two imports in a row are one analysis.
+        self.run, self.shown, self.live = (before.run, before.shown, before.live) if before else ([], 0, 0)
+
+    def step(self):
+        """Take in what arrived and show one batch if there's enough for it. Says whether it did."""
+        new = list(self.trip.media.filter(state=Media.ACTIVE, kind=Media.PHOTO, analyzed=False, id__gt=self.last).order_by("id"))
+        if new:
+            self.last = new[-1].id
+            self.waiting += [(m, self.pool.submit(attempt, m)) for m in map(first_look, new)]
+            self.waiting.sort(key=lambda w: (w[0].taken_at, w[0].filename))
+        size = BATCH if self.shown else FIRST
+        # One more than it takes, to see the pause after the last one.
+        if len(self.waiting) <= size:
+            return False
+        end = pause([m for m, _ in self.waiting], size)
+        batch, self.waiting = self.waiting[:end], self.waiting[end:]
+        # Ones that couldn't be opened are left for `analyze`, which says why.
+        done = [f.result() for _, f in batch]
+        photos = [m for m, _, error in done if not error]
+        if photos:
+            self.live += show(self.trip, photos, {m.id for m, needs, error in done if needs and not error}, self.run, lambda m: None)
+        self.shown += len(photos)
+        return True
+
+
+@contextmanager
+def alongside(trip):
+    """Show photos as they come in while something else brings them. A problem here never stops that."""
+    over, before = threading.Event(), STARTED.pop(trip.id, None)
+
+    def work():
+        try:
+            with ThreadPoolExecutor(WORKERS) as pool:
+                early = Early(trip, pool, before)
+                try:
+                    while not over.is_set():
+                        if not early.step():
+                            over.wait(.3)
+                finally:
+                    pool.shutdown(wait=True, cancel_futures=True)
+            STARTED[trip.id] = early
+        except Exception:
+            logger.exception("Couldn't get photos ready during an import. They'll be made after it.")
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()
+
+
 def analyze(trip, progress):
     """Get photos ready a batch at a time, so sorting can start on the first ones while the rest are made."""
+    early = STARTED.pop(trip.id, None)
+    opened = {m.id: f for m, f in early.waiting if f.done() and not f.cancelled()} if early else {}
     # Files that couldn't be opened are tried again, because a drive may have been unplugged.
     todo = list(trip.media.filter(state=Media.ACTIVE).exclude(analyzed=True, error=""))
-    total, steps, ready, live, run = len(todo), 0, 0, 0, []
+    total, steps, ready, live, run = len(todo), 0, 0, 0, early.run if early else []
 
     def step(m):
         # Each photo takes two steps, but people count photos.
@@ -357,19 +445,16 @@ def analyze(trip, progress):
         steps += 1
         progress(steps // 2, total, m.filename)
 
-    def attempt(m):
-        try:
-            return m, (prepare(m) if m.kind == Media.PHOTO else prepare_video(m)), ""
-        except Exception as e:
-            # One unreadable file must never stop the rest.
-            return m, None, problem(e)
+    def start(m):
+        known = opened.get(m.id)
+        return known if known and known.result()[0].path == m.path and not known.result()[2] else pool.submit(attempt, m)
 
     with ThreadPoolExecutor(WORKERS) as pool:
         todo = sorted(pool.map(first_look, todo), key=lambda m: (m.taken_at, m.filename))
         # Videos take far longer each, so the photos go first.
         parts = batches([m for m in todo if m.kind == Media.PHOTO]) + batches([m for m in todo if m.kind == Media.VIDEO])
         # Files keep being opened here while Vision looks at the batch before them.
-        waiting = [[pool.submit(attempt, m) for m in part] for part in parts]
+        waiting = [[start(m) for m in part] for part in parts]
         try:
             for part in waiting:
                 photos, unsure = [], set()
@@ -391,7 +476,16 @@ def analyze(trip, progress):
             for f in (f for part in waiting for f in part):
                 f.cancel()
     progress(total, total, "")
-    return {"analyzed": ready, "unreadable": total - ready, "live": live}
+    return {"analyzed": ready + (early.shown if early else 0), "unreadable": total - ready, "live": live + (early.live if early else 0)}
+
+
+def nearby(run, fresh):
+    """The evidence of photos taken just before these or among them. Batches of an import don't always come in time order."""
+    if not fresh:
+        return []
+    known = sorted((r for r in run if r[0].taken_at <= fresh[-1][0].taken_at), key=lambda r: r[0].taken_at)
+    before = sum(r[0].taken_at <= fresh[0][0].taken_at for r in known)
+    return known[max(0, before - BATCH):]
 
 
 def show(trip, photos, unsure, run, step):
@@ -409,8 +503,8 @@ def show(trip, photos, unsure, run, step):
     fresh = [(m, seen.get(m.id, empty)["faces"], seen.get(m.id, empty)["scene"], None if m.id in unsure else m.orientation,
               m.orientation if m.orientation_source == "sidecar" else None) for m in photos if m.kind == Media.PHOTO]
     # The earlier ones only lend their evidence. They're already on screen, so they get copies to be settled on.
-    before = [(SimpleNamespace(taken_at=m.taken_at, orientation=1, orientation_source=""), *rest) for m, *rest in run[-BATCH:]]
-    settle_orientation(before + fresh)
+    known = [(SimpleNamespace(taken_at=m.taken_at, orientation=1, orientation_source=""), *rest) for m, *rest in nearby(run, fresh)]
+    settle_orientation(sorted(known + fresh, key=lambda r: r[0].taken_at))
     run += fresh
     # Before anything shows, so nobody is asked about a clip that belongs to a photo.
     for m in photos:

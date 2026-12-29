@@ -415,7 +415,8 @@ button {
   gap: 12px;
 }
 
-.stack > :empty {
+/* A progress bar never has anything inside, but it is there to be seen. */
+.stack > :empty:not(progress) {
   display: none;
 }
 
@@ -623,6 +624,10 @@ progress::-webkit-progress-value {
   align-content: center;
   color: var(--share);
   cursor: pointer;
+}
+
+.problems[data-left] summary {
+  color: var(--muted);
 }
 
 .problems li {

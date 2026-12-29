@@ -1,8 +1,9 @@
-// Gives the Python backend access to Apple's Vision, AVFoundation and ImageCaptureCore.
+// Gives the Python backend access to Apple's Vision, AVFoundation, MapKit and ImageCaptureCore.
 import AVFoundation
 import AppKit
 import CoreLocation
 import ImageCaptureCore
+import MapKit
 import Vision
 
 let printLock = NSLock()
@@ -104,19 +105,65 @@ func look(_ image: CGImage) -> [[Double]] {
     }
 }
 
+// MARK: still: a photo that Python can't open, like JPEG XL or a RAW without a picture inside, as a plain one with normal colors.
+
+/// Stops a damaged file from keeping everyone waiting forever. Calling it again gives more time.
+final class Patience: @unchecked Sendable {
+    static let shared = Patience()
+    private let lock = NSLock()
+    private var end = Date.distantFuture
+    private init() {
+        Thread.detachNewThread { while true { Thread.sleep(forTimeInterval: 1); if self.over { fail("It took too long to open, so it may be damaged") } } }
+    }
+    private var over: Bool { lock.lock(); defer { lock.unlock() }; return Date() > end }
+    func set(_ seconds: Double) { lock.lock(); end = Date().addingTimeInterval(seconds); lock.unlock() }
+}
+func giveUp(after seconds: Double) { Patience.shared.set(seconds) }
+/// Getting a video ready can take several times as long as it plays, on a busy Mac.
+func giveUp(playing seconds: Double) { giveUp(after: 300 + (seconds.isFinite ? min(max(seconds, 0), 86400) : 0) * 10) }
+
+func still(_ path: String, _ out: String, _ most: Int) {
+    giveUp(after: 120)
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), CGImageSourceGetCount(source) > 0 else { fail("It's damaged, or it isn't really a photo.") }
+    let main = CGImageSourceGetPrimaryImageIndex(source)
+    guard let about = CGImageSourceCopyPropertiesAtIndex(source, main, nil) as? [CFString: Any], let width = about[kCGImagePropertyPixelWidth] as? Int,
+          let height = about[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else { fail("It's damaged, or it isn't really a photo.") }
+    // Checked before opening it, because a tiny file can hold a picture that fills the memory.
+    guard width <= most / height else { fail("It says it's \(width) by \(height) pixels, far more than any phone or camera makes, so it wasn't opened") }
+    // A TIFF with decimals comes out black when it's asked for in normal range, though it already is.
+    let plainly = CGImageSourceGetType(source) as String? == "public.tiff"
+    let options = (plainly ? [:] : [kCGImageSourceDecodeRequest: kCGImageSourceDecodeToSDR]) as CFDictionary
+    guard let image = CGImageSourceCreateImageAtIndex(source, main, options), CGImageSourceGetStatusAtIndex(source, main) == .statusComplete,
+          let canvas = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { fail("It's damaged or cut off. If the camera, card or phone still has it, copy it again.") }
+    let all = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    canvas.setFillColor(.white)
+    canvas.fill(all)
+    canvas.draw(image, in: all)
+    guard let plain = canvas.makeImage(), let file = CGImageDestinationCreateWithURL(URL(fileURLWithPath: out) as CFURL, "public.tiff" as CFString, 1, nil) else { fail("There wasn't enough memory to open it") }
+    CGImageDestinationAddImage(file, plain, nil)
+    guard CGImageDestinationFinalize(file) else { fail("The disk may be full") }
+    emit(["orientation": about[kCGImagePropertyOrientation] as? Int ?? 1])
+}
+
 // MARK: video
 
 func video(_ path: String, _ folder: String, _ count: Int) async throws {
+    giveUp(after: 120)
     let asset = AVURLAsset(url: URL(fileURLWithPath: path))
     guard let track = try await asset.loadTracks(withMediaType: .video).first else { fail("No video track") }
     let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
     let shown = size.applying(transform), seconds = try await asset.load(.duration).seconds
+    giveUp(playing: seconds)
     var out: [String: Any] = ["duration": seconds, "width": Int(abs(shown.width)), "height": Int(abs(shown.height))]
     for item in try await asset.load(.metadata) {
-        guard let id = item.identifier?.rawValue, let value = try? await item.load(.stringValue) else { continue }
+        guard let id = item.identifier?.rawValue else { continue }
+        // Android's place comes as bytes, after its length and language.
+        if id.hasSuffix("/%A9xyz"), let data = try? await item.load(.dataValue) { out["location"] = String(decoding: data.dropFirst(4), as: UTF8.self) }
+        guard let value = try? await item.load(.stringValue) else { continue }
         if id.hasSuffix("quicktime.creationdate") { out["created"] = value }
-        if id.hasSuffix("quicktime.location.ISO6709") { out["location"] = value }
-        if id.hasSuffix("quicktime.model") { out["camera"] = value }
+        if id.hasSuffix("quicktime.location.ISO6709") || id.hasSuffix("/%A9xyz") { out["location"] = value }
+        if id.hasSuffix("quicktime.model") || id.hasSuffix("com.android.model") { out["camera"] = value }
         if id.hasSuffix("quicktime.content.identifier") { out["live_id"] = value }
     }
     if out["created"] == nil, let date = try await asset.load(.creationDate)?.load(.dateValue) {
@@ -197,6 +244,19 @@ func videoShare(_ path: String, _ out: String) async throws {
     emit(["ok": true])
 }
 
+// A copy at full size that plays everywhere: H.264 with normal colors and no personal details to share, or HEVC that keeps HDR and everything else.
+func videoConvert(_ path: String, _ out: String, _ sharing: Bool) async throws {
+    let preset = sharing ? AVAssetExportPresetHighestQuality : AVAssetExportPresetHEVCHighestQuality
+    giveUp(after: 120)
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    giveUp(playing: try await asset.load(.duration).seconds)
+    guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { fail("This video can't be converted") }
+    session.shouldOptimizeForNetworkUse = true
+    if sharing { session.metadataItemFilter = .forSharing() }
+    try await session.export(to: URL(fileURLWithPath: out), as: out.hasSuffix(".mp4") ? .mp4 : .mov)
+    emit(["ok": true])
+}
+
 // MARK: camera
 
 final class Camera: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
@@ -225,7 +285,15 @@ final class Camera: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
         if let wanted, Camera.id(d) == wanted { fail("The camera was disconnected") }
     }
     func deviceDidBecomeReady(withCompleteContentCatalog d: ICCameraDevice) { ready?(d); ready = nil }
-    func device(_ d: ICDevice, didOpenSessionWithError e: Error?) { if let e { fail("Couldn't open the camera: \(e.localizedDescription)") } }
+    func device(_ d: ICDevice, didOpenSessionWithError e: Error?) {
+        if let e { fail("Couldn't open the camera: \(e.localizedDescription)") }
+        askForOriginals(d)
+    }
+    // Without this, an iPhone hands over JPEG and H.264 copies made on the spot, and lists those instead of what it really has.
+    func askForOriginals(_ d: ICDevice) {
+        guard ready != nil, let c = d as? ICCameraDevice, c.capabilities.contains(ICDeviceCapability.cameraDeviceSupportsHEIF.rawValue) else { return }
+        c.mediaPresentation = .originalAssets
+    }
     func device(_ d: ICDevice, didCloseSessionWithError e: Error?) {}
     func didRemove(_ d: ICDevice) { fail("The camera was disconnected") }
     func cameraDevice(_ c: ICCameraDevice, didAdd items: [ICCameraItem]) {}
@@ -234,9 +302,9 @@ final class Camera: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
     func cameraDevice(_ c: ICCameraDevice, didReceiveThumbnail t: CGImage?, for i: ICCameraItem, error: Error?) {}
     func cameraDevice(_ c: ICCameraDevice, didReceiveMetadata m: [AnyHashable: Any]?, for i: ICCameraItem, error: Error?) {}
     func cameraDevice(_ c: ICCameraDevice, didReceivePTPEvent e: Data) {}
-    func cameraDeviceDidChangeCapability(_ c: ICCameraDevice) {}
+    func cameraDeviceDidChangeCapability(_ c: ICCameraDevice) { askForOriginals(c) }
     func cameraDeviceDidRemoveAccessRestriction(_ d: ICDevice) {}
-    func cameraDeviceDidEnableAccessRestriction(_ d: ICDevice) { fail("Unlock the device and tap Trust, then try again") }
+    func cameraDeviceDidEnableAccessRestriction(_ d: ICDevice) { fail("Unlock the phone. If it asks, tap Trust and enter its passcode, then try again.") }
 }
 
 func open(_ id: String, _ use: @escaping (ICCameraDevice) -> Void) -> Never {
@@ -244,7 +312,17 @@ func open(_ id: String, _ use: @escaping (ICCameraDevice) -> Void) -> Never {
     camera.wanted = id
     camera.ready = use
     camera.start()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { if camera.ready != nil { fail("The camera didn't respond. Check that it's on and unlocked.") } }
+    // A phone with many thousands of photos needs minutes to list them, so only give up when it stops getting further.
+    func wait(_ before: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
+            guard camera.ready != nil else { return }
+            let device = (camera.browser.devices ?? []).first { Camera.id($0) == id } as? ICCameraDevice
+            let listed = device?.contentCatalogPercentCompleted ?? 0
+            if listed <= before { fail("The camera didn't respond. Check that it's on and unlocked.") }
+            wait(listed)
+        }
+    }
+    wait(0)
     withExtendedLifetime(camera) { RunLoop.main.run() }
     exit(0)
 }
@@ -253,7 +331,9 @@ func cameraList() {
     let camera = Camera()
     camera.start()
     RunLoop.main.run(until: Date().addingTimeInterval(2.5))
-    emit(["cameras": (camera.browser.devices ?? []).map { ["id": Camera.id($0), "name": $0.name ?? "Camera"] }])
+    emit(["cameras": (camera.browser.devices ?? []).map { d in
+        ["id": Camera.id(d), "name": d.name ?? "Camera", "locked": (d as? ICCameraDevice)?.isAccessRestrictedAppleDevice ?? false]
+    }])
 }
 
 func lines() -> Set<String> { var s = Set<String>(); while let l = readLine() { s.insert(l) }; return s }
@@ -263,7 +343,8 @@ func sized(_ f: ICCameraFile) -> String { "\(f.fileSize)\t\(Camera.key(f))" }
 func cameraFetch(_ id: String, _ folder: String, only: Set<String>?, skip: Set<String>) -> Never {
     open(id) { camera in
         let files = Camera.files(camera).filter { only?.contains(sized($0)) ?? !skip.contains(sized($0)) }
-        emit(["total": files.count])
+        // Originals an iPhone keeps only in iCloud aren't listed. An Android phone lists nothing until it's told to act as a camera.
+        emit(["total": files.count, "icloud": camera.iCloudPhotosEnabled, "empty": Camera.files(camera).isEmpty])
         func next(_ i: Int) {
             guard i < files.count else { emit(["finished": true]); exit(0) }
             let f = files[i], name = "\(i)-\(f.name ?? "file")"
@@ -309,20 +390,65 @@ func places() async {
         // No name is fine: the owner can write one. Asked one at a time, because Apple refuses many at once.
         let found = at.count == 2 ? try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: at[0], longitude: at[1])).first : nil
         let name = found?.locality ?? found?.areasOfInterest?.first ?? found?.subAdministrativeArea ?? found?.administrativeArea ?? found?.inlandWater ?? found?.ocean ?? ""
-        emit(["key": line, "name": name])
+        emit(["key": line, "name": name, "area": found?.subLocality ?? "", "sight": found?.areasOfInterest?.first ?? ""])
         line += 1
     }
+}
+
+// MARK: map: "latitude<tab>longitude" on stdin. Draws a map with all of them on it, and says where each one is, in points from its top left corner.
+
+func map(_ out: String, _ width: Double, _ height: Double) async throws {
+    let world = MKMapRect.world.width
+    var at: [MKMapPoint] = [], text = readLine()
+    while let line = text {
+        let p = line.split(separator: "\t").compactMap { Double($0) }
+        guard p.count == 2, CLLocationCoordinate2DIsValid(.init(latitude: p[0], longitude: p[1])) else { fail("That isn't a place") }
+        at.append(MKMapPoint(CLLocationCoordinate2D(latitude: p[0], longitude: p[1])))
+        text = readLine()
+    }
+    guard let first = at.first else { fail("There's no place to show") }
+    // Fiji is one place, not both ends of the map.
+    let wide = { (p: [MKMapPoint]) in p.map(\.x).max()! - p.map(\.x).min()! }
+    let across = at.map { MKMapPoint(x: $0.x < world / 2 ? $0.x + world : $0.x, y: $0.y) }
+    if wide(across) < wide(at) { at = across }
+    let around = at.reduce(MKMapRect.null) { $0.union(MKMapRect(origin: $1, size: MKMapSize(width: 0, height: 0))) }
+    // Room for the pins at the edges, and never closer than a few streets.
+    let least = 900 * MKMapPointsPerMeterAtLatitude(first.coordinate.latitude)
+    let scale = max(around.width / max(width - 96, 1), around.height / max(height - 96, 1), least / width)
+    let options = MKMapSnapshotter.Options()
+    options.size = CGSize(width: width, height: height)
+    options.mapRect = MKMapRect(x: around.midX - scale * width / 2, y: around.midY - scale * height / 2, width: scale * width, height: scale * height)
+    options.appearance = NSAppearance(named: .darkAqua)
+    let look = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+    look.pointOfInterestFilter = .excludingAll
+    options.preferredConfiguration = look
+    // Without a connection it can wait for a very long time.
+    let patience = Task { try await Task.sleep(nanoseconds: 25_000_000_000); fail("Apple didn't send the map. Check the connection and try again.") }
+    let shot = try await MKMapSnapshotter(options: options).start()
+    patience.cancel()
+    guard let image = shot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { fail("The map couldn't be drawn") }
+    try NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.85])!.write(to: URL(fileURLWithPath: out), options: .atomic)
+    // What was drawn can cover less than was asked for, because the world is only so tall. Its points count from the bottom.
+    let middle = MKMapPoint(x: around.midX, y: around.midY), next = MKMapPoint(x: around.midX + scale * 10, y: around.midY)
+    let center = shot.point(for: middle.coordinate), step = (shot.point(for: next.coordinate).x - center.x) / (scale * 10)
+    emit(["pins": at.map { p -> Any in
+        let x = center.x + (p.x - middle.x) * step, y = height - center.y + (p.y - middle.y) * step
+        return x >= 0 && x <= width && y >= 0 && y <= height ? [Double(x), Double(y)] : NSNull()
+    }])
 }
 
 let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
 case "vision": vision()
 case "faces": faces()
+case "still": still(a[2], a[3], Int(a[4])!)
 case "video": do { try await video(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "video-share": do { try await videoShare(a[2], a[3]) } catch { fail(error.localizedDescription) }
+case "video-convert": do { try await videoConvert(a[2], a[3], a[4] == "private") } catch { fail(error.localizedDescription) }
 case "moments": do { try await moments(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "moment": do { try await moment(a[2], a[3], Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "places": await places()
+case "map": do { try await map(a[2], Double(a[3])!, Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "trash": trash()
 case "camera-list": cameraList()
 case "camera-fetch": let skip = lines(); cameraFetch(a[2], a[3], only: nil, skip: skip)

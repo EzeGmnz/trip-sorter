@@ -64,7 +64,8 @@ export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; tags: Re
 export type MediaList = { media: Item[]; groups: Record<string, boolean>; me: number; mode: Mode; revision: number };
 /** What changed since a revision. `full` means the whole list has to be loaded again. `others` are photos someone else is on. */
 export type Changes = { revision: number; full?: boolean; media?: Item[]; gone?: number[]; groups?: Record<string, boolean>; others?: number[] };
-export type Problem = { file: string; problem: string };
+/** A file that something went wrong with, or that was left out on purpose when `left`. A long list ends in a line that stands for `more` files. */
+export type Problem = { file: string; problem: string; left?: boolean; more?: number };
 
 export type JobResult = {
   added?: number;
@@ -90,7 +91,14 @@ export type JobResult = {
   already?: number;
   removed?: number;
   count?: number;
+  /** Title pictures that went with the photos. They're never part of the other numbers. */
+  titles?: number;
+  /** What a phone left out of the photos it handed over. */ lost?: Lost;
+  /** The phone keeps some originals only in iCloud. */ icloud?: boolean;
+  /** Nothing could be seen on it at all. */ empty?: boolean;
 };
+/** How many photos may be converted copies, are Live Photos without their video, and don't say where they were taken. */
+export type Lost = { format?: number; clip?: number; place?: number };
 
 export type Job = {
   id: number;
@@ -103,8 +111,16 @@ export type Job = {
   result: JobResult;
 };
 
-export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google";
-export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[] };
+export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google" | "dropbox" | "phone" | "airdrop";
+export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[]; /** There may be more to import from it. */ again?: boolean };
+/** A service someone signs in to. `callback` is the address to give it when setting it up. */
+export type Account = { configured: boolean; connected: boolean; name: string; callback: string };
+/** Somewhere photos can come from here. */
+export type Place = { kind: SourceKind; name: string; account?: Account };
+export type Folder = { folders: { id: string; name: string }[]; /** Directly in it. */ photos: number };
+/** What AirDrop brought together that isn't in a trip yet. */
+export type Delivery = { from: number; to: number; at: string; count: number };
+export type AirDrop = { folder: string; deliveries: Delivery[] };
 export type TripRow = { id: number; name: string; total: number; cover: number | null; cover_v: number; finished: boolean };
 export type Trip = {
   id: number;
@@ -127,15 +143,32 @@ export type Named = { id: number; name: string };
 export type Found = Named & { media: number; faces: number[]; maybe: number | null };
 export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<Job, "state" | "done" | "total" | "error"> | null };
 /** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
-export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; photos: { id: number; v: number }[] };
-export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; job: Pick<Job, "state" | "error"> | null };
-export type Device = { kind: "card" | "camera"; id: string; name: string };
+export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; /** What Apple calls where it was. */ near: string; /** Why these are together, by the way they were found. */ why: "" | "place" | "days" | "break" | "base" | "time"; photos: { id: number; v: number }[] };
+export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; /** Cameras whose clock was off, by how many minutes behind. */ clocks: { camera: string; minutes: number }[]; job: Pick<Job, "state" | "error"> | null };
+/** A spot on a map in pixels from its top left corner. `lent` of its photos borrowed their place from another. */
+export type MapPin = { x: number; y: number; parts: number[]; count: number; lent: number };
+/** A map the Mac drew. There's none when nothing says where it was. */
+export type MapAnswer = {
+  map: { key: string; w: number; h: number } | null;
+  pins: MapPin[];
+  /** Pins that didn't fit. */ outside?: number;
+  /** Parts without any place. */ nowhere?: number[];
+  /** Photos of one part with a place, a borrowed one and none. */ own?: number;
+  lent?: number;
+  none?: number;
+  /** The owner hasn't asked to find parts, so Apple isn't asked for maps. */ off?: boolean;
+  /** For one photo: how long before or after it the one that lent its place was taken. */ minutes?: number | null;
+};
+export type Device = { kind: "card" | "camera"; id: string; name: string; /** A phone that hasn't been unlocked or doesn't trust this Mac. */ locked?: boolean };
 
 export type Space = {
   originals: number;
   rejects: number;
   album: number;
+  /** Photos and videos only. */
   album_files: number;
+  /** Title pictures the app made for a divided album. */
+  titles: number;
   share: number;
   previews: number;
   linked: number;
@@ -149,6 +182,11 @@ export type Space = {
   removable: number;
   album_verified: boolean;
 };
+
+/** How the album is divided: not at all, by part of the trip or by day. */
+export type Division = "" | "parts" | "days";
+/** `made` is how the folders are divided now, if there are any. `changed` counts photos whose part changed since. */
+export type Divisions = { by: Division; made: Division | null; changed: number } & Record<"parts" | "days", { folder: string; count: number }[]>;
 
 export type Google = { configured: boolean; connected: boolean; account: string };
 

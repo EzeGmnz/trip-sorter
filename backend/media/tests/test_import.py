@@ -1,8 +1,12 @@
 import json
+import os
+import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
+
+from django.conf import settings
 
 from media import files, importer
 from media.auth import UserError
@@ -72,6 +76,32 @@ class ImportTest(SorterTest):
         self.assertEqual({Path(m.path).parent for m in Media.objects.all()}, {folder})
         self.assertFalse(files.photo_dir(self.trip).exists())
 
+    def test_the_very_first_import_makes_the_folders(self):
+        shutil.rmtree(settings.WORKSPACE)
+        self.photos(1)
+        self.assertEqual(self.bring_in(analyze=False)["added"], 1)
+
+    def test_one_linked_file_that_cannot_be_read_does_not_stop_the_rest(self):
+        folder = self.root / "library"
+        paths, real = self.photos(4, folder), files.hash_file
+
+        def hash_file(path):
+            if Path(path) == paths[1]:
+                raise OSError("Lost connection")
+            return real(path)
+        with mock.patch("media.files.hash_file", hash_file):
+            result = self.bring_in(Source.FOLDER, folder, managed=False)
+        self.assertEqual((result["added"], result["problems"]), (3, [{"file": "DSC_0001.NEF", "problem": "Lost connection"}]))
+        self.assertEqual({m.sha256 for m in Media.objects.all()}, {real(p) for i, p in enumerate(paths) if i != 1})
+        self.assertEqual(self.bring_in(Source.FOLDER, folder, managed=False)["added"], 1)
+
+    def test_the_earliest_photos_come_in_first(self):
+        """Sorting starts on the ones that are in, so two cameras shouldn't come one after the other."""
+        for i, name in enumerate(("A/1.NEF", "B/2.NEF", "A/3.NEF", "B/4.NEF")):
+            os.utime(write_nef(self.card / name, i), (1777630000 + i * 60,) * 2)
+        self.bring_in()
+        self.assertEqual(list(Media.objects.order_by("id").values_list("filename", flat=True)), ["1.NEF", "2.NEF", "3.NEF", "4.NEF"])
+
     def test_stops_before_filling_the_disk(self):
         self.photos(1)
         with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=5e9)), self.assertRaisesMessage(UserError, "free"):
@@ -97,6 +127,12 @@ class ImportTest(SorterTest):
         self.assertEqual((result["added"], [p["problem"] for p in result["problems"]]), (1, ["The download was incomplete", "Lost connection"]))
         self.assertEqual(Media.objects.get().origin, "DCIM/0.NEF")
 
+
+    def test_a_phone_on_a_cable_says_what_it_keeps_back(self):
+        def stream(command, device, folder, lines=()):
+            yield {"total": 0, "icloud": True, "empty": True}
+        with mock.patch("media.helper.stream", stream):
+            self.assertEqual(self.bring_in(Source.CAMERA, "phone-1"), {"added": 0, "duplicates": 0, "problems": [], "icloud": True, "empty": True})
 
     def test_interrupted_before_recording_leaves_no_second_copy(self):
         self.photos(1)

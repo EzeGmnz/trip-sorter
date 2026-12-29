@@ -1,26 +1,37 @@
 # Trip Sorter
 
-A local web app for sorting trip photos and videos. It imports from a camera, card, folder or Google
-Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
-It runs on one Mac. There is no cloud server.
+A local web app for sorting trip photos and videos. It imports from a phone, camera, card, folder, Dropbox or
+Google Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
+It runs on one Mac. There is no cloud server. The basics also run on Linux in containers, to try out only: `PLAN.md` says what's missing.
 
 ## Layout
 
 - `backend/` - Django API. Listens on `127.0.0.1:8000` only.
-  - `media/files.py` - copying, hashing, moving and RAW previews. All file writes start here.
-  - `media/importer.py` - folders, cards, USB cameras and Takeout.
+  - `media/files.py` - copying, hashing, moving and photo details. All file writes start here.
+  - `media/formats.py` - what a file really is, why one is left out, and what Album can take as it is. `FORMATS.md` has the whole table.
+  - `media/still.py`, `media/raw.py` and `media/color.py` - open any photo, find the picture in a RAW, and give HDR and log normal colors.
+  - `media/video.py` - opens and converts videos with macOS, or with FFmpeg (`media/ffmpeg.py`, a program of its own) when that can't.
+  - `media/pairs.py` - which files in a folder belong together.
+  - `media/importer.py` - copies what a source offers, checks it and leaves out duplicates. Also reads folders, cards, USB cameras and Takeout.
+  - `media/sources/` - where photos come from, behind one interface. `base.py` says what a source is, `cloud.py` signs in and resumes downloads,
+    `phone.py` receives from a phone's browser, `airdrop.py` looks where AirDrop saves, and `lost.py` finds what a phone left out.
   - `media/analysis.py` - previews, orientation, sharpness and similar-shot groups.
   - `media/choices.py` - saves votes and says what was decided for each photo, in both ways of reviewing.
   - `media/deal.py` - who is on which photos in a split deck. Only a courtesy, so it's kept in memory.
   - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
   - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
+  - `media/maps.py` - maps of the parts and of where photos were, drawn by the helper, with the pins in pixels.
+  - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
+  - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
+  - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
-  - `helper/helper.swift` - Apple Vision, AVFoundation, place names and camera access. Compiled to `data/helper` when it changes.
+  - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when it changes.
 - `frontend/` - Next.js. Shared controls are in `components/ui.tsx`. Serves phones on port 3000 and passes `/api` and `/files` to Django.
   Read `frontend/AGENTS.md` first: this Next.js version differs from older ones.
+- `compose.yaml`, `backend/Dockerfile`, `frontend/Dockerfile` - the try-out on Linux. `deploy/check.py` uses it the way a browser does.
 - `data/` - database, previews and secret key. Ignored by git.
 
 Trips are written to `../Photos/02 Trips/<trip>/` and `../Videos/02 Trips/<trip>/`.
@@ -83,6 +94,11 @@ Needs macOS, Xcode command line tools, `uv` and Node 20.9 or later.
     cd backend && uv run python manage.py test           # backend tests
     cd frontend && npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run build
 
+On Linux, with Docker. The top of `compose.yaml` says how to add generated photos and sign in:
+
+    docker compose up --build --wait
+    docker compose run --rm -e TMPDIR=/trips worker python manage.py test     # the backend tests there. /tmp is too small for them
+
 Stop your own `next dev` before the e2e tests. Only one can run in this folder at a time.
 
 Use throwaway data while developing, never the real library:
@@ -96,6 +112,24 @@ Use throwaway data while developing, never the real library:
 
 ## Good to know
 
+- A new command in `helper.swift` needs an answer in `system/linux.py`, even if it's that a server can't do it. Without one it fails with a clear message.
+- `Media.fingerprint` from a Mac and from Linux can't be compared. A library that moves between them has to be analyzed again.
+- Anywhere but on a Mac, `SORTER_INBOX` is the only folder that can be imported from. `SORTER_ADDRESS` is where people open the app, `SORTER_HOSTS` the names
+  the backend answers to, and `SORTER_FACE_FINDER` the YuNet file. A Mac needs none of them.
+- To add a source, write a `Kind` in `media/sources/`, or a `Cloud` if someone signs in to it. It only finds files and hands them over.
+  `SOURCES.md` says what each service allows and which to build next.
+- Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real
+  HTTP and refuses anything else. Files are compared by their contents before downloading, and with the service's own sum after.
+- `importer.Lost` means the whole source stopped answering. The import fails, what arrived is prepared, and importing again goes on from there.
+- A phone sends from `/send` without being paired. The code it scanned lets it add to one trip for 12 hours and nothing else. The `X-Invite` header holds
+  it, and it's after the # in the address, so it's in no log. Pieces are `PUT` as `application/octet-stream`, the only requests besides JSON that are taken.
+- Files from phones wait in `data/received` until they're whole. The worker imports them when nothing else is waiting, and goes back to the same
+  import while a phone keeps sending. A file is named by its size and the sums of its first and last pieces: `fingerprint` in `phone.py` and `nameOf` in
+  `lib/send.ts` have to agree.
+- On the same Wi-Fi the page comes over HTTP, where browsers have no SHA-256, wake lock or background sending. `lib/sum.ts` has its own SHA-256.
+- iPhones convert photos and leave things out without saying so: over USB unless `mediaPresentation` asks for originals, and in Safari unless the
+  person changes the picker's options. `lost.py` can only judge by the file, so "came as JPEG" is a maybe.
+- AirDrop can't be received by an app. macOS marks what it brought with `sharingd` in `com.apple.quarantine`. The folder is only ever read.
 - Times are local and have no time zone, because cameras don't record one.
 - A Nikon D5600 with auto rotation off marks every NEF as horizontal. `settle_orientation` works out the
   rotation from faces, scenes and shots close in time. It is sometimes wrong, so rotating by hand must stay easy.
@@ -109,6 +143,19 @@ Use throwaway data while developing, never the real library:
 - A Live Photo is a HEIC or JPEG and a clip with the same Apple ID in both (`live_id`). The clip keeps its own row, so its
   file is still checked and tracked, but `still` ties it to its photo: it's never listed or voted on, and moves with it.
   Matching names aren't enough, because a camera can reuse one for an ordinary video, and hiding that could lose it.
+- The owner can divide `Album` by part or by day on the finish page. It's off until they do, and stays with the finish (`Action.details["by"]`),
+  so a later finish that doesn't say keeps it. Sections get folders like `01 Sintra` that start with `00 Sintra.jpg`. Photos in no named
+  part go in `Other photos`, last. Only `finish.album_files` knows the order, and Finder, Google and the counts all follow it.
+- Title pictures are the app's, not the owner's. They have no `Media` row, and are known by the log and by `titles.MARK` inside the file, so one
+  that was edited, moved or comes back in a Takeout still isn't a photo. `google.verify` ignores them: they never unlock or block freeing a camera.
+- Google can also add text to an album, but an app can't list, change or remove it afterwards. Dividing an album again, or a lost answer, would
+  leave old headings for good. A picture has an id, so it can be found, moved and taken out, and it works in Finder too. The cost: old ones stay
+  in the library.
+- Google only takes a position for new items, and adds existing ones at the end. So a new title goes in between without moving photos, and
+  `Filling.arrange` moves only what comes after the first one out of place: a photo that leaves a shared album loses its comments. It counts on
+  Google listing an album in its order, which its documentation doesn't promise. Albums that were never divided are never put in order.
+- In `finish`, a file is written under a hidden name and logged with its hash before it gets its own, so one that can be seen is always known.
+  Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
 - `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the
   clip through `analysis.open_full`. Nothing is written to `Originals`. Only the owner picks, because it decides what's made.
 - Groups of similar shots keep their number until their photos change, because someone may be choosing between them.
@@ -131,19 +178,28 @@ Use throwaway data while developing, never the real library:
 - `Person` is someone who uses the app, and `Lookalike` is someone found in photos. `Media.faces` comes from Apple Vision and only
   says where faces are. `Face.vector` must never be logged or sent to the browser.
 - A `Part` with a name is part of the trip. One without is only a suggestion, which only the owner sees. `Media.part_fixed` means the
-  owner put it there, and nothing found later moves it. Parts go by place first and breaks in time second, and cameras without
-  GPS borrow the place of a photo from a phone taken close in time. That goes wrong if their clocks differ.
+  owner put it there, and nothing found later moves it. The steps are at the top of `parts.py`. Photos close in both time and
+  place are one moment, where "close" follows the pace of that moment, and moments around one spot are one activity, also days later.
+  Only a break of 3 to 6 hours in one spot on one day makes two of it. Those two can't share a name, so the owner names them.
+- Cameras without GPS borrow the place of a phone photo taken close in time. If a camera's photos only line up with the phone's some
+  half hours later or earlier, its clock is taken to be off by that much, and the page says so. `taken_at` never changes for that.
+- `tests/made_up.py` has made-up trips with known activities, and `test_activities.py` prints how well they're found. Look at those
+  numbers after changing anything in `parts.py`. They're made up, so also check real trips. The only real trip so far has no GPS.
+- "Look again" starts over with parts the owner never changed, unless they have an album in Google Photos. An import never does.
 - Finding parts is off until the owner asks, because it sends Apple the middle of each place, rounded to 3 decimals, to get its
-  name. Nothing else about the photos is sent, and coordinates never reach the browser.
+  name, and asks it for maps of those areas. Nothing else about the photos is sent, and coordinates never reach the browser: it gets
+  the picture and where the pins are on it. Maps are kept in `data/cache/maps` for 30 days, named so the name says nothing.
+- Apple's snapshots show at most about 178 degrees of longitude, and macOS counts their points from the bottom. The helper turns that
+  around and answers nothing for a pin that doesn't fit.
 - Each named part gets its own Google album with the items already uploaded for the trip's album, so nothing uploads twice. Only the
   trip's album counts for `album_verified_at`: a problem with a part never unlocks or blocks freeing a camera. An app can't
   delete an album, so one from a removed part stays in Google Photos.
 - The loupe cuts the same square (`SPOT`, in `analysis.py` and `lib/loupe.ts`) out of every similar shot at full size, so comparing
-  five of them doesn't load five whole photos.
+  five of them doesn't load five whole photos. The next set's squares are asked for early, because each takes a full-size photo to make.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
   other task is waiting. It only reads previews: cutting small faces from the originals instead barely helped (86% of pairs against 84%).
 - Apple Vision looks for faces in the whole preview and in 9 overlapping parts of it, and YuNet looks as well. A face counts once YuNet sees it
-  in a closer, upright look. SFace then describes it together with its mirror image.
+  in a closer, upright look. SFace then describes it together with its mirror image. On Linux there's only YuNet, with stricter limits.
 - The limits at the top of `faces.py` are strict on purpose. On 1,101 real photos from one trip, with no corrections to check against yet, it finds
   613 faces instead of 459 and puts about 350 in groups instead of 337: most of the new ones are strangers. A second recognizer (AuraFace, only
   used to measure) called 1 of 7,819 pairs within groups different. The 3 most alike pairs of different people sharing a photo, all above `SAME`,
@@ -152,7 +208,22 @@ Use throwaway data while developing, never the real library:
   Bump `METHOD` when results change. It lets go of groups nobody named or corrected and keeps the rest.
 - One person often ends up in a few groups, with sunglasses or from the side. `people_in` says who a group may be as well (`maybe`), and the owner
   joins them. It never does that on its own.
-- NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data.
+- NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data. Some other RAWs only hold a
+  small one, like Sony's and Android's. macOS develops those, which takes about a second of work each.
+- What's inside a file decides what it is, never its name. `files.kind_of` only knows the name, so use `formats.accept` or `formats.what`.
+- A RAW and a JPEG count as one photo only when they have the same name, camera and second. Every file that's left out is listed with the reason.
+- `files.open_photo` holds a share of the memory until its `with` ends, so never open one photo inside another. Pictures over 250 megapixels
+  are refused by their stated size, before decoding.
+- `formats.py`, `color.py` and `ffmpeg.py` don't use Django, because `ffmpeg.py` runs on its own. It has to write something every second or so, or
+  `video.py` stops it. Damaged videos have made it wait forever.
+- Never show or share HDR or log pictures as they are. PyAV and OpenCV both contain FFmpeg, so only `ffmpeg.py` and tests import `av`.
+- While an import brings files in, `analysis.alongside` already gets full batches of photos ready, so sorting starts after the first 25
+  files and not after a whole card. The analysis after the import does the rest: videos, because a Live Photo's clip can't be told from
+  an ordinary video until its photo is there, and files that couldn't be opened. A problem there is logged and never stops an import.
+- `files.shrunk` makes every preview smaller with Apple's Accelerate, which is 4 times as fast as Pillow and looks the same.
+  `analysis.tile_means` gives the same numbers as OpenCV's area resize, which the blur limits were tuned on.
+- Vision gets each preview as a file. Decoding it once and passing the image saves half the CPU but no time, and moves fingerprints by
+  up to 0.48, which the limits for similar shots weren't tuned for.
 - Previews are made in batches, in time order, and each batch shows as soon as it's done. Speed matters here: someone is
   waiting. Read RAW files whole and open JPEGs at a reduced size (`draft`). On 1,107 real files the first photos took
   3 s and all of them 62 s. Measure on files that aren't cached, because reading them is easily the slowest part.

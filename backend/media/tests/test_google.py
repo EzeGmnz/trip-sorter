@@ -16,7 +16,7 @@ from .base import SorterTest, quiet
 class FakeGoogle:
     """Stands in for Google's servers at the level of single requests."""
     def __init__(self):
-        self.items, self.albums, self.bytes, self.calls, self.fail, self.titles = {}, {}, {}, [], [], {}
+        self.items, self.albums, self.bytes, self.calls, self.fail, self.titles, self.names, self.covers = {}, {}, {}, [], [], {}, {}, {}
 
     def __call__(self, request, timeout=0):
         url, body, h = request.full_url, request.data, {k.lower(): v for k, v in request.header_items()}
@@ -40,6 +40,11 @@ class FakeGoogle:
         return {}, json.dumps(self.answer(request.get_method(), path, data)).encode()
 
     def answer(self, method, path, data):
+        if path.startswith("albums?pageSize=50"):
+            page = int((re.findall(r"pageToken=(\d+)", path) or [0])[0])
+            made = [{"id": a, "title": t, "productUrl": "https://photos.google.com/a", **({"mediaItemsCount": str(len(self.albums[a]))} if self.albums[a] else {})}
+                    for a, t in self.titles.items() if a in self.albums]
+            return {"albums": made[page:page + 1], **({"nextPageToken": str(page + 1)} if page + 1 < len(made) else {})}
         if path == "albums":
             new = f"A{len(self.titles) + 1}" if self.albums else "A1"
             self.albums[new], self.titles[new] = [], data["album"]["title"]
@@ -47,10 +52,12 @@ class FakeGoogle:
         if path == "mediaItems:search":
             ids = self.albums.get(data["albumId"], [])
             start = int(data.get("pageToken") or 0)
-            page = [{"id": i} for i in ids[start:start + 2]]
+            page = [{"id": i, "filename": self.names[i]} for i in ids[start:start + 2]]
             return {"mediaItems": page, **({"nextPageToken": str(start + 2)} if start + 2 < len(ids) else {})}
         if path == "mediaItems:batchCreate":
-            out = []
+            out, album = [], self.albums[data["albumId"]]
+            at = data.get("albumPosition", {})
+            spot = {"FIRST_IN_ALBUM": lambda: 0, "AFTER_MEDIA_ITEM": lambda: album.index(at["relativeMediaItemId"]) + 1, None: lambda: len(album)}[at.get("position")]()
             for new in data["newMediaItems"]:
                 item = new["simpleMediaItem"]
                 if "broken" in item["fileName"]:
@@ -59,8 +66,10 @@ class FakeGoogle:
                 content = self.bytes[item["uploadToken"]]
                 found = next((i for i, c in self.items.items() if c == content), None) or f"m{len(self.items)}"
                 self.items[found] = content
-                if found not in self.albums[data["albumId"]]:
-                    self.albums[data["albumId"]].append(found)
+                self.names[found] = item["fileName"]
+                if found not in album:
+                    album.insert(spot, found)
+                    spot += 1
                 out.append({"status": {"message": "Success"}, "mediaItem": {"id": found}})
             return {"newMediaItemResults": out}
         album = re.split(r"[/:?]", path)[1]
@@ -69,14 +78,16 @@ class FakeGoogle:
             return {}
         if path.endswith(":batchAddMediaItems"):
             assert set(data["mediaItemIds"]) <= self.items.keys() and len(data["mediaItemIds"]) <= 50
-            self.albums[album] += data["mediaItemIds"]
+            self.albums[album] += [i for i in data["mediaItemIds"] if i not in self.albums[album]]
             return {}
-        if re.fullmatch(r"albums/\w+(\?updateMask=title)?", path):
+        if re.fullmatch(r"albums/\w+(\?updateMask=(title|coverPhotoMediaItemId))?", path):
             if album not in self.albums:
                 raise google.GoogleError("Google Photos said: not found", 404)
             if method == "PATCH":
-                self.titles[album] = data["title"]
-            return {"id": album, "title": self.titles[album]}
+                self.titles[album] = data.get("title", self.titles[album])
+                self.covers[album] = data.get("coverPhotoMediaItemId", self.covers.get(album))
+            cover = self.covers.get(album) or next(iter(self.albums[album]), None)
+            return {"id": album, "title": self.titles[album], **({"coverPhotoMediaItemId": cover} if cover else {})}
         raise AssertionError(path)
 
 
@@ -252,9 +263,9 @@ class GoogleTest(SorterTest):
 
     def test_sign_in(self):
         google.store("google-login.json", None)
-        with mock.patch("media.google.subprocess.run") as opened:
+        with mock.patch("media.system.open_page") as opened:
             google.start_login()
-        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(opened.call_args[0][0][1]).query))
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(opened.call_args[0][0]).query))
         self.assertEqual((q["code_challenge_method"], q["redirect_uri"]), ("S256", google.REDIRECT))
         good = {"refresh_token": "new", "scope": " ".join(google.SCOPES)}
         with mock.patch("media.google.post_form", return_value=good):

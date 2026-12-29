@@ -68,7 +68,9 @@ export function tellStood(stood: Stood[]) {
 }
 
 export function App({ children }: { children: ReactNode }) {
-  const pairing = usePathname() === "/pair";
+  const path = usePathname();
+  // Neither needs someone who's signed in.
+  const pairing = path === "/pair" || path === "/send";
   const [signedIn, setSignedIn] = useState<{ me: Person; queue: VoteQueue }>();
   const [error, setError] = useState<ApiError>();
   const [attempt, setAttempt] = useState(0);

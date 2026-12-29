@@ -6,13 +6,15 @@ import { useSession } from "@/components/App";
 import { Confirm, Dialog } from "@/components/Dialog";
 import { NextIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
+import { PartsMap } from "@/components/PartsMap";
 import { ErrorNote, Loading } from "@/components/States";
+import { Dot, TripMap } from "@/components/TripMap";
 import { Button, ButtonLink, Message } from "@/components/ui";
-import { api, fileUrl, type ApiError, type PartsAnswer, type TripPart } from "@/lib/api";
+import { api, fileUrl, type ApiError, type MapAnswer, type PartsAnswer, type TripPart } from "@/lib/api";
 import { EVERYTHING, filterQuery, NO_PART } from "@/lib/filter";
-import { clock, count, daysInShort } from "@/lib/format";
+import { behind, clock, count, daysInShort } from "@/lib/format";
 import { useLoadWhenVisible, useParts, useTrip, useTripId } from "@/lib/hooks";
-import { GLIDE } from "@/lib/motion";
+import { GLIDE, reducedMotion } from "@/lib/motion";
 import styles from "./parts.module.css";
 
 const Shots = ({ part, few }: { part: TripPart; few?: boolean }) =>
@@ -23,6 +25,13 @@ const Shots = ({ part, few }: { part: TripPart; few?: boolean }) =>
 
 /** When it was. One within a day also says the hours, because a day can have several. */
 const when = (part: TripPart) => [daysInShort(part.days), part.days.length === 1 && `${clock(part.from)} to ${clock(part.to)}`].filter(Boolean).join(", ");
+
+/** Why these photos are together, where that isn't plain from when they were taken. */
+const WHY: Partial<Record<TripPart["why"], string>> = {
+  base: "You were here on several days, for a short time each. It may be where you stayed.",
+  break: "A long break split it from what else you did in this spot that day.",
+  time: "Nothing says where this was, so it goes by the breaks between photos.",
+};
 
 export default function PartsPage() {
   const id = useTripId();
@@ -76,7 +85,7 @@ export default function PartsPage() {
             <p>Split the trip into places and activities, like Sintra. A part can cover several days, or a few hours of one.</p>
             <p className="muted">
               {answer.places
-                ? "This Mac groups the photos by where and when they were taken. To name each place, it sends Apple the middle of it, to within about 100 m. No photos are sent."
+                ? "This Mac groups the photos by where and when they were taken. To name each place, it sends Apple the middle of it, to within about 100 m. To show where they were, it asks Apple for maps of those areas. No photos are sent."
                 : "None of these photos say where they were taken, so this Mac can only go by the breaks between them, and you name each part. Photos from a phone usually have the place."}
             </p>
             <Button kind="primary" big disabled={busy || working} onClick={() => void correct("find")}>
@@ -96,6 +105,20 @@ export default function PartsPage() {
           >
             <p>{answer.job.error}</p>
           </Message>
+        )}
+
+        {!finding && answer.on && answer.places && answer.parts.length > 0 && (
+          <PartsMap
+            trip={id}
+            parts={answer.parts}
+            nameOf={(p) => p.name || when(p)}
+            onOpen={(p) => (p.name ? setOpen(p.id) : document.getElementById(`suggestion-${p.id}`)?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" }))}
+          />
+        )}
+        {!finding && answer.clocks.length > 0 && (
+          <p className="muted small">
+            {answer.clocks.map((c) => `The clock of ${c.camera} looks ${behind(c.minutes)}`).join(". ")}. That was taken into account here. The times of the photos stay as they are.
+          </p>
         )}
 
         {named.length > 0 && (
@@ -122,7 +145,7 @@ export default function PartsPage() {
             <ul className={styles.suggested}>
               <AnimatePresence mode="popLayout" initial={false}>
                 {suggested.map((p) => (
-                  <motion.li key={p.id} layout="position" exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }} transition={GLIDE}>
+                  <motion.li key={p.id} id={`suggestion-${p.id}`} layout="position" exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }} transition={GLIDE}>
                     <Suggestion part={p} names={named.map((n) => n.name)} busy={busy} onName={(name) => void correct("name", { part: p.id, name })} onRemove={() => void correct("remove", { part: p.id })} />
                   </motion.li>
                 ))}
@@ -134,7 +157,7 @@ export default function PartsPage() {
         {!finding && (answer.on || answer.parts.length > 0) && (
           <section className="stack">
             {!answer.parts.length && <p>No place or longer stop stood out. You can make a part yourself.</p>}
-            <p className="muted small">To make a part or move photos, select them in the grid and press Part. What you change stays, also when more photos are added.</p>
+            <p className="muted small">To make a part or move photos, select them in the grid and press Part. What you change stays, also when more photos are added. Looking again starts over with the rest.</p>
             <div className="actions">
               {answer.left > 0 && <ButtonLink href={gridOf(NO_PART)}>See {count(answer.left, "item")} in no part</ButtonLink>}
               <Button disabled={busy || working} onClick={() => void correct("find")}>
@@ -148,6 +171,7 @@ export default function PartsPage() {
         <PartDialog
           key={shown.id}
           part={shown}
+          mapOf={answer.on && answer.places ? id : undefined}
           others={named.filter((p) => p !== shown)}
           busy={busy}
           grid={gridOf(shown.id)}
@@ -174,13 +198,18 @@ function Suggestion({ part, names, busy, onName, onRemove }: { part: TripPart; n
         <Shots part={part} />
       </div>
       <p className="small">
-        {when(part)} <span className="muted">{count(part.count, "item")}</span>
+        {when(part)}{" "}
+        <span className="muted">
+          {count(part.count, "item")}
+          {part.near && `, near ${part.near}`}
+        </span>
       </p>
+      {WHY[part.why] && <p className="muted small">{WHY[part.why]}</p>}
       <div className={styles.name}>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Place or activity" aria-label={`Name for ${when(part)}`} maxLength={80} autoComplete="off" list={`names-${part.id}`} />
         {/* Choosing a name that's already there joins the two. */}
         <datalist id={`names-${part.id}`}>
-          {names.map((n) => (
+          {[...new Set([...(part.near ? [part.near] : []), ...names])].map((n) => (
             <option key={n} value={n} />
           ))}
         </datalist>
@@ -195,9 +224,19 @@ function Suggestion({ part, names, busy, onName, onRemove }: { part: TripPart; n
   );
 }
 
-type DialogProps = { part: TripPart; others: TripPart[]; trip: string; busy: boolean; grid: string; correct: (action: "name" | "merge" | "remove", data: object) => Promise<unknown>; onClose: () => void };
+/** How many photos of a part know where they were, so the map isn't taken for more than it is. */
+const placesOf = ({ own = 0, lent = 0, none = 0 }: MapAnswer) =>
+  [
+    own ? `${count(own, "item says", "items say")} where ${own === 1 ? "it was" : "they were"} taken.` : "None of these say where they were taken.",
+    lent && `${count(lent, "item has", "items have")} the place of another from around the same time, marked with a ring.`,
+    none && `${count(none, "item isn't", "items aren't")} on the map, because nothing says where.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
-function PartDialog({ part, others, trip, busy, grid, correct, onClose }: DialogProps) {
+type DialogProps = { part: TripPart; /** The trip, when it can be shown on a map. */ mapOf?: number; others: TripPart[]; trip: string; busy: boolean; grid: string; correct: (action: "name" | "merge" | "remove", data: object) => Promise<unknown>; onClose: () => void };
+
+function PartDialog({ part, mapOf, others, trip, busy, grid, correct, onClose }: DialogProps) {
   const [name, setName] = useState(part.name);
   const [removing, setRemoving] = useState(false);
   const album = part.album ? " Its album in Google Photos stays there until you delete it, because an app can't." : "";
@@ -214,6 +253,11 @@ function PartDialog({ part, others, trip, busy, grid, correct, onClose }: Dialog
       <p className="muted small">
         {when(part)}, {count(part.count, "item")}
       </p>
+      {mapOf && (
+        <TripMap trip={mapOf} ask={`part=${part.id}`} label={`Map of ${part.name}`} pin={(p) => <Dot pin={p} />}>
+          {(answer) => <p className="muted small">{placesOf(answer)}</p>}
+        </TripMap>
+      )}
       <form
         className={styles.name}
         onSubmit={(e) => {
