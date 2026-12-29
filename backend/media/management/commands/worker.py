@@ -1,3 +1,4 @@
+import errno
 import time
 import traceback
 
@@ -119,8 +120,14 @@ class Command(BaseCommand):
     def handle(self, once=False, **options):
         helper.build()
         recover()
+        # Only the first time after an update, for photos from before there were colors.
+        colors = True
         while True:
             job = next_job() or sources.get(Source.PHONE).queue()
+            if not job and colors:
+                # A few at a time, so a new task never waits long.
+                colors = analysis.add_colors()
+                continue
             if not job:
                 if once:
                     return
@@ -139,4 +146,5 @@ class Command(BaseCommand):
                 end(job, state=Job.FAILED, error=str(e))
             except Exception as e:
                 traceback.print_exc()
-                end(job, state=Job.FAILED, error=f"Unexpected problem: {e}")
+                full = isinstance(e, OSError) and e.errno == errno.ENOSPC
+                end(job, state=Job.FAILED, error="The disk is full. Free some space, then try again." if full else f"Unexpected problem: {e}")

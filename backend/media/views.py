@@ -5,7 +5,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
+from django.db.models import Case, Count, F, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
@@ -141,15 +141,25 @@ def trips(request):
         if files.same(name) in map(files.same, Trip.objects.values_list("name", flat=True)) or files.photo_dir(Trip(name=name)).exists():
             raise UserError("A trip with that name already exists")
         return {"id": Trip.objects.create(name=name).id}
-    # Someone's own favorites come first, and photos they said no to only when there's nothing else.
-    mine = Vote.objects.filter(person=request.person, media=OuterRef("pk")).values("choice")[:1]
+    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None))).order_by("-id")
+    shown = covers(request.person, rows)
+    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at),
+                       "cover": view_json(shown[t.id]) if t.id in shown else None} for t in rows]}
+
+
+def covers(person, some):
+    """The photo that stands for each of these trips, as one person sees it."""
+    # Their own favorites come first, and photos they said no to only when there's nothing else.
+    mine = Vote.objects.filter(person=person, media=OuterRef("pk")).values("choice")[:1]
     liking = Case(*[When(own=c, then=Value(n)) for n, c in enumerate((Vote.SHARE, Vote.ALBUM, None, Vote.MAYBE, Vote.REJECT)) if c],
                   default=Value(2), output_field=IntegerField())
+    # A cover is wide, and a tall photo would lose most of itself.
+    tall = Q(orientation__lt=5, height__gt=F("width")) | Q(orientation__gte=5, width__gt=F("height"))
     best = (Media.objects.filter(trip=OuterRef("pk"), still=None, analyzed=True, error="").exclude(state=Media.TRASHED)
-            .annotate(own=Subquery(mine), liking=liking).order_by("liking", "kind", "taken_at", "id"))
-    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None)), cover=Subquery(best.values("id")[:1]),
-                                 cover_v=Subquery(best.values("version")[:1])).order_by("-id")
-    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "cover": t.cover, "cover_v": t.cover_v or 0, "finished": bool(t.finished_at)} for t in rows]}
+            .annotate(own=Subquery(mine), liking=liking, tall=tall).order_by("liking", "kind", "tall", "taken_at", "id"))
+    chosen = dict(some.annotate(cover=Subquery(best.values("id")[:1])).values_list("id", "cover"))
+    found = Media.objects.defer("fingerprint").in_bulk([c for c in chosen.values() if c])
+    return {i: found[c] for i, c in chosen.items() if c in found}
 
 
 @api("GET")
@@ -159,7 +169,9 @@ def trip(request, trip_id):
     # Errors and problems can name folders on the Mac, so only the owner sees them.
     jobs = [{"id": j.id, "kind": j.kind, "state": j.state, "done": j.done, "total": j.total, "message": j.message if owner else "",
              "error": j.error if owner or not j.error else "Something went wrong on the Mac", "result": j.result if owner else {}} for j in t.jobs.order_by("-id")[:12]]
+    cover = covers(request.person, Trip.objects.filter(id=t.id)).get(t.id)
     return {"id": t.id, "name": t.name, "mode": t.mode, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
+            "color": cover.color or None if cover else None,
             "parts": [{"id": i, "name": name} for i, name in splitting.named(t).items()],
             "look": {"id": t.lut_id, "strength": t.lut_strength} if owner else None,
             # Only once there's an album, because the first upload makes them all.
@@ -193,7 +205,7 @@ def view_json(m):
     return {"id": m.id, "v": m.version, "w": w, "h": h, "o": m.orientation, "face": m.faces[0] if m.faces else m.focus or None,
             "guessed": m.orientation_source in ("guessed", "likely"), "unsure": m.orientation_source == "guessed", "frame": m.frame,
             # Measured on the photo itself, so it says nothing about a frame.
-            "soft": m.soft and m.frame is None, "faces": len(m.faces)}
+            "soft": m.soft and m.frame is None, "faces": len(m.faces), "color": m.color or None}
 
 
 def list_json(trip, person, media):
@@ -207,7 +219,9 @@ def list_json(trip, person, media):
         if m.id not in known:
             continue
         items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
-                      "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
+                      "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.",
+                      # A photo in Rejects gives away the owner's No, so it says so only where that shows too.
+                      "state": m.state if owner or trip.mode == Trip.SPLIT or known[m.id]["votes"] else Media.ACTIVE,
                       "place": m.latitude is not None, "source": m.source_id, "part": m.part_id if m.part_id in parts else None, "who": inside.get(m.id, []), **known[m.id],
                       "look": looks.as_json(m) if owner else None, "log": looks.log_of(m), "made": None if made is None else was(made, m)})
     return items

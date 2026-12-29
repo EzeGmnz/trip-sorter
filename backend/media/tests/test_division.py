@@ -164,6 +164,24 @@ class DivisionTest(SorterTest):
         self.assertEqual([Path(p).name for p in finish.undo_last(self.trip)["kept_edited"]], ["00 Other photos.jpg"])
         self.assertEqual(self.tree(), {"02 Other photos": ["00 Other photos.jpg", "notes.txt"]})
 
+    def test_undo_finds_a_title_picture_that_was_moved(self):
+        self.finish("days")
+        (self.album / "01 Friday 1 May/00 Friday 1 May.jpg").rename(self.album / "02 Saturday 2 May/00 Friday 1 May.jpg")
+        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertEqual(self.tree(), {})
+
+    def test_a_photo_where_a_title_picture_was_is_a_photo(self):
+        """The disk ignores capitals, so a part that was called "sintra" had its title where a photo called "00 Sintra" goes now."""
+        self.split(sintra=[1])
+        self.finish("parts")
+        self.assertTrue((self.album / "01 sintra/00 sintra.jpg").exists())
+        self.trip.parts.update(name="Sintra")
+        Media.objects.filter(filename="DSC_0001.NEF").update(filename="00 Sintra.NEF")
+        self.finish("parts")
+        photos, cards = finish.album_files(self.trip)
+        self.assertIn("00 Sintra.jpg", [p.name for p in photos])
+        self.assertEqual((len(photos), cards[0][1].name), (5, "000 Sintra.jpg"))
+
     def test_a_folder_the_owner_made_is_never_removed(self):
         self.album.mkdir(parents=True)
         (self.album / "01 Friday 1 May").mkdir()

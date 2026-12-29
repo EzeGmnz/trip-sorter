@@ -25,9 +25,11 @@ type Props = {
   atRest: boolean;
   onClear: () => void;
   onClose: () => void;
+  /** More to set, like how large the photos are. */
+  children?: ReactNode;
 };
 
-export function FilterPanel({ items, filter, viewer, split, sources, people, parts, found, change, atRest, onClear, onClose }: Props) {
+export function FilterPanel({ items, filter, viewer, split, sources, people, parts, found, change, atRest, onClear, onClose, children }: Props) {
   const counts = useMemo(() => facetCounts(items, filter, viewer), [items, filter, viewer]);
   const days = useMemo(() => [...counts.day.keys()].filter(Boolean).sort(), [counts]);
 
@@ -80,6 +82,7 @@ export function FilterPanel({ items, filter, viewer, split, sources, people, par
             </label>
           ))}
         </Facet>
+        {children}
       </div>
       <footer className={styles.footer}>
         <Button kind="text" onClick={onClear} disabled={atRest}>
@@ -93,7 +96,7 @@ export function FilterPanel({ items, filter, viewer, split, sources, people, par
   );
 }
 
-const Facet = ({ name, about, children }: { name: string; about?: string; children: ReactNode }) => (
+export const Facet = ({ name, about, children }: { name: string; about?: string; children: ReactNode }) => (
   <fieldset className={styles.facet}>
     <legend>{name}</legend>
     <div>{children}</div>

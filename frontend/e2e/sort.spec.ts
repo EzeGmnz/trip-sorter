@@ -449,8 +449,11 @@ test("the end says what to do next", async ({ page, mac }) => {
   mac.items.forEach((m) => mac.change(m.id, { votes: { 1: m.id === 1 ? "maybe" : "album" } }));
   await page.goto("/trips/1/sort");
   await expect(page.getByRole("heading", { name: "All sorted" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Compare the ones you weren't sure about (1)" })).toBeVisible();
+  await expect(page.getByText("You're keeping 5 of 6.")).toBeVisible();
+  // The next step is the first and largest, and the choices don't stay behind with nothing to choose for.
+  await expect(page.getByRole("main").getByRole("link").filter({ hasNotText: /^$/ }).first()).toHaveAccessibleName("Compare the not sure ones 1");
   await expect(page.getByRole("link", { name: "Finish the trip" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Your choice" })).toHaveCount(0);
 });
 
 test("the strip goes to another part of the trip", async ({ page, mac }) => {
@@ -540,9 +543,9 @@ test("a photo turns on screen at once, and quick presses add up", async ({ page,
   for (const button of [right, left]) {
     const box = (await button.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(48);
-    // Well clear of the choices, which are below, or beside it on a Mac.
+    // Well clear of the choices, which are below, or above it on a Mac.
     const choices = (await page.getByRole("group", { name: "Your choice" }).boundingBox())!;
-    expect(Math.max(choices.y - box.y - box.height, choices.x - box.x - box.width)).toBeGreaterThanOrEqual(40);
+    expect(Math.max(choices.y - box.y - box.height, box.y - choices.y - choices.height)).toBeGreaterThanOrEqual(40);
   }
   for (const button of [right, right, right, left]) await button.click();
   // The Mac hasn't answered any of them.

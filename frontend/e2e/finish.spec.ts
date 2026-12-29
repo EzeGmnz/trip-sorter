@@ -90,6 +90,28 @@ test("freeing the camera takes a check and three separate confirmations", async 
   ]);
 });
 
+test("freeing the camera says when Google only has copies with other colors", async ({ page, mac }) => {
+  mac.space.album_verified = true;
+  mac.trip.finished = true;
+  mac.change(1, { made: ["share", 1, null, "k1:100"] });
+  mac.change(2, { made: ["album", 1, null, ""] });
+  // Not in the album, so it isn't in Google either.
+  mac.change(3, { made: ["reject", 1, null, "k1:100"] });
+  await page.goto("/trips/1/finish");
+  const said = "1 copy has a look, so Google Photos has it with changed colors. Its original is only on this Mac.";
+  await expect(page.getByText(said)).toBeVisible();
+  await page.getByRole("button", { name: "Check the camera or card" }).click();
+  await page.getByRole("button", { name: "Delete from camera or card" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByText("Step 2 of 3")).toBeVisible();
+  await expect(dialog.getByText(said)).toBeVisible();
+  mac.change(1, { made: ["share", 1, null, ""] });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeEnabled();
+  await expect(page.getByText("has a look")).toBeHidden();
+});
+
 test("only the owner can finish", async ({ page, mac }) => {
   mac.me = { id: 2, name: "Alex", role: "voter" };
   await page.goto("/trips/1");
@@ -116,7 +138,10 @@ test("the camera steps say plainly when rejects are only in the Trash", async ({
 test("Google Photos: set up once, sign in, upload and confirm", async ({ page, mac }) => {
   await page.goto("/trips/1/finish");
   await expect(page.getByRole("button", { name: "Finish trip" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Google Photos" })).toBeHidden();
+  // The step is there to see, with nothing to press before there are folders.
+  await expect(page.getByRole("heading", { name: "Upload to Google Photos" })).toBeVisible();
+  await expect(page.getByText("Once the folders are made.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Upload|Sign in|Choose the/ })).toHaveCount(0);
   mac.trip.finished = true;
   await page.reload();
   await expect(page.getByText("Trip Sorter can only see albums it made itself")).toBeVisible();
@@ -189,8 +214,10 @@ test("the album can be divided by part or by day", async ({ page, mac }) => {
   await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
   expect(mac.sent("trips/1/finish")).toEqual([{ by: "days" }]);
 
-  // It's remembered, and changing it takes another finish.
+  // It's remembered, and changing it takes another finish. Until then it's folded away.
   await page.reload();
+  await expect(ways).toBeHidden();
+  await page.getByText("How the album is divided").click();
   await expect(ways.getByRole("button", { name: "By day" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Finish again to divide the album this way")).toBeHidden();
   await ways.getByRole("button", { name: "Not divided" }).click();

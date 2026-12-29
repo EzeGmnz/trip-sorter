@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { byDay, byTime, changedSince, countChoices, finishPlan, groupsOf, highlights, reuseItems, sharpest, swipesSaved, withChange } from "@/lib/media";
+import { byDay, byTime, changedSince, countChoices, coverOf, finishPlan, groupsOf, highlights, reuseItems, sharpest, spread, swipesSaved, withChange } from "@/lib/media";
 import type { Source } from "@/lib/api";
+import { keepInView } from "@/lib/picture";
 import { make } from "./make";
 
 const ME = 1;
@@ -159,4 +160,44 @@ describe("folders that are out of date", () => {
       ),
     ).toEqual([]);
   });
+});
+
+describe("the photo that stands for a trip or a place", () => {
+  const tall = { w: 3000, h: 4000 };
+
+  it("is one of the shape it's shown in, among those liked the most", () => {
+    const items = [make(1, { ...tall, votes: { 1: "share" } }), make(2, { votes: { 1: "share" } }), make(3, { votes: { 1: "album" } }), make(4, tall)];
+    expect(coverOf(items, ME)?.id).toBe(2);
+    expect(coverOf(items, ME, true)?.id).toBe(1);
+    // Being liked matters more than its shape.
+    expect(coverOf([items[0], items[2]], ME)?.id).toBe(1);
+  });
+
+  it("is never one that was rejected while there's another, and there's always one", () => {
+    expect(coverOf([make(1, { votes: { 1: "reject" } }), make(2, tall)], ME)?.id).toBe(2);
+    expect(coverOf([make(1, { votes: { 1: "reject" } })], ME)?.id).toBe(1);
+    expect(coverOf([], ME)).toBeUndefined();
+  });
+
+  it("is cut around the face or the subject", () => {
+    expect(keepInView(make(1, { face: [0.6, 0.1, 0.2, 0.2] }))).toBe("80% 5%");
+    expect(keepInView(make(1, { face: [0.9, 0.4, 0.1, 0.2] }))).toBe("100% 50%");
+    expect(keepInView(make(1))).toBeUndefined();
+  });
+
+  it("shows the whole face wherever it is, also in a space that only fits a third of the photo", () => {
+    for (const shown of [1 / 3, 0.4, 0.5, 0.75])
+      for (let left = 0; left <= 0.8; left += 0.05) {
+        const at = parseInt(keepInView(make(1, { face: [left, 0.4, 0.2, 0.2] }))!) / 100;
+        const from = at * (1 - shown);
+        expect(left, `${left} in ${shown}`).toBeGreaterThanOrEqual(from - 0.01);
+        expect(left + 0.2, `${left} in ${shown}`).toBeLessThanOrEqual(from + shown + 0.01);
+      }
+  });
+});
+
+it("spreads photos so the first few come from all over, and loses none", () => {
+  const all = Array.from({ length: 16 }, (_, i) => i);
+  expect(spread(all).slice(0, 4)).toEqual([0, 8, 4, 12]);
+  expect([...spread(all)].sort((a, b) => a - b)).toEqual(all);
 });

@@ -244,11 +244,13 @@ def divisions(trip):
 
 def made_in_album(trip):
     """Every file the app ever put in Album, as {path: the section it's the title picture of, or None for a photo}."""
-    out, album = {}, same(files.photo_dir(trip) / "Album") + "/"
+    out, seen, album = {}, set(), same(files.photo_dir(trip) / "Album") + "/"
     for details in finishes(trip).values_list("details", flat=True):
         for path, key in [(c["path"], c.get("title")) for c in details["created"]] + [(new, key) for _, new, key in details.get("carried", [])]:
-            if same(path).startswith(album):
-                out.setdefault(path, key)
+            # The latest finish counts, because a photo can be where a title picture was before. Also when only the capitals differ.
+            if same(path).startswith(album) and same(path) not in seen:
+                seen.add(same(path))
+                out[path] = key
     return out
 
 
@@ -306,10 +308,13 @@ def album_files(trip):
 
 
 def tidy(trip):
-    """Remove folders the app made for sections once nothing of the owner's is in them."""
+    """Remove what an interruption left half made, which can be a whole video, and folders for sections once nothing of the owner's is in them."""
+    base, unfinished = files.photo_dir(trip), (MAKING, f".{MAKING}")
+    for p in (p for folder in ("Album", "Share/Feed", "Share/Stories") for p in listed(base / folder) if p.name.startswith(unfinished)):
+        p.unlink()
     for folder in map(Path, section_folders(trip)):
         left = list(folder.iterdir()) if folder.is_dir() else [folder]
-        if all(p.name == ".DS_Store" or p.name.startswith((MAKING, f".{MAKING}")) for p in left):
+        if all(p.name == ".DS_Store" or p.name.startswith(unfinished) for p in left):
             for p in left:
                 p.unlink()
             folder.rmdir()
@@ -328,7 +333,9 @@ def finish(trip, progress, by=None):
         raise UserError("Nothing is marked for the album yet")
     # One that an interrupted finish was moving to Rejects is still there, and comes back below.
     last = finishes(trip).filter(undone_at=None).first()
-    moving = {old: new for entry in (last.details["moves"] if last else []) for old, new in entry["files"]}
+    entries = last.details["moves"] if last else []
+    # And one that an interrupted undo was moving is already back.
+    moving = {**{old: new for e in entries for old, new in e["files"]}, **{new: e.get("back", {}).get(new, old) for e in entries for old, new in e["files"]}}
     missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists() and not Path(moving.get(x.path, x.path)).exists()]
     if missing:
         raise UserError(f"{len(missing)} originals aren't available, starting with {missing[0]}. Reconnect the drive and try again.")
@@ -557,11 +564,15 @@ def undo_last(trip, aside=None):
             if Path(new).exists():
                 target = Path(old) if not Path(old).exists() else files.free_path(Path(old).parent, Path(old).name)
                 target.parent.mkdir(parents=True, exist_ok=True)
+                if str(target) != old:
+                    # A newer photo has its old name by now. Written down before it happens, like every move.
+                    entry.setdefault("back", {})[new] = str(target)
+                    action.save()
                 os.rename(new, target)
                 back[new] = str(target)
-            elif Path(old).exists() and same(old) not in map(same, trip.paths(but=m.id)):
-                # An interrupted undo already moved it. A newer photo can have its old name by now, and keeps its file.
-                back[new] = old
+            elif Path(there := entry.get("back", {}).get(new, old)).exists() and same(there) not in map(same, trip.paths(but=m.id)):
+                # An interrupted undo already moved it.
+                back[new] = there
         m.path, m.companions, m.state = back.get(m.path, m.path), [back.get(c, c) for c in m.companions], Media.ACTIVE
         m.save(update_fields=["path", "companions", "state"])
     for c in action.details["created"]:
@@ -576,14 +587,14 @@ def undo_last(trip, aside=None):
                     p.unlink()
             else:
                 kept.append(str(p))
-        elif c.get("title") is None and p.is_relative_to(album):
+        elif p.is_relative_to(album):
             # Put in another section by hand. Unless it was edited too, it's still the app's.
             if moves is None:
                 moves = [q for folder in [album, *section_folders(trip)] for q in listed(folder)]
             for moved in (q for q in moves if q.name == p.name and q.exists()):
                 if files.hash_file(moved) == c["sha256"]:
                     moved.unlink()
-                else:
+                elif c.get("title") is None:
                     kept.append(str(moved))
     tidy(trip)
     action.undone_at = datetime.now()

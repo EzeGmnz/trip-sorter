@@ -119,22 +119,28 @@ def matches(source, items, tick):
             if p.exists() and p.resolve().is_relative_to(root) and files.hash_file(p) == m.sha256 and on_mac(m):
                 good.append(m)
         return good
-    temp, by_key = settings.DATA_DIR / "check", {m.origin: m for m in items}
+    # A camera can use a name again, so several photos may have had the same one. Only the one that's there now matches.
+    temp, by_key, found = settings.DATA_DIR / "check", {}, {}
+    for m in items:
+        by_key.setdefault(m.origin, []).append(m)
     shutil.rmtree(temp, ignore_errors=True)
     temp.mkdir(parents=True)
     try:
         for out in helper.stream("camera-check", source.location, temp, lines=map(camera_line, items)):
-            m = by_key.get(out.get("key"))
-            if not m:
+            named = by_key.get(out.get("key"))
+            if not named:
                 continue
-            tick(m)
+            tick(named[0])
             if "path" in out:
-                if files.hash_file(out["path"]) == m.sha256 and on_mac(m):
-                    good.append(m)
+                sha = files.hash_file(out["path"])
+                found.setdefault(out["key"], []).append(next((m for m in named if m.sha256 == sha and on_mac(m)), None))
                 Path(out["path"]).unlink(missing_ok=True)
+            else:
+                found.setdefault(out["key"], []).append(None)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
-    return good
+    # The camera deletes by name, so with two files of one name, as on two cards, both would go.
+    return [m for here in found.values() if len(here) == 1 for m in here if m]
 
 
 def by_source(items):

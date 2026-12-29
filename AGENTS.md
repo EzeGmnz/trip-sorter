@@ -32,7 +32,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
-  - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when it changes.
+  - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when its contents change.
 - `frontend/` - Next.js. Shared controls are in `components/ui.tsx`. Serves phones on port 3000 and passes `/api` and `/files` to Django.
   Read `frontend/AGENTS.md` first: this Next.js version differs from older ones.
 - `mcp-server/` - the MCP server for AI assistants, a project of its own. It only passes questions on to the backend, on this Mac.
@@ -70,22 +70,30 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 
 ## Design
 
-The photo has the whole screen and the controls float over it on glass. The photos carry the color, so the interface stays
-neutral. One accent marks selection and focus. Spacing is on a 4 px grid. The contact strip is the one signature detail.
-No gradients, glows, badges or decorative icons. Text is short, plain and in sentence case. Based on the "unslop" skill by
-Damir Sokolovsky (@heydamir, CC BY 4.0).
+The app looks like the trip. Backgrounds take their color from the photo or the place they're about, controls are solid, and names of places and
+large numbers are set in Avenir Next Condensed, which every iPhone and Mac has. The strip is the one signature detail: a tick for each photo in
+its own color, as high as what was chosen. No gradients, glows, blur, badges or decorative icons. Text is short, plain and in sentence case.
+Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
 
-- Glass (`.glass` in `globals.css`) is only for what floats over photos: round buttons, the choices, tabs and the way around.
-  Text and icons on it are white, never `--muted` or a choice's color: white on a 60% tint is 4.75:1 over a pure white photo,
-  and colors aren't enough. Blur doesn't help with that, so don't lower the tint. Lists, sheets and dialogs that are read stay
-  solid. Reduced transparency and higher contrast make all of it solid. Never put glass on glass.
+- Put `data-tone` and `style={toneStyle(photo.color)}` on an area, and everything in it follows: `--background`, `--surface`, `--raised`, `--hover`
+  and `--band`, darkest first, with `--muted` and `--soft` for text. Never write a gray or a tint by hand. White, `--muted` and `--soft` can be read on
+  all of them at 4.5:1 or more whatever the photo is, because `lib/color.ts` darkens a surface until they can, and `tests/color.test.ts` tries every
+  hue at its extremes. Gray, foggy and unknown photos get neutral grays. Someone who asked for more contrast gets black and white.
+- A place has the color of the photo that stands for it (`coverOf`), in the trip, the grid and Parts. A page of a trip has the color of its cover.
+- No is red, Not sure gray, Share yellow and Album green, always with dark text and its own icon. The four are filled with their colors, and once
+  one is chosen only that one keeps its color. On a Mac they stay dark until then, so no bright color sits next to the photo being judged.
+- In Sort on a phone each choice is where its swipe goes, with Undo right above No. On a Mac they stand at the side, so a wide photo gets all of
+  the rest. `useBeside` and the style sheets ask for that the same way. Turning is at least 40 px away from choosing.
 - In Sort a tall photo fills a phone's screen, and one button shows it whole. That choice stays on the device (`lib/fit.ts`). A wide
   photo always shows whole. `lib/zoom.ts` knows the room the controls take, so zooming starts from what's on screen.
+- White is for the one thing to do next, and `nextSteps` in `lib/next.ts` says what that is. The trip page and the end of sorting both ask it.
 - Design for a phone in portrait first, then the Mac. Everything that's pressed is at least 44 px, and 48 px or more for
-  what's used while sorting.
-- Away from photos, controls and groups of rows are filled surfaces (`--surface`, `--raised`), not outlines. White is for the one main action
-  on a screen. A choice that was made is filled with its color.
-- Use the parts in `components/ui.tsx`, `Dialog` and `TurnButtons` instead of styling a button, switch, sheet or message again.
+  what's used while sorting. What's used most is nearest to a thumb.
+- Everything is a filled surface, not an outline. What's over a photo has `.over` or `.chip`, and is always solid. One accent marks focus and what's
+  selected. Spacing is on a 4 px grid, with 3 px between photos.
+- Every page has the same header from `Page`. Use the parts in `components/ui.tsx`, `Dialog`, `Stop` and `TurnButtons` instead of styling a button,
+  switch, sheet, step or message again.
+- Photos show whole, in rows of one height (`shapeOf`). Where one has to be cut, `keepInView` keeps the face or the subject.
 - Movement explains where something went: a card leaves the way it was thrown and undo brings it back from there, and the shot
   that's kept stays while the next comes in. It never delays input. Whatever is next takes presses at once.
 - On photos, animate only transform and opacity. Values that follow a finger live in Motion values or `LiveView`, never in
@@ -131,6 +139,12 @@ Use throwaway data while developing, never the real library:
 - An assistant may stop an import, but never carries on with a phone's that was stopped.
 - An assistant's votes are only advice. `choices.reviewers()` is everyone whose choice can count: use it, not `Person.objects`, to count or list people.
 - The MCP Python SDK is version 2 (`MCPServer`, not `FastMCP`). Read its current documentation: most examples elsewhere are for version 1.
+- Two photos must never share a file, because one of them can go to the Trash. `Trip.paths()` lists every file in use: check it before giving a photo a
+  file that's already there. Compare paths and names with `files.same`, because the disk ignores capitals and how accents are written.
+- A card or USB camera can use a name again after it's formatted, and many cameras make every RAW the same size. So `importer.py` only passes over a file
+  when its time is the same too, and otherwise compares its contents. On a USB camera this hasn't been tried with a real one.
+- Every name in `Album` has to be its own (`finish.output_names`), or the second photo passes for an edited version of the first and is left out without a word.
+- Inside an import, `stop.after()` is for something short that comes after a file has its real name, like the JPEG of a RAW.
 - To add a source, write a `Kind` in `media/sources/`, or a `Cloud` if someone signs in to it. It only finds files and hands them over.
   `SOURCES.md` says what each service allows and which to build next.
 - Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real
@@ -270,5 +284,10 @@ Use throwaway data while developing, never the real library:
 - One filter model (`frontend/lib/filter.ts`) drives both Sort and Grid, and lives in the page address. A photo that
   was just turned is held in "Rotation to check" until the filter changes, so it can be turned again.
 - Image URLs are cached forever. Change `Media.version` whenever a preview changes.
+- `Media.color` is what a photo is remembered by: [lightness, strength, hue] in OKLCH. `analysis.main_color` works it out from the thumbnail while that's
+  in memory, in under 1 ms, and never touches an original. It takes the hue most of the color belongs to, because the average of a sea and a
+  sunset is gray. It's nothing until it's known and `[]` if there's no preview to see it in. Photos from before there were colors get theirs from their
+  thumbnails (`analysis.add_colors`) while the worker has nothing else to do.
+- `choices.left` counts what's left for one person in the list of trips, the same way as `decision` and `countChoices` do in the browser.
 - Similarity and blur limits at the top of `analysis.py` were tuned on real trips. Check them on real photos after
   changing them, not only against tests.

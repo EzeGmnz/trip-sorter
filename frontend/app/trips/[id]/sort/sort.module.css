@@ -5,10 +5,22 @@
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
-  background: var(--stage);
+  background: var(--surface);
+  color: var(--text);
 }
 
-/* The photo has the whole screen. Everything else floats over it. */
+/* What's over the photo is one step darker than what's around it, so it stands out on both. */
+.screen :global(.over),
+.screen :global(.chip),
+.where {
+  background: var(--background);
+}
+
+.bottom > [role="group"] {
+  --key: var(--background);
+}
+
+/* The photo has the whole screen. The controls stand on top, solid. */
 .stage {
   position: absolute;
   inset: 0 var(--panel) var(--sheet) 0;
@@ -21,6 +33,19 @@
   overflow-y: auto;
   justify-content: safe center;
   touch-action: pan-y;
+}
+
+/* What a drag leads to also shows around the photo. */
+.wash {
+  position: absolute;
+  inset: 0;
+  background: var(--choice, transparent);
+  opacity: 0;
+  transition: opacity 90ms var(--ease);
+}
+
+.wash[data-choice] {
+  opacity: 0.4;
 }
 
 .top {
@@ -37,54 +62,71 @@
 }
 
 .top > *,
-.under button,
-.under a {
+.controls button,
+.controls a {
   pointer-events: auto;
 }
 
-.progress {
+/* Where this is in the trip. */
+.where {
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-content: center;
-  gap: 4px 0;
+  gap: 3px 0;
   min-width: 0;
   max-width: 480px;
-  min-height: 48px;
-  padding: 6px 18px 8px;
-  border-radius: 24px;
-  font-size: 13px;
+  height: 48px;
+  padding: 0 14px;
+  border-radius: var(--round);
+  font-size: 14px;
   line-height: 18px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .said {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  justify-content: space-between;
   gap: 0 8px;
   min-width: 0;
 }
 
 .said > p {
-  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.said > .summary {
-  flex: 0 1 auto;
-  min-width: 0;
+.said > p:nth-child(2) {
+  flex: none;
+  color: var(--soft);
+  font-weight: 500;
 }
 
-.progress > :global(.icon) {
-  margin: -13px -14px -13px 0;
+.said > :global(.save-status):not(:empty) {
+  flex: none;
+}
+
+/* Being told that something isn't saved matters more than how many there are. */
+.said:has(:global(.save-status):not(:empty)) > p:nth-child(2) {
+  display: none;
+}
+
+.where:not(:has(p)) {
+  visibility: hidden;
+}
+
+/* Beside the strip, not over it, because each has to be easy to hit. */
+.where > :global(.icon) {
+  z-index: 6;
+  grid-row: 1 / 3;
+  grid-column: 2;
+  margin: -4px -14px -4px 4px;
 }
 
 .strip {
-  grid-column: 1 / -1;
-  height: 12px;
+  grid-column: 1;
+  height: 16px;
 }
 
 .hint {
@@ -97,17 +139,17 @@
   gap: 8px;
   max-width: calc(100% - 32px);
   padding: 12px 20px 12px 16px;
-  border-radius: 24px;
-  background: var(--choice, var(--text));
+  border-radius: var(--round);
+  background: var(--choice, #ffffff);
   color: var(--on-light);
-  font-size: 17px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 700;
   white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
 }
 
-.under {
+.controls {
   position: absolute;
   z-index: 5;
   right: var(--panel);
@@ -117,35 +159,14 @@
   gap: 8px;
   max-width: 584px;
   margin: 0 auto;
+  padding: 0 calc(12px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(12px + var(--safe-left));
   pointer-events: none;
-}
-
-/* Keeps its room when it's empty, so nobody reaching for a turn presses a choice. */
-.info {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 12px;
-}
-
-.info > * {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 16px;
-  border-radius: 22px;
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  text-decoration: none;
 }
 
 .tools {
   display: flex;
   gap: 8px;
-  padding: 0 calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
+  min-height: 48px;
 }
 
 .tools > span {
@@ -153,68 +174,254 @@
 }
 
 .bottom {
-  padding: 0 calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
+  display: grid;
+  gap: 8px;
 }
 
-.bottom > * {
-  pointer-events: auto;
+/* Undo is always in the same place, right above the choices. */
+.back {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
 
-/* On a Mac there's room beside the choices, so nothing but a note is over the photo. */
-@media (min-width: 1320px) {
-  .tools {
-    position: fixed;
-    right: var(--panel);
-    bottom: calc(12px + var(--safe-bottom));
-    left: 0;
-  }
-
-  .info {
-    min-height: 0;
-  }
+.undo {
+  flex: none;
 }
 
-@media (min-width: 1000px) {
-  .screen:not([data-panel]) .tools {
-    position: fixed;
-    right: 0;
-    bottom: calc(12px + var(--safe-bottom));
-    left: 0;
-  }
+.undo:disabled {
+  color: rgb(255 255 255 / 0.5);
+  cursor: default;
+}
 
-  .screen:not([data-panel]) .info {
-    min-height: 0;
-  }
+.notes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.notes > * {
+  flex: none;
+  max-width: 100%;
+}
+
+/* The end of a trip's sorting: the photos that stay, and what's next where the choices were. */
+.end {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.end .kept {
+  flex: 1 1 0;
+  min-height: 160px;
+}
+
+.end > div {
+  display: grid;
+  gap: 8px;
+  padding: 20px calc(20px + var(--safe-right)) calc(84px + var(--safe-bottom)) calc(20px + var(--safe-left));
+}
+
+.end h2 {
+  font-size: clamp(48px, 17vw, 72px);
+  line-height: 0.92;
+}
+
+.end p {
+  color: var(--soft);
+}
+
+.steps {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 /* The filters cover these, and the photo gets the room above. */
 @media (max-width: 760px) and (orientation: portrait) {
-  .screen[data-panel] .under {
+  .screen[data-panel] .controls {
     display: none;
   }
 }
 
+/* A phone on its side: everything stands in a column beside the photo. */
 @media (orientation: landscape) and (max-height: 560px) {
   .top,
-  .under {
+  .controls {
     left: auto;
-    width: calc(280px + var(--safe-right));
+    width: calc(296px + var(--safe-right));
     margin: 0;
-    padding-left: 0;
+    padding-left: 8px;
   }
 
   .top {
-    padding-right: calc(8px + var(--safe-right));
+    flex-wrap: wrap;
+    padding-top: calc(8px + var(--safe-top));
   }
 
-  .tools,
-  .info,
+  /* On a line of its own, or there's no room for the name of the place. */
+  .where {
+    order: 1;
+    flex: 1 0 100%;
+  }
+
+  .top:has(~ .controls[data-done]) .where {
+    display: none;
+  }
+
+  .controls {
+    gap: 6px;
+    padding-bottom: calc(8px + var(--safe-bottom));
+  }
+
   .bottom {
-    padding-right: calc(8px + var(--safe-right));
-    padding-left: 0;
+    gap: 6px;
   }
 
-  .info {
+  .end {
+    flex-direction: row;
+    right: 0;
+  }
+
+  /* Between the two at the top, because it would cover the steps at the bottom. */
+  .controls[data-done] {
+    top: calc(8px + var(--safe-top));
+    right: calc(68px + var(--safe-right));
+    bottom: auto;
+    width: auto;
+    padding: 0;
+  }
+
+  .controls[data-done] .tools {
+    display: none;
+  }
+
+  .end > div {
+    flex: 1.4 1 0;
+    align-content: start;
+    height: fit-content;
+    padding-top: calc(64px + var(--safe-top));
+    padding-bottom: calc(20px + var(--safe-bottom));
+  }
+
+  .end .kept {
+    position: sticky;
+    top: 0;
+    height: 100%;
+  }
+}
+
+/* On a Mac the photo gets everything but a column at the side, and the strip runs below it. */
+@media (min-width: 900px) and (min-height: 561px) {
+  .top {
     justify-content: flex-start;
+  }
+
+  .where {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: none;
+  }
+
+  .said {
+    gap: 0 14px;
+  }
+
+  .strip {
+    position: fixed !important;
+    right: calc(112px + var(--panel));
+    bottom: 10px;
+    left: 12px;
+    width: auto;
+    height: 18px;
+  }
+
+  .filter {
+    margin: 0 20px 0 auto;
+  }
+
+  .notes {
+    justify-content: flex-start;
+  }
+
+  .controls {
+    top: 72px;
+    left: auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    width: 112px;
+    max-width: none;
+    margin: 0;
+    padding: 0 12px 12px;
+  }
+
+  .bottom {
+    flex: 0 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin: auto 0;
+  }
+
+  .undo {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    width: 100%;
+    min-height: 60px;
+    border-radius: 18px;
+  }
+
+  .tools {
+    order: 1;
+    flex: none;
+    margin-top: 44px;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tools > span {
+    display: none;
+  }
+
+  .tools > div {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .hint {
+    top: 84px;
+  }
+
+  .end {
+    flex-direction: row;
+  }
+
+  .end .kept {
+    --row: 170px;
+  }
+
+  .end > div {
+    flex: 0 0 440px;
+    align-content: center;
+    padding: 72px 40px 40px;
+  }
+
+  .top:has(~ .controls[data-done]) .strip {
+    display: none;
+  }
+
+  .controls[data-done] .bottom {
+    margin: 0 0 0 auto;
   }
 }

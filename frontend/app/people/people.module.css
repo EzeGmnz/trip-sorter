@@ -1,6 +1,41 @@
+.who {
+  display: grid;
+  gap: 12px;
+}
+
+.who ul {
+  display: grid;
+  gap: 3px;
+  overflow: hidden;
+  border-radius: var(--card);
+}
+
 .person {
+  display: flex;
   flex-wrap: wrap;
-  padding: 12px 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 18px 20px;
+  background: var(--surface);
+}
+
+.person strong {
+  font-size: 32px;
+  line-height: 34px;
+}
+
+.add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin-top: 40px;
+}
+
+.add label > span {
+  font-size: 30px;
+  line-height: 32px;
 }
 
 .invite {
@@ -11,7 +46,7 @@
 }
 
 .code {
-  font: 600 32px/40px ui-monospace, "SF Mono", Menlo, monospace;
+  font: 700 36px/44px ui-monospace, "SF Mono", Menlo, monospace;
   letter-spacing: 0.06em;
 }
 
@@ -19,4 +54,40 @@
   max-width: 100%;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+.assistants {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 40px;
+  padding: 18px 20px;
+  border-radius: var(--card);
+  background: var(--band);
+  text-decoration: none;
+}
+
+.assistants > span {
+  display: grid;
+  gap: 4px;
+}
+
+.assistants strong {
+  font-size: 30px;
+  line-height: 32px;
+}
+
+.assistants strong + span {
+  color: var(--soft);
+}
+
+.assistants svg {
+  flex: none;
+}
+
+@media (hover: hover) {
+  .assistants:hover {
+    background: var(--hover);
+  }
 }

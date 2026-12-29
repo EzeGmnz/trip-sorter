@@ -3,11 +3,12 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+from django.core.management import call_command
 from PIL import Image
 
 from media import analysis, files, finish
 from media.auth import UserError
-from media.models import Media, Source, Vote
+from media.models import Job, Media, Source, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 
@@ -171,6 +172,25 @@ class FinishTest(SorterTest):
         self.assertEqual(finish.finish(self.trip, quiet)["album"], 2)
         self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (2, []))
 
+    def test_an_undo_interrupted_while_giving_a_file_another_name(self):
+        """A newer photo took its old name while it was in Rejects."""
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        for again in (finish.undo_last, lambda trip: finish.finish(trip, quiet)):
+            finish.finish(self.trip, quiet)
+            old = Media.objects.get(state=Media.REJECTED)
+            write_nef(self.root / "later" / Path(old.path).name, old.id + 90)
+            self.bring_in(Source.FOLDER, self.root / "later")
+            with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                finish.undo_last(self.trip)
+            # The owner changes their mind too, so finishing needs it.
+            Vote.objects.filter(media=old).update(choice="album")
+            again(self.trip)
+            old.refresh_from_db()
+            self.assertEqual((files.hash_file(old.path), Path(old.path).parent.name), (old.sha256, "Originals"))
+            Vote.objects.filter(media=old).update(choice="reject")
+
     def save_until_dead(self, n):
         """A killed process never reaches its cleanup, so nothing is saved after the interruption."""
         real, before = finish.Action.save, []
@@ -223,6 +243,19 @@ class FinishTest(SorterTest):
         self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
         self.assertEqual([len(self.names(f)) for f in ("Originals", "Album", "Share/Feed")], [2, 2, 2])
 
+    def test_a_full_disk_is_said_in_words_and_nothing_is_lost(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        job = Job.objects.create(trip=self.trip, kind="finish")
+        with mock.patch("media.helper.build"), mock.patch("media.finish.save_jpeg", side_effect=OSError(28, "No space left on device")), \
+                mock.patch("media.finish.write_lists", side_effect=OSError(28, "No space left on device", "/a/b")):
+            call_command("worker", once=True)
+        job.refresh_from_db()
+        self.assertEqual((job.state, job.error), ("failed", "The disk is full. Free some space, then try again."))
+        for m in Media.objects.all():
+            self.assertEqual(files.hash_file(m.path), m.sha256)
+
     def test_nothing_chosen(self):
         self.photos(1)
         self.bring_in()
@@ -273,6 +306,18 @@ class FinishTest(SorterTest):
                 self.assertEqual(self.names("Album"), ["DSC_0000.jpg", "DSC_0001.jpg"])
         finish.finish(self.trip, progress)
         self.assertEqual(known[1:3], [{"DSC_0000.jpg"}, {"DSC_0000.jpg", "DSC_0001.jpg"}])
+
+    def test_what_was_half_made_goes_away(self):
+        self.photos(1)
+        self.bring_in()
+        self.vote(["share"])
+        finish.finish(self.trip, quiet)
+        # Closing the window while a video was being converted.
+        for folder in ("Album", "Share/Feed"):
+            for name in (finish.MAKING + ".mp4", f".{finish.MAKING}.part.mp4"):
+                (self.base / folder / name).write_bytes(b"half")
+        finish.undo_last(self.trip)
+        self.assertEqual(self.names("Album") + self.names("Share/Feed"), [])
 
     def test_an_edited_list_is_kept_when_finishing_again(self):
         self.photos(1)

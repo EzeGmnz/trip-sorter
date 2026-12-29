@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta
 from unittest import mock
 
-from media import auth, choices, files
-from media.models import Device, Group, Media, PairCode, Vote
+from media import auth, choices, files, finish
+from media.models import Device, Group, Media, PairCode, Person, Trip, Vote
 
-from .base import SorterTest
+from .base import SorterTest, quiet
 
 
 class ApiTest(SorterTest):
@@ -47,6 +47,16 @@ class ApiTest(SorterTest):
             self.assertEqual(self.post(url, {"confirm": True}).status_code, 403, url)
         for url in (f"{t}/space", "/api/people", "/api/connected"):
             self.assertEqual(self.client.get(url).status_code, 403, url)
+
+    def test_a_finished_trip_doesnt_give_away_what_the_owner_rejected(self):
+        a, b, _ = self.ids
+        self.vote(["album", "reject", "reject"])
+        finish.finish(self.trip, quiet)
+        self.vote([None, "album"], self.friend)
+        self.sign_in(self.friend)
+        self.assertEqual([m["state"] for m in self.media().values()], ["active", "rejected", "active"])
+        self.sign_in()
+        self.assertEqual([m["state"] for m in self.media().values()], ["active", "rejected", "rejected"])
 
     def test_trips_never_share_a_folder(self):
         """macOS ignores capitals and how an accent is written, also before a trip has any files."""
@@ -193,7 +203,7 @@ class ApiTest(SorterTest):
     def test_the_cover_is_a_photo_you_liked(self):
         self.photos(4)
         self.bring_in()
-        cover = lambda: self.client.get("/api/trips").json()["trips"][0]["cover"]
+        cover = lambda: self.client.get("/api/trips").json()["trips"][0]["cover"]["id"]
         a, b, c, d = Media.objects.values_list("id", flat=True)
         self.sign_in()
         self.assertEqual(cover(), a)
@@ -207,6 +217,56 @@ class ApiTest(SorterTest):
         self.sign_in(self.friend)
         self.vote([None, None, "album"], self.friend)
         self.assertEqual(cover(), c)
+
+    def test_the_cover_is_a_wide_one_if_there_is_any(self):
+        self.photos(3)
+        self.bring_in()
+        a, b, c = Media.objects.all()
+        # A photo held upright is stored on its side. This one shows tall.
+        Media.objects.filter(id=a.id).update(orientation=6)
+        self.sign_in()
+        row = lambda: self.client.get("/api/trips").json()["trips"][0]
+        self.assertEqual(row()["cover"]["id"], b.id)
+        self.assertGreater(row()["cover"]["w"], row()["cover"]["h"])
+        # What you liked still comes first.
+        self.vote(["share"])
+        self.assertEqual(row()["cover"]["id"], a.id)
+        self.assertLess(row()["cover"]["w"], row()["cover"]["h"])
+
+    def test_the_list_of_trips_says_how_many_are_left(self):
+        self.photos(5)
+        self.bring_in()
+        ids = list(Media.objects.values_list("id", flat=True))
+        left = lambda: self.client.get("/api/trips").json()["trips"][0]["left"]
+        self.vote(["album", "maybe", "reject"])
+        self.vote([None, "maybe", None, "share"], self.friend)
+        self.sign_in()
+        self.assertEqual(left(), 2)
+        self.sign_in(self.friend)
+        self.assertEqual(left(), 3)
+        # In a split deck: decided ones are done for both, and one that two people weren't sure about waits for the owner.
+        choices.switch(self.trip, Trip.SPLIT)
+        self.assertEqual(left(), 1)
+        self.vote([None, None, None, None, "maybe"], self.friend)
+        self.assertEqual(left(), 0)
+        self.sign_in()
+        self.assertEqual(left(), 1)
+        # An assistant's is only advice, so its not sure doesn't make two of them.
+        robot = Person.objects.create(name="Assistant", role=Person.ASSISTANT)
+        self.vote([None, None, None, None, "maybe"], robot)
+        self.assertEqual(left(), 1)
+        Media.objects.filter(id=ids[4]).update(error="Damaged")
+        self.assertEqual(left(), 0)
+
+    def test_a_photo_brings_its_color(self):
+        self.sign_in()
+        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}").json()["color"], Media.objects.first().color)
+        first = self.client.get(f"/api/trips/{self.trip.id}/media").json()["media"][0]
+        self.assertEqual(len(first["color"]), 3)
+        # Neither one that isn't known yet nor one that can't be is anything to paint with.
+        for unknown in (None, []):
+            Media.objects.filter(id=first["id"]).update(color=unknown)
+            self.assertIsNone(self.client.get(f"/api/trips/{self.trip.id}/media").json()["media"][0]["color"])
 
     def test_settling_a_set_can_be_undone(self):
         self.photos(3)

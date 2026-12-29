@@ -11,7 +11,7 @@ from PIL import Image
 
 from media import analysis, files, finish, helper, space, system
 from media.auth import UserError
-from media.models import Media, Source, Vote
+from media.models import Media, Person, Source, Vote
 
 from .base import SorterTest, exif_for, picture, quiet, write_jpeg
 
@@ -127,6 +127,16 @@ class LiveTest(SorterTest):
         (self.root / "later.jpg").rename(self.phone / "IMG_1.JPG")
         self.assertEqual(self.add()["live"], 0)
         self.assertEqual(len(self.shown()), 2)
+
+    def test_a_clip_only_an_assistant_chose_still_joins_its_photo(self):
+        self.live()
+        still = self.phone / "IMG_1.JPG"
+        later = still.rename(self.root / still.name)
+        self.add()
+        Vote.objects.create(person=Person.objects.create(name="Assistant", role=Person.ASSISTANT), media=Media.objects.get(), choice=Vote.ALBUM)
+        later.rename(still)
+        self.add()
+        self.assertEqual(Media.objects.get(kind=Media.VIDEO).still, self.still())
 
     def test_the_picked_frame_is_the_one_shown_and_used(self):
         self.live()

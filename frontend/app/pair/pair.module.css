@@ -2,11 +2,13 @@
   min-height: 100dvh;
   max-width: 400px;
   margin: 0 auto;
-  padding: calc(15dvh + var(--safe-top)) 20px 40px;
+  padding: calc(12dvh + var(--safe-top)) 20px 40px;
 }
 
 .pair h1 {
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+  font-size: clamp(60px, 19vw, 80px);
+  line-height: 0.88;
 }
 
 .pair form {
@@ -19,9 +21,10 @@
   width: 100%;
   height: 72px;
   padding: 0 0 0 0.2em;
-  border: 1px solid #757575;
-  border-radius: 8px;
-  background: var(--stage);
+  border: 2px solid #8c8c8c;
+  border-radius: var(--round);
+  background: var(--surface);
+  color: var(--text);
   font: 600 32px/1 ui-monospace, "SF Mono", Menlo, monospace;
   letter-spacing: 0.2em;
   text-align: center;
@@ -29,7 +32,7 @@
 }
 
 .code::placeholder {
-  color: #4d4d4d;
+  color: #8c8c8c;
 }
 
 .error {

@@ -9,6 +9,7 @@ import { toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink, IconButton, IconLink } from "@/components/ui";
 import { fileUrl, type Item } from "@/lib/api";
+import { toneStyle } from "@/lib/color";
 import { makePairs, settle, type Outcome } from "@/lib/compare";
 import { number } from "@/lib/format";
 import { hasModifier, isUndo, useKeys, useMedia, useTripId, useTurn } from "@/lib/hooks";
@@ -107,18 +108,20 @@ export default function ComparePage() {
 
   const left = items?.filter(waiting).length ?? 0;
   return (
-    <main className={styles.screen}>
+    <main className={styles.screen} data-tone style={toneStyle((pair?.[0] ?? items?.[0])?.color)}>
       <header className={styles.top}>
-        <IconLink href={`/trips/${id}`} aria-label="Back to trip">
+        <IconLink className="over" href={`/trips/${id}`} aria-label="Back to trip">
           <BackIcon />
         </IconLink>
-        <h1>Compare</h1>
-        <SaveStatus />
-        {!!pair?.length && (
-          <span className={styles.progress}>
-            {number(at + 1)} of {number(pairs!.length)}
-          </span>
-        )}
+        <div className={styles.title}>
+          <h1>Compare</h1>
+          {!!pair?.length && (
+            <span className={styles.progress}>
+              {number(at + 1)} of {number(pairs!.length)}
+            </span>
+          )}
+          <SaveStatus />
+        </div>
       </header>
       <div className={styles.stage}>
         {!items && (error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading photos" />)}
@@ -130,7 +133,7 @@ export default function ComparePage() {
             <div className="actions">
               {at > 0 && <Button onClick={undo}>Undo the last pair</Button>}
               {left > 0 && <Button onClick={start}>Go through the {number(left)} left</Button>}
-              <ButtonLink kind="primary" href={`/trips/${id}`}>
+              <ButtonLink kind="primary" big href={`/trips/${id}`}>
                 Back to trip
               </ButtonLink>
             </div>
@@ -145,14 +148,14 @@ export default function ComparePage() {
             <Button onClick={pressed(() => decide("neither"))}>{alone ? "No" : "Reject both"}</Button>
           </div>
           <div>
-            <IconButton onClick={pressed(undo)} disabled={at === 0} aria-label="Undo" aria-keyshortcuts="z">
+            <IconButton className="over" onClick={pressed(undo)} disabled={at === 0} aria-label="Undo" aria-keyshortcuts="z">
               <UndoIcon />
             </IconButton>
             <p className="muted small">{alone ? "One left on its own. Does it go in the album?" : "Pick one. The other is a No."}</p>
-            <IconButton onClick={pressed(zoom)} aria-pressed={zoomed} aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}>
+            <IconButton className="over" onClick={pressed(zoom)} aria-pressed={zoomed} aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}>
               <ZoomIcon />
             </IconButton>
-            <IconButton onClick={pressed(() => go(at + 1))} aria-label="Skip">
+            <IconButton className="over" onClick={pressed(() => go(at + 1))} aria-label="Skip">
               <NextIcon />
             </IconButton>
           </div>

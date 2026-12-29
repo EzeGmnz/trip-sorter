@@ -1,7 +1,7 @@
 .try {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
   min-height: 0;
 }
@@ -46,13 +46,15 @@
   left: 50%;
   width: max-content;
   max-width: calc(100% - 24px);
-  padding: 8px 16px;
-  border-radius: 20px;
-  font-size: 13px;
-  line-height: 20px;
+  background: var(--background);
   text-align: center;
+  white-space: normal;
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+.step button {
+  background: var(--background);
 }
 
 .step {
@@ -74,15 +76,17 @@
 }
 
 .looks button {
-  flex: 0 0 96px;
+  flex: 0 0 116px;
   display: grid;
-  gap: 4px;
+  gap: 0;
   min-width: 0;
-  padding: 0 0 4px;
+  padding: 0;
+  overflow: hidden;
   border: 0;
-  border-radius: 12px;
-  background: none;
-  font-size: 13px;
+  border-radius: 14px;
+  background: var(--raised);
+  font-size: 14px;
+  font-weight: 600;
   line-height: 20px;
   cursor: pointer;
 }
@@ -90,13 +94,13 @@
 .looks img {
   display: block;
   width: 100%;
-  height: 64px;
-  border-radius: 12px;
+  height: 72px;
   background: var(--raised);
   object-fit: cover;
 }
 
 .looks span {
+  padding: 6px 10px 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -111,12 +115,8 @@
 }
 
 .looks button[aria-checked="true"] {
-  font-weight: 600;
-}
-
-.looks button[aria-checked="true"] img {
-  outline: 3px solid var(--accent);
-  outline-offset: -3px;
+  background: var(--soft);
+  color: var(--on-light);
 }
 
 .strength {
@@ -139,7 +139,7 @@
   min-width: 0;
   height: 48px;
   margin: 0;
-  accent-color: var(--text);
+  accent-color: var(--soft);
 }
 
 .strength output {
@@ -148,8 +148,8 @@
 }
 
 .strength button[aria-pressed="true"] {
-  background: var(--glass-on);
-  font-weight: 600;
+  background: var(--soft);
+  color: var(--on-light);
 }
 
 /* The Mac's keyboard and mouse get by with the slider. On a narrow phone the usual strengths go below it. */

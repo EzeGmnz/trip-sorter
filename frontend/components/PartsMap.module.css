@@ -12,7 +12,7 @@
   width: 44px;
   height: 44px;
   padding: 0;
-  border: 2px solid #fff;
+  border: 3px solid #fff;
   border-radius: 50%;
   background: var(--raised);
   cursor: pointer;
@@ -39,7 +39,7 @@
   background: #fff;
   color: var(--on-light);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 22px;
 }
 
@@ -52,8 +52,9 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  min-height: 52px;
-  padding: 0 16px;
+  min-height: 56px;
+  padding: 0 20px;
+  font-weight: 600;
   border: 0;
   background: none;
   text-align: left;

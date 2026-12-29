@@ -128,6 +128,39 @@ class ImportTest(SorterTest):
         self.assertEqual(Media.objects.get().origin, "DCIM/0.NEF")
 
 
+    def test_a_camera_that_uses_a_name_and_size_again(self):
+        """After formatting its card. The helper leaves out what was imported by name, size and time, as `known` does here."""
+        size, start = 1_000_000, datetime(2026, 5, 1, 10).timestamp()
+        camera = {}
+
+        def shoot(n, seed, at):
+            p = write_nef(self.root / "camera" / f"{n}.NEF", seed, when=datetime.fromtimestamp(at))
+            camera[f"DCIM/DSC_{n}.NEF"] = p.read_bytes().ljust(size, b"\0"), at
+
+        def stream(command, device, folder, lines=()):
+            known = {}
+            for line in lines:
+                bytes_, key, times = line.split("\t")
+                known.setdefault((int(bytes_), key), []).extend(map(float, times.split(",")))
+            for key, (data, at) in camera.items():
+                if not any(abs(at - t) <= 2 for t in known.get((len(data), key), [])):
+                    p = Path(folder) / Path(key).name
+                    p.write_bytes(data)
+                    yield {"key": key, "name": p.name, "size": len(data), "path": str(p), "created": at}
+
+        def add():
+            with mock.patch("media.helper.stream", stream):
+                return self.bring_in(Source.CAMERA, "camera-1")
+        shoot(1, 1, start)
+        shoot(2, 2, start + 60)
+        self.assertEqual(add()["added"], 2)
+        self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": []})
+        shoot(1, 3, start + 86400)
+        self.assertEqual(add()["added"], 1)
+        # Every photo that had the name is known, also one whose copy is gone.
+        Path(Media.objects.get(origin="DCIM/DSC_2.NEF").path).unlink()
+        self.assertEqual(add(), {"added": 0, "duplicates": 0, "problems": []})
+
     def test_a_phone_on_a_cable_says_what_it_keeps_back(self):
         def stream(command, device, folder, lines=()):
             yield {"total": 0, "icloud": True, "empty": True}

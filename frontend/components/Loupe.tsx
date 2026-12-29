@@ -9,7 +9,7 @@ import { enlarged, inside, spotName, startOf } from "@/lib/loupe";
 import { pictureOf } from "@/lib/picture";
 import type { Vector } from "@/lib/swipe";
 import { place, WHOLE } from "@/lib/zoom";
-import { Backdrop } from "./Backdrop";
+import { Ground } from "./Ground";
 import { pressed } from "./ChoiceBar";
 import { BackIcon, CheckIcon, NextIcon } from "./Icons";
 import { ItemPicture } from "./Photo";
@@ -98,7 +98,7 @@ export function Loupe({ items, keep, open, onOpen, onKeep, onTurn, isLocked, not
   return (
     <div className={styles.loupe} data-testid="loupe">
       <div className={styles.large} data-shot={open.id}>
-        <Backdrop item={open} />
+        <Ground color={open.color} />
         <div
           ref={stage}
           className={styles.stage}
@@ -117,7 +117,7 @@ export function Loupe({ items, keep, open, onOpen, onKeep, onTurn, isLocked, not
           )}
         </div>
         <TurnButtons what={open.file} onTurn={(turns) => onTurn(open, turns)} over="corners" />
-        <div className={`glass ${styles.which}`}>
+        <div className={`over ${styles.which}`}>
           <IconButton aria-label="Previous shot" disabled={index <= 0} onClick={pressed(() => onOpen(items[index - 1]))}>
             <BackIcon />
           </IconButton>
@@ -148,11 +148,10 @@ export function Loupe({ items, keep, open, onOpen, onKeep, onTurn, isLocked, not
                 })}
               >
                 <Round item={item} spot={spot} rested={rested} size={small} />
-                {kept && (
-                  <span className={styles.kept}>
-                    <CheckIcon />
-                  </span>
-                )}
+                <span className={styles.keep}>
+                  {kept && <CheckIcon />}
+                  {isLocked(item) ? "Decided" : kept ? "Kept" : "Keep"}
+                </span>
               </button>
               <p>
                 {number(i + 1)}
