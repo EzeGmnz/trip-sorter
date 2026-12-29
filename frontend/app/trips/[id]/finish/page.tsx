@@ -4,19 +4,22 @@ import { useCallback, useState } from "react";
 import { AlbumDivision, divisionStore } from "@/components/AlbumDivision";
 import { useSession } from "@/components/App";
 import { CameraCleanup } from "@/components/CameraCleanup";
+import { ContactStrip } from "@/components/ContactStrip";
 import { Confirm } from "@/components/Dialog";
 import { GooglePhotos } from "@/components/GooglePhotos";
 import { JobProgress } from "@/components/JobProgress";
+import { Kept } from "@/components/Kept";
 import { Page } from "@/components/Page";
 import { reviewLink } from "@/components/ReviewLists";
 import { Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
+import { Stop, StopAction } from "@/components/Stop";
 import { Button, ButtonLink, Message } from "@/components/ui";
 import { api, type Division, type JobResult, type Problem, type Space } from "@/lib/api";
 import { inReview } from "@/lib/filter";
 import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
-import { changedSince, countChoices, finishPlan } from "@/lib/media";
+import { changedCopies, changedSince, countChoices, decision, finishPlan, isKept } from "@/lib/media";
 import { Store } from "@/lib/store";
 import styles from "./finish.module.css";
 
@@ -75,7 +78,12 @@ export default function FinishPage() {
   const unseen = split ? items.filter((m) => inReview("theirno", m, me.id)).length : 0;
   const by = picked ?? division?.by;
   const divide = trip.finished && !!division && (by !== division.made || division.changed > 0);
+  /** The folders don't match what was chosen, so making them again comes before anything else. */
+  const again = changed > 0 || divide;
   const nothing = plan.album + plan.inGoogle === 0;
+  const readable = items.filter((m) => !m.error);
+  const kept = readable.filter((m) => isKept(decision(m, me.id)));
+  const finishing = active?.kind === "finish";
 
   const finish = () =>
     run(async () => {
@@ -102,116 +110,142 @@ export default function FinishPage() {
     });
 
   return (
-    <Page title="Finish" back={back} nav={{ trip: id, on: "Finish" }}>
-      <JobProgress jobs={trip.jobs} kinds={["import", "analyze", "finish", "check", "erase"]} />
-      {keptEdited.length > 0 && (
-        <Message role="status">
-          <p>The finish was undone. {count(keptEdited.length, "file")} you had edited stayed in place:</p>
-          <ul className="small muted">
-            {keptEdited.map((path) => (
-              <li key={path}>{path}</li>
-            ))}
-          </ul>
-        </Message>
-      )}
+    <Page title="Finish" back={back} nav={{ trip: id, on: "Finish" }} wide="full" color={trip.color}>
+      <div className={styles.page}>
+        <Kept className={styles.kept} items={kept} me={me.id} />
+        <div className={styles.side}>
+          <section className={styles.big}>
+            <JobProgress jobs={trip.jobs} kinds={["import", "analyze"]} />
+            <p className={`display ${styles.number}`}>{number(kept.length)}</p>
+            <p>{kept.length ? (trip.album_verified ? "in the album. The originals stay on this Mac" : `to keep, of the ${number(counts.total)} you took`) : "to keep so far"}</p>
+            <ContactStrip className={styles.strip} items={readable} me={me.id} />
+          </section>
 
-      {trip.finished ? (
-        <section className={styles.first}>
-          <h2>The trip is finished</h2>
-          {result && <Result result={result} />}
-          {changed > 0 ? (
-            <Message role="status">
-              <p>
-                <strong>The folders are out of date.</strong> {count(changed, "item")} changed since you finished. Finish again to update them{space.data?.album_verified ? ", then upload the album again" : ""}.
-              </p>
-            </Message>
-          ) : (
-            !divide && <p className="muted">If you change a choice or turn a photo, finish again to update the folders. Undo puts everything back.</p>
-          )}
-          {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
-          {divide && !active && (
-            <p role="status">
-              {by !== division.made ? "Finish again to divide the album this way" : `The parts changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
-              {space.data?.album_verified ? ", then upload the album again." : "."}
-            </p>
-          )}
-          <div className="actions">
-            <Button kind={changed || divide ? "primary" : "plain"} onClick={() => void finish()} disabled={busy || !!active || nothing}>
-              Finish again
-            </Button>
-            <Button onClick={() => setUndoing(true)} disabled={busy || !!active}>
-              Undo finish
-            </Button>
-          </div>
-        </section>
-      ) : (
-        <section className={styles.first}>
-          <h2>What happens when you finish</h2>
-          <dl className={`rows ${styles.plan}`}>
-            <Line name="Album" value={plan.album}>
-              Copies for Google Photos.{trip.parts.length > 0 && ` There, ${trip.parts.length === 1 ? "one part" : `each of the ${number(trip.parts.length)} parts`} of the trip also gets its own album.`}
-              {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already there, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied.`}
-              {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
-            </Line>
-            <Line name="Share/Feed" value={plan.feedAndStories}>
-              Photos cropped to 4:5 for Instagram posts.
-            </Line>
-            <Line name="Share/Stories" value={plan.feedAndStories}>
-              The same photos cropped to 9:16.
-              {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} also ${plan.shareVideos === 1 ? "goes" : "go"} to Feed or Stories by shape, not cropped.`}
-            </Line>
-            <Line name="Rejects" value={plan.rejectsMoved}>
-              {plan.rejectsMoved ? "Rejected imports move here. Nothing is deleted." : "Nothing moves here."}
-              {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place, because linked files never move.`}
-            </Line>
-          </dl>
-          {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
-          {(counts.todo > 0 || counts.maybe > 0) && (
-            <Message>
-              <p>
-                {[counts.todo > 0 && `${number(counts.todo)} still to sort`, counts.maybe > 0 && `${number(counts.maybe)} marked not sure`].filter(Boolean).join(" and ")}. They&apos;ll stay where they are and won&apos;t go in any folder.
-              </p>
+          {trip.finished ? (
+            <Stop title="The trip is finished" state={again && !finishing ? "now" : "done"}>
+              <JobProgress jobs={trip.jobs} kinds={["finish"]} />
+              {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
+              {result && <Result result={result} />}
+              {changed > 0 ? (
+                <Message role="status">
+                  <p>
+                    <strong>The folders are out of date.</strong> {count(changed, "item")} changed since you finished. Finish again to update them{space.data?.album_verified ? ", then upload the album again" : ""}.
+                  </p>
+                </Message>
+              ) : (
+                !divide && <p className="muted">If you change a choice or turn a photo, finish again to update the folders. Undo puts everything back.</p>
+              )}
+              {division && (
+                <details className={styles.more} open={divide || undefined}>
+                  <summary>How the album is divided</summary>
+                  <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />
+                </details>
+              )}
+              {divide && !active && (
+                <p role="status">
+                  {by !== division.made ? "Finish again to divide the album this way" : `The parts changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
+                  {space.data?.album_verified ? ", then upload the album again." : "."}
+                </p>
+              )}
               <div className="actions">
-                {counts.todo > 0 && <ButtonLink href={`/trips/${id}/sort`}>Keep sorting</ButtonLink>}
-                {counts.maybe > 0 && <ButtonLink href={`/trips/${id}/compare`}>Compare</ButtonLink>}
+                <Button kind={again ? "primary" : "plain"} onClick={() => void finish()} disabled={busy || !!active || nothing}>
+                  Finish again
+                </Button>
+                <Button onClick={() => setUndoing(true)} disabled={busy || !!active}>
+                  Undo finish
+                </Button>
               </div>
-            </Message>
+            </Stop>
+          ) : (
+            <Stop title="Make the folders" state="now">
+              {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
+              <JobProgress jobs={trip.jobs} kinds={["finish"]} />
+              {!finishing && (
+                <>
+                  <dl className={styles.plan}>
+                    <Line name="Album" value={plan.album} />
+                    <Line name="Share/Feed" value={plan.feedAndStories} />
+                    <Line name="Share/Stories" value={plan.feedAndStories} />
+                    <Line name="Rejects" value={plan.rejectsMoved} />
+                  </dl>
+                  <details className={styles.more}>
+                    <summary>What goes where</summary>
+                    <ul className="stack">
+                      <li>
+                        <strong>Album</strong> has copies for Google Photos.{trip.parts.length > 0 && ` There, ${trip.parts.length === 1 ? "one part" : `each of the ${number(trip.parts.length)} parts`} of the trip also gets its own album.`}
+                        {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
+                      </li>
+                      <li>
+                        <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16.
+                        {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} also ${plan.shareVideos === 1 ? "goes" : "go"} to Feed or Stories by shape, not cropped.`}
+                      </li>
+                      <li>
+                        <strong>Rejects</strong> {plan.rejectsMoved ? "is where rejected imports move." : "stays empty."}
+                      </li>
+                    </ul>
+                  </details>
+                  <p>
+                    Nothing is deleted.
+                    {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already in Google Photos, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied.`}
+                    {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place, because linked files never move.`}
+                  </p>
+                  {(counts.todo > 0 || counts.maybe > 0) && (
+                    <Message>
+                      <p>
+                        {[counts.todo > 0 && `${number(counts.todo)} still to sort`, counts.maybe > 0 && `${number(counts.maybe)} marked not sure`].filter(Boolean).join(" and ")}. They&apos;ll stay where they are and won&apos;t go in any folder.
+                      </p>
+                      <div className="actions">
+                        {counts.todo > 0 && <ButtonLink href={`/trips/${id}/sort`}>Keep sorting</ButtonLink>}
+                        {counts.maybe > 0 && <ButtonLink href={`/trips/${id}/compare`}>Compare</ButtonLink>}
+                      </div>
+                    </Message>
+                  )}
+                  {unseen > 0 && <Unseen trip={id} n={unseen} split />}
+                  {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
+                </>
+              )}
+              <p className="muted small">{nothing ? "Mark at least one photo as Album or Share first." : split ? "What was decided for each photo counts, whoever decided it. You can undo this." : "Only your choices count. You can undo this."}</p>
+              <StopAction>
+                <Button kind="primary" big onClick={() => void finish()} disabled={busy || !!active || nothing}>
+                  {finishing ? "Finishing" : "Finish trip"}
+                </Button>
+              </StopAction>
+            </Stop>
           )}
-          {unseen > 0 && <Unseen trip={id} n={unseen} split />}
-          <Button kind="primary" big onClick={() => void finish()} disabled={busy || !!active || nothing}>
-            {active?.kind === "finish" ? "Finishing" : "Finish trip"}
-          </Button>
-          <p className="muted small">
-            {nothing ? "Mark at least one photo as Album or Share first." : split ? "What was decided for each photo counts, whoever decided it. You can undo this." : "Only your choices count. You can undo this."}
-          </p>
-        </section>
-      )}
 
-      {trip.finished && space.data && <GooglePhotos trip={trip} space={space.data} reload={reload} />}
+          {trip.finished && space.data ? (
+            <GooglePhotos trip={trip} space={space.data} reload={reload} />
+          ) : (
+            <Stop title="Upload to Google Photos" state="later">
+              <p className="muted">{trip.finished ? "Adding up sizes" : "Once the folders are made."}</p>
+            </Stop>
+          )}
 
-      <section className="section">
-        <h2>Space</h2>
-        {!space.data && (space.error ? <ErrorNote error={space.error} retry={store.load} /> : <Loading label="Adding up sizes" />)}
-        {space.data && (
-          <>
-            <SpaceList space={space.data} />
-            {trashed && (
-              <div role="status">
-                <p>Moved {count(trashed.trashed, "item")} to the Trash.</p>
-                {trashed.problems.length > 0 && <Problems problems={trashed.problems} />}
-              </div>
+          {space.data && <CameraCleanup key={id} trip={trip} space={space.data} looks={changedCopies(items)} reload={reload} />}
+
+          <section className={styles.space}>
+            <h2>Space</h2>
+            {!space.data && (space.error ? <ErrorNote error={space.error} retry={store.load} /> : <Loading label="Adding up sizes" />)}
+            {space.data && (
+              <>
+                <SpaceList space={space.data} />
+                {trashed && (
+                  <div role="status">
+                    <p>Moved {count(trashed.trashed, "item")} to the Trash.</p>
+                    {trashed.problems.length > 0 && <Problems problems={trashed.problems} />}
+                  </div>
+                )}
+                {space.data.rejected_unconfirmed > 0 && <Unseen trip={id} n={space.data.rejected_unconfirmed} split={split} />}
+                {space.data.rejected_count > 0 && (
+                  <Button onClick={() => setTrashing(true)} disabled={busy || !!active}>
+                    Move rejects to Trash
+                  </Button>
+                )}
+              </>
             )}
-            {space.data.rejected_unconfirmed > 0 && <Unseen trip={id} n={space.data.rejected_unconfirmed} split={split} />}
-            {space.data.rejected_count > 0 && (
-              <Button onClick={() => setTrashing(true)} disabled={busy || !!active}>
-                Move rejects to Trash
-              </Button>
-            )}
-          </>
-        )}
-      </section>
-
-      {space.data && <CameraCleanup key={id} trip={trip} space={space.data} reload={reload} />}
+          </section>
+        </div>
+      </div>
 
       {undoing && (
         <Confirm title="Undo the finish?" confirm="Undo finish" busy={busy} onConfirm={() => void undo()} onClose={() => setUndoing(false)}>
@@ -243,17 +277,23 @@ function Unseen({ trip, n, split }: { trip: number; n: number; split: boolean })
   );
 }
 
-function Line({ name, value, children }: { name: string; value: number; children: React.ReactNode }) {
-  return (
-    <div>
-      <dt>
-        <strong>{name}</strong>
-        <span className="muted small">{children}</span>
-      </dt>
-      <dd>{number(value)}</dd>
-    </div>
-  );
-}
+const Line = ({ name, value }: { name: string; value: number }) => (
+  <div>
+    <dt>{name}</dt>
+    <dd>{number(value)}</dd>
+  </div>
+);
+
+const KeptEdited = ({ files }: { files: string[] }) => (
+  <Message role="status">
+    <p>The finish was undone. {count(files.length, "file")} you had edited stayed in place:</p>
+    <ul className="small muted">
+      {files.map((path) => (
+        <li key={path}>{path}</li>
+      ))}
+    </ul>
+  </Message>
+);
 
 function Result({ result }: { result: JobResult }) {
   return (
@@ -299,7 +339,7 @@ function SpaceList({ space }: { space: Space }) {
   ];
   const largest = Math.max(...rows.map(([, size]) => size), 1);
   return (
-    <dl className={styles.space}>
+    <dl>
       {rows
         .filter(([name, size]) => size > 0 || name !== "Linked, kept elsewhere")
         .map(([name, size]) => (

@@ -28,7 +28,9 @@ export function ReviewLists({ trip, items, me, split, people }: { trip: number; 
   const shown = lists.filter((l) => l.count > 0);
   return (
     <section className={styles.review} aria-labelledby="review">
-      <h2 id="review">Review</h2>
+      <h2 id="review" className="display">
+        Review
+      </h2>
       {!shown.length && <p className="muted small">{split ? "What the other person rejects shows up here, so you can look at it too." : "Photos you've both chosen for show up here, so you can compare."}</p>}
       <ul className="list">
         {shown.map(({ flag, count }) => (

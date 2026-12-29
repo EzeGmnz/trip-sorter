@@ -1,7 +1,10 @@
 .ask {
-  margin: 8px 0 12px;
-  font-size: 20px;
-  line-height: 28px;
+  margin: 8px 0 14px;
+  font-family: var(--display);
+  font-size: 44px;
+  line-height: 42px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
 .places,
@@ -22,8 +25,8 @@
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  min-height: 72px;
-  padding: 12px 16px;
+  min-height: 80px;
+  padding: 12px 20px;
   border: 0;
   background: none;
   color: var(--text);
@@ -33,6 +36,14 @@
 
 .folders .row {
   min-height: 52px;
+}
+
+.row strong {
+  font-size: 18px;
+}
+
+.folders .row strong {
+  font-size: 16px;
 }
 
 .row > span {
@@ -54,18 +65,25 @@
 
 @media (hover: hover) {
   .row:hover:not(:disabled) {
-    background: var(--raised);
+    background: var(--hover);
   }
 
   .folders .row:hover:not(:disabled) {
-    background: #3a3a3e;
+    background: var(--hover);
   }
+}
+
+.added h2 {
+  font-family: var(--display);
+  font-size: 30px;
+  line-height: 32px;
+  font-weight: 800;
 }
 
 .added {
   display: grid;
   gap: 12px;
-  margin-top: 32px;
+  margin-top: 40px;
 }
 
 .wide {
@@ -89,23 +107,24 @@
 .option {
   display: grid;
   gap: 4px;
-  padding: 12px 16px;
-  border: 1px solid #757575;
-  border-radius: 8px;
-  background: none;
+  padding: 16px 20px;
+  border: 0;
+  border-radius: var(--round);
+  background: var(--raised);
+  color: var(--text);
   text-align: left;
   cursor: pointer;
 }
 
 .option:hover {
-  background: var(--raised);
+  background: var(--hover);
 }
 
 .note {
   margin-bottom: 16px;
-  padding: 16px;
-  border-radius: var(--round);
-  background: var(--surface);
+  padding: 16px 20px;
+  border-radius: var(--card);
+  background: var(--band);
 }
 
 .result {
@@ -120,9 +139,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px;
-  border-radius: var(--round);
-  background: var(--surface);
+  padding: 16px 20px;
+  border-radius: var(--card);
+  background: var(--band);
 }
 
 .said > p {
@@ -155,8 +174,8 @@
   display: block;
   margin-top: 4px;
   padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--stage);
+  border-radius: 12px;
+  background: var(--background);
   font-size: 13px;
   line-height: 20px;
   overflow-wrap: anywhere;

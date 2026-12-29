@@ -13,7 +13,7 @@
   padding: 16px;
   overflow: auto;
   border-radius: var(--round);
-  background: var(--surface);
+  background: var(--raised);
   font: 13px/20px ui-monospace, "SF Mono", Menlo, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -477,9 +477,9 @@ def parts_in(trip):
     """Every part with its photos in short, for the owner: what it's called, when it was, and a few pictures."""
     out = {}
     rows = usable(trip).exclude(part=None).order_by("taken_at", "filename", "id")
-    for part, name, about, media, version, at in rows.values_list("part_id", "part__name", "part__about", "id", "version", "taken_at"):
+    for part, name, about, media, version, color, at in rows.values_list("part_id", "part__name", "part__about", "id", "version", "color", "taken_at"):
         p = out.setdefault(part, {"id": part, "name": name, "about": about, "photos": [], "days": Counter(), "from": at, "to": at})
-        p["photos"].append({"id": media, "v": version})
+        p["photos"].append({"id": media, "v": version, "color": color or None})
         if at:
             p["days"][at.date().isoformat()] += 1
             p["from"], p["to"] = p["from"] or at, at

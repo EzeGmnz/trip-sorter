@@ -1,5 +1,15 @@
 import { fileUrl, type Item } from "./api";
 
+/**
+ * Where to cut a photo that has to fill a space of another shape, so the face stays in view. The middle of the face alone isn't enough:
+ * one near an edge would stay as near to it, and lose its other half. This puts it in the middle when a third of the photo shows.
+ */
+export function keepInView({ face }: Pick<Item, "face">) {
+  if (!face) return undefined;
+  const at = (middle: number) => `${Math.round(100 * Math.min(1, Math.max(0, 1.5 * middle - 0.25)))}%`;
+  return `${at(face[0] + face[2] / 2)} ${at(face[1] + face[3] / 2)}`;
+}
+
 /** The longest side of each size the Mac makes. */
 const LARGE = 2048;
 export const PHONE = 1440;

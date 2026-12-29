@@ -1,15 +1,19 @@
 .page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 32px;
+  gap: 40px;
 }
 
 .page h2 {
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+  font-family: var(--display);
+  font-size: 30px;
+  line-height: 32px;
+  font-weight: 800;
 }
 
 .page h3 {
-  font-size: 13px;
+  font-size: 15px;
   line-height: 20px;
   font-weight: 600;
 }
@@ -20,8 +24,17 @@
 
 .trip > div > :first-child {
   flex: none;
-  height: min(56dvh, 560px);
+  height: min(46dvh, 560px);
   overflow: hidden;
-  border-radius: 20px;
-  background: var(--stage);
+  border-radius: var(--card);
+  background: var(--surface);
+}
+
+/* On a phone the photo is as wide as the screen. */
+@media (max-width: 559px) {
+  .trip > div > :first-child {
+    height: 34dvh;
+    margin: 0 -20px;
+    border-radius: 0;
+  }
 }

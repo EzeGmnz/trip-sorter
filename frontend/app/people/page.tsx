@@ -1,12 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/App";
 import { Confirm, Dialog } from "@/components/Dialog";
+import { NextIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
 import { QrCode } from "@/components/QrCode";
 import { ErrorNote, Loading } from "@/components/States";
-import { Button, ButtonLink } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { api, type Person, type PersonRow } from "@/lib/api";
 import { count, showCode } from "@/lib/format";
 import { useAction, useLoadWhenVisible, useStore } from "@/lib/hooks";
@@ -43,30 +45,13 @@ export default function PeoplePage() {
 
   return (
     <Page title="People" back={{ href: "/", label: "trips" }}>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (name.trim()) void connect(name.trim());
-        }}
-      >
-        <label className="field">
-          Add a person
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Their name" maxLength={60} autoComplete="off" />
-        </label>
-        <Button kind="primary" disabled={busy || !name.trim()}>
-          Get a code
-        </Button>
-      </form>
-
-      <section className="section" style={{ marginTop: 24 }}>
-        <h2>Who can sort</h2>
+      <section className={styles.who} aria-label="Who can sort">
         {!data && (error ? <ErrorNote error={error} retry={store.load} /> : <Loading label="Loading people" />)}
-        <ul className="rows">
+        <ul>
           {data?.people.map((p) => (
             <li key={p.id} className={styles.person}>
               <span>
-                <strong>{p.name}</strong> {p.id === me.id && <span className="muted">(you)</span>}
+                <strong className="display">{p.name}</strong> {p.id === me.id && <span className="muted">(you)</span>}
                 <br />
                 <span className="muted small">{p.devices ? count(p.devices, "device") : "Not connected yet"}</span>
               </span>
@@ -86,11 +71,29 @@ export default function PeoplePage() {
         <p className="muted small">You both sort on your own. Other people see your choice for a photo only after making theirs.</p>
       </section>
 
-      <section className="section stack">
-        <h2>AI assistants</h2>
-        <p>Let Claude, Devin or another assistant look at your trips and suggest choices.</p>
-        <ButtonLink href="/assistants">Assistants</ButtonLink>
-      </section>
+      <form
+        className={styles.add}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) void connect(name.trim());
+        }}
+      >
+        <label className="field">
+          <span className="display">Add a person</span>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Their name" maxLength={60} autoComplete="off" />
+        </label>
+        <Button kind="primary" disabled={busy || !name.trim()}>
+          Get a code
+        </Button>
+      </form>
+
+      <Link className={styles.assistants} href="/assistants">
+        <span>
+          <strong className="display">Assistants</strong>
+          <span>Let Claude, Devin or another AI assistant look at your trips and suggest choices</span>
+        </span>
+        <NextIcon />
+      </Link>
 
       {invite && (
         <InviteDialog

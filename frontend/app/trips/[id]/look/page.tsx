@@ -60,7 +60,7 @@ export default function LookPage() {
   }
 
   return (
-    <Page title="Look" back={back} wide="medium">
+    <Page title="Look" back={back} wide="medium" color={trip.color}>
       <div className={styles.page}>
         {data.looks.length > 0 && samples.length > 0 && (
           <section className={styles.trip} aria-label="The trip's look">

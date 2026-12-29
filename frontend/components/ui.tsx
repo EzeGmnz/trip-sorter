@@ -13,6 +13,14 @@ const lookOf = ({ kind = "plain", big }: Look, extra?: string) => [kind === "tex
 export const Button = ({ kind, big, className, ...props }: ComponentProps<"button"> & Look) => <button className={lookOf({ kind, big }, className)} {...props} />;
 export const ButtonLink = ({ kind, big, className, ...props }: ComponentProps<typeof Link> & Look) => <Link className={lookOf({ kind, big }, className)} {...props} />;
 
+/** The one thing to do next. `left` is how much of it there is. */
+export const NextLink = ({ left, children, ...props }: ComponentProps<typeof Link> & { left?: string }) => (
+  <ButtonLink kind="primary" big className="next" {...props}>
+    {children}
+    {left && <small>{left}</small>}
+  </ButtonLink>
+);
+
 type Named = { "aria-label": string };
 export const IconButton = ({ className, ...props }: ComponentProps<"button"> & Named) => <button className={className ? `icon ${className}` : "icon"} {...props} />;
 export const IconLink = ({ className, ...props }: ComponentProps<typeof Link> & Named) => <Link className={className ? `icon ${className}` : "icon"} {...props} />;

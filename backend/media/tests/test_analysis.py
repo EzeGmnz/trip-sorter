@@ -50,6 +50,54 @@ class AnalysisTest(SorterTest):
         with mock.patch("media.files.ACCELERATE", None):
             self.assertEqual(files.shrunk(photo, 520).size, (520, 347))
 
+    def test_a_photo_is_remembered_by_its_strongest_color(self):
+        flat = lambda *rgb: Image.new("RGB", (120, 80), rgb)
+        for rgb, hue in (((255, 0, 0), 29), ((0, 160, 0), 142), ((0, 0, 255), 264)):
+            self.assertAlmostEqual(analysis.main_color(flat(*rgb))[2], hue, delta=2)
+        # More sea than sunset. Their average would be gray.
+        both = flat(30, 80, 170)
+        both.paste((240, 140, 40), (0, 0, 120, 32))
+        _, strength, hue = analysis.main_color(both)
+        self.assertGreater(strength, .1)
+        self.assertTrue(240 < hue < 275, hue)
+        for gray in (0, 128, 255):
+            lightness, strength, _ = analysis.main_color(flat(gray, gray, gray))
+            self.assertLess(strength, .002)
+            self.assertAlmostEqual(lightness, (gray / 255) ** .8, delta=.12)
+
+    def test_photos_from_before_colors_get_theirs_without_being_analyzed_again(self):
+        self.photos(3)
+        self.bring_in()
+        made = list(Media.objects.values_list("id", "color", "version"))
+        self.assertTrue(all(len(c) == 3 for _, c, _ in made))
+        Media.objects.update(color=None)
+        (analysis.folder(made[2][0]) / "thumb.jpg").unlink()
+        self.trip.refresh_from_db()
+        before = self.trip.revision
+        with mock.patch("media.files.open_photo", side_effect=AssertionError("opened an original")), mock.patch("media.helper.stream", side_effect=AssertionError("asked Vision")):
+            self.assertFalse(analysis.add_colors())
+        for (media_id, color, version), now in zip(made, Media.objects.all()):
+            self.assertEqual(now.version, version)
+            if media_id == made[2][0]:
+                # Without a preview there's nothing to see, and it isn't tried again and again.
+                self.assertEqual(now.color, [])
+            else:
+                self.assertAlmostEqual(now.color[0], color[0], delta=.02)
+        self.trip.refresh_from_db()
+        self.assertGreater(self.trip.revision, before)
+        analysis.add_colors()
+        self.trip.refresh_from_db()
+        self.assertEqual(self.trip.revision, before + 1)
+
+    def test_a_color_is_not_put_on_a_preview_that_changed_meanwhile(self):
+        self.photos(1)
+        self.bring_in()
+        Media.objects.update(color=None)
+        save = analysis.transaction.atomic
+        with mock.patch("media.analysis.transaction.atomic", side_effect=lambda: Media.objects.update(version=9) and save()):
+            analysis.add_colors()
+        self.assertIsNone(Media.objects.get().color)
+
     def test_boxes_turn_and_return(self):
         b = [.1, .2, .3, .15]
         for o in (1, 3, 6, 8):

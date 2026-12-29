@@ -68,7 +68,7 @@ export default function WhoPage() {
   const suggested = answer.people.filter((p) => !p.name);
   const shown = answer.people.find((p) => p.id === open);
   return (
-    <Page title="People in photos" back={back}>
+    <Page title="People in photos" back={back} color={trip?.color}>
       <div className={styles.page}>
         {!answer.on && (
           <section className="stack">
