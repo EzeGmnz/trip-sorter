@@ -543,6 +543,34 @@ class FinishTest(SorterTest):
         self.assertGreater(len(log), 10)
         self.assertEqual((max(sizes), Action.objects.filter(kind__startswith=Action.STEP).count()), (4, 0))
 
+    def test_the_log_is_whole_while_the_worker_puts_it_together(self):
+        """Someone opens the trip right then. The log used to be read in two questions, and what was in rows of their own could be in neither."""
+        rows = [{"path": f"{n}"} for n in range(9)]
+        for begun, more in ((0, 2), (3, 2), (3, 0)):
+            with self.subTest(begun=begun, more=more):
+                Action.objects.all().delete()
+                log = Action.objects.create(trip=self.trip, kind="finish", details={"created": [], "moves": []})
+
+                def add(n):
+                    for _ in range(n):
+                        log.details["created"].append(rows[len(log.details["created"])])
+                        log.add("created")
+                add(begun)
+                real, met = Action.from_db.__func__, []
+
+                def from_db(cls, *args):
+                    # The first question was answered, and this happens before the next.
+                    if not met:
+                        met.append(1)
+                        add(1)
+                        log.save()
+                        add(more)
+                    return real(cls, *args)
+                with mock.patch.object(Action, "from_db", classmethod(from_db)):
+                    seen = finish.finishes(self.trip).get().details["created"]
+                self.assertEqual(seen, rows[:len(seen)])
+                self.assertGreaterEqual(len(seen), begun)
+
     def test_the_log_after_the_app_closed(self):
         self.photos(4)
         self.bring_in()
@@ -565,8 +593,8 @@ class FinishTest(SorterTest):
                 self.assertLessEqual(moved, {p for e in action.details["moves"] for _, p in e["files"]})
                 self.assertLessEqual(set(map(files.same, moved)), InUse().moving)
                 # Saving it puts the pieces in their place, and everything goes on as always.
-                before = action.details
                 action.save()
+                before = action.details
                 self.assertEqual((Action.objects.get(id=action.id).details, Action.objects.filter(kind__startswith=Action.STEP).count()), (before, 0))
                 finish.undo_last(self.trip)
                 self.assertEqual((self.names("Album"), self.names("Rejects"), len(self.names("Originals"))), ([], [], 4))
