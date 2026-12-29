@@ -519,7 +519,12 @@ class Life:
         while time.monotonic() < until:
             if self.died():
                 raise Dead
-            job = self.rows("select * from media_job where id = ?", answer["job"])[0]
+            try:
+                job = self.rows("select * from media_job where id = ?", answer["job"])[0]
+            except sqlite3.Error:
+                # The power went while this looked.
+                time.sleep(.1)
+                continue
             if job["state"] in ("done", "failed", "stopped"):
                 # An import is only over once what it brought can be sorted.
                 left = job["kind"] == "import" and self.rows("select id from media_job where kind = 'analyze' and state in ('queued', 'running')")
@@ -1046,6 +1051,7 @@ class WholeLifeTest(TestCase):
         """In the end everything can be brought back, finished and undone, for both trips."""
         life = self.life
         for trip in (1, 2):
+            life.ask("POST", f"/api/trips/{trip}/mode", {"mode": "everyone"})
             life.back(trip)
             for which in life.sources(trip):
                 life.bring_in(trip, which)
