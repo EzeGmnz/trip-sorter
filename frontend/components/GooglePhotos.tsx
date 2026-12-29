@@ -18,7 +18,7 @@ const PATIENCE = 5 * 60000;
 
 const google = new Store(() => api<Google>("google"));
 
-export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space; reload: () => Promise<void> }) {
+export function GooglePhotos({ trip, space, wait, reload }: { trip: Trip; space: Space; /** The folders have to be updated first, so this isn't the next thing to do. */ wait: boolean; reload: () => Promise<void> }) {
   const { data, error } = useStore(google);
   const { busy, run } = useAction();
   const [choosing, setChoosing] = useState(false);
@@ -64,7 +64,7 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
     });
 
   return (
-    <Stop title="Google Photos" state={trip.album_verified && !trip.parts_changed ? "done" : "now"}>
+    <Stop title="Google Photos" state={trip.album_verified && !trip.parts_changed ? "done" : wait ? "later" : "now"}>
       {!data && (error ? <ErrorNote error={error} retry={google.load} /> : <Loading label="Checking Google Photos" />)}
       {data && !data.configured && (
         <>
@@ -109,7 +109,7 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
           </p>
         </>
       )}
-      {data?.connected && <Album trip={trip} space={space} busy={busy} upload={upload} />}
+      {data?.connected && <Album trip={trip} space={space} wait={wait} busy={busy} upload={upload} />}
       {data?.connected && (
         <p className={styles.account}>
           <span className="muted small">{data.account ? `Signed in as ${data.account}` : "Signed in to Google"}</span>
@@ -122,7 +122,7 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
   );
 }
 
-function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: boolean; upload: (check?: boolean) => void }) {
+function Album({ trip, space, wait, busy, upload }: { trip: Trip; space: Space; wait: boolean; busy: boolean; upload: (check?: boolean) => void }) {
   const at = trip.jobs.findIndex((j) => j.kind === "upload" && j.state === "done");
   const finishedAfter = trip.jobs.findIndex((j) => j.kind === "finish" && j.state === "done");
   // A finish after the upload changes the files, so the old result no longer describes them.
@@ -201,7 +201,7 @@ function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: 
           </Button>
         )}
         {(!settled || trip.parts_changed) && !(result?.processing && !changed) && (
-          <Button kind="primary" onClick={() => upload()} disabled={busy || active || !space.album_files}>
+          <Button kind={wait ? "plain" : "primary"} onClick={() => upload()} disabled={busy || active || !space.album_files}>
             {settled ? "Update the albums" : trip.album_url || result ? "Upload again" : "Upload album"}
           </Button>
         )}

@@ -165,7 +165,7 @@ export default function FinishPage() {
           </section>
 
           {trip.finished ? (
-            <Stop title="The folders are made" state={urgent && !finishing ? "now" : "done"}>
+            <Stop title={urgent ? "Update the folders" : "The folders are made"} state={urgent && !finishing ? "now" : "done"}>
               <JobProgress jobs={trip.jobs} kinds={["finish"]} />
               {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
               {stayed.length > 0 && <Problems problems={stayed} />}
@@ -297,7 +297,7 @@ export default function FinishPage() {
           )}
 
           {trip.finished && space.data ? (
-            <GooglePhotos trip={trip} space={space.data} reload={reload} />
+            <GooglePhotos trip={trip} space={space.data} wait={urgent} reload={reload} />
           ) : (
             <Stop title="Upload to Google Photos" state="later">
               <p className="muted">{trip.finished ? "Adding up sizes" : "Once the folders are made."}</p>

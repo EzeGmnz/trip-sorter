@@ -288,7 +288,7 @@ test("the list says what's left, and trips that aren't done come first", async (
     }),
   );
   await page.goto("/");
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveText([/Going on4 of 10 left to sort/, /All sorted10 items, all sorted/, /Uploaded10 items, in Google Photos/, /Done10 items, finished, not in Google Photos yet/]);
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveText([/Going on4 of 10 left to sort/, /All sorted10 items, all sorted/, /Uploaded10 items, in Google Photos/, /Done10 items, finished, not in Google Photos/]);
   expect(mac.requests).toEqual([]);
 });
 

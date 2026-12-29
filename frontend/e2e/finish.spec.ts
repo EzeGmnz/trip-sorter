@@ -358,7 +358,8 @@ test("a finish that stopped halfway doesn't look done", async ({ page, mac, isMo
   mac.jobs = [{ id: 1, kind: "finish", state: "failed", done: 3, total: 6, message: "", error: "There isn't enough space on this Mac.", result: {} }];
   await page.goto("/trips/1/finish");
   await expect(page.getByRole("alert").filter({ hasText: "There isn't enough space" })).toBeVisible();
-  const step = page.locator("section").filter({ has: page.getByRole("heading", { name: "The folders are made" }) });
+  const step = page.locator("section").filter({ has: page.getByRole("heading", { name: /folders/ }) });
+  await expect(step.getByRole("heading", { name: "Update the folders" })).toBeVisible();
   await expect(step.getByText("Done", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show in Finder" })).toHaveCount(isMobile ? 0 : 1);
   await page.getByRole("button", { name: "Finish again" }).click();

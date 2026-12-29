@@ -72,7 +72,7 @@ export default function TripsPage() {
 function said({ total, left, finished, uploaded }: TripRow, owner: boolean) {
   if (!total) return "Nothing added yet";
   if (left) return `${number(left)} of ${number(total)} left to sort`;
-  return `${count(total, "item")}, ${!finished ? "all sorted" : uploaded ? "in Google Photos" : owner ? "finished, not in Google Photos yet" : "finished"}`;
+  return `${count(total, "item")}, ${!finished ? "all sorted" : uploaded ? "in Google Photos" : owner ? "finished, not in Google Photos" : "finished"}`;
 }
 
 function AddTrip({ onClose }: { onClose: () => void }) {

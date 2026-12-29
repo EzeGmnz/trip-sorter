@@ -148,8 +148,10 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
   the rest. `useBeside` and the style sheets ask for that the same way. Turning is at least 40 px away from choosing.
 - In Sort a tall photo fills a phone's screen, and one button shows it whole. That choice stays on the device (`lib/fit.ts`). A wide
   photo always shows whole. `lib/zoom.ts` knows the room the controls take, so zooming starts from what's on screen.
-- White is for the one thing to do next, and `nextSteps` in `lib/next.ts` says what that is. The trip page and the end of sorting both ask it. It's
-  never for what's on.
+- White is for the one thing to do next, and `nextSteps` in `lib/next.ts` says what that is. The trip page and the ends of Sort, Similar and Compare ask it,
+  with `stateOf`. After finishing, updating the folders and uploading come before sets and not sure ones that were left open. It's never for what's on.
+- A page only has rows for what there's something to do about or to turn on. On Finish, a step that's done says what came of it and folds the rest away, and
+  while the folders are out of date or a finish stopped halfway, that's the only step that asks for anything.
 - Every other button is a solid dark surface with white words, and color only in a small icon. `globals.css` has all of it: `--control` at rest,
   `--control-over` under a pointer and `--control-down` when pressed, each one step lighter. On a surface add `data-ground="surface"`, and around a photo
   `data-ground="photo"`, and everything in it moves along. Never set a hover of your own, and nothing grows, lifts, glows or changes color.
@@ -321,6 +323,8 @@ Use throwaway data while developing, never the real library:
   back those with the same `of`, so only what changed is made. Raise `RECIPE` when the app starts making the same file differently.
 - `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the
   clip through `analysis.open_full`. Nothing is written to `Originals`. Only the owner picks, because it decides what's made.
+- For the owner, a set of similar shots is settled once they chose in Similar, or once each shot has a choice and at most one is kept (`groupsOf`). With two kept it stays
+  on the list, because the album would get the same thing twice.
 - Groups of similar shots keep their number until their photos change, because someone may be choosing between them.
 - Files that couldn't be opened are tried again after every import, because a drive may have been unplugged.
 - `Trip.revision` goes up with every change someone could see, and `Media.changed` holds the revision of its last one.
