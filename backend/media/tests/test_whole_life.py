@@ -398,8 +398,15 @@ class Life:
         if self.twin.device:
             self.twin.pull_out()
         for i in (self.card, self.drive):
-            if not i.device:
-                i.plug_in()
+            for _ in range(20):
+                if i.device and os.path.ismount(i.at):
+                    break
+                # macOS can be busy with it and only let go of half of it.
+                with contextlib.suppress(RuntimeError):
+                    i.pull_out()
+                    i.plug_in()
+                    continue
+                time.sleep(.5)
 
     # What the owner does to files without the app
 
