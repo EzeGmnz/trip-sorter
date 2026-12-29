@@ -142,7 +142,7 @@ test("an import can be stopped, and says what stays", async ({ page, mac }) => {
   // Old news once something else was done.
   mac.jobs = [{ ...importing("running"), id: 3, kind: "finish", state: "done" }, ...mac.jobs];
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Days" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Days" })).toBeVisible();
   await expect(page.getByText(/Stopped/)).toBeHidden();
 });
 
