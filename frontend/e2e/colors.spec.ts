@@ -33,10 +33,11 @@ const unreadable = (page: Page) =>
       if (!says || e.closest(":disabled, .visually-hidden, script, style") || !e.checkVisibility({ opacityProperty: true })) return [];
       const behind: string[] = [];
       for (let at: HTMLElement | null = e; at; at = at.parentElement) {
-        const color = getComputedStyle(at).backgroundColor;
-        if (color === "rgba(0, 0, 0, 0)") continue;
-        behind.unshift(color);
-        if (!color.startsWith("rgba")) break;
+        // The mark of a switch lies under its text, next to it in the page.
+        const under = at.previousElementSibling && getComputedStyle(at.previousElementSibling).position === "absolute" ? [at.previousElementSibling] : [];
+        const colors = [at, ...under].map((one) => getComputedStyle(one).backgroundColor).filter((color) => color !== "rgba(0, 0, 0, 0)");
+        behind.unshift(...colors.reverse());
+        if (colors.some((color) => !color.startsWith("rgba"))) break;
       }
       const under = behind.reduce((sum, color) => over(color, sum), [255, 255, 255]);
       const [x, y] = [bright(over(getComputedStyle(e).color, under)), bright(under)];
