@@ -823,6 +823,11 @@ class Life:
         media = {m["id"]: m for m in self.rows("select * from media_media where trip_id = ?", trip)}
         details = json.loads(self.rows("select details from media_action where kind = 'finish' and trip_id = ? and undone_at is null order by id desc", trip)[0]["details"])
         edited = {plain(Path(p).stem) for sha, p in self.edits.items()} | {plain(p.stem) for p in self.ours("Album", "Share") if sha_of(p.read_bytes()) in self.edits}
+        for c in details["created"]:
+            # With another sum in the log it passes for an edited file, and is never updated or removed again.
+            p = Path(c["path"])
+            if p.is_file() and plain(p) not in self.touched and (sha := sha_of(p.read_bytes())) != c["sha256"] and sha not in self.edits:
+                bad.append(f"{p.relative_to(self.ws)} is {sha[:8]} and the log says {str(c['sha256'])[:8]}, but nobody edited it")
         for folder, wanted in (("Album", KEPT), ("Share", ("share",))):
             made = collections.defaultdict(list)
             for c in details["created"]:

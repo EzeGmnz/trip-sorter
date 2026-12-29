@@ -748,7 +748,7 @@ def finish(trip, progress, by=None, hdr=None):
     def make(path, write, title=None, **known):
         """Write a file unless an edited version from an earlier finish is already there. `known` is what the log keeps about it, like what it's made from.
 
-        `write` can return the sum of what it wrote, if it knows it."""
+        `write` can return the sum of what it wrote, if it knows it. Anything else it returns means nothing."""
         if same(path) in given:
             # The second would pass for an edited version of the first, and be left out without a word.
             raise UserError(f"Another file already got the name {path.name}, so this one wasn't made")
@@ -774,7 +774,10 @@ def finish(trip, progress, by=None, hdr=None):
                 known |= {"was": old["was"]} if "was" in old else {}
             else:
                 temp.unlink(missing_ok=True)
-                sha = write(temp) or files.hash_file(temp)
+                sha = write(temp)
+                if not isinstance(sha, str):
+                    # `write_text` says how many letters it wrote.
+                    sha = files.hash_file(temp)
                 known |= {"was": {str(i): looked[i] for i in known["media"] if i in looked}} if "media" in known else {}
             path.parent.mkdir(parents=True, exist_ok=True)
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written. Saved each time, because one that's
