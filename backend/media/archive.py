@@ -388,6 +388,10 @@ class Copying:
         try:
             self.bring(self.missing(every, progress, out), progress, out)
             self.write_list()
+            try:
+                files.sync_folder(self.home, last=True)
+            except OSError:
+                self.drive.there()
         except stop.Stopped:
             out["stopped"] = True
         if not os.path.lexists(self.hidden()):

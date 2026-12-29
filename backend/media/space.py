@@ -14,6 +14,7 @@ from django.db.models import Count, Q, Sum
 
 from . import away, choices, drives, files, finish, google, helper, linked, pairs, tell
 from .auth import UserError
+from .drives import hash_there
 from .inuse import InUse
 from .models import Action, Media, Source, Trip, Vote
 
@@ -486,7 +487,7 @@ class OnCard:
 
     def on_mac(self):
         """Whether the exact original is on this Mac now, as a file of its own. What went to the Trash can be gone at any moment, so it doesn't count."""
-        return files.own(self.path) and files.hash_file(self.path) == self.sha
+        return files.own(self.path) and hash_there(self.path) == self.sha
 
     def missing(self):
         """Whether it's surely not there, and not only hard to read."""
@@ -531,7 +532,7 @@ def unnoted(m, ending):
 def same_as_mac(f, root):
     try:
         f.look = look_of(os.lstat(f.origin))
-        return bool(f.sha) and apart(f, root) and files.hash_file(f.origin) == f.sha and f.on_mac()
+        return bool(f.sha) and apart(f, root) and hash_there(f.origin) == f.sha and f.on_mac()
     except OSError:
         return False
 
@@ -557,7 +558,10 @@ def camera_line(m):
 
 
 def on_mac(m):
-    return OnCard(m, "", m.origin, m.path, m.sha256, m.size).on_mac()
+    try:
+        return OnCard(m, "", m.origin, m.path, m.sha256, m.size).on_mac()
+    except OSError:
+        return False
 
 
 def apart(f, root):
@@ -742,7 +746,7 @@ def remove_from_card(f, root, disk, named=""):
             if before[0] != disk:
                 return "Another card is there now"
             mac = look_of(os.lstat(f.path))
-            if files.hash_open(held) != f.sha or not f.on_mac():
+            if files.hash_on_disk(held) != f.sha or not f.on_mac():
                 return "Didn't match the copy on this Mac, so it was left alone"
             now = [look_of(os.fstat(held.fileno())), look_of(os.stat(there.name, dir_fd=folder, follow_symlinks=False)), look_of(os.lstat(there))]
             if now != [before] * 3 or os.stat(root).st_dev != disk:

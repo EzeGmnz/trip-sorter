@@ -170,7 +170,7 @@ class ArchiveTest(DriveTest):
         real = system.settle
 
         def meanwhile(f):
-            if f.tell() == m.size:
+            if not isinstance(f, int) and f.tell() == m.size:
                 with open(m.path, "ab") as g:
                     g.write(b"more")
             real(f)

@@ -132,6 +132,14 @@ def hash_file(path):
         return hash_open(f)
 
 
+def hash_on_disk(f):
+    """The sum of an open file as it's on its disk now. macOS answers from memory for a file it read before, and then a disk that's failing looks fine."""
+    f.seek(0)
+    if not system.past_cache(f):
+        raise OSError(errno.EIO, "It couldn't be read from the disk itself, only from this Mac's memory. Try again, or connect the disk again first")
+    return hash_open(f)
+
+
 def hash_open(f):
     h = hashlib.sha256()
     while b := f.read(CHUNK):
@@ -175,11 +183,11 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=
         part.unlink(missing_ok=True)
 
 
-def sync_folder(folder):
-    """Make a rename survive a power cut."""
+def sync_folder(folder, last=False):
+    """Make a rename survive a power cut. A disk can keep it to itself for some seconds, so after the `last` one it's told to write all it has."""
     fd = os.open(folder, os.O_RDONLY)
     try:
-        os.fsync(fd)
+        (system.settle if last else os.fsync)(fd)
     finally:
         os.close(fd)
 

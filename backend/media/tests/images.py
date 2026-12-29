@@ -46,6 +46,18 @@ class Image:
             hdiutil("detach", "-force", self.device)
             self.device = None
 
+    def damage(self, data):
+        """The disk itself loses some bytes in the middle of what a file has, without this Mac writing anything there."""
+        with open(self.file, "r+b") as raw:
+            whole = raw.read()
+            spots = [at for off in range(4096, len(data) - 64, 40_000) if (at := whole.find(data[off:off + 64])) > 0]
+            assert spots, "The file isn't in the image"
+            for at in spots:
+                raw.seek(at)
+                raw.write(b"\0" * 64)
+            raw.flush()
+            os.fsync(raw.fileno())
+
     def files(self):
         """{path: contents} of everything on it, but not what the system keeps there."""
         return {p.relative_to(self.at).as_posix(): p.read_bytes() for p in self.at.rglob("*") if p.is_file() and not p.relative_to(self.at).parts[0].startswith((".fsev", ".Spot", ".Trash"))}

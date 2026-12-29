@@ -104,11 +104,14 @@ def reveal(path):
 
 def past_cache(f):
     if hasattr(os, "posix_fadvise"):
+        # Only what's on the disk already is let go of.
+        os.fsync(f.fileno())
         os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    return True
 
 
 def settle(f):
-    os.fsync(f.fileno())
+    os.fsync(f)
 
 
 # What helper.swift answers on a Mac

@@ -193,7 +193,6 @@ class Drive:
 
 
 def hash_there(path):
-    """The sum of a file as it's on the drive itself, as far as that can be read past what this Mac remembers of it."""
+    """The sum of a file as it's on the drive itself, and not as this Mac remembers it."""
     with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
-        system.past_cache(f)
-        return files.hash_open(f)
+        return files.hash_on_disk(f)

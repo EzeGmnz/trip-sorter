@@ -149,11 +149,30 @@ def reveal(path):
 
 
 def past_cache(f):
+    # From now on macOS doesn't remember what's read here. What it remembered before, it would still answer with.
     fcntl.fcntl(f, fcntl.F_NOCACHE, 1)
+    size = os.fstat(f.fileno()).st_size
+    return not size or any(forget(f.fileno(), size, wait) for wait in (0, .05, .3))
+
+
+def forget(fd, size, wait):
+    """Let go of what's in memory of a file, once what wasn't written yet is on its disk. Whether nothing of it is in memory after that."""
+    time.sleep(wait)
+    c, pages = ctypes.CDLL(None, use_errno=True), ctypes.create_string_buffer(size // 4096 + 2)
+    c.mmap.restype, c.mmap.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_longlong]
+    c.msync.argtypes, c.mincore.argtypes, c.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int], [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p], [ctypes.c_void_p, ctypes.c_size_t]
+    # The ones are PROT_READ and MAP_SHARED, and the 1 in a page's byte means it's in memory. The msync is MS_SYNC with MS_INVALIDATE.
+    at = c.mmap(None, size, 1, 1, fd, 0)
+    if at in (None, ctypes.c_void_p(-1).value):
+        return False
+    try:
+        return c.msync(at, size, 0x10 | 0x2) == 0 and c.mincore(at, size, pages) == 0 and not any(b & 1 for b in pages.raw)
+    finally:
+        c.munmap(at, size)
 
 
 def settle(f):
     try:
         fcntl.fcntl(f, fcntl.F_FULLFSYNC)
     except OSError:
-        os.fsync(f.fileno())
+        os.fsync(f)
