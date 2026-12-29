@@ -235,7 +235,7 @@ class Originals:
                 self.photos[i] = Media.objects.filter(id=i).first()
         if not ids or None in (found := [self.photos[i] for i in ids]):
             return {"file": Path(c["path"]).name, "problem": "The app can't tell which photo this was made from"}
-        return next(({"file": m.filename, "problem": why} for m in found if (why := self.why(m, c))), None)
+        return next(({"file": m.filename, "problem": why} for m in found if (why := self.why(m))), None)
 
     def made_from(self, c, details):
         """The ids of its photos. None for a title picture or a list, which can always be made again, and nothing if it can't be told."""
@@ -253,7 +253,7 @@ class Originals:
         i = names.get(stem) or names.get(re.sub(r"-\d+$", "", stem))
         return [i] if i else []
 
-    def why(self, m, c):
+    def why(self, m):
         if m.state == Media.TRASHED:
             return "Its original is in the Trash"
         if m.state == Media.AWAY:
@@ -261,11 +261,8 @@ class Originals:
                 self.sums[m.id] = away.good_there(m)
             return "" if self.sums[m.id] else f"Its original is only on {away.names(m.away.all())}"
         try:
-            st, was = os.stat(m.path), c.get("was")
-            look = [st.st_size, st.st_mtime_ns, st.st_ino]
-            # Exact copies noted only this one look before the others did too.
-            was = was.get(str(m.id)) if isinstance(was, dict) else was
-            if not stat.S_ISREG(st.st_mode) or st.st_size != m.size or look != was and self.sum(m, look) != m.sha256:
+            st = os.stat(m.path)
+            if not stat.S_ISREG(st.st_mode) or st.st_size != m.size or self.sum(m, [st.st_size, st.st_mtime_ns, st.st_ino]) != m.sha256:
                 return f"Its original in {Path(m.path).parent} isn't the file it was"
         except FileNotFoundError:
             return f"Its original isn't in {Path(m.path).parent} now"
@@ -274,10 +271,11 @@ class Originals:
         return ""
 
     def sum(self, m, look):
-        """What's in an original now. Only asked if it doesn't look as it did when the copy was made, or if nobody noted that."""
+        """What's in an original now, read from its disk once. One that went bad there still looks as it did, and this Mac may remember it as it was."""
         key = (m.path, *look)
         if key not in self.sums:
-            self.sums[key] = files.hash_file(m.path)
+            with open(m.path, "rb") as f:
+                self.sums[key] = files.hash_on_disk(f)
         return self.sums[key]
 
 
@@ -738,13 +736,6 @@ def finish(trip, progress, by=None, hdr=None):
         if m.managed and m.state != Media.AWAY:
             come_home(m)
 
-    # How each original looks before anything is made of it, so undoing only reads one that's different by then.
-    looked = {}
-    for x in (x for m in chosen for x in ([m] if m.frame is None else [m, m.clip])):
-        with suppress(OSError):
-            st = os.stat(x.path)
-            looked[x.id] = [st.st_size, st.st_mtime_ns, st.st_ino]
-
     def make(path, write, title=None, **known):
         """Write a file unless an edited version from an earlier finish is already there. `known` is what the log keeps about it, like what it's made from.
 
@@ -771,14 +762,12 @@ def finish(trip, progress, by=None, hdr=None):
             if old:
                 # It keeps its hidden name until then, so an edit in between is still noticed.
                 temp, sha = Path(old["path"]), old["sha256"]
-                known |= {"was": old["was"]} if "was" in old else {}
             else:
                 temp.unlink(missing_ok=True)
                 sha = write(temp)
                 if not isinstance(sha, str):
                     # `write_text` says how many letters it wrote.
                     sha = files.hash_file(temp)
-                known |= {"was": {str(i): looked[i] for i in known["media"] if i in looked}} if "media" in known else {}
             path.parent.mkdir(parents=True, exist_ok=True)
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written. Saved each time, because one that's
             # forgotten in an interruption would look edited, and never be removed or updated.

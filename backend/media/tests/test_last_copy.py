@@ -73,6 +73,60 @@ class LastCopyTest(SorterTest):
         finish.undo_last(self.trip)
         self.assertEqual(self.there(), {f"Album/{p.stem}.jpg": was})
 
+    def goes_bad(self, m):
+        """Its disk is failing, so it still looks exactly as it did."""
+        p, was = Path(m.path), os.stat(m.path)
+        with open(p, "r+b") as f:
+            f.seek(-9, os.SEEK_END)
+            f.write(b"\0" * 9)
+        os.utime(p, ns=(was.st_atime_ns, was.st_mtime_ns))
+        self.assertEqual(finish.look_of(p), [was.st_size, was.st_mtime_ns, was.st_ino])
+
+    def test_one_that_went_bad_and_looks_as_it_did(self):
+        for managed, maker in ((False, write_jpeg), (True, write_nef)):
+            with self.subTest(managed=managed):
+                self.made("share", "share", managed=managed, maker=maker)
+                a, _ = self.all()
+                before = self.there()
+                self.goes_bad(a)
+                finish.undo_last(self.trip)
+                self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(a.path).stem in n})
+                self.assertEqual([(f, "isn't the file it was" in p) for f, p in self.told()], [(a.filename, True)])
+                self.trip.media.all().delete()
+                self.trip.actions.all().delete()
+                shutil.rmtree(self.base)
+
+    def test_one_that_went_bad_and_isnt_chosen_anymore(self):
+        self.made("album", "share", "album")
+        _, b, c = self.all()
+        exact = Path(b.path).read_bytes()
+        self.goes_bad(b)
+        out = self.finish("album", "maybe", "album")
+        self.assertIn(exact, self.there("Kept copies").values())
+        self.assertEqual([p["file"] for p in out["problems"]], [b.filename])
+        # They stay there, and are told apart from ones that somebody edited.
+        for again in (lambda: self.finish("album", "maybe", "album"), lambda: finish.undo_last(self.trip)):
+            self.assertEqual(again().get("kept_edited", []), [])
+            self.assertIn(exact, self.there("Kept copies").values())
+
+    def test_one_that_went_bad_and_was_turned(self):
+        """Another file takes its copy's place then."""
+        self.made("album", "album")
+        a, _ = self.all()
+        exact = Path(a.path).read_bytes()
+        self.goes_bad(a)
+        Media.objects.filter(id=a.id).update(orientation=6, orientation_source="manual")
+        self.finish("album", "album")
+        self.assertIn(exact, self.there().values())
+
+    def test_an_original_that_cant_be_read_from_its_disk(self):
+        self.made("album", "album")
+        before = self.there()
+        with mock.patch("media.system.past_cache", return_value=False):
+            finish.undo_last(self.trip)
+        self.assertEqual(self.there(), before)
+        self.assertIn("only from this Mac's memory", self.told()[0][1])
+
     def test_a_raw_that_went_bad_without_changing_size(self):
         """Its JPEG isn't the same file, so only the original itself can say that it's bad."""
         self.made("share", "share", maker=write_nef)
@@ -82,35 +136,21 @@ class LastCopyTest(SorterTest):
         self.assertEqual(len(mine), 3)
         Path(a.path).write_bytes(b"\0" * a.size)
         self.finish("share", "share")
-        # Nothing was made again, so they still say how the original looked when they were made.
         self.assertEqual(self.there(), before)
         finish.undo_last(self.trip)
         self.assertEqual(self.there(), mine)
         self.assertIn("isn't the file it was", self.told()[0][1])
 
-    def test_a_log_that_never_said_how_a_raw_looked(self):
-        self.made("album", "album", maker=write_nef)
-        a, b = self.all()
-        action, before = finish.finishes(self.trip).get(), self.there()
-        for entry in action.details["created"]:
-            entry.pop("was", None)
-        action.save()
-        Path(a.path).write_bytes(b"\0" * a.size)
-        finish.undo_last(self.trip)
-        self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(a.path).stem in n})
-
-    def test_only_what_changed_is_read(self):
-        """Hashing every original again would take minutes for a big trip."""
+    def test_each_original_is_read_once_before_its_copies_go(self):
+        """Finishing again reads none, because what comes out the same stays."""
         self.made("album", "share", "album")
-        a, b, c = self.all()
-        os.utime(b.path)
-        read, real = [], files.hash_file
-        with mock.patch("media.files.hash_file", lambda p: (read.append(str(p)), real(p))[1]):
+        paths, read, real = {m.path for m in self.all()}, [], files.hash_on_disk
+        with mock.patch("media.files.hash_on_disk", lambda f: (read.append(f.name), real(f))[1]):
             finish.finish(self.trip, quiet)
-            self.assertFalse({a.path, b.path, c.path} & set(read))
+            self.assertEqual(read, [])
             self.trip.refresh_from_db()
             finish.undo_last(self.trip)
-        self.assertEqual([p for p in read if p in (a.path, b.path, c.path)], [b.path])
+        self.assertEqual(sorted(read), sorted(paths))
         self.assertEqual(self.there(), {})
 
     def test_finishing_again_keeps_the_last_copy_until_the_original_is_back(self):
@@ -238,7 +278,7 @@ class LastCopyTest(SorterTest):
         a, b, c = self.all()
         action, before = finish.finishes(self.trip).get(), self.there()
         for entry in action.details["created"]:
-            for key in ("media", "was", "of", *([] if "Stories" in entry["path"] else ["share"])):
+            for key in ("media", "of", *([] if "Stories" in entry["path"] else ["share"])):
                 entry.pop(key, None)
         # One that nobody can say anything about, so it can't be told if it's chosen either.
         action.details["names"].pop(str(c.id))

@@ -4,10 +4,10 @@ import shutil
 from pathlib import Path
 from unittest import mock
 
-from media import archive, away, drives, files, space, system
-from media.models import Media
+from media import archive, away, choices, drives, files, finish, space, system
+from media.models import Media, Source
 
-from .base import quiet
+from .base import quiet, write_jpeg
 from .images import FORMATS
 from .test_away import HOME, AwayCase
 
@@ -63,6 +63,23 @@ class MemoryTest(AwayCase):
         self.assertEqual((Path(m.path).read_bytes(), m.path in self.trashed), (before, False))
         # Checking sees it too.
         self.assertIn(f"Originals/{m.filename}", [p["file"] for p in archive.check(self.trip, quiet, a)["problems"]])
+
+    def test_the_last_good_copy_of_an_original_that_went_bad_stays(self):
+        p = write_jpeg(self.disk.at / "pictures" / "a.jpg", 50)
+        data = p.read_bytes()
+        self.bring_in(Source.FOLDER, p.parent, managed=False)
+        choices.save(self.owner, {self.trip.media.get(filename="a.jpg").id: choices.read_change({"choice": "album"})})
+        self.trip.refresh_from_db()
+        finish.finish(self.trip, quiet)
+        self.trip.refresh_from_db()
+        os.sync()
+        self.disk.pull_out()
+        self.disk.plug_in()
+        remember(p)
+        self.disk.damage(data)
+        self.assertEqual(p.read_bytes(), data, "This Mac doesn't remember it, so this shows nothing")
+        self.assertEqual(finish.undo_last(self.trip)["last_copies"], 1)
+        self.assertEqual((files.photo_dir(self.trip) / "Album/a.jpg").read_bytes(), data)
 
     def test_what_cant_be_read_from_the_disk_stays(self):
         a = self.archive()
