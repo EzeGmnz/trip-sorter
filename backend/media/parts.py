@@ -378,7 +378,7 @@ def base(group):
 
 def untouched(trip):
     """Parts that were only found: the owner changed nothing about them, not even on the map, and Google Photos has no album of them, which an app couldn't delete."""
-    return trip.parts.filter(google_album_id="", spot=None).exclude(id__in=trip.media.filter(part_fixed=True).exclude(part=None).values("part"))
+    return trip.parts.filter(google_album_id="", spot__isnull=True).exclude(id__in=trip.media.filter(part_fixed=True).exclude(part=None).values("part"))
 
 
 def find(trip, progress, again=False):

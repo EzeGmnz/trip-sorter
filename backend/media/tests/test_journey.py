@@ -173,8 +173,8 @@ class StoryTest(JourneyTest):
         self.assertEqual(answer["left"]["nowhere"][0]["count"], 2)
         # It stays when parts are looked for again, and when it's joined with another.
         self.trip.media.update(part_fixed=False)
-        self.assertNotIn(part, parts.untouched(self.trip).values_list("id", flat=True))
         other = answer["places"][1]["id"]
+        self.assertEqual(list(parts.untouched(self.trip).values_list("id", flat=True)), [other])
         parts.correct(self.trip, "merge", {"part": part, "into": other})
         self.assertAlmostEqual(self.trip.parts.get(id=other).spot[0], 38.8, 4)
 

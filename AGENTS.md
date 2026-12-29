@@ -25,6 +25,8 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
   - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
   - `media/maps.py` - maps of the parts and of where photos were, drawn by the helper, with the pins in pixels.
+  - `media/journey/` - a trip as a moving map, as a page and as a video. `story.py` says what goes in, `land.py` fetches the map, `paint.py` draws it in squares,
+    `make.py` writes the files and `stage.js` draws every picture of both.
   - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
@@ -247,6 +249,20 @@ Use throwaway data while developing, never the real library:
   the picture and where the pins are on it. Maps are kept in `data/cache/maps` for 30 days, named so the name says nothing.
 - Apple's snapshots show at most about 178 degrees of longitude, and macOS counts their points from the bottom. The helper turns that
   around and answers nothing for a pin that doesn't fit.
+- Apple's maps are never in what's exported: nobody could confirm that's allowed. A journey is drawn from OpenStreetMap (one file by Protomaps, of which `land.Planet`
+  reads only some squares, like `pmtiles extract`) and Terrain Tiles on AWS. Both need their credit: "OpenStreetMap" in a corner all the time, its
+  address in the page and at the end of the video, and the list of height sources in the page. Don't use Nominatim to look up names, its rules don't allow it here.
+- Nothing for a journey is fetched before `Trip.journey["land"]`, and never less than a square of level 11 (`AREA`), so nobody learns a spot. The towns to look
+  up a name in are a list from GeoNames that's searched here. Some of its places are far off, so the owner always confirms on the map.
+- The journey is the only place where coordinates reach a browser, and `story.blurred` moved them to the middle of a 1 km square, unless the owner chose otherwise.
+  Always the same square, or many photos would give away more than one. A place that's left out also takes away photos in no place within 2 km of it.
+- A journey shows one stop for each named part, in the order they were first visited. `how` is only what the owner said, and an unknown way is a plain line.
+- `stage.js` draws a moment from its time alone, so the video can ask for any frame and a page can jump. Keep it that way: no state that builds up. `story.py` has the same
+  camera, to know which squares it needs (`views_of`). A missing square only looks less sharp, because a larger one stands in for it.
+- The helper makes the video in WebKit and opens a new page every 15 seconds, because macOS slows one that nobody sees down to almost nothing after half a minute.
+- What the app made in `Journey` is in an `Action` of its own (`kind="journey"`), so finishing and undoing never touch it. An edited file stays, and the new one goes next to
+  it. The page is shown in the app with `srcDoc`, because no answer of the backend may be put in a frame.
+- `Part.spot` is where the owner said a part was. It wins over the photos' own places, and counts as a change, so "Look again" keeps the part.
 - Each named part gets its own Google album with the items already uploaded for the trip's album, so nothing uploads twice. Only the
   trip's album counts for `album_verified_at`: a problem with a part never unlocks or blocks freeing a camera. An app can't
   delete an album, so one from a removed part stays in Google Photos.
