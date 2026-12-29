@@ -139,6 +139,9 @@ def jpeg_size(b, i):
     while j + 9 < len(b) and b[j] == 0xFF:
         marker = b[j + 1]
         if marker in (0xC0, 0xC1, 0xC2):
+            # RAW data can look like the start of a JPEG by chance. A real one has 8 bits in 3 colors, or in 1 for gray.
+            if (b[j + 2:j + 5], b[j + 9]) not in ((b"\x00\x11\x08", 3), (b"\x00\x0b\x08", 1)):
+                return None
             return int.from_bytes(b[j + 7:j + 9], "big"), int.from_bytes(b[j + 5:j + 7], "big")
         if marker == 0xDA:
             return None

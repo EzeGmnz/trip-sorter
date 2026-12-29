@@ -257,6 +257,13 @@ class AnalysisTest(SorterTest):
             self.assertEqual([len(b) for b in analysis.batches(ms)], [3, 4, 2])
             self.assertEqual([len(b) for b in analysis.batches([])], [])
 
+    def test_raw_data_that_looks_like_a_jpeg_is_passed_over(self):
+        path = write_nef(self.root / "a.NEF")
+        # The start of a JPEG 55777 wide, with a precision and a number of colors no JPEG has.
+        path.write_bytes(path.read_bytes() + b"\xff\xd8\xff\xc0\x00\x11\x5b\x07\x79\xd9\xe1\x9f" + bytes(40))
+        with files.open_photo(path) as im:
+            self.assertEqual(im.size, (900, 600))
+
     def test_a_large_photo_is_opened_small(self):
         """Opening every pixel only to shrink it took most of the wait."""
         write_nef(self.card / "a.NEF", size=(6000, 4000))
