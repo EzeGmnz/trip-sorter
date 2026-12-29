@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta
 from unittest import mock
 
-from media import auth, choices, files
+from media import auth, choices, files, finish
 from media.models import Device, Group, Media, PairCode, Vote
 
-from .base import SorterTest
+from .base import SorterTest, quiet
 
 
 class ApiTest(SorterTest):
@@ -47,6 +47,16 @@ class ApiTest(SorterTest):
             self.assertEqual(self.post(url, {"confirm": True}).status_code, 403, url)
         for url in (f"{t}/space", "/api/people", "/api/connected"):
             self.assertEqual(self.client.get(url).status_code, 403, url)
+
+    def test_a_finished_trip_doesnt_give_away_what_the_owner_rejected(self):
+        a, b, _ = self.ids
+        self.vote(["album", "reject", "reject"])
+        finish.finish(self.trip, quiet)
+        self.vote([None, "album"], self.friend)
+        self.sign_in(self.friend)
+        self.assertEqual([m["state"] for m in self.media().values()], ["active", "rejected", "active"])
+        self.sign_in()
+        self.assertEqual([m["state"] for m in self.media().values()], ["active", "rejected", "rejected"])
 
     def test_trips_never_share_a_folder(self):
         """macOS ignores capitals and how an accent is written, also before a trip has any files."""
