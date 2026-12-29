@@ -136,8 +136,8 @@ test.describe("on a phone", () => {
     };
     await expect.poll(filled).toEqual(["Album"]);
     await expect(choice("Album")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(async () => (await look("No"))[1]).toBe("rgb(255, 255, 255)");
     const [, words, icon] = await look("No");
-    expect(words).toBe("rgb(255, 255, 255)");
     expect(icon).not.toBe(words);
     const [, dark, mark] = await look("Album");
     expect([dark, mark]).toEqual(["rgb(20, 20, 20)", "rgb(20, 20, 20)"]);
