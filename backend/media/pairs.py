@@ -10,7 +10,7 @@ READY = {".jpg", ".jpeg", ".heic", ".heif", ".hif"}
 
 def stem(p):
     """The name it shares with its photo. Some apps write IMG_1.NEF.xmp and others IMG_1.xmp."""
-    return Path(p.stem if formats.ending(p) in formats.SIDECARS and formats.kind_of(p.stem) else p.name).stem.lower()
+    return files.same(Path(p.stem if formats.ending(p) in formats.SIDECARS and formats.kind_of(p.stem) else p.name).stem)
 
 
 def same_shot(raw, ready):

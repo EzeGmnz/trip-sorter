@@ -12,7 +12,7 @@ import numpy as np
 from django.core.management import call_command
 from PIL import Image
 
-from media import analysis, finish, parts, stop, system
+from media import analysis, files, finish, parts, stop, system, tell
 from media.auth import UserError
 from media.google import store
 from media.journey import land, make, paint, story, tones
@@ -374,6 +374,24 @@ class MakeTest(JourneyTest):
         (make.folder(self.trip) / first.name).write_text("Theirs")
         self.assertNotEqual(self.made_page().read_text(), "Theirs")
         self.assertEqual((make.folder(self.trip) / first.name).read_text(), "Theirs")
+
+    def test_a_page_saved_while_the_new_one_gets_its_name_stays(self):
+        """An editor still had it open, so it writes to the file under its hidden name."""
+        first, real = self.made_page(), files.sync_folder
+        story.change(self.trip, {"near": story.EXACT})
+        self.with_land()
+
+        def saves(folder, *args):
+            for p in folder.glob(f"{make.EARLIER}*"):
+                p.write_text("Mine now")
+            return real(folder, *args)
+        with mock.patch.object(make.files, "sync_folder", saves):
+            second = self.made_page()
+        self.assertEqual(second, first)
+        mine = [p for p in first.parent.iterdir() if p != first]
+        self.assertEqual([p.read_text() for p in mine], ["Mine now"])
+        self.assertFalse(mine[0].name.startswith("."))
+        self.assertIn(f"your version is {mine[0].name} now", tell.unseen(self.trip)[0]["problem"])
 
     def test_a_crash_between_the_log_and_the_name_leaves_the_old_one(self):
         first = self.made_page()

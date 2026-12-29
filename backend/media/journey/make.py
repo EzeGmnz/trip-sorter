@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from .. import analysis, files, helper, looks, stop, system, video
+from .. import analysis, files, helper, looks, stop, system, tell, video
 from ..auth import UserError
 from ..inuse import InUse
 from ..models import Job, Media
@@ -174,7 +174,14 @@ def clear(trip):
         if path.exists() and ours(trip, p, at=path):
             p.unlink()
         else:
-            files.give_free_name(p, base, path.name, InUse().taken)
+            put_back(trip, p, path)
+
+
+def put_back(trip, hidden, path):
+    """Somebody still had the file open and saved it, so it's theirs now."""
+    now = files.give_free_name(hidden, path.parent, path.name, InUse().taken)
+    if files.same(now) != files.same(path):
+        tell.say(trip, [{"file": path.name, "problem": f"It was edited while a new one was made, so your version is {now.name} now"}])
 
 
 def set_aside(trip, path):
@@ -185,7 +192,7 @@ def set_aside(trip, path):
     files.give_name(path, hidden)
     if ours(trip, hidden, at=path):
         return True
-    files.give_free_name(hidden, path.parent, path.name, InUse().taken)
+    put_back(trip, hidden, path)
     return False
 
 
@@ -212,7 +219,6 @@ def put(trip, what, write, of):
                 name = path.name
             path = files.give_free_name(temp, base, name, InUse().taken, before=note)
             files.sync_folder(base)
-            (base / f"{EARLIER}{path.name}").unlink(missing_ok=True)
     finally:
         temp.unlink(missing_ok=True)
         clear(trip)

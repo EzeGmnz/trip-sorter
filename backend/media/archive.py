@@ -103,7 +103,7 @@ def sidecars(path, inside):
             for p in path.parent.iterdir():
                 if formats.ending(p) in formats.SIDECARS and p.is_file() and not p.is_symlink():
                     by_name[pairs.stem(p)].append(p)
-    return sorted(inside[path.parent].get(path.stem.lower(), []))
+    return sorted(inside[path.parent].get(same(path.stem), []))
 
 
 def new_sidecar(path, known):
@@ -119,6 +119,8 @@ def others(trip, every):
     known = {same(w.source) for w in every} | {same(p) for path, more in trip.media.values_list("path", "companions") for p in (path, *more)}
     last = finish.finishes(trip).filter(undone_at=None).first()
     made = {same(c["path"]) for a in filter(None, (last, trip.actions.filter(kind="journey").order_by("-id").first())) for c in a.details["created"]}
+    # Of what the app made, Share can be edited, and a later finish brings those along.
+    share, edited = files.photo_dir(trip) / "Share", {same(new) for _, new, _ in last.details.get("carried", [])} if last else set()
     out = []
     for top in (files.photo_dir(trip), files.video_dir(trip)):
         for folder, dirs, names in os.walk(top):
@@ -126,10 +128,12 @@ def others(trip, every):
             for p in (Path(folder) / n for n in sorted(names) if not n.startswith(".")):
                 if same(p) in known:
                     continue
+                why = "" if same(p) in made else "The app didn't import or make it, so it isn't copied to the drive"
                 with suppress(OSError):
-                    # One the app made and somebody edited since is theirs too.
-                    if same(p) not in made or p.stat().st_mtime > trip.finished_at.timestamp() + 2 and last and p.is_relative_to(top / "Share"):
-                        out.append({"file": p.relative_to(top).as_posix(), "problem": "The app didn't import or make it, so it isn't copied to the drive" if same(p) not in made else "It was edited, and Share isn't copied to the drive", "left": True})
+                    if p.is_relative_to(share) and (same(p) in edited or same(p) in made and p.stat().st_mtime > trip.finished_at.timestamp() + 2):
+                        why = "It was edited, and Share isn't copied to the drive"
+                if why:
+                    out.append({"file": p.relative_to(top).as_posix(), "problem": why, "left": True})
     return out
 
 

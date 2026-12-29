@@ -569,7 +569,7 @@ def apart(f, root):
     here, there = Path(f.path), Path(f.origin)
     try:
         return (not there.is_symlink() and there.resolve(strict=True).is_relative_to(root)
-                and not here.resolve().is_relative_to(root) and not os.path.samefile(here, there))
+                and not linked.within(here.resolve(), root) and not os.path.samefile(here, there))
     except OSError:
         return False
 
