@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Choice, Google, Item, Job, Mode, Named, PartsAnswer, Person, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
+import type { Choice, Division, Divisions, Google, Item, Job, Mode, Named, PartsAnswer, Person, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
 import type { Change } from "../lib/media";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
@@ -26,6 +26,7 @@ export class Mac {
     rejects: 1.5e9,
     album: 2e8,
     album_files: 143,
+    titles: 0,
     share: 1e7,
     previews: 5e7,
     linked: 0,
@@ -40,6 +41,16 @@ export class Mac {
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
   trashed = 0;
+  division: Divisions = {
+    by: "",
+    made: null,
+    changed: 0,
+    parts: [],
+    days: [
+      { folder: "01 Friday 1 May", count: 1 },
+      { folder: "02 Saturday 2 May", count: 1 },
+    ],
+  };
   /** People found in the photos: which faces are whose. A face has the id of its photo. */
   found: { id: number; name: string; of: number[] }[] = [];
   finding: WhoAnswer["job"] | "off" = "off";
@@ -350,13 +361,19 @@ export class Mac {
       this.groups[gid] = true;
       return { undo: before, kept };
     }
+    if (action === "finish" && method === "GET") return this.division;
     if (action === "finish") {
+      const by = (body.by as Division) ?? this.division.by;
+      this.division = { ...this.division, by, made: by, changed: 0 };
+      this.space.titles = by ? this.division[by].length : 0;
       Object.assign(this.trip, { finished: true, album_verified: false });
       for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame];
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
     if (action === "undo") {
       this.trip.finished = false;
+      this.division.made = null;
+      this.space.titles = 0;
       for (const m of this.items) m.made = null;
       return { kept_edited: ["/Trips/Test trip/Album/P1.jpg"] };
     }

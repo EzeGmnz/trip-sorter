@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core import signing
 from django.db.models import Count, Q, Sum
 
-from . import choices, files, google, helper
+from . import choices, files, finish, google, helper
 from .auth import UserError
 from .models import Media, Source, Vote
 
@@ -50,11 +50,11 @@ def usage(trip):
     disk = shutil.disk_usage(settings.WORKSPACE)
     media = trip.media.aggregate(linked=Sum("size", filter=Q(managed=False)))
     gone = rejects(trip).aggregate(count=Count("id", filter=Q(still=None)), size=Sum("size"))
-    album, album_files = folder_size(photo / "Album")
+    photos, title_pictures = finish.album_files(trip)
     return {
         "originals": folder_size(photo / "Originals")[0] + folder_size(video / "Video" / "Media")[0],
         "rejects": folder_size(photo / "Rejects")[0] + folder_size(video / "Rejects")[0],
-        "album": album, "album_files": album_files, "share": folder_size(photo / "Share")[0],
+        "album": folder_size(photo / "Album")[0], "album_files": len(photos), "titles": len(title_pictures), "share": folder_size(photo / "Share")[0],
         "previews": sum(folder_size(settings.CACHE_DIR / str(i))[0] for i in trip.media.values_list("id", flat=True)),
         "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0, "rejected_unconfirmed": unconfirmed(trip).count(),
         "removable": removable(trip).count(), "album_verified": bool(trip.album_verified_at),

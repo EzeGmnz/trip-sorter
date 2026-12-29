@@ -90,6 +90,8 @@ export type JobResult = {
   already?: number;
   removed?: number;
   count?: number;
+  /** Title pictures that went with the photos. They're never part of the other numbers. */
+  titles?: number;
 };
 
 export type Job = {
@@ -134,7 +136,10 @@ export type Space = {
   originals: number;
   rejects: number;
   album: number;
+  /** Photos and videos only. */
   album_files: number;
+  /** Title pictures the app made for a divided album. */
+  titles: number;
   share: number;
   previews: number;
   linked: number;
@@ -148,6 +153,11 @@ export type Space = {
   removable: number;
   album_verified: boolean;
 };
+
+/** How the album is divided: not at all, by part of the trip or by day. */
+export type Division = "" | "parts" | "days";
+/** `made` is how the folders are divided now, if there are any. `changed` counts photos whose part changed since. */
+export type Divisions = { by: Division; made: Division | null; changed: number } & Record<"parts" | "days", { folder: string; count: number }[]>;
 
 export type Google = { configured: boolean; connected: boolean; account: string };
 

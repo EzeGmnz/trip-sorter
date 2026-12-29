@@ -15,6 +15,7 @@ It runs on one Mac. There is no cloud server.
   - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
   - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
+  - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
@@ -109,6 +110,19 @@ Use throwaway data while developing, never the real library:
 - A Live Photo is a HEIC or JPEG and a clip with the same Apple ID in both (`live_id`). The clip keeps its own row, so its
   file is still checked and tracked, but `still` ties it to its photo: it's never listed or voted on, and moves with it.
   Matching names aren't enough, because a camera can reuse one for an ordinary video, and hiding that could lose it.
+- The owner can divide `Album` by part or by day on the finish page. It's off until they do, and stays with the finish (`Action.details["by"]`),
+  so a later finish that doesn't say keeps it. Sections get folders like `01 Sintra` that start with `00 Sintra.jpg`. Photos in no named
+  part go in `Other photos`, last. Only `finish.album_files` knows the order, and Finder, Google and the counts all follow it.
+- Title pictures are the app's, not the owner's. They have no `Media` row, and are known by the log and by `titles.MARK` inside the file, so one
+  that was edited, moved or comes back in a Takeout still isn't a photo. `google.verify` ignores them: they never unlock or block freeing a camera.
+- Google can also add text to an album, but an app can't list, change or remove it afterwards. Dividing an album again, or a lost answer, would
+  leave old headings for good. A picture has an id, so it can be found, moved and taken out, and it works in Finder too. The cost: old ones stay
+  in the library.
+- Google only takes a position for new items, and adds existing ones at the end. So a new title goes in between without moving photos, and
+  `Filling.arrange` moves only what comes after the first one out of place: a photo that leaves a shared album loses its comments. It counts on
+  Google listing an album in its order, which its documentation doesn't promise. Albums that were never divided are never put in order.
+- In `finish`, a file is written under a hidden name and logged with its hash before it gets its own, so one that can be seen is always known.
+  Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
 - `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the
   clip through `analysis.open_full`. Nothing is written to `Originals`. Only the owner picks, because it decides what's made.
 - Groups of similar shots keep their number until their photos change, because someone may be choosing between them.

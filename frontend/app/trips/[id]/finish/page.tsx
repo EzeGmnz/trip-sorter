@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { AlbumDivision, divisionStore } from "@/components/AlbumDivision";
 import { useSession } from "@/components/App";
 import { CameraCleanup } from "@/components/CameraCleanup";
 import { Confirm } from "@/components/Dialog";
@@ -11,7 +12,7 @@ import { reviewLink } from "@/components/ReviewLists";
 import { Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink, Message } from "@/components/ui";
-import { api, type JobResult, type Problem, type Space } from "@/lib/api";
+import { api, type Division, type JobResult, type Problem, type Space } from "@/lib/api";
 import { inReview } from "@/lib/filter";
 import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
@@ -37,9 +38,12 @@ export default function FinishPage() {
   const [trashing, setTrashing] = useState(false);
   const store = spaceStore(id);
   const space = useStore(store);
+  const divisions = divisionStore(id);
+  const { data: division } = useStore(divisions);
+  const [picked, setPicked] = useState<Division>();
   const loadSpace = useCallback(() => {
-    if (owner) void store.load();
-  }, [owner, store]);
+    if (owner) void Promise.all([store.load(), divisions.load()]);
+  }, [owner, store, divisions]);
   useLoadWhenVisible(loadSpace);
   useReloadAfterJobs(trip, () => {
     void reloadMedia();
@@ -69,6 +73,8 @@ export default function FinishPage() {
   const result = trip.finished ? trip.jobs.find((j) => j.kind === "finish" && j.state === "done")?.result : undefined;
   // They may move to Rejects, but not to the Trash until the owner has looked at them.
   const unseen = split ? items.filter((m) => inReview("theirno", m, me.id)).length : 0;
+  const by = picked ?? division?.by;
+  const divide = trip.finished && !!division && (by !== division.made || division.changed > 0);
   const nothing = plan.album + plan.inGoogle === 0;
 
   const finish = () =>
@@ -76,7 +82,7 @@ export default function FinishPage() {
       if (!(await queue.flush())) return notify("Some choices aren't saved yet. Try again in a moment.");
       setKeptEdited([]);
       setTrashed(undefined);
-      await api(`trips/${id}/finish`, {});
+      await api(`trips/${id}/finish`, { by });
       await reload();
     });
 
@@ -85,7 +91,7 @@ export default function FinishPage() {
       const { kept_edited } = await api<{ kept_edited: string[] }>(`trips/${id}/undo`, {});
       setUndoing(false);
       setKeptEdited(kept_edited);
-      await Promise.all([reload(), reloadMedia(), store.load()]);
+      await Promise.all([reload(), reloadMedia(), store.load(), divisions.load()]);
     });
 
   const trash = () =>
@@ -120,10 +126,17 @@ export default function FinishPage() {
               </p>
             </Message>
           ) : (
-            <p className="muted">If you change a choice or turn a photo, finish again to update the folders. Undo puts everything back.</p>
+            !divide && <p className="muted">If you change a choice or turn a photo, finish again to update the folders. Undo puts everything back.</p>
+          )}
+          {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
+          {divide && !active && (
+            <p role="status">
+              {by !== division.made ? "Finish again to divide the album this way" : `The parts changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
+              {space.data?.album_verified ? ", then upload the album again." : "."}
+            </p>
           )}
           <div className="actions">
-            <Button kind={changed ? "primary" : "plain"} onClick={() => void finish()} disabled={busy || !!active || nothing}>
+            <Button kind={changed || divide ? "primary" : "plain"} onClick={() => void finish()} disabled={busy || !!active || nothing}>
               Finish again
             </Button>
             <Button onClick={() => setUndoing(true)} disabled={busy || !!active}>
@@ -151,6 +164,7 @@ export default function FinishPage() {
               {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place, because linked files never move.`}
             </Line>
           </dl>
+          {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
           {(counts.todo > 0 || counts.maybe > 0) && (
             <Message>
               <p>

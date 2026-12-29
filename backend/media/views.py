@@ -443,9 +443,16 @@ def unsettle(person, trip, group, undo):
     return {"ok": True}
 
 
-@api("POST", owner=True)
+@api("GET", "POST", owner=True)
 def finish(request, trip_id):
-    return queue(get_object_or_404(Trip, id=trip_id), "finish")
+    """Make the folders. Asking says how the album could be divided."""
+    t = get_object_or_404(Trip, id=trip_id)
+    if request.method == "GET":
+        return finishing.divisions(t)
+    by = request.data.get("by")
+    if by not in (None, *finishing.DIVISIONS):
+        raise UserError("Unknown way to divide the album")
+    return queue(t, "finish", by=by)
 
 
 @api("POST", owner=True)

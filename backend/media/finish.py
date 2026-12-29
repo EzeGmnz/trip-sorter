@@ -1,18 +1,28 @@
-"""Turns votes into folders: Album, Share/Feed, Share/Stories and Rejects."""
+"""Turns votes into folders: Album, Share/Feed, Share/Stories and Rejects.
+
+Album can be divided into numbered folders, one for each part of the trip or each day, that start with a title picture.
+"""
 import csv
 import json
 import os
+import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, choices, files, helper
+from . import analysis, choices, files, helper, titles
+from . import parts as splitting
 from .auth import UserError
 from .models import Action, Media, Source, Vote
 
 FEED, STORY = (1080, 1350), (1080, 1920)
+PARTS, DAYS = "parts", "days"
+DIVISIONS = ("", PARTS, DAYS)
+# A file on its way into a folder. It only gets its own name once it's in the log.
+MAKING = ".making"
 
 
 def outcome(m, choice):
@@ -104,7 +114,142 @@ def album_names(trip):
     return {name: int(i) for i, name in action.details.get("names", {}).items()} if action else {}
 
 
-def finish(trip, progress):
+# Dividing the album
+
+def finishes(trip):
+    return trip.actions.filter(kind="finish").order_by("-id")
+
+
+def division(trip):
+    """How the owner last divided the album. Not at all until they choose something."""
+    action = finishes(trip).first()
+    return action.details.get("by", "") if action else ""
+
+
+def copied(m, choice):
+    """Whether a photo gets a file in Album. One that came from Google Photos is already there, unless it's shared or has another frame."""
+    return choice == Vote.SHARE or m.source.kind not in (Source.TAKEOUT, Source.GOOGLE) or m.frame is not None
+
+
+def sections(trip, photos, by):
+    """The album in order, as [{"key", "title", "folder", "ids", "days", "first"}]. Without any part that has a name there's nothing to divide by."""
+    named = splitting.named(trip) if by == PARTS else {}
+    if not by or (by == PARTS and not named):
+        return []
+    found = {}
+    for m in photos:
+        day = m.taken_at and m.taken_at.date()
+        if by == PARTS:
+            key, title = (f"part:{m.part_id}", named[m.part_id]) if m.part_id in named else ("", "Other photos")
+        else:
+            key, title = (f"day:{day}", titles.day_name(day)) if day else ("", "No date")
+        s = found.setdefault(key, {"key": key, "title": title, "ids": [], "days": set(), "first": m.taken_at})
+        s["ids"].append(m.id)
+        s["days"] |= {day} if day else set()
+        s["first"] = min(filter(None, (s["first"], m.taken_at)), default=None)
+    order = [f"part:{i}" for i in named] if by == PARTS else sorted(filter(None, found))
+    out = [found[k] for k in [*order, ""] if k in found]
+    for n, s in enumerate(out, 1):
+        s["folder"] = f"{n:0{max(2, len(str(len(out))))}} {files.safe_name(s['title'])[:60].strip(' .')}"
+    return out
+
+
+def divisions(trip):
+    """What the album would be divided into, for the owner to choose, and whether the folders still match the parts."""
+    votes, by = choices.decided(trip), division(trip)
+    photos = [m for m in trip.media.select_related("source").defer("fingerprint").exclude(state=Media.TRASHED)
+              if not m.still_id and votes.get(m.id) in choices.KEPT and not m.error and copied(m, votes[m.id])]
+    plan = {way: sections(trip, photos, way) for way in (PARTS, DAYS)}
+    action = finishes(trip).filter(undone_at=None).first() if trip.finished_at else None
+
+    def places(found):
+        return {i: (s["key"], s["title"]) for s in found for i in s["ids"]}
+    details = action.details if action else {}
+    made, now = places(details.get("sections", [])), places(plan.get(by, []))
+    return {"by": by, "made": by if action else None, "changed": sum(made.get(m.id) != now.get(m.id) for m in photos if str(m.id) in details.get("names", {})),
+            **{way: [{"folder": s["folder"], "count": len(s["ids"])} for s in found] for way, found in plan.items()}}
+
+
+def same(path):
+    """Disks here ignore capitals and how accents are written, so paths are compared without them."""
+    return unicodedata.normalize("NFC", str(path)).casefold()
+
+
+def made_in_album(trip):
+    """Every file the app ever put in Album, as {path: the section it's the title picture of, or None for a photo}."""
+    out, album = {}, same(files.photo_dir(trip) / "Album") + "/"
+    for details in finishes(trip).values_list("details", flat=True):
+        for path, key in [(c["path"], c.get("title")) for c in details["created"]] + [(new, key) for _, new, key in details.get("carried", [])]:
+            if same(path).startswith(album):
+                out.setdefault(path, key)
+    return out
+
+
+def section_folders(trip):
+    """Folders the app made in Album, now or for an earlier finish."""
+    return sorted({f for d in finishes(trip).values_list("details", flat=True) for f in d.get("folders", [])})
+
+
+def listed(folder):
+    return [p for p in Path(folder).iterdir() if p.is_file()] if Path(folder).is_dir() else []
+
+
+def left_in_album(trip):
+    """Files from an earlier finish that are still there, because they were edited or put in another section by hand. Like made_in_album."""
+    made = made_in_album(trip)
+    names, places = {Path(p).name for p, key in made.items() if key is None}, [files.photo_dir(trip) / "Album", *section_folders(trip)]
+    moved = {str(p): None for folder in places for p in listed(folder) if p.name in names and not titles.is_title(p)}
+    return {**moved, **{p: key for p, key in made.items() if Path(p).exists()}}
+
+
+def title_names(trip):
+    """Title pictures by where they are in Album, including ones from before."""
+    album = files.photo_dir(trip) / "Album"
+    return {os.path.relpath(p, album) for p, key in made_in_album(trip).items() if key is not None}
+
+
+def album_files(trip):
+    """The photos in Album in the order of the album, and the title pictures: ([photo], [(how many photos come before it, title)]).
+
+    Title pictures are known by where the app put them and by what's inside, so one that was edited or moved never passes for a photo.
+    """
+    album, action = files.photo_dir(trip) / "Album", finishes(trip).filter(undone_at=None).first()
+    if not album.exists():
+        return [], []
+    details = action.details if action else {}
+    found, made = details.get("sections", []), {same(p) for p, key in made_in_album(trip).items() if key is not None}
+    if found:
+        # Everything under it, so a folder that was renamed still counts as part of the album.
+        paths = [Path(folder) / name for folder, dirs, names in os.walk(album) for name in names if "/." not in folder.removeprefix(str(album))]
+    else:
+        paths = [p for folder in [album, *section_folders(trip)] for p in listed(folder)]
+    photos = [p for p in paths if not p.name.startswith(".") and files.kind_of(p.name) and same(p) not in made and not titles.is_title(p)]
+    if not found:
+        return sorted(photos, key=lambda p: (p.parent != album, p)), []
+    by_folder, ids = {same(album / s["folder"]): n for n, s in enumerate(found)}, {name: int(i) for i, name in details["names"].items()}
+    order = {i: (n, k) for n, s in enumerate(found) for k, i in enumerate(s["ids"])}
+
+    def place(p):
+        # Files the owner added to Album itself come before the first title.
+        n, k = order.get(ids.get(p.stem), (-1, len(order)))
+        return by_folder.get(same(p.parent), -1 if p.parent == album else n), k, str(p)
+    photos.sort(key=place)
+    at, cards = [place(p)[0] for p in photos], [album / s["folder"] / s["picture"] for s in found]
+    return photos, [(bisect_left(at, n), c) for n, c in enumerate(cards) if n in at and c.exists()]
+
+
+def tidy(trip):
+    """Remove folders the app made for sections once nothing of the owner's is in them."""
+    for folder in map(Path, section_folders(trip)):
+        left = list(folder.iterdir()) if folder.is_dir() else [folder]
+        if all(p.name == ".DS_Store" or p.name.startswith((MAKING, f".{MAKING}")) for p in left):
+            for p in left:
+                p.unlink()
+            folder.rmdir()
+
+
+def finish(trip, progress, by=None):
+    by = division(trip) if by is None else by
     votes = choices.decided(trip)
 
     def load():
@@ -122,7 +267,18 @@ def finish(trip, progress):
     live, chosen = load()
     names, base = output_names(trip, chosen), files.photo_dir(trip)
     album, feed, stories, review = base / "Album", base / "Share" / "Feed", base / "Share" / "Stories", base / "Review"
+    plan = sections(trip, [m for m in chosen if copied(m, votes[m.id])], by)
+    for s in plan:
+        n, title = s["folder"].split(" ", 1)
+        zeros, taken = "0" * len(n), {names[i].casefold() for i in s["ids"]}
+        while f"{zeros} {title}".casefold() in taken:
+            zeros += "0"
+        s["picture"] = f"{zeros} {title}.jpg"
+    section_of, titled = {i: s for s in plan for i in s["ids"]}, set()
+    left = left_in_album(trip)
     action = Action.objects.create(trip=trip, kind="finish", details={
+        "by": by, "sections": [{k: s[k] for k in ("key", "title", "folder", "picture", "ids")} for s in plan],
+        "folders": [str(album / s["folder"]) for s in plan if not (album / s["folder"]).exists()], "carried": [],
         "moves": [], "created": [], "names": {str(m.id): names[m.id] for m in chosen}, "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame] for m in live}})
     parts = dict(trip.parts.values_list("id", "name"))
     moves, created, rows, in_google, problems = action.details["moves"], action.details["created"], [], [], []
@@ -132,12 +288,44 @@ def finish(trip, progress):
         # Saved each time. A file that's forgotten in an interruption would look edited, and never be removed or updated.
         action.save()
 
-    def make(path, write):
+    def carry(path, title):
+        """Bring the edited version of a file along when the album is divided in another way, instead of making another one next to it."""
+        old = next((p for p, key in left.items() if key == title and (title is not None or Path(p).name == path.name)), None)
+        if old and not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            action.details["carried"].append([old, str(path), title])
+            action.save()
+            os.rename(old, path)
+            del left[old]
+
+    def make(path, write, title=None):
         """Write a file unless an edited version from an earlier finish is already there."""
+        if left and path.is_relative_to(album):
+            carry(path, title)
         if not path.exists():
-            write(path)
-            record(path)
+            temp = path.with_name(MAKING + path.suffix)
+            temp.unlink(missing_ok=True)
+            write(temp)
+            # In the log before it gets its name, so a file that can be seen is never unknown, or half written.
+            created.append({"path": str(path), "sha256": files.hash_file(temp), **({} if title is None else {"title": title})})
+            action.save()
+            os.rename(temp, path)
         return str(path)
+
+    def put(m, name, write):
+        """Put a photo in the album, in its section if there are any. The first one brings the title picture."""
+        s = section_of.get(m.id)
+        out = make((album / s["folder"] if s else album) / name, write)
+        if not s:
+            return out
+        if s["key"] not in titled:
+            titled.add(s["key"])
+            try:
+                make(album / s["folder"] / s["picture"], lambda p: save_jpeg(
+                    titles.picture(s["title"], str(m.taken_at.year) if s["key"].startswith("day:") else titles.days_in_short(s["days"])), titles.details(s["first"]), p, place=False), s["key"])
+            except Exception as e:
+                problems.append({"file": f"Title picture for {s['title']}", "problem": str(e) or type(e).__name__})
+        return out
 
     # A Live Photo's clip goes wherever its photo goes.
     rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed]
@@ -146,19 +334,18 @@ def finish(trip, progress):
         for n, m in enumerate(chosen):
             progress(n, total, m.filename)
             share, name, ext = votes[m.id] == Vote.SHARE, names[m.id], Path(m.path).suffix.lower()
-            google = m.source.kind in (Source.TAKEOUT, Source.GOOGLE) and m.frame is None
             row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation, "part": parts.get(m.part_id, ""),
                    "share": share, "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
                 same = m.kind == Media.VIDEO or (ext in (".jpg", ".jpeg", ".heic") and m.orientation_source != "manual" and m.frame is None)
                 image = None if m.kind == Media.VIDEO or (same and not share) else upright(m)
-                if google and not share:
+                if not copied(m, votes[m.id]):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
                 elif same:
-                    row["album_file"] = make(album / (name + ext), lambda p: files.clone(m.path, p))
+                    row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p))
                 else:
-                    row["album_file"] = make(album / f"{name}.jpg", lambda p: save_jpeg(image, m, p, place=True))
+                    row["album_file"] = put(m, f"{name}.jpg", lambda p: save_jpeg(image, m, p, place=True))
                 if share and m.kind == Media.VIDEO:
                     folder = stories if m.height > m.width else feed
                     row["story_file" if folder == stories else "feed_file"] = make(folder / f"{name}.mov", lambda p: share_video(m, p))
@@ -195,6 +382,7 @@ def finish(trip, progress):
         write_lists(trip, review, rows, in_google, created, record)
     finally:
         action.save()
+    tidy(trip)
     trip.finished_at, trip.album_verified_at = datetime.now(), None
     trip.save(update_fields=["finished_at", "album_verified_at"])
     choices.touch(trip.id)
@@ -226,7 +414,7 @@ def undo_last(trip):
     action = trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
     if not action:
         return None
-    kept = []
+    kept, album, moves = [], files.photo_dir(trip) / "Album", None
     for entry in action.details["moves"]:
         m = Media.objects.filter(id=entry["media"]).exclude(state=Media.TRASHED).first()
         if not m:
@@ -238,6 +426,9 @@ def undo_last(trip):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(new, target)
                 back[new] = str(target)
+            elif Path(old).exists():
+                # An interrupted undo already moved it.
+                back[new] = old
         m.path, m.companions, m.state = back.get(m.path, m.path), [back.get(c, c) for c in m.companions], Media.ACTIVE
         m.save(update_fields=["path", "companions", "state"])
     for c in action.details["created"]:
@@ -247,6 +438,16 @@ def undo_last(trip):
                 p.unlink()
             else:
                 kept.append(str(p))
+        elif c.get("title") is None and p.is_relative_to(album):
+            # Put in another section by hand. Unless it was edited too, it's still the app's.
+            if moves is None:
+                moves = [q for folder in [album, *section_folders(trip)] for q in listed(folder)]
+            for moved in (q for q in moves if q.name == p.name and q.exists()):
+                if files.hash_file(moved) == c["sha256"]:
+                    moved.unlink()
+                else:
+                    kept.append(str(moved))
+    tidy(trip)
     action.undone_at = datetime.now()
     action.save()
     trip.finished_at = trip.album_verified_at = None
