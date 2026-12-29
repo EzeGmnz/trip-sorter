@@ -665,6 +665,10 @@ export class Mac {
     if (action === "cleanup") {
       if (!this.space.album_verified) return "Confirm the Google Photos album first";
       if (this.space.locked) return this.space.locked;
+      if (body.formatted) {
+        this.space = { ...this.space, card_hidden: [] };
+        return { ok: true };
+      }
       if (body.start) return { job: this.job("check", { ids: [1, 2, 3], count: 5, skipped: 1, bytes: 2.5e9, token: "t0" }) };
       const step = Number(String(body.token).slice(1)) + 1;
       if (body.answer !== (step === 3 ? this.trip.name : "yes")) return "Not confirmed";

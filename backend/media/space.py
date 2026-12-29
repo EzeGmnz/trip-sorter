@@ -825,6 +825,16 @@ def recover_card(trip):
                 tell.say(trip, [{"file": Path(action.details["origin"]).name, "problem": f"Deleting it from the card was interrupted. {became}"}])
 
 
+def card_formatted(trip):
+    """The owner says that the card with those is formatted, which the app can't see itself. One that's there after all gets its name back first."""
+    recover_card(trip)
+    for action in trip.actions.filter(kind="card", details__done=False):
+        if not os.path.lexists(action.details["hidden"]):
+            action.details |= {"done": True, "formatted": True}
+            action.save(update_fields=["details"])
+    return {"ok": True}
+
+
 def erase(trip, which, progress):
     """Delete checked files from the card or camera, comparing each with the Mac's copy once more first. `which` is {photo: endings of its files}, as confirmed."""
     which = {int(i): set(e) for i, e in which.items()}

@@ -739,6 +739,37 @@ class LockTest(SorterTest):
         self.assert_freed(3)
         self.assertEqual([p for p in self.card.rglob("*") if p.is_file()], [])
 
+    def test_a_card_that_was_formatted_is_let_go(self):
+        """The app can't see that itself, so the owner says it. A card that's there after all gets its file back."""
+        self.finish_and_upload("album", "album", "album")
+        which, a, away = space.check(self.trip, quiet)["files"], self.originals[0], self.root / "pulled out"
+        self.sign_in()
+
+        def pulled(*args, **more):
+            self.card.rename(away)
+            raise OSError(6, "Device not configured")
+
+        def say():
+            return self.post(f"/api/trips/{self.trip.id}/cleanup", {"formatted": True}).status_code
+        with mock.patch("media.space.os.remove", pulled):
+            space.erase(self.trip, which, quiet)
+        self.assertEqual(space.usage(self.trip)["card_hidden"], [a.name])
+        with files.exclusive():
+            self.assertEqual((say(), space.usage(self.trip)["card_hidden"]), (400, [a.name]))
+        self.assertEqual((say(), space.usage(self.trip)["card_hidden"]), (200, []))
+        # Nothing on that card was touched, and nothing counts as freed because of it.
+        self.assertEqual(len([p for p in away.rglob("*") if p.is_file()]), 3)
+        self.assertFalse(self.trip.media.exclude(source_deleted_at=None).exists())
+        away.rename(self.card)
+        next(self.card.rglob(".deleting-*")).rename(a)
+        with mock.patch("media.space.os.remove", pulled):
+            space.erase(self.trip, space.check(self.trip, quiet)["files"], quiet)
+        away.rename(self.card)
+        # It's there, but locked, so it still has the hidden name.
+        with mock.patch("media.files.give_free_name", side_effect=OSError(30, "Read-only file system")):
+            self.assertEqual((say(), space.usage(self.trip)["card_hidden"]), (200, [a.name]))
+        self.assertEqual((say(), a.exists(), space.usage(self.trip)["card_hidden"]), (200, True, []))
+
     def test_a_pair_on_two_cards_of_one_name(self):
         """The camera saved the RAW on one card and its JPEG on the other. Which card is in doesn't say which one the missing file is on."""
         raw, jpeg, note = self.pair()

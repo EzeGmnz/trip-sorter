@@ -612,6 +612,8 @@ def cleanup(request, trip_id):
     if request.data.get("start"):
         storage.unlocked(t)
         return queue(t, "check")
+    if request.data.get("formatted") is True:
+        return alone(storage.card_formatted, t)
     ids = [int(i) for i in request.data.get("ids", [])]
     step, token = storage.confirm(t, ids, str(request.data.get("token", "")), str(request.data.get("answer", "")))
     if step == storage.STEPS:

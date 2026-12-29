@@ -90,6 +90,17 @@ test("freeing the camera takes a check and three separate confirmations", async 
   ]);
 });
 
+test("a card that was formatted isn't asked for forever", async ({ page, mac }) => {
+  Object.assign(mac.space, { album_verified: true, card_hidden: ["DSC_0001.NEF"] });
+  await page.goto("/trips/1/finish");
+  const asked = page.getByText("DSC_0001.NEF may still be on the card with a hidden name");
+  await expect(asked).toBeVisible();
+  await page.getByRole("button", { name: "The card was formatted" }).click();
+  await expect(asked).toBeHidden();
+  await expect(page.getByRole("button", { name: "The card was formatted" })).toHaveCount(0);
+  expect(mac.sent("trips/1/cleanup")).toEqual([{ formatted: true }]);
+});
+
 test("the camera says why it's locked although the album is confirmed", async ({ page, mac }) => {
   const why = "P2.jpg is chosen for the album but not in Google Photos yet. Finish again and upload the album, then the camera can be freed.";
   Object.assign(mac.space, { album_verified: true, locked: why });
