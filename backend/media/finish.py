@@ -120,8 +120,17 @@ def crop_box(width, height, target, boxes):
 
 
 def output_names(trip, chosen):
-    stems = Counter(Path(m.filename).stem.lower() for m in trip.media.filter(still=None))
-    return {m.id: Path(m.filename).stem + (f"-{m.id}" if stems[Path(m.filename).stem.lower()] > 1 else "") for m in chosen}
+    """What each photo is called in the folders, without its ending. Never the same twice, or the second would pass for an edited version of the first."""
+    stems, out = Counter(same(Path(m.filename).stem) for m in trip.media.filter(still=None)), {}
+    for m in chosen:
+        name = Path(m.filename).stem
+        if stems[same(name)] > 1:
+            name += f"-{m.id}"
+            # Another photo can have that very name, because imports also add numbers.
+            while same(name) in stems:
+                name += f"-{m.id}"
+        out[m.id] = name
+    return out
 
 
 def album_names(trip):

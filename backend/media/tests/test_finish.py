@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -197,6 +198,21 @@ class FinishTest(SorterTest):
         self.vote(["reject", "share"], self.friend)
         result = finish.finish(self.trip, quiet)
         self.assertEqual((result["album"], result["share"], result["rejected"]), (2, 0, 0))
+
+    def test_photos_whose_names_come_out_the_same_all_get_a_file(self):
+        """Two cameras and a phone that all count from 1, and accents written in two ways."""
+        for i, name in enumerate(("a/IMG_1.JPG", "b/IMG_1.NEF", "c/IMG_1.JPG")):
+            (write_nef if name.endswith("NEF") else write_jpeg)(self.card / name, i, when=datetime(2026, 5, 1, 10 + i))
+        self.bring_in()
+        # The third is stored as IMG_1-2, which is also what the second would be called here.
+        self.assertEqual(sorted(Media.objects.values_list("id", "filename"))[1:], [(2, "IMG_1.NEF"), (3, "IMG_1-2.JPG")])
+        linked = self.root / "linked"
+        for i, name in enumerate(("a/\u00e9.jpg", "b/e\u0301.jpg")):
+            write_jpeg(linked / name, 10 + i, when=datetime(2026, 5, 2, 10 + i))
+        self.bring_in(Source.FOLDER, linked, managed=False)
+        self.vote(["share"] * 5)
+        finish.finish(self.trip, quiet)
+        self.assertEqual([len(self.names(f)) for f in ("Album", "Share/Feed", "Share/Stories")], [5, 5, 5])
 
     def test_nothing_chosen(self):
         self.photos(1)
