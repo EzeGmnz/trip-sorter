@@ -81,8 +81,14 @@ class Command(BaseCommand):
         # Nothing is lost when finding people is interrupted, so it just goes on.
         Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
         Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")
+        # Only the first time after an update, for photos from before there were colors.
+        colors = True
         while True:
             job = next_job() or sources.get(Source.PHONE).queue()
+            if not job and colors:
+                # A few at a time, so a new task never waits long.
+                colors = analysis.add_colors()
+                continue
             if not job:
                 if once:
                     return

@@ -133,12 +133,55 @@ def open_full(m):
     return files.open_photo(m.path) if m.frame is None else Image.open(frame_path(m))
 
 
+# From how a screen mixes light to OKLab, where equal steps look equally different.
+CONES = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]], np.float32)
+OKLAB = np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]], np.float32)
+HUES = 18
+
+
+def main_color(im):
+    """What a photo's color is: [lightness, strength, hue], for the interface around it. Strength is near 0 for gray and fog."""
+    px = np.asarray(files.shrunk(im, 64), np.float32).reshape(-1, 3) / 255
+    light = np.where(px <= .04045, px / 12.92, ((px + .055) / 1.055) ** 2.4)
+    lightness, a, b = OKLAB @ np.cbrt(CONES @ light.T)
+    strength = np.hypot(a, b)
+    # The hue most of the color belongs to. The average of a blue sea and an orange sunset would only be gray.
+    around = (np.degrees(np.arctan2(b, a)) % 360 / (360 / HUES)).astype(int) % HUES
+    sums = np.stack([np.bincount(around, weights=v, minlength=HUES) for v in (strength, a, b)])
+    _, x, y = max((sums + np.roll(sums, 1, axis=1) + np.roll(sums, -1, axis=1)).T, key=lambda s: s[0])
+    return [round(float(lightness.mean()), 3), round(float(strength.mean()), 3), round(math.degrees(math.atan2(y, x))) % 360]
+
+
+def add_colors(limit=200):
+    """Give photos from before there were colors theirs, from the thumbnails they already have. Says whether there may be more."""
+    found = list(Media.objects.filter(color__isnull=True, analyzed=True, error="").exclude(state=Media.TRASHED).order_by("-trip_id", "taken_at", "id").values_list("id", "trip_id", "version")[:limit])
+
+    def look(media_id):
+        try:
+            with Image.open(folder(media_id) / "thumb.jpg") as im:
+                return main_color(im.convert("RGB"))
+        except OSError:
+            return []
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        colors = list(pool.map(look, [i for i, _, _ in found]))
+    with transaction.atomic():
+        for (i, _, version), color in zip(found, colors):
+            # A preview that was just made again brought its own.
+            Media.objects.filter(id=i, version=version, color__isnull=True).update(color=color)
+        for trip_id in {t for _, t, _ in found}:
+            choices.touch(trip_id, [i for i, t, _ in found if t == trip_id])
+    return len(found) == limit
+
+
 def write_views(m):
-    """Make the rotated thumbnail and screen-size view from the stored base image."""
+    """Make the rotated thumbnail and screen-size view from the stored base image, and see what color it is."""
     with Image.open(base_path(m)) as base:
         view = files.rotated(files.shrunk(files.to_srgb(base), 2048), m.orientation)
     save_whole(view, folder(m.id) / "view.jpg", 88)
-    save_whole(files.shrunk(view, 520), folder(m.id) / "thumb.jpg", 82)
+    thumb = files.shrunk(view, 520)
+    save_whole(thumb, folder(m.id) / "thumb.jpg", 82)
+    m.color = main_color(thumb)
 
 
 def phone_view(m):
@@ -554,7 +597,7 @@ def rotate(photos, turns):
         for m in pool.map(turn, photos) if turns else photos:
             m.orientation_source = "manual"
             # Only these: a task may have moved the file meanwhile, and its new path must stay.
-            m.save(update_fields=["orientation", "orientation_source", "faces", "focus", "version"])
+            m.save(update_fields=["orientation", "orientation_source", "faces", "focus", "color", "version"])
     if photos:
         choices.touch(photos[0].trip_id, [m.id for m in photos])
 
@@ -599,7 +642,7 @@ def pick_frame(m, seconds):
     describe(m, helper.run("vision", lines=[f"{m.orientation}\t{base_path(m)}"])[0])
     write_views(m)
     m.version += 1
-    m.save(update_fields=["frame", "width", "height", "faces", "focus", "version"])
+    m.save(update_fields=["frame", "width", "height", "faces", "focus", "color", "version"])
     choices.touch(m.trip_id, [m.id])
     if old is not None and old != seconds:
         (folder(m.id) / f"frame-{round(old * 1000)}.png").unlink(missing_ok=True)

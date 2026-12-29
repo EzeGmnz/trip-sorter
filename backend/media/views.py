@@ -5,7 +5,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
+from django.db.models import Case, Count, F, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
@@ -138,10 +138,13 @@ def trips(request):
     liking = Case(*[When(own=c, then=Value(n)) for n, c in enumerate((Vote.SHARE, Vote.ALBUM, None, Vote.MAYBE, Vote.REJECT)) if c],
                   default=Value(2), output_field=IntegerField())
     best = (Media.objects.filter(trip=OuterRef("pk"), still=None, analyzed=True, error="").exclude(state=Media.TRASHED)
-            .annotate(own=Subquery(mine), liking=liking).order_by("liking", "kind", "taken_at", "id"))
-    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None)), cover=Subquery(best.values("id")[:1]),
-                                 cover_v=Subquery(best.values("version")[:1])).order_by("-id")
-    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "cover": t.cover, "cover_v": t.cover_v or 0, "finished": bool(t.finished_at)} for t in rows]}
+            # A cover is wide, and a tall photo would lose most of itself.
+            .annotate(own=Subquery(mine), liking=liking, tall=Q(orientation__lt=5, height__gt=F("width")) | Q(orientation__gte=5, width__gt=F("height")))
+            .order_by("liking", "kind", "tall", "taken_at", "id"))
+    rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None)), cover=Subquery(best.values("id")[:1])).order_by("-id")
+    covers = Media.objects.in_bulk([t.cover for t in rows if t.cover])
+    return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at),
+                       "cover": view_json(covers[t.cover]) if t.cover else None} for t in rows]}
 
 
 @api("GET")
@@ -184,7 +187,7 @@ def view_json(m):
     return {"id": m.id, "v": m.version, "w": w, "h": h, "o": m.orientation, "face": m.faces[0] if m.faces else m.focus or None,
             "guessed": m.orientation_source in ("guessed", "likely"), "unsure": m.orientation_source == "guessed", "frame": m.frame,
             # Measured on the photo itself, so it says nothing about a frame.
-            "soft": m.soft and m.frame is None, "faces": len(m.faces)}
+            "soft": m.soft and m.frame is None, "faces": len(m.faces), "color": m.color or None}
 
 
 def list_json(trip, person, media):
