@@ -19,6 +19,7 @@ from contextlib import contextmanager
 
 from django.conf import settings
 
+from .. import stop
 from ..auth import UserError
 from ..files import exclusive
 from ..google import load, store
@@ -207,7 +208,7 @@ class Cloud(Kind):
         for attempt in range(TRIES):
             wait, last = 2 ** attempt, attempt == TRIES - 1
             try:
-                with send(request(), timeout=60) as r:
+                with stop.Cut(), send(request(), timeout=60) as r:
                     return use(r)
             except urllib.error.HTTPError as e:
                 status, answer = e.code, read(e)
@@ -221,7 +222,8 @@ class Cloud(Kind):
             except (OSError, http.client.HTTPException) as e:
                 if last:
                     raise Lost(f"Can't reach {self.name} ({getattr(e, 'reason', '') or type(e).__name__}).")
-            time.sleep(wait)
+            with stop.Cut():
+                time.sleep(wait)
 
     def ask(self, url, data=None, headers=dict, use=lambda r: r.read()):
         """A request as the person who signed in. `headers` is called for every try, so a download can go on from where it is."""
@@ -251,6 +253,15 @@ class Cloud(Kind):
 
     @contextmanager
     def items(self, source):
+        try:
+            with self.listed(source) as items:
+                yield items
+        except stop.Stopped:
+            self.clear(source)
+            raise
+
+    @contextmanager
+    def listed(self, source):
         folder = self.folder(source)
         folder.mkdir(parents=True, exist_ok=True)
         found = {f.path: f for f in self.files(source.location)}
@@ -266,6 +277,10 @@ class Cloud(Kind):
         finally:
             if not any(folder.iterdir()):
                 folder.rmdir()
+
+    def clear(self, source):
+        # A long video can be most of the disk, and whoever stopped it may never come back for it.
+        shutil.rmtree(self.folder(source), ignore_errors=True)
 
     def folder(self, source):
         return settings.DATA_DIR / "downloads" / str(source.id)

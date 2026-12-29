@@ -152,17 +152,28 @@ test("tabs show one choice, and each filter can be dropped", async ({ page, mac 
   await expect(page.getByText("6 items", { exact: true })).toBeVisible();
 });
 
-test("the size and whole photos are remembered", async ({ page }) => {
+test("photos show whole in rows of one height, and the size and squares are remembered", async ({ page, mac }) => {
+  mac.change(2, { w: 4000, h: 6000 });
+  mac.change(3, { w: 9000, h: 3000 });
   await page.goto("/trips/1/grid");
-  const width = async () => (await tile(page, 1).boundingBox())!.width;
+  const box = async (id: number) => (await tile(page, id).boundingBox())!;
+  const shape = async (id: number) => (await box(id)).width / (await box(id)).height;
   await expect(tile(page, 1)).toBeVisible();
-  const before = await width();
+  // As wide as each photo is, so nothing is cut off. Only a panorama gives some of its width.
+  expect(await shape(1)).toBeCloseTo(1.5, 1);
+  expect(await shape(2)).toBeCloseTo(2 / 3, 1);
+  expect(await shape(3)).toBeCloseTo(2.4, 1);
+  const [first, second] = [await box(1), await box(2)];
+  if (Math.abs(first.y - second.y) < 2) expect(Math.abs(first.height - second.height)).toBeLessThan(1.5);
+  const before = first.height;
+  await page.getByRole("button", { name: "Filters" }).click();
   await page.getByRole("button", { name: "Larger photos" }).click();
-  await expect.poll(width).toBeGreaterThan(before);
-  await page.getByRole("button", { name: "Show whole photos" }).click();
+  await page.getByRole("button", { name: "Squares" }).click();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => shape(3)).toBeCloseTo(1, 1);
   await page.reload();
-  await expect(tile(page, 1).locator("img")).toHaveCSS("object-fit", "contain");
-  expect(await width()).toBeGreaterThan(before);
+  await expect.poll(() => shape(3)).toBeCloseTo(1, 1);
+  expect((await box(1)).height).toBeGreaterThan(before);
 });
 
 test("least sharp first puts every day together", async ({ page, mac }) => {
@@ -177,8 +188,10 @@ test("least sharp first puts every day together", async ({ page, mac }) => {
   ).toHaveAccessibleName(/P5\.jpg/);
 });
 
-test("arrow keys move between photos", async ({ page, isMobile }) => {
+test("arrow keys move between photos", async ({ page, mac, isMobile }) => {
   test.skip(isMobile, "For keyboards");
+  // Two rows of three, where the last of the first row is over the last two of the second.
+  for (const id of [4, 5]) mac.change(id, { w: 4000, h: 6000 });
   await page.setViewportSize({ width: 600, height: 800 });
   await page.goto("/trips/1/grid");
   await expect(tile(page, 1)).toBeVisible();
@@ -186,6 +199,10 @@ test("arrow keys move between photos", async ({ page, isMobile }) => {
   await expect(tile(page, 1)).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(tile(page, 2)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(tile(page, 6)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowDown");
   await expect(tile(page, 6)).toBeFocused();
   await page.keyboard.press("Enter");

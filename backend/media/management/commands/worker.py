@@ -2,10 +2,11 @@ import time
 import traceback
 
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
-from media import analysis, faces, files, finish, google, helper, importer, parts, sources, space
+from media import analysis, faces, files, finish, google, helper, importer, parts, sources, space, stop
 from media.auth import UserError
-from media.models import Job, Source
+from media.models import Job, Media, Source
 
 
 def progress_for(job):
@@ -25,7 +26,7 @@ def run(job):
         source = Source.objects.select_related("trip").get(id=job.params["source"])
         try:
             # Sorting can start on the first photos while the rest come in.
-            with analysis.alongside(source.trip):
+            with analysis.alongside(source.trip), stop.watching(lambda: asked(job)):
                 result = importer.run(source, progress, job.params.get("only"))
         except importer.Lost:
             # What arrived before the connection was lost can be sorted already.
@@ -47,6 +48,10 @@ def run(job):
     return {"upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
 
 
+def asked(job):
+    return Job.objects.filter(id=job.id, state=Job.STOPPING).exists()
+
+
 def prepare(job):
     """Get what an import brought ready to sort. An import that's gone back to uses the same task again."""
     if not job.trip.jobs.filter(kind="analyze", state=Job.DONE, id__gt=job.id).update(state=Job.QUEUED):
@@ -57,6 +62,41 @@ def together(before, now):
     """What a phone sent so far. Other imports run once, so for them there's nothing before."""
     lost = {k: before.get("lost", {}).get(k, 0) + now.get("lost", {}).get(k, 0) for k in {**before.get("lost", {}), **now.get("lost", {})}}
     return {**now, **{k: before.get(k, 0) + now[k] for k in ("added", "duplicates")}, "problems": now["problems"], **({"lost": lost} if lost else {})}
+
+
+def start(job):
+    """Take a task from the line, unless it was stopped since. An import remembers what its source had, to count what it adds even if the app closes."""
+    if job.kind == "import":
+        last = Media.objects.filter(source=job.params["source"]).order_by("-id").values_list("id", flat=True).first()
+        job.params = {"before": last or 0, **job.params}
+    return Job.objects.filter(id=job.id, state=Job.QUEUED).update(state=Job.RUNNING, params=job.params)
+
+
+def end(job, **how):
+    """Note how a task ended. An import that was asked to stop ends as stopped, also when it was done or failed just before it noticed."""
+    with transaction.atomic():
+        job.refresh_from_db()
+        if job.state == Job.STOPPING:
+            importer.stopped(job, how.get("result"))
+            if "result" not in how and not job.trip.jobs.filter(kind="analyze", state=Job.QUEUED).exists():
+                prepare(job)
+        else:
+            Job.objects.filter(id=job.id).update(**how)
+
+
+def recover():
+    """Tidy up after the app was closed in the middle of something."""
+    with files.exclusive(wait=True):
+        for job in Job.objects.filter(kind="import", state__in=[Job.RUNNING, Job.STOPPING]):
+            importer.clear(job.trip)
+            if job.state == Job.STOPPING:
+                source = Source.objects.get(id=job.params["source"])
+                sources.get(source.kind).clear(source)
+                importer.stopped(job)
+                prepare(job)
+    # Nothing is lost when finding people is interrupted, so it just goes on.
+    Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
+    Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")
 
 
 def next_job():
@@ -78,9 +118,7 @@ class Command(BaseCommand):
 
     def handle(self, once=False, **options):
         helper.build()
-        # Nothing is lost when finding people is interrupted, so it just goes on.
-        Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
-        Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")
+        recover()
         # Only the first time after an update, for photos from before there were colors.
         colors = True
         while True:
@@ -94,16 +132,17 @@ class Command(BaseCommand):
                     return
                 time.sleep(0.5)
                 continue
-            Job.objects.filter(id=job.id).update(state=Job.RUNNING)
+            if not start(job):
+                continue
             try:
                 if job.kind == Job.FACES:
                     state, result = find_people(job)
                 else:
                     with files.exclusive(wait=True):
                         state, result = Job.DONE, run(job)
-                Job.objects.filter(id=job.id).update(state=state, result=result, message="")
+                end(job, state=state, result=result, message="")
             except UserError as e:
-                Job.objects.filter(id=job.id).update(state=Job.FAILED, error=str(e))
+                end(job, state=Job.FAILED, error=str(e))
             except Exception as e:
                 traceback.print_exc()
-                Job.objects.filter(id=job.id).update(state=Job.FAILED, error=f"Unexpected problem: {e}")
+                end(job, state=Job.FAILED, error=f"Unexpected problem: {e}")

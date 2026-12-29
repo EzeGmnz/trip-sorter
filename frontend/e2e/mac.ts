@@ -66,6 +66,8 @@ export class Mac {
   received = new Map<string, { name: string; size: number; have: number }>();
   outcome: Partial<Known> = {};
   inviteWorks = true;
+  /** The import of what phones send was stopped. */
+  paused = false;
   /** People found in the photos: which faces are whose. A face has the id of its photo. */
   found: { id: number; name: string; of: number[]; maybe?: number }[] = [];
   finding: WhoAnswer["job"] | "off" = "off";
@@ -325,6 +327,11 @@ export class Mac {
       return { page: "/trips/1/add?connected=dropbox" };
     }
     if (path === "sources/dropbox/folder") return this.cloud[query.get("at") ?? ""];
+    if (path.startsWith("jobs/")) {
+      const job = this.jobs.find((j) => j.id === Number(id))!;
+      job.state = job.state === "queued" ? "stopped" : "stopping";
+      return { state: job.state };
+    }
     if (path === "trips/1/airdrop") {
       if (method === "POST") this.airdrop = { ...this.airdrop, folder: (body.folder as string) || "/Users/sam/Downloads" };
       return this.airdrop.folder ? this.airdrop : { folder: "", deliveries: [] };
@@ -337,7 +344,7 @@ export class Mac {
         this.received.set(id, file);
         return [id, { have: file.have, state: file.have === size ? "added" : "", ...(file.have === size && this.outcome) }];
       });
-      return { trip: this.trip.name, piece: 1000, files: Object.fromEntries(files) };
+      return { trip: this.trip.name, piece: 1000, files: Object.fromEntries(this.paused ? files.filter(([, f]) => f.state) : files), stopped: this.paused };
     }
     if (path === "trips/1/space") return this.space;
     if (path === "google") {

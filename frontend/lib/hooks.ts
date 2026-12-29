@@ -62,7 +62,7 @@ export function useLoadWhenVisible(load: () => void) {
 }
 
 /** Finding people runs beside everything else, so nothing waits for it. */
-export const isActive = (job: { state: string; kind?: string }) => job.kind !== "faces" && (job.state === "queued" || job.state === "running");
+export const isActive = (job: { state: string; kind?: string }) => job.kind !== "faces" && ["queued", "running", "stopping"].includes(job.state);
 
 export function useTrip(id: number) {
   const store = tripStore(id);

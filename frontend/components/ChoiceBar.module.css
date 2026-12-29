@@ -140,7 +140,9 @@
 @media (min-width: 900px) and (min-height: 561px) {
   .pad {
     display: flex;
+    flex: 0 1 auto;
     flex-direction: column;
+    min-height: 0;
     height: auto;
   }
 

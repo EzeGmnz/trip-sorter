@@ -45,6 +45,13 @@ class Kind:
 
     # Importing
 
+    def left(self, source):
+        """What to tell about the rest when an import was stopped."""
+        return {}
+
+    def clear(self, source):
+        """Remove what an import that was stopped had only partly brought here."""
+
     def items(self, source):
         """A context manager with everything to import, as `importer.Item`s. Files stay open or reachable until it ends.
 

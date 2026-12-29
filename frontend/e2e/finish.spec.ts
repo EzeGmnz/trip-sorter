@@ -116,7 +116,10 @@ test("the camera steps say plainly when rejects are only in the Trash", async ({
 test("Google Photos: set up once, sign in, upload and confirm", async ({ page, mac }) => {
   await page.goto("/trips/1/finish");
   await expect(page.getByRole("button", { name: "Finish trip" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Google Photos" })).toBeHidden();
+  // The step is there to see, with nothing to press before there are folders.
+  await expect(page.getByRole("heading", { name: "Upload to Google Photos" })).toBeVisible();
+  await expect(page.getByText("Once the folders are made.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Upload|Sign in|Choose the/ })).toHaveCount(0);
   mac.trip.finished = true;
   await page.reload();
   await expect(page.getByText("Trip Sorter can only see albums it made itself")).toBeVisible();
@@ -189,8 +192,10 @@ test("the album can be divided by part or by day", async ({ page, mac }) => {
   await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
   expect(mac.sent("trips/1/finish")).toEqual([{ by: "days" }]);
 
-  // It's remembered, and changing it takes another finish.
+  // It's remembered, and changing it takes another finish. Until then it's folded away.
   await page.reload();
+  await expect(ways).toBeHidden();
+  await page.getByText("How the album is divided").click();
   await expect(ways.getByRole("button", { name: "By day" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Finish again to divide the album this way")).toBeHidden();
   await ways.getByRole("button", { name: "Not divided" }).click();
