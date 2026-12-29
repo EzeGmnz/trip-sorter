@@ -23,6 +23,8 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/cube.py` - reads looks (`.cube` files) and works out their colors, for photos and as filters for FFmpeg.
   - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
+  - `media/search.py` - finds photos by what they show, in any words, once the owner asks. It gets the model, looks at previews and answers with an order.
+  - `media/collect.py` - collections: photos the owner put together under a name, like "Portugal tiles".
   - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
   - `media/maps.py` - maps of the parts and of where photos were, drawn by the helper, with the pins in pixels.
   - `media/titles.py` - title pictures: the card with a name and dates that starts each section of a divided album.
@@ -264,6 +266,18 @@ Use throwaway data while developing, never the real library:
   Bump `METHOD` when results change. It lets go of groups nobody named or corrected and keeps the rest.
 - One person often ends up in a few groups, with sunglasses or from the side. `people_in` says who a group may be as well (`maybe`), and the owner
   joins them. It never does that on its own.
+- Finding things works like finding people: off until the owner asks, after each import, without the file lock, and it steps aside (`Job.QUIET`). `Gist`
+  has what a photo shows, as numbers. Like `Face.vector` they're never logged or sent to the browser, which gets ids in order and how many probably
+  match. What's searched for goes in the body of a request, never in an address of the API, and `find` in a page's address isn't sent to the Mac.
+- Only the owner searches by what photos show. For others `find` looks only at names of files, and assistants get neither that nor collections.
+- `search.py` uses SigLIP 2, 659 MB, through OpenCV. Rounding the picture model to 8 bits makes it a quarter of the size and much worse. The words
+  model may be rounded, but only with the three phrasings in `WAYS`: "azulejos" alone then found no tiles. MobileCLIP may only be used for research.
+- Results are never certain, so nothing chooses, rejects or moves a photo because of them. `ALIKE` and `SHARE` only say how many show before "Show more".
+  Over 35 things in English and Spanish in 674 openly licensed photos, 80% and 75% of the first 10 were right, often because there were no 10.
+  Raise `METHOD` after changing the model or how pictures are shown to it. A search takes about .2 s and the words model 700 MB, for 5 minutes.
+- `lib/search.ts` takes names of people, parts, collections and days out of what someone types and makes them filters. Only what's left is `find`.
+- A photo has one part but can be in any number of collections. When the album is divided, those with `section` come after the parts or days, and a photo in
+  one is only there, so the trip's album never has it twice. In two, it goes with the one made first. The part's own Google album still has it.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data. Some other RAWs only hold a
   small one, like Sony's and Android's. macOS develops those, which takes about a second of work each.
 - What's inside a file decides what it is, never its name. `files.kind_of` only knows the name, so use `formats.accept` or `formats.what`.

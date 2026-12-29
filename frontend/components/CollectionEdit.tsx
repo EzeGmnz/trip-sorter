@@ -34,6 +34,12 @@ export function CollectionEdit({ trip, collection, onClose, onRemoved }: Props) 
     const answer = await change(action, { collection, ...data });
     const now = answer?.collections.find((c) => c.id === collection);
     if (now) setIt(now);
+    return !!now;
+  };
+  /** Shows at once, and goes back if it couldn't be saved. */
+  const place = async (on: boolean) => {
+    setIt({ ...it, section: on });
+    if (!(await save("section", { on }))) setIt({ ...it, section: !on });
   };
   if (removing)
     return (
@@ -68,7 +74,7 @@ export function CollectionEdit({ trip, collection, onClose, onRemoved }: Props) 
         <Button disabled={busy || !name.trim() || name.trim() === it.name}>Save</Button>
       </form>
       <label className={styles.section}>
-        <input type="checkbox" checked={it.section} disabled={busy} onChange={(e) => void save("section", { on: e.target.checked })} />
+        <input type="checkbox" checked={it.section} disabled={busy} onChange={(e) => void place(e.target.checked)} />
         <span>
           Own section when the album is divided
           <span className="muted small">{it.section ? "In the trip's album its photos are only there, not in their part or day." : "In the trip's album its photos stay in their part or day."} It always has an album of its own in Google Photos.</span>

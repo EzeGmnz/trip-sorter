@@ -390,26 +390,30 @@ export default function GridPage() {
           <div className={styles.toolbar} data-filtered={!!summary || undefined}>
             <p>{count(visible.length, "item")}</p>
             <FilterParts filter={filter} sources={trip?.sources ?? []} people={trip?.who ?? []} parts={trip?.parts ?? []} collections={trip?.collections ?? []} change={change} onClear={clear} />
-            {usable.length > 0 && !selecting && (
-              <Link className="chip" href={`/trips/${id}/sort${key === "choice=todo" ? "" : `?${filterQuery(filter, TO_SORT)}`}`}>
-                Sort these
-              </Link>
-            )}
-            {usable.length > 0 && !selecting && owner && filter.find && (
-              <button
-                className="chip"
-                onClick={() => {
-                  setSelecting(true);
-                  selectAll();
-                }}
-              >
-                Put together
-              </button>
-            )}
-            {!selecting && owner && collection && (
-              <button className="chip" onClick={() => setEditing(true)}>
-                Edit
-              </button>
+            {!selecting && (usable.length > 0 || collection) && (
+              <div>
+                {usable.length > 0 && (
+                  <Link className="chip" href={`/trips/${id}/sort${key === "choice=todo" ? "" : `?${filterQuery(filter, TO_SORT)}`}`}>
+                    Sort these
+                  </Link>
+                )}
+                {usable.length > 0 && owner && filter.find && (
+                  <button
+                    className="chip"
+                    onClick={() => {
+                      setSelecting(true);
+                      selectAll();
+                    }}
+                  >
+                    Put together
+                  </button>
+                )}
+                {owner && collection && (
+                  <button className="chip" onClick={() => setEditing(true)}>
+                    Edit
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
