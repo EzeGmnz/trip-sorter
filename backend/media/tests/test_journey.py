@@ -356,6 +356,17 @@ class MakeTest(JourneyTest):
             with Image.open(io.BytesIO(base64.b64decode(p))) as im:
                 self.assertFalse(im.getexif() or im.info.get("icc_profile"))
 
+    def test_the_page_can_be_used_without_seeing_or_touching_the_map(self):
+        path = self.made_page()
+        page = path.read_text()
+        # What's drawn on the map is a picture, so the map itself opens the photos of the place it's at.
+        self.assertRegex(page, r'<canvas id="map" role="button" tabindex="0" aria-label="[^"]+"')
+        self.assertIn("map.onkeydown", page)
+        self.assertIn("Open the photos of", page)
+        self.assertRegex(page, r'<video id="video" aria-label="[^"]+"')
+        # Without a value it says nothing, so nobody hears which place is on.
+        self.assertNotIn("toggleAttribute('aria-current'", page)
+
     def test_an_edited_page_stays(self):
         first = self.made_page()
         self.assertEqual(self.made_page(), first)
