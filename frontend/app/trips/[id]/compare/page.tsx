@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SaveStatus, useSession } from "@/components/App";
 import { pressed } from "@/components/ChoiceBar";
 import { BackIcon, CheckIcon, CloseIcon, NextIcon, UndoIcon, ZoomIcon } from "@/components/Icons";
@@ -11,12 +11,14 @@ import { Button, IconButton, IconLink, NextLink } from "@/components/ui";
 import { fileUrl, type Item } from "@/lib/api";
 import { toneStyle } from "@/lib/color";
 import { makePairs, settle, type Outcome } from "@/lib/compare";
+import { land } from "@/lib/focus";
 import { number } from "@/lib/format";
-import { hasModifier, isUndo, useKeys, useMedia, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { ownVote, undoing, untouched, type Step } from "@/lib/media";
+import { hasModifier, isUndo, useKeys, useMedia, useTitle, useTrip, useTripId, useTurn } from "@/lib/hooks";
+import { ownVote, photoName, undoing, untouched, type Step } from "@/lib/media";
 import { nextSteps, stateOf } from "@/lib/next";
 import { pictureOf } from "@/lib/picture";
 import { Preloader, type Want } from "@/lib/preload";
+import { say } from "@/lib/say";
 import { useLiveView, useZoomed } from "@/lib/view";
 import { WHOLE } from "@/lib/zoom";
 import styles from "./compare.module.css";
@@ -29,6 +31,7 @@ export default function ComparePage() {
   const id = useTripId();
   const { me, owner } = useSession();
   const { trip } = useTrip(id);
+  useTitle("Compare");
   const { items, groups, byId, split, error, reload, changeAll, chooseAll } = useMedia(id);
   const { turn } = useTurn(id, null);
   const [pairs, setPairs] = useState<number[][]>();
@@ -56,8 +59,15 @@ export default function ComparePage() {
     preloader.want(soon.flatMap((m): Want[] => [{ source: { src: fileUrl(m, "thumb") } }, { source: pictureOf(m), large: true }]));
   }, [preloader, soon]);
 
+  const stage = useRef<HTMLDivElement>(null);
+  const first = pair?.[0]?.id;
+  // Keep both isn't there for one on its own, and Undo can't be pressed on the first pair.
+  useEffect(() => land(first ? stage.current?.querySelector<HTMLElement>(`[data-shot="${first}"] figcaption button`) : null), [first]);
+
   function go(to: number) {
     setAt(to);
+    const next = pairs?.[to]?.flatMap((mediaId) => byId.get(mediaId) ?? []);
+    if (next?.length) say(`Pair ${number(to + 1)} of ${number(pairs!.length)}. ${next.map((m) => photoName(m, trip, false)).join(". ")}.`);
     view.set(WHOLE);
   }
 
@@ -127,7 +137,7 @@ export default function ComparePage() {
           <SaveStatus />
         </div>
       </header>
-      <div className={styles.stage}>
+      <div ref={stage} className={styles.stage}>
         {!items && (error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading photos" />)}
         {pairs && !pair?.length && (
           <Empty title={pairs.length ? "That was the last pair" : "Nothing to compare"}>

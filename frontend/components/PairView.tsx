@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { Item } from "@/lib/api";
 import type { Outcome } from "@/lib/compare";
 import { arrange } from "@/lib/duel";
@@ -27,7 +27,7 @@ type Props = {
   onTurn: (item: Item, turns: 1 | 3) => void;
   keepLabel?: string;
   /** A few words over a photo, like that it's the sharpest. */
-  note?: (item: Item) => ReactNode;
+  note?: (item: Item) => string | undefined;
   /** Without the Keep button, for looking at one on its own. */
   bare?: boolean;
 };
@@ -36,6 +36,14 @@ type Props = {
 export function PairView({ items, view, onPick, onTurn, keepLabel = "Keep", note, bare }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const room = useSize(ref);
+  /** The button that was pressed with a key. Its photo may leave, and then the keyboard goes on from the one that takes its place. */
+  const by = useRef<number>(undefined);
+  const shown = items.map((m) => m.id).join();
+  useLayoutEffect(() => {
+    const at = by.current;
+    by.current = undefined;
+    if (at !== undefined) ref.current?.querySelector<HTMLElement>(`figure[data-shot="${shown.split(",")[at] ?? shown.split(",")[0]}"] figcaption button`)?.focus({ preventScroll: true });
+  }, [shown]);
   const layout = items.length < 2 ? "alone" : arrange(items, room, BAR);
   return (
     <div ref={ref} className={styles.pair} data-layout={layout} data-testid="pair">
@@ -66,7 +74,15 @@ export function PairView({ items, view, onPick, onTurn, keepLabel = "Keep", note
                 </div>
                 {!bare && (
                   <figcaption>
-                    <Button className={styles.keep} data-choice="album" aria-label={`${keepLabel} ${item.file}`} onClick={pressed(pick)}>
+                    <Button
+                      className={styles.keep}
+                      data-choice="album"
+                      aria-label={[`${keepLabel} ${item.file}`, clock(item.taken), said].filter(Boolean).join(", ")}
+                      onClick={(e) => {
+                        if (!e.detail) by.current = i;
+                        pressed(pick)(e);
+                      }}
+                    >
                       <CheckIcon />
                       {keepLabel}
                     </Button>

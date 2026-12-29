@@ -1,8 +1,9 @@
 "use client";
 
 import { motion, useMotionValue, useTransform, type MotionValue } from "motion/react";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { fileUrl, type Item } from "@/lib/api";
+import { land } from "@/lib/focus";
 import { number } from "@/lib/format";
 import { useSize } from "@/lib/hooks";
 import { enlarged, inside, spotName, startOf } from "@/lib/loupe";
@@ -52,7 +53,7 @@ type Props = {
   onKeep: (item: Item) => void;
   onTurn: (item: Item, turns: 1 | 3) => void;
   isLocked: (item: Item) => boolean;
-  note: (item: Item) => ReactNode;
+  note: (item: Item) => string | undefined;
 };
 
 /** The same spot of every similar shot, side by side and enlarged. Moving the loupe on one moves it on all of them. */
@@ -93,6 +94,12 @@ export function Loupe({ items, keep, open, onOpen, onKeep, onTurn, isLocked, not
   }
 
   const index = items.indexOf(open);
+  // At either end, the button that got there can't be pressed anymore.
+  const was = useRef(index);
+  useEffect(() => {
+    if (was.current !== index) land();
+    was.current = index;
+  }, [index]);
   const lens = wide ? 200 : 116;
   const small = wide ? 136 : 92;
   return (
@@ -137,7 +144,7 @@ export function Loupe({ items, keep, open, onOpen, onKeep, onTurn, isLocked, not
             <li key={item.id}>
               <button
                 aria-pressed={kept}
-                aria-label={`Keep ${item.file}`}
+                aria-label={[`Keep ${item.file}`, `shot ${number(i + 1)}`, said?.toLowerCase()].filter(Boolean).join(", ")}
                 aria-current={item === open || undefined}
                 disabled={isLocked(item)}
                 // Pointing at one with a mouse is enough to see it whole.

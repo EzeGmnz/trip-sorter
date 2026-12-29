@@ -210,14 +210,14 @@ test("a video stops when its card or the page is left", async ({ page, mac }) =>
   });
   const playing = () => page.evaluate(() => [...(window as unknown as { playing: Set<string> }).playing]);
   await page.goto("/trips/1/sort");
-  await expect.poll(playing).toEqual(["Video P1.jpg"]);
+  await expect.poll(playing).toEqual(["Video, Fri 1 May 10:00, P1.jpg"]);
   await page.keyboard.press("ArrowRight");
-  await expect.poll(playing).toEqual(["Video P2.jpg"]);
+  await expect.poll(playing).toEqual(["Video, Fri 1 May 10:00, P2.jpg"]);
   await page.getByRole("link", { name: "Back to trip" }).click();
   await expect(page.getByRole("link", { name: "Keep sorting" })).toBeVisible();
   expect(await playing()).toEqual([]);
   await page.goBack();
-  await expect.poll(playing).toEqual(["Video P2.jpg"]);
+  await expect.poll(playing).toEqual(["Video, Fri 1 May 10:00, P2.jpg"]);
 });
 
 test("choosing while a photo is still turning keeps both", async ({ page, mac }) => {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence } from "motion/react";
-import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { SaveStatus, tellStood, useSession } from "@/components/App";
 import { ChoiceBar, pressed, release } from "@/components/ChoiceBar";
 import { ContactStrip } from "@/components/ContactStrip";
@@ -13,7 +13,7 @@ import { BackIcon, ChoiceIcon, CloseIcon, FillIcon, FilterIcon, FitIcon, SoundIc
 import { Lesson, useLesson } from "@/components/Lesson";
 import { toggleZoom } from "@/components/Photo";
 import { Kept } from "@/components/Kept";
-import { Empty, ErrorNote, Loading } from "@/components/States";
+import { Empty, ErrorNote, Landing, Loading } from "@/components/States";
 import { EXIT_TIME, SwipeCard, togglePlay } from "@/components/SwipeCard";
 import { TurnButtons } from "@/components/TurnButtons";
 import { Ground } from "@/components/Ground";
@@ -24,11 +24,13 @@ import * as decks from "@/lib/deck";
 import { applyFilter, describeFilter, filterQuery, orderOf, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
 import { count, number, shortDay } from "@/lib/format";
 import { useBeside, useFill } from "@/lib/fit";
-import { hasModifier, isUndo, nameOf, useFilter, useFound, useKeys, useMedia, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { CHOICES, choosing, countChoices, dayOf, decision, isKept, opinions, undoing, untouched, type Step as Made } from "@/lib/media";
+import { hasModifier, isUndo, nameOf, useFilter, useFound, useKeys, useMedia, useReloadAfterJobs, useSize, useTitle, useTrip, useTripId, useTurn } from "@/lib/hooks";
+import { CHOICES, choosing, countChoices, dayOf, decision, isKept, opinions, photoName, undoing, untouched, type Step as Made } from "@/lib/media";
 import { nextSteps, stateOf, type Step as Next } from "@/lib/next";
+import { land } from "@/lib/focus";
 import { pictureOf } from "@/lib/picture";
 import { Preloader, type Want } from "@/lib/preload";
+import { say } from "@/lib/say";
 import { collectSettled, type Settled } from "@/lib/sets";
 import { KEYS } from "@/lib/swipe";
 import { useLiveView } from "@/lib/view";
@@ -56,6 +58,7 @@ export default function SortPage() {
   const [hold, setHold] = useState<number[]>([]);
   const { items, byId, groups, split, others, error, reload, changeAll } = useMedia(id, hold);
   useReloadAfterJobs(trip, reload);
+  useTitle(trip ? `Sort ${trip.name}` : "Sort");
 
   const { filter, change, query, write } = useFilter(`${base}/sort`, TO_SORT);
   const key = filterQuery(filter, TO_SORT);
@@ -235,6 +238,23 @@ export default function SortPage() {
 
   // The lesson comes first, and someone else's choice shouldn't be the first thing a new person sees.
   const said = current && !overtaken && !lesson.open ? opinions(current, me.id).map(([person, choice]) => ({ name: nameOf(person), choice })) : [];
+  const told = useRef({ id: current?.id, steps: 0 });
+  const tell = useEffectEvent(() => {
+    const was = told.current;
+    told.current = { id: current?.id, steps: history.length };
+    // The first one is on the page already, and the strip says itself where it goes.
+    if (!was.id || was.id === current?.id || document.activeElement?.role === "slider") return;
+    const made = history.at(-1);
+    const what = history.length < was.steps ? "Undone" : history.length > was.steps && made && !("group" in made) && made.choice && CHOICES[made.choice].label;
+    const about = current ? [photoName(current, trip, false), current.soft && "may be blurry", similar > 1 && `${similar} similar`, ...said.map(({ name, choice }) => `${name} chose ${CHOICES[choice].label}`)].filter(Boolean).join(", ") : "That was the last one";
+    say([what, about].filter(Boolean).join(". ") + ".");
+  });
+  useEffect(() => {
+    tell();
+    // Undo can't be pressed anymore once everything is undone.
+    land(bottom.current?.querySelector<HTMLElement>("[data-choice]"));
+  }, [current?.id, history.length, bottom]);
+
   /** Nothing to choose for, so the choices go away. */
   const done = items ? !!deck && !current && !looking : !!error;
   const notes = current && !lesson.open && (
@@ -330,7 +350,7 @@ export default function SortPage() {
         <Ground color={tone} />
         <span className={styles.wash} data-choice={(!overtaken && hint) || undefined} aria-hidden="true" />
         {stack.map(({ item, role, toward }) => (
-          <SwipeCard key={item.id} item={item} role={role} toward={toward} view={view} stage={stage} insets={insets} fill={fills(item)} sound={sound} onSound={setSound} onChoose={choose} onHint={setHint} onZoom={zoomOrLearn} />
+          <SwipeCard key={item.id} item={item} role={role} toward={toward} view={view} stage={stage} insets={insets} fill={fills(item)} name={photoName(item, trip)} sound={sound} onSound={setSound} onChoose={choose} onHint={setHint} onZoom={zoomOrLearn} />
         ))}
         {aim !== undefined && readable[aim] && (
           <p className={styles.hint} data-testid="aim">
@@ -489,7 +509,7 @@ function End({ base, items, me, summary, passed, total, todo, busy, owner, elsew
     <div className={styles.end}>
       <Kept items={kept} me={me} className={styles.kept} />
       <div>
-        <h2 className="display">{elsewhere ? "Nothing left for you right now" : "All sorted"}</h2>
+        <Landing className="display">{elsewhere ? "Nothing left for you right now" : "All sorted"}</Landing>
         <p>
           {elsewhere
             ? `${count(elsewhere, "photo is", "photos are")} with someone else. Any they let go of show up here.`
