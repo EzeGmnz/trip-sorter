@@ -175,6 +175,17 @@ class ApiTest(SorterTest):
         self.post(f"/api/people/{self.friend.id}", method="delete")
         self.assertEqual([self.post("/api/pair", {"code": c}).status_code for c in (theirs, mine)], [400, 200])
 
+    def test_a_new_person_never_gets_a_code_for_someone_else(self):
+        """Someone with the owner's name would get to do everything the owner can."""
+        self.sign_in()
+        for name in (self.owner.name, f" {self.owner.name.upper()} ", self.friend.name):
+            self.assertEqual(self.post("/api/people", {"name": name}).status_code, 400, name)
+        self.assertFalse(PairCode.objects.exists())
+        for p in (self.owner, self.friend):
+            self.assertEqual(self.post("/api/people", {"person": p.id}).json()["person"]["id"], p.id)
+        self.assertEqual(self.post("/api/people", {"person": 999}).status_code, 404)
+        self.assertEqual(self.post("/api/people", {"name": "Someone new"}).json()["person"]["role"], "voter")
+
     def test_a_request_far_larger_than_a_piece_of_a_file_isnt_taken_in(self):
         """Anyone on the Wi-Fi can send one, and it would wait on the disk before the app even looks who it's from."""
         starts = [p for p in (settings.BASE_DIR.parent / "start.command", settings.BASE_DIR / "Dockerfile") if p.exists()]

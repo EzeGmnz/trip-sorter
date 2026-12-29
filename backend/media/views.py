@@ -67,12 +67,18 @@ def pair(request):
 @api("GET", "POST", owner=True)
 def people(request):
     if request.method == "POST":
-        name = str(request.data.get("name", "")).strip()[:60]
-        if not name:
-            raise UserError("Enter a name")
-        p, _ = Person.objects.get_or_create(name=name, defaults={"role": Person.VOTER})
-        if p.role == Person.ASSISTANT:
-            raise UserError("That's what assistants are called here. Choose another name.")
+        if "person" in request.data:
+            p = get_object_or_404(choices.reviewers(), id=int(request.data["person"]))
+        else:
+            name = str(request.data.get("name", "")).strip()[:60]
+            if not name:
+                raise UserError("Enter a name")
+            # A code for someone who's here signs in as them, and as the owner it can do everything. So that takes the button next to their name.
+            known = next((p for p in Person.objects.all() if files.same(p.name) == files.same(name)), None)
+            if known:
+                raise UserError("That's what assistants are called here. Choose another name." if known.role == Person.ASSISTANT else
+                                f"{known.name} is already here. Use “Connect a device” next to that name, or enter another one.")
+            p = Person.objects.create(name=name, role=Person.VOTER)
         return {"person": person_json(p), "code": auth.new_code(p), "address": system.address()}
     return {"people": [{**person_json(p), "devices": p.devices.count()} for p in choices.reviewers()], "address": system.address()}
 

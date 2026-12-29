@@ -24,6 +24,13 @@ test("adding a person shows a code, a link and a QR code", async ({ page, mac })
   expect(mac.sent("people")).toEqual([{ name: "Alex" }]);
 });
 
+test("a code for someone who's here is asked for by who they are, not by a name", async ({ page, mac }) => {
+  await page.goto("/people");
+  await page.getByRole("button", { name: /^Connect a device for/ }).first().click();
+  await expect(page.getByRole("dialog").getByText("ABCD 2345")).toBeVisible();
+  expect(mac.sent("people")).toEqual([{ person: 1 }]);
+});
+
 test("files that were left out say why", async ({ page, mac }) => {
   const reason = "It's a document, not a photo or a video";
   mac.sources[0].problems = [

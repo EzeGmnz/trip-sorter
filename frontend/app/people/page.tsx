@@ -36,9 +36,9 @@ export default function PeoplePage() {
       </Page>
     );
 
-  const connect = (who: string) =>
+  const connect = (who: { person: number } | { name: string }) =>
     run(async () => {
-      setInvite(await api<Invite>("people", { name: who }));
+      setInvite(await api<Invite>("people", who));
       setName("");
       await store.load();
     });
@@ -56,7 +56,7 @@ export default function PeoplePage() {
                 <span className="muted small">{p.devices ? count(p.devices, "device") : "Not connected yet"}</span>
               </span>
               <span className="actions">
-                <Button disabled={busy} onClick={() => void connect(p.name)} aria-label={`Connect a device for ${p.name}`}>
+                <Button disabled={busy} onClick={() => void connect({ person: p.id })} aria-label={`Connect a device for ${p.name}`}>
                   Connect a device
                 </Button>
                 {p.devices > 0 && (
@@ -75,7 +75,7 @@ export default function PeoplePage() {
         className={styles.add}
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) void connect(name.trim());
+          if (name.trim()) void connect({ name: name.trim() });
         }}
       >
         <label className="field">
