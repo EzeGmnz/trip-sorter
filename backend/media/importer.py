@@ -220,8 +220,8 @@ class Importer:
         self.source, self.trip, self.progress = source, source.trip, progress
         self.known = set(self.trip.media.values_list("sha256", flat=True))
         self.used = set(map(files.same, self.trip.paths()))
-        # Cameras can reuse a name after a card is formatted, so the size has to match too.
-        self.origins = set(self.trip.media.filter(source__location=source.location).values_list("origin", "size"))
+        # Cameras can reuse a name after a card is formatted, so the size has to match too. `here` looks at the time as well, where there's one.
+        self.origins = {(origin, size): path for origin, size, path in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path")}
         self.added, self.duplicates, self.problems = 0, 0, []
         # Anything else worth telling about where the files came from.
         self.notes = {}
@@ -260,7 +260,7 @@ class Importer:
 
     def run(self, items):
         # The earliest first, because photos can be sorted while the rest are still coming in.
-        items = sorted((i for i in items if (i.origin, i.size) not in self.origins and self.wanted(i)), key=Item.when)
+        items = sorted((i for i in items if not self.here(i) and self.wanted(i)), key=Item.when)
         if self.source.managed:
             check_space(sum(i.size or 0 for i in items))
         with ThreadPoolExecutor(READERS) as pool:
@@ -274,6 +274,17 @@ class Importer:
             finally:
                 pool.shutdown(cancel_futures=True)
         self.progress(len(items), len(items), "")
+
+    def here(self, item):
+        """Whether this very file was imported before. RAW files can all have one size, so a file on a disk needs the same time too, or it's compared by its contents."""
+        path = self.origins.get((item.origin, item.size))
+        if path is None or not item.path or item.path == Path(path):
+            return path is not None
+        try:
+            # Cards keep times in steps of two seconds.
+            return abs(os.stat(path).st_mtime - item.mtime) <= 2
+        except OSError:
+            return False
 
     def have(self, item):
         """Whether the trip already has this exact file, for a source that can tell without sending it."""

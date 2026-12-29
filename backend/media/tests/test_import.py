@@ -164,6 +164,18 @@ class ImportTest(SorterTest):
         self.assertEqual(self.bring_in()["added"], 1)
         self.assertEqual(Media.objects.count(), 2)
 
+    def test_new_photo_with_an_old_name_and_size_is_imported(self):
+        """After formatting a card a camera can start its numbers over, and many make every RAW the same size."""
+        p, room = self.photos(1)[0], 1_000_000
+        p.write_bytes(p.read_bytes().ljust(room, b"\0"))
+        self.bring_in()
+        self.assertEqual(self.bring_in(), {"added": 0, "duplicates": 0, "problems": []})
+        write_nef(p, 7)
+        p.write_bytes(p.read_bytes().ljust(room, b"\0"))
+        os.utime(p, (p.stat().st_mtime + 86400,) * 2)
+        self.assertEqual(self.bring_in()["added"], 1)
+        self.assertEqual(Media.objects.count(), 2)
+
 
 class TakeoutTest(SorterTest):
     def details(self, title, stamp=1777630000, lat=0.0):
