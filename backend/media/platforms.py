@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 FEED, STORY, REEL = "feed", "story", "reel"
 MB = 1_000_000
-# Upright videos. 1440 x 2560 fits too and 4K doesn't, but after a second encoding at 1080 x 1920, as Instagram makes its own, 1080 x 1920 kept the most of four
-# test clips: .3 to 2 VMAF more than 1440 and 1 to 5 more than 4K. More pixels only share the same 25 Mbps. FORMATS.md has the numbers and how sure that is.
+# Upright videos. 1440 x 2560 fits too and 4K doesn't. After a second encoding like Instagram's, 1080 x 1920 kept the same or a little more in tests, but only
+# uploading can settle it: FORMATS.md has the numbers. To change the size, put (1440, 2560) first.
 VIDEOS = ((1080, 1920), (720, 1280))
 # Shape, and the sizes to make, the best first. A picture is never enlarged, so a smaller one gets the next size that fits, or its own.
 LIMITS = {

@@ -5,7 +5,7 @@ What phones, cameras and Macs make, and what the app does with each. Checked in 
 A file is recognised by what's inside it, not by its name. The lists are in `backend/media/formats.py`.
 
 - **Album** goes to Google Photos. "Copy" is the exact file. "JPEG", "MP4" and so on mean it's converted.
-- **Share** is for Instagram: cropped JPEGs, and videos without a location. It's always in normal colors, never HDR or log.
+- **Share** is for Instagram: cropped JPEGs, and cropped videos without a location. Videos stay HDR if they are and have no look, unless the owner wants normal colors. See "For Instagram".
 - **Tested** says how: **real** files from that device, **made** here to be like them, or **no**.
 
 Originals are only ever read. Everything below that is converted is a new file.
@@ -109,6 +109,30 @@ isn't opened: the largest from phones have 200. FFmpeg runs as a program of its 
   normal colors as H.264. The originals never change.
 - A GIF is shared as a still picture.
 - ProRes, log and WebM in Album are smaller, newly encoded copies. The original stays in `Video/Media`.
+
+## For Instagram
+
+`media/platforms.py` has every limit, where it was read and when. They're Meta's limits for posting through its API, because it publishes none for the app.
+
+- **Photos:** `Share/Feed` is up to 1440 x 1800 and `Share/Stories` up to 1440 x 2560, never enlarged, as the best JPEG under 8 MB. Shown at 1440 across after another save,
+  they keep more than the old 1080 files (SSIM .92 to .96 instead of .82 to .95 for the feed, five pictures). Shown at 1080, the two are about the same.
+- **Videos:** `Share/Reels` and `Share/Stories`, 1080 x 1920 HEVC in a MOV at up to 25 Mbps, cropped to 9:16 around the subject. A clip over a minute becomes several stories.
+- **Speed:** as shot, but steady. 120 and 240 a second become 60, or 30 in slow motion if the phone meant that or the owner says so. Slow motion has no sound.
+- **Sound:** AAC stereo at -14 LUFS, the whole clip changed by the same amount, with peaks at -1 dB or lower and never more than 12 dB louder.
+
+**Why 1080 and not 4K.** Four test clips from media.xiph.org (4K, 50 a second) were made at three sizes by the Mac's encoder, all with the same bits. Then each was encoded again
+at 1080 x 1920 in H.264, and compared with the original at that size (VMAF, higher is better, at CRF 23, 3 to 16 Mbps):
+
+| | 1080 x 1920 | 1440 x 2560 | 2160 x 3840 |
+| --- | --- | --- | --- |
+| park_joy | 82.0 | 79.8 | 79.5 |
+| ducks_take_off | 75.7 | 73.6 | 70.9 |
+| old_town_cross | 86.5 | 86.1 | 85.1 |
+| crowd_run | 79.5 | 77.6 | 76.2 |
+
+At exactly 3 and 5 Mbps two of these clips fell apart at every size (VMAF 12 to 21), and the order changed from one to the next. The clips are 1.2 seconds long and harder than most,
+the comparison is at 1080, which favors 1080, and nobody outside knows Instagram's own settings. So this is a likely default, not a fact.
+x265 instead of the Mac's encoder kept .3 to 3 more after the second encoding at 3 and 5 Mbps, but took 7 to 20 times as long.
 
 ## Colors
 

@@ -249,7 +249,7 @@ def convert(path, out, options):
 
 
 def encoder(made, job, transfer):
-    """HEVC, by the Mac's own hardware if there is any. At this many bits x265 isn't better once Instagram has encoded it again, and takes ten times as long."""
+    """HEVC, by the Mac's own hardware if there is any. x265 keeps a little more (FORMATS.md) but takes 7 to 20 times as long."""
     fast = "hevc_videotoolbox" in av.codec.codecs_available
     codec, rate = "hevc_videotoolbox" if fast else "libx265", Fraction(job["rate"])
     picture = made.add_stream(codec, rate=rate)

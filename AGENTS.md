@@ -20,7 +20,9 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/analysis.py` - previews, orientation, sharpness and similar-shot groups.
   - `media/choices.py` - saves votes and says what was decided for each photo, in both ways of reviewing.
   - `media/deal.py` - who is on which photos in a split deck. Only a courtesy, so it's kept in memory.
-  - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
+  - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Reels`, `Share/Stories` and `Rejects`, and undoes it.
+  - `media/platforms.py` - every size and limit Instagram has, with its source. Nothing else may name one.
+  - `media/export.py` and `media/clips.py` - the best photo, and how a video is made, within those limits. `ffmpeg.py` makes the video (`share`).
   - `media/cube.py` - reads looks (`.cube` files) and works out their colors, for photos and as filters for FFmpeg.
   - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
   - `media/ahead.py` - does slow work on a few threads just before it's asked for. Finishing draws its pictures this way.
@@ -230,6 +232,12 @@ Use throwaway data while developing, never the real library:
 - `Look.table` works a look out for all 16.7 million colors a photo can have (1 to 2 s, once for each look and strength) and then only looks pixels up:
   about .3 s for 24 megapixels instead of 8, with exactly the same numbers. `test_cube.py` compares everything with FFmpeg's `lut3d` and prints the difference.
 - FFmpeg ignores where a look's range starts, so `Look.filter` writes those again from 0 to 1. Don't hand it the owner's file.
+- Raise `export.VERSION` or `clips.VERSION` when photos or videos for Instagram start coming out differently. They're in `recipe`, so finishing again makes those anew.
+  `Action.details["shared"]` holds what each one was made from, and `finish.for_instagram` compares it to say when that would help.
+- Videos for Instagram have no edit list, so nothing hides the 1024 samples of silence AAC starts with. `ffmpeg.share` drops as many from the start of the sound to keep
+  it in time. `test_instagram_videos.broken_limits` checks a finished file against every limit. Use it for any change there.
+- iPhones write `com.apple.quicktime.full-frame-rate-playback-intent` as 0 for slow motion. `Media.slow` is what the owner said, and wins.
+- Photos are made smaller in light, with Hamming and not Lanczos, which puts dark rings around stars.
 - Looks only go in the files for Album and Share. Sort, Grid and downloads show photos without them, so they cost nothing there. The page to try them lays
   the picture with the look over the one without, so its strength changes without asking the Mac.
 - A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the
