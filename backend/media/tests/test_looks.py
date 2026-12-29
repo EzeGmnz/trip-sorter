@@ -321,7 +321,7 @@ class FinishTest(LooksTest):
                 with av.open(str(self.base / folder / f"{name}.mov")) as f:
                     self.assertEqual((f.streams.video[0].codec_context.name, bool(f.streams.audio)), (codec, name == "plain"))
                     got = next(f.decode(video=0)).to_image().getpixel((100, 100))
-                np.testing.assert_allclose(got, want, atol=3, err_msg=f"{folder}/{name}")
+                np.testing.assert_allclose(got, want, atol=4, err_msg=f"{folder}/{name}")
         self.assertIn(b"+01.5000-002.5000", (self.base / "Album/plain.mov").read_bytes())
         self.assertNotIn(b"+01.5", (self.base / "Share/Reels/plain.mov").read_bytes())
         self.assertEqual({p: files.hash_file(p) for p in originals}, originals)

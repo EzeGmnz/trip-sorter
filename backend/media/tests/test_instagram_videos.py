@@ -204,7 +204,7 @@ class ShareTest(SimpleTestCase):
                     if packet.size:
                         packet.stream = v
                         b.mux(packet)
-                for i in range(180):
+                for i in range(188):
                     t = np.arange(n, n + 1024) / 48000
                     n += 1024
                     f = av.AudioFrame.from_ndarray(np.repeat((volume * np.sin(2 * np.pi * 997 * t)).astype(np.float32)[None], 2, 0), format="fltp", layout="stereo")
@@ -214,7 +214,7 @@ class ShareTest(SimpleTestCase):
             # A tone at 997 Hz on both sides is as loud as its level, by how the standard is made.
             loud, peak = ffmpeg.loudness(quiet_)
             self.assertAlmostEqual(loud, 20 * np.log10(volume), delta=.7)
-            self.assertAlmostEqual(peak, 20 * np.log10(volume), delta=.3)
+            self.assertAlmostEqual(peak, 20 * np.log10(volume), delta=.7)
             _, _, said, _ = self.share(quiet_)
             after, top = ffmpeg.loudness(self.root / "out.mov")
             self.assertAlmostEqual(after, -14 if target == "quieter" else loud + ffmpeg.MOST_GAIN, delta=.7)

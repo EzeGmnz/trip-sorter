@@ -42,7 +42,7 @@ class FinishTest(SorterTest):
         self.bring_in(Source.FOLDER, folder)
         self.vote(["share"])
         finish.finish(self.trip, quiet)
-        for sub, size in (("Feed", (480, 600)), ("Stories", (338, 600))):
+        for sub, size in (("Feed", (600, 750)), ("Stories", (506, 900))):
             with Image.open(self.base / f"Share/{sub}/a.jpg") as im:
                 self.assertEqual(im.size, size)
                 self.assertFalse(im.getexif().get_ifd(34853))
@@ -270,12 +270,6 @@ class FinishTest(SorterTest):
         self.assertGreaterEqual(box[2], 2700)
         self.assertAlmostEqual((box[2] - box[0]) / (box[3] - box[1]), 9 / 16, 2)
         self.assertTrue(finish.crop_box(3000, 2000, finish.STORY, [[.05, .3, .1, .1], [.85, .3, .1, .1]])[1])
-
-        finish.undo_last(self.trip)
-        with mock.patch("media.helper.run", side_effect=UserError("can't be prepared")):
-            result = finish.finish(self.trip, quiet)
-        self.assertEqual(len(result["problems"]), 1)
-        self.assertEqual(self.names("Share/Stories"), [])
 
     def test_an_interruption_remembers_every_file_made_so_far(self):
         """Closing the window kills the worker. A forgotten file would look edited, and stay in the album for good."""

@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import { AlbumDivision, divisionStore } from "@/components/AlbumDivision";
 import { useSession } from "@/components/App";
+import { ForInstagram, instagramStore } from "@/components/ForInstagram";
 import { CameraCleanup } from "@/components/CameraCleanup";
 import { ContactStrip } from "@/components/ContactStrip";
 import { Confirm } from "@/components/Dialog";
@@ -44,9 +45,13 @@ export default function FinishPage() {
   const divisions = divisionStore(id);
   const { data: division } = useStore(divisions);
   const [picked, setPicked] = useState<Division>();
+  const instagram = instagramStore(id);
+  const { data: share } = useStore(instagram);
+  const [colors, setColors] = useState<boolean>();
+  const hdr = colors ?? share?.hdr;
   const loadSpace = useCallback(() => {
-    if (owner) void Promise.all([store.load(), divisions.load()]);
-  }, [owner, store, divisions]);
+    if (owner) void Promise.all([store.load(), divisions.load(), instagram.load()]);
+  }, [owner, store, divisions, instagram]);
   useLoadWhenVisible(loadSpace);
   useReloadAfterJobs(trip, () => {
     void reloadMedia();
@@ -79,7 +84,7 @@ export default function FinishPage() {
   const by = picked ?? division?.by;
   const divide = trip.finished && !!division && (by !== division.made || division.changed > 0);
   /** The folders don't match what was chosen, so making them again comes before anything else. */
-  const again = changed > 0 || divide;
+  const again = changed > 0 || divide || (trip.finished && !!share && (share.changed > 0 || hdr !== share.hdr));
   const nothing = plan.album + plan.inGoogle === 0;
   const readable = items.filter((m) => !m.error);
   const kept = readable.filter((m) => isKept(decision(m, me.id)));
@@ -90,7 +95,7 @@ export default function FinishPage() {
       if (!(await queue.flush())) return notify("Some choices aren't saved yet. Try again in a moment.");
       setKeptEdited([]);
       setTrashed(undefined);
-      await api(`trips/${id}/finish`, { by });
+      await api(`trips/${id}/finish`, { by, hdr });
       await reload();
     });
 
@@ -99,7 +104,7 @@ export default function FinishPage() {
       const { kept_edited } = await api<{ kept_edited: string[] }>(`trips/${id}/undo`, {});
       setUndoing(false);
       setKeptEdited(kept_edited);
-      await Promise.all([reload(), reloadMedia(), store.load(), divisions.load()]);
+      await Promise.all([reload(), reloadMedia(), store.load(), divisions.load(), instagram.load()]);
     });
 
   const trash = () =>
@@ -141,6 +146,7 @@ export default function FinishPage() {
                   <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />
                 </details>
               )}
+              {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
               {divide && !active && (
                 <p role="status">
                   {by !== division.made ? "Finish again to divide the album this way" : `The parts changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
@@ -177,7 +183,7 @@ export default function FinishPage() {
                       </li>
                       <li>
                         <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16.
-                        {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} also ${plan.shareVideos === 1 ? "goes" : "go"} to Feed or Stories by shape, not cropped.`}
+                        {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} ${plan.shareVideos === 1 ? "goes" : "go"} to Reels and Stories, cropped to 9:16.`}
                       </li>
                       <li>
                         <strong>Rejects</strong> {plan.rejectsMoved ? "is where rejected imports move." : "stays empty."}
@@ -202,6 +208,7 @@ export default function FinishPage() {
                   )}
                   {unseen > 0 && <Unseen trip={id} n={unseen} split />}
                   {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
+                  {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
                 </>
               )}
               <p className="muted small">{nothing ? "Mark at least one photo as Album or Share first." : split ? "What was decided for each photo counts, whoever decided it. You can undo this." : "Only your choices count. You can undo this."}</p>
