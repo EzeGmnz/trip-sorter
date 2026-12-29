@@ -1100,7 +1100,7 @@ def undo_last(trip, aside=None, work=None):
     if aside is None:
         # The app's own copies that can be made again count like ones that are gone already.
         again = away.made_again(trip)
-        away.all_here(trip.away.exclude(id__in=again))
+        away.all_here(trip.away.exclude(id__in=[*again, *away.beside(trip)]))
         trip.away.filter(id__in=again).delete()
     kept, lost = clear(trip)
     stuck = []

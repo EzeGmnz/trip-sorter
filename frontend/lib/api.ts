@@ -293,7 +293,7 @@ export type Divisions = { by: Division; made: Division | null; changed: number }
 /** A disk that's connected. `why` says why it can't be used, or nothing. `left` is what isn't there yet, `folder` where trips go on it, and `too_big` how many files its format can't have. */
 export type ArchiveDrive = { id: string; name: string; free: number; why: string; folder: string; left: Record<"album" | "originals", number>; too_big: number };
 /** A copy of the trip on a drive. `problems` are files that couldn't be copied, `damage` what the last check found. */
-export type Archive = { id: number; drive: string; name: string; folder: string; connected: boolean; whole: boolean; files: number; originals: boolean; archived_at: string | null; checked_at: string | null; problems: Problem[]; damage: Problem[]; /** What only this drive has. */ away: { files: number; bytes: number; /** Edited files of Album that couldn't be brought back. */ lost: number } };
+export type Archive = { id: number; drive: string; name: string; folder: string; connected: boolean; whole: boolean; files: number; originals: boolean; archived_at: string | null; checked_at: string | null; problems: Problem[]; damage: Problem[]; /** What only this drive has. */ away: { files: number; bytes: number; /** Files the owner can go on without, and their names. */ lost: number; without: Problem[]; /** Whether finishing waits for any of it. */ needed: boolean } };
 export type Archives = {
   /** Why this isn't possible at all here, or nothing. */ cant: string;
   drives: ArchiveDrive[];
