@@ -15,6 +15,21 @@ from media.models import Device, Group, Media, PairCode, Person, Trip, Vote
 from .base import SorterTest, quiet
 
 
+class SecretTest(SorterTest):
+    def test_closed_while_it_was_made_at_the_very_first_start(self):
+        """An empty one would never let the app start again."""
+        from config import settings as ours
+        with mock.patch.object(ours, "DATA_DIR", self.root):
+            (self.root / "secret.key").touch()
+            made = ours.load_secret()
+            self.assertGreater(len(made), 40)
+            self.assertEqual((ours.load_secret(), (self.root / "secret.key").stat().st_mode & 0o777), (made, 0o600))
+            with mock.patch("os.replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                (self.root / "secret.key").unlink()
+                ours.load_secret()
+            self.assertFalse((self.root / "secret.key").exists())
+
+
 class ApiTest(SorterTest):
     def setUp(self):
         super().setUp()
