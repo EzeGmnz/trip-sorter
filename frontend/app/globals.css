@@ -201,6 +201,11 @@ button {
   outline-offset: 2px;
 }
 
+/* Only a place for a screen reader and Tab to go on from. Nothing there can be pressed. */
+:is(h1, h2)[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 /* The whole width and height of a page, in the color of its trip. */
 .ground {
   min-height: 100dvh;
@@ -802,6 +807,8 @@ progress::-webkit-progress-value {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    /* Or one that goes on forever would flicker as fast as the screen can. */
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

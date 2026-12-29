@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useSession, type Session } from "@/components/App";
 import { api, messageOf, type Choice, type Item, type PartsAnswer, type CollectionsAnswer, type SearchAnswer, type Trip, type Turned } from "./api";
 import { filterQuery, parseFilter, type Filter, type Matches } from "./filter";
@@ -9,6 +9,7 @@ import { EVERY, finger, LiveList } from "./live";
 import { choosing, withChange, type Change, type Step } from "./media";
 import { Store } from "./store";
 import { settleSpin, spin } from "./turns";
+import { hold, land } from "./focus";
 
 const trips = new Map<number, Store<Trip>>();
 const lists = new Map<number, LiveList>();
@@ -378,11 +379,21 @@ export function useSize(ref: RefObject<HTMLElement | null>) {
   return size;
 }
 
+/** What the browser's tab and a screen reader call this page. */
+export function useTitle(title: string) {
+  useLayoutEffect(() => {
+    document.title = `${title} - Trip Sorter`;
+  }, [title]);
+  // A link takes the keyboard along to the new page. The browser only does that when it loads one itself.
+  useLayoutEffect(() => land([...document.querySelectorAll<HTMLElement>("main h1")].find((h) => h.checkVisibility())), []);
+}
+
 /** Runs a request while showing that it's busy, and keeps its error to show nearby. */
 export function useAction() {
   const { notify } = useSession();
   const [busy, setBusy] = useState(false);
   const run = async <T>(action: () => Promise<T>): Promise<T | undefined> => {
+    const back = hold();
     setBusy(true);
     try {
       return await action();
@@ -390,6 +401,7 @@ export function useAction() {
       notify(e);
     } finally {
       setBusy(false);
+      back();
     }
   };
   return { busy, run };

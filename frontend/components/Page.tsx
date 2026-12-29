@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { toneStyle, type Color } from "@/lib/color";
+import { useTitle } from "@/lib/hooks";
 import { SaveStatus } from "./App";
 import { BackIcon } from "./Icons";
 import { TripNav, type Place } from "./TripNav";
@@ -20,6 +21,7 @@ type Props = {
 };
 
 export function Page({ title, back, action, wide, nav, color, children }: Props) {
+  useTitle(title || "Trip");
   return (
     <div className="ground" data-tone style={toneStyle(color)}>
       <main className={["page", typeof wide === "string" ? wide : wide && "wide", nav && "trip"].filter(Boolean).join(" ")}>
