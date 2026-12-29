@@ -22,6 +22,8 @@ const exits = new Map<number, Vector>();
 
 type Props = {
   item: Item;
+  /** What it's called for someone who can't see it. */
+  name: string;
   role: "current" | "next" | "leaving";
   /** Where the card is going, or where it comes back from after an undo. */
   toward?: Choice;
@@ -51,7 +53,7 @@ export function togglePlay(player: HTMLVideoElement | null | undefined) {
   else player?.pause();
 }
 
-export function SwipeCard({ item, role, toward, view, stage, insets, fill, sound, onSound, onChoose, onHint, onZoom }: Props) {
+export function SwipeCard({ item, name, role, toward, view, stage, insets, fill, sound, onSound, onChoose, onHint, onZoom }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [paused, setPaused] = useState(false);
@@ -166,7 +168,6 @@ export function SwipeCard({ item, role, toward, view, stage, insets, fill, sound
     },
   });
 
-  const name = item.kind === "video" ? `Video ${item.file}` : `Photo ${item.file}`;
   // While it turns it shows whole, because the other way up it may not fill anything.
   const covers = fill && !spin;
   const crop = covers && stage.w ? place(item, stage, filled(item, stage)) : undefined;

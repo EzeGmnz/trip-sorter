@@ -180,7 +180,7 @@
   text-align: center;
 }
 
-@media (min-width: 900px), (orientation: landscape) and (max-height: 560px) {
+@media (min-width: 900px), (orientation: landscape) and (min-width: 480px) and (max-height: 560px) {
   .loupe {
     grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto;
   }
@@ -200,7 +200,7 @@
   }
 }
 
-@media (orientation: landscape) and (max-height: 560px) {
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 560px) {
   .shots {
     gap: 8px;
     padding: 8px;

@@ -329,6 +329,8 @@ const ICON = { play: '<svg viewBox="0 0 24 24"><path d="M7 4.500v15l12.500-7.500
 const many = (n) => `${n.toLocaleString('en')} ${n === 1 ? 'photo' : 'photos'}`;
 const made = (tag, text = '', more = {}) => Object.assign(document.createElement(tag), { textContent: text, ...more });
 $('stops').append(...STOPS.map((s, i) => { const li = made('li'), b = made('button'); b.dataset.i = i; b.append(made('img', '', { src: srcOf(s.pages[0][0]) ?? '', alt: '', loading: 'lazy' }), made('b', s.name), made('span', [s.when.replace(/^(\w{3})\w*day /, '$1 '), many(s.count)].filter(Boolean).join(', '))); li.append(b); return li; }));
+/** The place a moment is about. */
+const stopOf = (m) => clamp(m.i ?? 0, 0, STOPS.length - 1);
 function about() {
   const m = moment(t), s = STOPS[m.i], key = [view, m.is, m.i, playing].join();
   $('seek').value = Math.round((t / T) * 1000);
@@ -336,8 +338,9 @@ function about() {
   $('play').innerHTML = ICON[playing ? 'pause' : 'play']; $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
   const how = BY[s?.how], [name, more] = view === 'video' ? ['As a video', FILM?.about ?? ''] : view === 'heat' ? ['The warmest places', 'Press one to see its photos'] : m.is === 'start' ? [STOPS.length > 1 ? `${STOPS.length} places` : STOPS[0].name, DATES] : m.is === 'end' ? ['The whole trip', COUNT]
     : m.is === 'go' ? [`To ${s.name}`, how ? how[0].toUpperCase() + how.slice(1) : s.when] : [s.name, [s.when, many(s.count)].filter(Boolean).join(', ')];
+  $('place').parentNode.ariaLive = playing ? 'off' : 'polite'; $('map').setAttribute('aria-label', `Map of the trip. Open the photos of ${STOPS[stopOf(m)].name}`);
   $('place').textContent = name; $('about').textContent = more; $('seek').setAttribute('aria-valuetext', name);
-  document.querySelectorAll('#stops button').forEach((b, i) => { const on = view === 'journey' && i === m.i && m.is !== 'end'; if (on === b.hasAttribute('aria-current')) return; b.toggleAttribute('aria-current', on); if (on) { const box = innerWidth < 900 ? $('stops') : document.querySelector('aside'), to = { behavior: still ? 'auto' : 'smooth' }; if (innerWidth < 900) box.scrollTo({ left: b.offsetLeft - box.offsetLeft - 16, ...to }); else if (b.offsetTop < box.scrollTop || b.offsetTop + b.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTo({ top: b.offsetTop - box.clientHeight / 2, ...to }); } });
+  document.querySelectorAll('#stops button').forEach((b, i) => { const on = view === 'journey' && i === m.i && m.is !== 'end'; if (on === b.hasAttribute('aria-current')) return; if (!on) b.removeAttribute('aria-current'); else b.setAttribute('aria-current', 'true'); if (on) { const box = innerWidth < 900 ? $('stops') : document.querySelector('aside'), to = { behavior: still ? 'auto' : 'smooth' }; if (innerWidth < 900) box.scrollTo({ left: b.offsetLeft - box.offsetLeft - 16, ...to }); else if (b.offsetTop < box.scrollTop || b.offsetTop + b.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTo({ top: b.offsetTop - box.clientHeight / 2, ...to }); } });
 }
 // A tick for each photo in its own color, where it comes in the journey, as high as what was chosen. Drawn once dim and once lit.
 const TICKS = STOPS.flatMap((s, i) => s.ticks.map(([color, up], k) => ({ at: (stays[i].at + ((k + .5) / s.ticks.length) * stays[i].for) / T, up, color, thin: stays[i].for / T / s.ticks.length })));
@@ -378,7 +381,7 @@ $('play').onclick = toggle;
 function jump(i) { if (view !== 'journey') show('journey'); playing = false; own = null; $('near').hidden = true; const s = stays[clamp(i, 0, STOPS.length - 1)]; t = s.at + Math.min(1.5, s.for / STOPS[s.i].pages.length * .55); dirty = true; }
 $('stops').onclick = (e) => { const b = e.target.closest('button'); if (b) jump(+b.dataset.i); };
 $('seek').oninput = (e) => { t = (e.target.value / 1000) * T; playing = false; if (view === 'journey') own = null; $('near').hidden = true; dirty = true; };
-addEventListener('keydown', (e) => { if ((e.target.matches('input,video,#stops *') && e.key !== ' ') || $('full').open || e.metaKey || e.ctrlKey) return; const m = moment(t); if (e.key === ' ' && !e.target.closest('button,summary,a')) { e.preventDefault(); toggle(); } else if (e.key === 'ArrowRight') jump(m.is === 'go' ? m.i : m.i + 1); else if (e.key === 'ArrowLeft') jump(m.i - 1); else if (e.key === 'Escape') $('near').hidden = true; });
+addEventListener('keydown', (e) => { if ((e.target.matches('input,video,#stops *') && e.key !== ' ') || $('full').open || e.metaKey || e.ctrlKey) return; const m = moment(t); if (e.key === ' ' && !e.target.closest('button,summary,a')) { e.preventDefault(); toggle(); } else if (e.key === 'ArrowRight') jump(m.is === 'go' ? m.i : m.i + 1); else if (e.key === 'ArrowLeft') jump(m.i - 1); else if (e.key === 'Escape' && !$('near').hidden) $('close').click(); });
 
 // Moving the map by hand.
 const least = () => Math.max(Math.log2(size.h / 256), Math.min(5, wide(size.w, size.h).z - 1.5));
@@ -396,22 +399,29 @@ map.onpointermove = (e) => {
 };
 map.onpointercancel = (e) => fingers.delete(e.pointerId);
 map.onpointerup = (e) => { const alone = fingers.size === 1; fingers.delete(e.pointerId); if (alone && moved < 5) press(...spot(e)); };
+// What's drawn on the map can't be reached with a key or a screen reader, so for them it opens the photos of the place it's at. A finger has a click as well, after its own press.
+const all = () => { list(HEAT.filter((d) => d.i === stopOf(moment(t)))); $('shots').querySelector('button')?.focus(); };
+map.onkeydown = (e) => { if (e.key !== 'Enter') return; e.preventDefault(); all(); };
+map.onclick = (e) => { if (!e.detail) all(); };
 map.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(...spot(e), -e.deltaY * (e.ctrlKey ? .01 : .0025)); }, { passive: false });
 $('in').onclick = () => zoomAt(size.w / 2, size.h * now().d, .7); $('out').onclick = () => zoomAt(size.w / 2, size.h * now().d, -.7); $('whole').onclick = () => { take(); own = wide(size.w, size.h); };
 /** Pressing opens a photo, or shows what was taken around that spot. */
 function press(px, py) {
   const hit = (draw.boxes ?? []).find((b) => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h); if (hit) { playing = false; dirty = true; return open(hit.n, STOPS[moment(t).i].name); }
-  const c = now(), S = 256 * 2 ** c.z, count = taken(moment(t)), here = HEAT.filter((d) => d.before < count && Math.hypot((d.x - c.x) * S + size.w / 2 - px, (d.y - c.y) * S + size.h * c.d - py) < 36);
-  if (!here.length) { $('near').hidden = true; return; }
+  const c = now(), S = 256 * 2 ** c.z, count = taken(moment(t)), close = HEAT.filter((d) => d.before < count && Math.hypot((d.x - c.x) * S + size.w / 2 - px, (d.y - c.y) * S + size.h * c.d - py) < 36);
+  if (close.length) list(close); else $('near').hidden = true;
+}
+/** Shows the photos of these spots below the map. */
+function list(here) {
   playing = false; dirty = true;
   const sum = here.reduce((n, d) => n + d.n, 0), by = new Map(); for (const d of here) by.set(d.i, (by.get(d.i) ?? 0) + d.n);
   const found = [...by].sort((a, b) => b[1] - a[1]), some = found.flatMap(([i]) => here.filter((d) => d.i === i).flatMap((d) => d.photos)).slice(0, 60);
   $('nearname').textContent = STOPS[found[0][0]].name + (found.length > 1 ? ` and ${found.length - 1} more` : ''); $('nearcount').textContent = many(sum) + (some.length < sum ? `, ${some.length} of them in this page` : '');
-  $('shots').replaceChildren(...some.map((p) => { const b = made('button', '', { ariaLabel: 'Open photo' }); b.dataset.p = p; b.append(made('img', '', { src: srcOf(p) ?? '', alt: '', width: PHOTOS[p].w, height: PHOTOS[p].h, loading: 'lazy' })); return b; })); $('shots').scrollLeft = 0; $('near').hidden = false;
+  $('shots').replaceChildren(...some.map((p, k) => { const b = made('button', '', { ariaLabel: [`Photo ${k + 1} of ${some.length}`, PHOTOS[p].day].filter(Boolean).join(', ') }); b.dataset.p = p; b.append(made('img', '', { src: srcOf(p) ?? '', alt: '', width: PHOTOS[p].w, height: PHOTOS[p].h, loading: 'lazy' })); return b; })); $('shots').scrollLeft = 0; $('near').hidden = false;
 }
 const open = (p, name) => { $('big').src = srcOf(p); $('big').alt = [`Photo from ${name}`, PHOTOS[p].day].filter(Boolean).join(', '); $('full').showModal(); };
 $('shots').onclick = (e) => { const b = e.target.closest('button'); if (b) open(b.dataset.p, $('nearname').textContent); };
-$('close').onclick = () => { $('near').hidden = true; }; $('shut').onclick = () => $('full').close(); $('full').onclick = (e) => { if (e.target === $('full')) $('full').close(); };
+$('close').onclick = () => { $('near').hidden = true; map.focus({ preventScroll: true }); }; $('shut').onclick = () => $('full').close(); $('full').onclick = (e) => { if (e.target === $('full')) $('full').close(); };
 
 // The video is drawn with this, one frame at a time, and each only once all of its pictures are open.
 const page = document.createElement('canvas');

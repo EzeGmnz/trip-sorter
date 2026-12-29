@@ -6,6 +6,7 @@ import { Loading } from "@/components/States";
 import { Button, Message } from "@/components/ui";
 import { messageOf } from "@/lib/api";
 import { count, number } from "@/lib/format";
+import { useTitle } from "@/lib/hooks";
 import { FULLER, lostLines } from "@/lib/lost";
 import { connect, Sender, type Progress } from "@/lib/send";
 import styles from "./send.module.css";
@@ -17,6 +18,7 @@ const unfinished = (trip: number) => `trip-sorter:sending:${trip}`;
 /** Opened by scanning a code on the Mac. A phone sends photos and videos from here without being signed in. */
 export default function SendPage() {
   const [opened, setOpened] = useState<Opened>();
+  useTitle("Send photos");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 

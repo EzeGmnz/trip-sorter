@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/App";
 import { Dialog } from "@/components/Dialog";
 import { NextIcon } from "@/components/Icons";
@@ -12,6 +12,7 @@ import { howMany, Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink, Message, NextLink } from "@/components/ui";
 import { api, type AirDrop, type JobResult, type Place, type SourceKind } from "@/lib/api";
+import { landSoon } from "@/lib/focus";
 import { count, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { FULLER, lostLines } from "@/lib/lost";
@@ -132,6 +133,9 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
   const last = trip.jobs.find((j) => j.kind === "import" && (j.state === "done" || j.state === "stopped"));
   const live = trip.jobs.find((j) => j.kind === "analyze" && j.state === "done")?.result.live ?? 0;
   const blocked = busy || choosing;
+  // Choosing closes the dialog, and nothing below can be pressed until the import has started.
+  const ask = useRef<HTMLHeadingElement>(null);
+  useEffect(() => landSoon(() => ask.current), [open, folder, blocked]);
 
   return (
     <>
@@ -166,7 +170,7 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
         </div>
       )}
 
-      <h2 className={styles.ask}>Where are the photos?</h2>
+      <h2 ref={ask} className={styles.ask}>Where are the photos?</h2>
       {!data && (error ? <ErrorNote error={error} retry={places.load} /> : <Loading label="Loading" />)}
       {data && (
         <ul className={`list ${styles.places}`}>

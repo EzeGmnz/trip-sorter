@@ -19,7 +19,7 @@ import type { Item } from "@/lib/api";
 import { toneStyle } from "@/lib/color";
 import { NO_PART, NO_PART_NAME } from "@/lib/filter";
 import { count, daysInShort, number, shortDay } from "@/lib/format";
-import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
+import { useMedia, useReloadAfterJobs, useStore, useTitle, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore, lookInWords } from "@/lib/looks";
 import { byDay, countChoices, coverOf, dayOf, groupsOf, swipesSaved } from "@/lib/media";
 import { nextSteps, stateOf } from "@/lib/next";
@@ -53,6 +53,7 @@ export default function TripPage() {
   const { items, groups, split, error: mediaError, reload: reloadMedia } = useMedia(id);
   useReloadAfterJobs(trip, reloadMedia);
   const upright = useUpright();
+  useTitle(trip?.name ?? "Trip");
 
   const { data: known } = useStore(looksStore);
   const looks = known?.looks;

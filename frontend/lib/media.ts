@@ -1,4 +1,5 @@
 import type { Choice, Decided, Item, Trip } from "./api";
+import { clock, inWords, shortDay } from "./format";
 
 export const CHOICES: Record<Choice, { label: string; hint: string }> = {
   reject: { label: "No", hint: "left" },
@@ -22,6 +23,20 @@ export const byOrder: Record<Exclude<Order, "best">, (a: Item, b: Item) => numbe
 };
 
 export const dayOf = (item: Item) => (item.error || !item.taken ? "" : item.taken.slice(0, 10));
+
+/** Which photo it is for someone who can't see it: when it was taken, where and who's in it. The name of the file says the least, so it's last. */
+export function photoName(item: Item, trip?: Pick<Trip, "parts" | "who">, file = true) {
+  const who = (trip?.who ?? []).filter((p) => item.who.includes(p.id)).map((p) => p.name);
+  return [
+    item.kind === "video" ? "Video" : "Photo",
+    dayOf(item) && `${shortDay(dayOf(item), true)} ${clock(item.taken)}`,
+    trip?.parts.find((p) => p.id === item.part)?.name,
+    who.length > 0 && `with ${inWords(who)}`,
+    file && item.file,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 export const ownVote = (item: Item, me: number): Choice | null => item.votes[me] ?? null;
 

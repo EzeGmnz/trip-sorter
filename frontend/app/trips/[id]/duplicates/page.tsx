@@ -16,13 +16,15 @@ import { toneStyle } from "@/lib/color";
 import type { Outcome } from "@/lib/compare";
 import { describeResult, isOver, keptIn, mark, play, startDuel, type Duel } from "@/lib/duel";
 import { useLoupe } from "@/lib/fit";
+import { land, landSoon } from "@/lib/focus";
 import { count, number } from "@/lib/format";
-import { hasModifier, isUndo, nameOf, useAction, useKeys, useMedia, useQuery, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { CHOICES, decision, groupsOf, isKept, sharpest } from "@/lib/media";
+import { hasModifier, isUndo, nameOf, useAction, useKeys, useMedia, useQuery, useReloadAfterJobs, useSize, useTitle, useTrip, useTripId, useTurn } from "@/lib/hooks";
+import { CHOICES, decision, groupsOf, isKept, photoName, sharpest } from "@/lib/media";
 import { nextSteps, stateOf } from "@/lib/next";
 import { spotName, startOf } from "@/lib/loupe";
 import { pictureOf } from "@/lib/picture";
 import { Preloader, type Want } from "@/lib/preload";
+import { say } from "@/lib/say";
 import { leaveSettled, reseat, type Settled } from "@/lib/sets";
 import { useLiveView, useZoomed } from "@/lib/view";
 import { WHOLE } from "@/lib/zoom";
@@ -56,6 +58,7 @@ export default function DuplicatesPage() {
   const { items, groups: settled, split, others, error, reload } = useMedia(id, hold);
   const { trip } = useTrip(id);
   useReloadAfterJobs(trip, reload);
+  useTitle("Similar");
   const { turn } = useTurn(id, null);
   const router = useRouter();
   const [address, write] = useQuery(`/trips/${id}/duplicates`);
@@ -143,6 +146,19 @@ export default function DuplicatesPage() {
   // With the loupe there's always one that shows large.
   const large = loupe && group ? (group.items.find((m) => m.id === opened) ?? group.items[0]) : undefined;
   const solo = loupe ? undefined : group?.items.find((m) => m.id === opened);
+
+  // The next set takes the place of the one with the button that was pressed.
+  useEffect(() => {
+    const find = () => stage.current?.querySelector<HTMLElement>("button[aria-pressed]:enabled, figcaption button");
+    if (!busy) land(find() ?? null);
+    return landSoon(find);
+  }, [group?.id, over, history.length, place.past.length, busy]);
+  const told = useRef<number>(undefined);
+  const tell = useEffectEvent((set: number | undefined) => {
+    if (told.current !== undefined && told.current !== set && group && list) say(`Set ${number(at + 1)} of ${number(list.length)}. ${count(group.items.length, "shot")}, ${photoName(group.items[0], trip, false)}.`);
+    told.current = set;
+  });
+  useEffect(() => tell(group?.id), [group?.id]);
 
   const move = (now: Duel) => group && setPlaces((all) => ({ ...all, [group.id]: { now, past: [...place.past, duel] } }));
 
@@ -293,7 +309,7 @@ export default function DuplicatesPage() {
       <button
         className={styles.keep}
         aria-pressed={keep.includes(item.id)}
-        aria-label={`Keep ${item.file}`}
+        aria-label={[`Keep ${item.file}`, `shot ${group!.items.indexOf(item) + 1}`, item.id === best && "sharpest"].filter(Boolean).join(", ")}
         onClick={(e) => {
           release(e);
           toggle(item.id);

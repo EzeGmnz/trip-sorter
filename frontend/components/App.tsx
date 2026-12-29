@@ -2,11 +2,13 @@
 
 import { MotionConfig } from "motion/react";
 import { usePathname } from "next/navigation";
+import { createPortal } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api, ApiError, messageOf, type Item, type Person, type SavedVote, type Votes } from "@/lib/api";
 import { number } from "@/lib/format";
 import { eachList, nameOf } from "@/lib/hooks";
 import { CHOICES, ownVote, withChange } from "@/lib/media";
+import { useSaid, useTop } from "@/lib/say";
 import { deviceStorage, VoteQueue, type Stood } from "@/lib/votes";
 import { CloseIcon } from "./Icons";
 import { ErrorNote, Loading } from "./States";
@@ -81,12 +83,6 @@ export function App({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(""), 8000);
-    return () => clearTimeout(timer);
-  }, [notice]);
-
-  useEffect(() => {
     if (pairing) return;
     let queue: VoteQueue | undefined;
     let current = true;
@@ -132,9 +128,23 @@ export function App({ children }: { children: ReactNode }) {
     <Context value={session}>
       <MotionConfig reducedMotion="user">
         {children}
-        <Toast text={notice} onClose={() => setNotice("")} close={<CloseIcon />} />
+        <Messages notice={notice} onClose={() => setNotice("")} />
       </MotionConfig>
     </Context>
+  );
+}
+
+/** Over everything, also an open dialog, or nobody would see what went wrong in it. */
+function Messages({ notice, onClose }: { notice: string; onClose: () => void }) {
+  const said = useSaid();
+  return createPortal(
+    <>
+      <Toast text={notice} onClose={onClose} close={<CloseIcon />} />
+      <p className="visually-hidden" role="status" data-testid="said">
+        {said}
+      </p>
+    </>,
+    useTop(),
   );
 }
 

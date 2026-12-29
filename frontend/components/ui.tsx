@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion, useDragControls, useIsPresent } from "motion/react";
-import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { GLIDE, SNAP } from "@/lib/motion";
 import styles from "./ui.module.css";
 
@@ -50,15 +50,32 @@ export const Message = ({ children, actions, role }: { children: ReactNode; acti
   </div>
 );
 
+/** Long enough to read a letter, in ms, also for someone who reads slowly. */
+const READING = 100;
+
 /** A short message at the top that never gets in the way of what's under it. */
 export function Toast({ text, onClose, close }: { text: string; onClose: () => void; close: ReactNode }) {
+  /** Someone is on it, so it waits for them. */
+  const [held, setHeld] = useState(false);
+  const leave = useEffectEvent(onClose);
+  useEffect(() => {
+    if (!text || held) return;
+    const timer = setTimeout(leave, Math.max(8000, text.length * READING));
+    return () => clearTimeout(timer);
+  }, [text, held]);
   return (
-    <div className={styles.toast} role="alert">
+    <div className={styles.toast} role="alert" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
       <AnimatePresence>
         {text && (
           <motion.p key={text} initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.12 } }} transition={SNAP}>
             <span>{text}</span>
-            <IconButton onClick={onClose} aria-label="Close message">
+            <IconButton
+              onClick={() => {
+                setHeld(false);
+                onClose();
+              }}
+              aria-label="Close message"
+            >
               {close}
             </IconButton>
           </motion.p>

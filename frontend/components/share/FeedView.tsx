@@ -14,7 +14,7 @@ type View = "feed" | "profile";
 
 /** The posts as others scroll past them, and as they show on the profile. */
 export function FeedView({ name, start = "feed", onClose }: { name: string; start?: View; onClose: () => void }) {
-  const { share, itemOf } = useShown();
+  const { share, itemOf, nameOf } = useShown();
   const [view, setView] = useState<View>(start);
   const first = itemOf(share.posts[0]?.[0]);
   return (
@@ -48,7 +48,7 @@ export function FeedView({ name, start = "feed", onClose }: { name: string; star
               <ul className={styles.profile} style={{ "--shape": share.sizes.grid.join(" / ") } as React.CSSProperties}>
                 {[...share.posts].reverse().map((post) => (
                   <li key={post.join()}>
-                    <PostPicture id={post[0]} post={post} shape={share.sizes.grid} width="min(33vw, 200px)" lazy />
+                    <PostPicture id={post[0]} post={post} shape={share.sizes.grid} width="min(33vw, 200px)" alt={[nameOf(post[0]), post.length > 1 && `and ${post.length - 1} more`].filter(Boolean).join(", ")} lazy />
                     {(post.length > 1 || itemOf(post[0])?.kind === "video") && <span className={styles.kind}>{post.length > 1 ? <SeveralIcon /> : <PlayIcon />}</span>}
                   </li>
                 ))}
@@ -62,7 +62,7 @@ export function FeedView({ name, start = "feed", onClose }: { name: string; star
 }
 
 function Post({ post, n, name }: { post: number[]; n: number; name: string }) {
-  const { share, itemOf } = useShown();
+  const { share, itemOf, nameOf } = useShown();
   const { feed } = share.sizes;
   const row = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
@@ -95,7 +95,7 @@ function Post({ post, n, name }: { post: number[]; n: number; name: string }) {
             const item = itemOf(id);
             return (
               <div key={id} className={styles.slide} style={{ aspectRatio: feed.join(" / ") }}>
-                <PostPicture id={id} post={post} shape={feed} width="min(100vw, 470px)" lazy play={playing === id ? { on: true, sound: true } : undefined} />
+                <PostPicture id={id} post={post} shape={feed} width="min(100vw, 470px)" alt={nameOf(id)} lazy play={playing === id ? { on: true, sound: true } : undefined} />
                 {item?.kind === "video" && (
                   <button className={styles.start} aria-label={playing === id ? "Stop" : "Play"} onClick={() => setPlaying(playing === id ? undefined : id)}>
                     {playing !== id && (

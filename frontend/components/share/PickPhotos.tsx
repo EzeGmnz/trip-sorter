@@ -17,7 +17,7 @@ const orOf = (n: number[]) => `${n.slice(0, -1).join(", ")} or ${n.at(-1)}`;
 
 /** Picks what goes together. The order they're pressed in is the order they'll have. */
 export function PickPhotos({ where, now = [], onPick, onClose }: Props) {
-  const { share, itemOf } = useShown();
+  const { share, itemOf, nameOf } = useShown();
   const [picked, setPicked] = useState(now);
   const story = where === "story";
   const all = (story ? share.stories.flatMap((s) => s.photos) : share.posts.flat()).flatMap((id) => itemOf(id) ?? []).filter((m) => m.kind === "photo");
@@ -33,7 +33,7 @@ export function PickPhotos({ where, now = [], onPick, onClose }: Props) {
           const at = picked.indexOf(m.id);
           return (
             <li key={m.id}>
-              <button aria-pressed={at >= 0} aria-label={m.file} disabled={at < 0 && picked.length >= most} onClick={() => toggle(m)}>
+              <button aria-pressed={at >= 0} aria-label={at < 0 ? nameOf(m.id) : `${nameOf(m.id)}, number ${at + 1}`} disabled={at < 0 && picked.length >= most} onClick={() => toggle(m)}>
                 <Picture src={fileUrl(m, "thumb")} alt="" lazy />
                 {at >= 0 && <span className={styles.number}>{at + 1}</span>}
               </button>

@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { Item } from "@/lib/api";
+import { land } from "@/lib/focus";
 import { hasModifier, useKeys } from "@/lib/hooks";
+import { say } from "@/lib/say";
 import { fitting, framesOf, holds, isWhole, leavePost, leaveStory, linesOf, moveCrop, moved, moveLine, spotOf, swapped, type Crop, type Line, type Lines, type Place, type Size, type Story, type Where } from "@/lib/share";
 import type { Vector } from "@/lib/swipe";
 import { Dialog } from "../Dialog";
@@ -31,7 +33,7 @@ const MIDDLE = { x: 0.5, y: 0.5 };
 /** One story or post, to move what's in it. */
 export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd }: Props) {
   const shown = useShown();
-  const { share, itemOf } = shown;
+  const { share, itemOf, nameOf } = shown;
   const { sizes, posts, stories } = share;
   const [swapping, setSwapping] = useState(false);
   const isStory = where === "story";
@@ -75,6 +77,16 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
     e.preventDefault();
     turn(e.key === "PageDown" ? 1 : -1);
   }, true);
+
+  const told = useRef(at);
+  const tell = useEffectEvent(() => say(`${isStory ? "Story" : "Post"} ${at + 1} of ${all}.`));
+  useEffect(() => {
+    if (told.current === at) return;
+    told.current = at;
+    tell();
+    // At either end, the button that got there can't be pressed anymore.
+    land();
+  }, [at]);
 
   const cut = isCut(shown, open, target, where);
   const says = swapping
@@ -141,7 +153,7 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
                 return (
                   one && (
                     <li key={id} style={{ aspectRatio: sizes.feed.join(" / ") }}>
-                      <button aria-pressed={id === open} aria-label={`${i + 1}, ${one.file}`} onClick={() => onOpen(id)}>
+                      <button aria-pressed={id === open} aria-label={`${i + 1}, ${nameOf(id)}`} onClick={() => onOpen(id)}>
                         <Frame item={one} target={sizes.feed} crop={share.crops.feed[id]} width="60px" lazy />
                       </button>
                     </li>
@@ -248,7 +260,7 @@ const SETTLED = 260;
 
 /** A picture that moves with a finger, a wheel or the arrow keys. While it does only its transform changes. */
 function Cropper({ item, target, crop, width, on, still, onPick, onCrop }: CropperProps) {
-  const { share } = useShown();
+  const { share, nameOf } = useShown();
   const box = useRef<HTMLButtonElement>(null);
   const layer = useRef<HTMLSpanElement>(null);
   const live = useRef<Place>(undefined);
@@ -329,7 +341,7 @@ function Cropper({ item, target, crop, width, on, still, onPick, onCrop }: Cropp
     <button
       ref={box}
       className={styles.cropper}
-      aria-label={still ? `Swap with ${item.file}` : `${item.file}. Arrow keys move it, plus and minus change its size`}
+      aria-label={still ? `Swap with ${nameOf(item.id)}` : `${nameOf(item.id)}. Arrow keys move it, plus and minus change its size`}
       aria-pressed={on}
       data-testid="cropper"
       onClick={() => {

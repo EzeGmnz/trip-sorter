@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui";
 import { api, messageOf } from "@/lib/api";
 import { cleanCode } from "@/lib/format";
+import { useTitle } from "@/lib/hooks";
 import styles from "./pair.module.css";
 
 export default function PairPage() {
   const [code, setCode] = useState("");
+  useTitle("Connect");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const sent = useRef(false);

@@ -11,7 +11,7 @@ import { Button, ButtonLink } from "@/components/ui";
 import { api, fileUrl, type TripRow } from "@/lib/api";
 import { toneStyle } from "@/lib/color";
 import { count, number } from "@/lib/format";
-import { useAction, useLoadWhenVisible, useStore } from "@/lib/hooks";
+import { useAction, useLoadWhenVisible, useStore, useTitle } from "@/lib/hooks";
 import { keepInView } from "@/lib/picture";
 import { Store } from "@/lib/store";
 import styles from "./trips.module.css";
@@ -21,6 +21,7 @@ const store = new Store(() => api<{ trips: TripRow[] }>("trips"));
 export default function TripsPage() {
   const { owner } = useSession();
   const { data, error } = useStore(store);
+  useTitle("Trips");
   const [adding, setAdding] = useState(false);
   useLoadWhenVisible(store.load);
 

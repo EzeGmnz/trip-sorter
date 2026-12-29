@@ -18,7 +18,7 @@ const PATIENCE = 4000;
 /** The stories one after another, the way Instagram shows them on a phone. */
 export function StoryPlayer({ start, name, onClose }: { start: number; name: string; onClose: () => void }) {
   const shown = useShown();
-  const { share, itemOf, clips } = shown;
+  const { share, itemOf, nameOf, clips } = shown;
   const { stories, sizes } = share;
   const [at, setAt] = useState(Math.min(start, stories.length - 1));
   // Someone who asked for less movement starts it themselves.
@@ -138,6 +138,7 @@ export function StoryPlayer({ start, name, onClose }: { start: number; name: str
           <p className="muted small" role="status">
             {at + 1} of {count(stories.length, "story", "stories")}
             {says.length > 0 && `. ${says.join(" ")}`}
+            <span className="visually-hidden">. {story.photos.map(nameOf).join(". ")}</span>
           </p>
         </div>
       </div>

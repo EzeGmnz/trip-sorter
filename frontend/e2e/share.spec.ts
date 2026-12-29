@@ -164,7 +164,7 @@ test("several photos share a story, with layouts, lines and places to change", a
   await page.getByRole("button", { name: "Space between" }).click();
   await expect.poll(() => mac.stories![1].gap).toBe(false);
   await page.getByRole("button", { name: "Swap", exact: true }).click();
-  await page.getByRole("button", { name: "Swap with P5.jpg" }).click();
+  await page.getByRole("button", { name: /^Swap with .*P5\.jpg$/ }).click();
   await expect.poll(() => mac.stories![1].photos).toEqual([5, 2, 4]);
   await page.getByRole("button", { name: "Take out" }).click();
   await expect.poll(() => mac.stories!.map((s) => s.photos)).toEqual([[1], [5, 2], [4], [3], [6]]);

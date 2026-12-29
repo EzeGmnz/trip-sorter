@@ -149,7 +149,7 @@ test("tabs show one choice, and each filter can be dropped", async ({ page, mac 
   await expect(page.getByText("2 items", { exact: true })).toBeVisible();
   expect(new URL(page.url()).search).toBe("?choice=album&type=photo");
   await tabs.getByRole("button", { name: "All 6" }).click();
-  await expect(page.getByText("6 items", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("6 items", { exact: true })).toBeVisible();
 });
 
 test("photos show whole in rows of one height, and the size and squares are remembered", async ({ page, mac }) => {
@@ -231,11 +231,11 @@ test("going through the rotations to check takes one tap each", async ({ page, m
   await tile(page, 1).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Confirm rotation" }).click();
-  await expect(dialog.getByText("2 of 3")).toBeVisible();
+  await expect(dialog.getByText("10:00, 2 of 3", { exact: true })).toBeVisible();
   // A turned one stays, so the result can be seen.
   await dialog.getByRole("button", { name: "Turn photo right" }).click();
   await expect(dialog.getByRole("button", { name: "Confirm rotation" })).toBeHidden();
-  await expect(dialog.getByText("2 of 3")).toBeVisible();
+  await expect(dialog.getByText("10:00, 2 of 3", { exact: true })).toBeVisible();
   expect(mac.sent("media/rotate")).toEqual([
     { ids: [1], turns: 0 },
     { ids: [2], turns: 1 },

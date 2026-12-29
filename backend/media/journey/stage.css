@@ -16,6 +16,7 @@ header p{margin:4px 0 0;color:var(--soft);font-size:14px}
 #views button{height:44px;padding:0 16px;font-size:15px;font-weight:600}
 #views [aria-pressed=true]{background:#fff;color:#0a2632}
 main{order:1;position:relative;background:var(--sea);overflow:hidden}
+#map:focus-visible{outline-offset:-3px}
 #map{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
 video{position:absolute;inset:0;width:100%;height:100%;background:#061a23}
 #zoom{position:absolute;right:12px;top:12px;display:grid;background:var(--panel);border-radius:12px;overflow:hidden}
