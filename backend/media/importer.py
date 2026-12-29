@@ -246,9 +246,9 @@ class Importer:
         companions = []
         for c in item.companions:
             if self.source.managed:
-                dst = files.free_path(folder, path.stem + c.suffix)
-                files.clone(c, dst)
-                companions.append(str(dst))
+                # The JPEG of a RAW is an original too, so it's copied and compared just as carefully.
+                with open(c, "rb") as stream:
+                    companions.append(str(files.save_stream(stream, folder, path.stem + c.suffix, c.stat().st_mtime, used=self.used)[0]))
             else:
                 companions.append(str(c))
         extra = {k: v for k, v in item.extra.items() if k != "title"}

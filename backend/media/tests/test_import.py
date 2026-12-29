@@ -141,6 +141,22 @@ class ImportTest(SorterTest):
         self.assertEqual(self.bring_in()["added"], 1)
         self.assertEqual([p.name for p in files.originals_dir(self.trip, "photo").iterdir()], ["DSC_0000.NEF"])
 
+    def test_a_bad_copy_of_a_raws_jpeg_is_noticed_too(self):
+        write_nef(self.card / "A.NEF", 1)
+        jpeg = write_jpeg(self.card / "A.JPG", 1)
+        real, seen = files.hash_file, []
+
+        def corrupted(path):
+            if str(path).upper().endswith((".JPG", ".JPG.PART")) and not seen:
+                seen.append(path)
+                return "wrong"
+            return real(path)
+        with mock.patch("media.files.hash_file", corrupted):
+            self.assertEqual(self.bring_in()["problems"], [{"file": "A.NEF", "problem": "A.JPG didn't copy correctly"}])
+        self.assertEqual(self.bring_in()["added"], 1)
+        self.assertEqual(sorted(p.name for p in files.originals_dir(self.trip, "photo").iterdir()), ["A.JPG", "A.NEF"])
+        self.assertEqual(Path(Media.objects.get().companions[0]).read_bytes(), jpeg.read_bytes())
+
     def test_new_photo_with_an_old_name_is_imported(self):
         p = self.photos(1)[0]
         self.bring_in()
