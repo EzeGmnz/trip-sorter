@@ -43,7 +43,7 @@ class HelperTest(SimpleTestCase):
         with tempfile.TemporaryDirectory() as d:
             other = Path(d) / "helper"
             other.write_text("""#!/bin/sh
-while read -r line && [ -n "$line" ]; do echo "{\\"key\\": \\"$line\\"}"; done
+while read -r line && [ -n "$line" ]; do echo "{\\"key\\": $line}"; done
 echo '{"key": "a", "path": "/a"}'; read answer; echo "{\\"key\\": \\"a\\", \\"heard\\": \\"$answer\\"}"
 echo '{"error": "The camera was disconnected"}'; exit 1
 """)

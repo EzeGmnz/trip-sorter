@@ -244,14 +244,7 @@ def move_to_trash(trip, all_of_it, paths, unchanged):
     looks = unchanged()
     if not looks:
         return "It changed just now, so it stays", {}
-    moved, why = {}, ""
-    for out in helper.stream("trash", json.dumps({p: looks[p][1:] for p in paths}), lines=paths):
-        if "error" in out:
-            why = why or f"{Path(out.get('key', paths[0])).name}: {out['error']}"
-        else:
-            moved[out["trashed"]] = out.get("to", "")
-            if is_other(moved[out["trashed"]], looks[out["trashed"]]):
-                why = why or f"{Path(out['trashed']).name}: Another file had this name by then"
+    moved, why = send(paths, looks)
     if why or all_of_it[0].path not in moved:
         # What went before it comes back, so everything that belongs together stays together.
         return " ".join([f"{why or 'It could not be moved to the Trash'}. All of it stays.", *put_back(moved)]), moved
@@ -261,6 +254,19 @@ def move_to_trash(trip, all_of_it, paths, unchanged):
     Media.objects.filter(id__in=ids).update(state=Media.TRASHED)
     choices.touch(trip.id, ids)
     return why, moved
+
+
+def send(paths, looks):
+    """Hand files to the helper, which only touches the ones in `looks` and compares what arrived. Returns ({file: where it is in the Trash}, what went wrong)."""
+    moved, why = {}, ""
+    for out in helper.stream("trash", json.dumps({p: looks[p][1:] for p in paths}), lines=paths):
+        if (p := out.get("trashed")) in looks:
+            moved[p] = out.get("to", "")
+            if is_other(moved[p], looks[p]):
+                why = why or f"{Path(p).name}: Another file had this name by then"
+        else:
+            why = why or f"{Path(out.get('key', paths[0])).name}: {out.get('error', 'It could not be moved to the Trash')}"
+    return moved, why
 
 
 def is_other(path, look):
@@ -797,6 +803,9 @@ def erase_from_camera(source, items, progress, allowed, mark, left):
         for out, answer in helper.talk("camera-free", source.location, temp, lines=map(camera_line, items)):
             named = by_key.get((out.get("size"), out.get("key")))
             if not named:
+                if "path" in out:
+                    # It waits for an answer to each file.
+                    answer("keep")
                 continue
             if "path" in out:
                 tick(named[0])

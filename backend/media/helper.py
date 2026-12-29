@@ -52,13 +52,18 @@ def said(p):
         raise UserError("The Mac helper stopped unexpectedly")
 
 
+def given(lines):
+    """What a command is given: each thing as a JSON string on its own line, because a file's name can have a line break in it."""
+    return "".join(f"{json.dumps(str(l))}\n" for l in lines)
+
+
 def stream(*args, lines=()):
     """Yield one dict per JSON line. Raises UserError if the helper reports a problem."""
     if not system.MAC:
         yield from system.stream(*args, lines=lines)
         return
     with started(*args) as p:
-        p.stdin.write("".join(f"{l}\n" for l in lines))
+        p.stdin.write(given(lines))
         p.stdin.close()
         yield from said(p)
 
@@ -72,7 +77,7 @@ def talk(*args, lines=()):
         def answer(text):
             p.stdin.write(f"{text}\n")
             p.stdin.flush()
-        answer("".join(f"{l}\n" for l in lines))
+        answer(given(lines))
         for out in said(p):
             yield out, answer
 

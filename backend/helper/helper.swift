@@ -14,6 +14,13 @@ func emit(_ object: [String: Any]) {
     FileHandle.standardOutput.write(data + Data([10]))
 }
 func fail(_ message: String) -> Never { emit(["error": message]); exit(1) }
+// What a command is given comes on stdin, each as a JSON string on a line of its own. A name can have a line break in it, so never as it is.
+func item(_ line: String) -> String {
+    guard let text = try? JSONDecoder().decode(String.self, from: Data(line.utf8)) else { fail("The helper couldn't read what it was given") }
+    return text
+}
+func next() -> String? { readLine().map(item) }
+func lines() -> [String] { var all: [String] = []; while let l = next() { all.append(l) }; return all }
 func box(_ r: CGRect) -> [Double] { [r.minX, 1 - r.maxY, r.width, r.height].map { Double($0) } }
 
 // MARK: vision: "rotation<tab>path" on stdin, one JSON line each. Rotation 0 is unknown, so faces are looked for each way up.
@@ -26,8 +33,7 @@ func describe(_ print: VNGenerateImageFeaturePrintRequest, _ salient: VNGenerate
     if let s = salient.results?.first?.salientObjects?.first { out["salient"] = box(s.boundingBox) }
 }
 func vision() {
-    var paths: [String] = []
-    while let line = readLine() { paths.append(line) }
+    let paths = lines()
     let options: [(String, CGImagePropertyOrientation)] = [("1", .up), ("8", .left), ("6", .right)]
     DispatchQueue.concurrentPerform(iterations: paths.count) { i in
         autoreleasepool {
@@ -64,8 +70,7 @@ func vision() {
 let tileCount = 3, tileOverlap = 0.2
 
 func faces() {
-    var paths: [String] = []
-    while let line = readLine() { paths.append(line) }
+    let paths = lines()
     let queue = OperationQueue()
     // Leaves the Mac to whoever is sorting.
     queue.maxConcurrentOperationCount = 2
@@ -348,8 +353,7 @@ func cameraList() {
 }
 
 // Lines up to an empty one, for a command that also listens later.
-func first() -> Set<String> { var s = Set<String>(); while let l = readLine(), !l.isEmpty { s.insert(l) }; return s }
-func lines() -> Set<String> { var s = Set<String>(); while let l = readLine() { s.insert(l) }; return s }
+func first() -> Set<String> { var s = Set<String>(); while let l = readLine(), !l.isEmpty { s.insert(item(l)) }; return s }
 // Camera files are matched by size and path, and what's deleted was compared by its contents first.
 func sized(_ f: ICCameraFile) -> String { "\(f.fileSize)\t\(Camera.key(f))" }
 
@@ -439,16 +443,25 @@ func packages() {
     }
 }
 
-// stdin: files to move to the Mac's Trash. Given {file: [number, size, time]} as JSON, only a file that is that one stays there. Says where each one is then, so it can be put back.
+// stdin: files to move to the Mac's Trash. Only one that's in `looks`, which is {file: [number, size, time]} as JSON, is touched, and only a file that is that one stays there.
+// Says where each one is then, so it can be put back.
 func trash(_ looks: String) {
-    let wanted = (try? JSONDecoder().decode([String: [Int64]].self, from: Data(looks.utf8))) ?? [:]
+    // By their letters, because two names that Swift calls the same can be two files.
+    var wanted: [[UInt8]: [Int64]] = [:]
+    for (path, look) in (try? JSONDecoder().decode([String: [Int64]].self, from: Data(looks.utf8))) ?? [:] { wanted[Array(path.utf8)] = look }
     for path in lines() {
+        func now(_ at: String) -> [Int64]? {
+            var st = stat()
+            guard lstat(at, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }
+            return [Int64(st.st_ino), Int64(st.st_size), Int64(st.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(st.st_mtimespec.tv_nsec)]
+        }
+        guard let want = wanted[Array(path.utf8)] else { emit(["key": path, "error": "It wasn't on the list, so it wasn't touched"]); continue }
+        guard now(path) == want else { emit(["key": path, "error": "It changed just now, so it wasn't touched"]); continue }
         var there: NSURL?
         do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: &there) } catch { emit(["key": path, "error": error.localizedDescription]); continue }
         let to = there?.path ?? ""
-        // It's moved by its name, so what arrived is compared. Another file that had the name by then goes straight back, never over something.
-        var st = stat()
-        if let want = wanted[path], lstat(to, &st) != 0 || want != [Int64(st.st_ino), Int64(st.st_size), Int64(st.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(st.st_mtimespec.tv_nsec)] {
+        // It's moved by its name, so what arrived is compared too. Another file that had the name by then goes straight back, never over something.
+        if now(to) != want {
             let back = renamex_np(to, path, UInt32(RENAME_EXCL)) == 0
             emit(["key": path, "error": back ? "Another file had this name by then, so it was put back" : "Another file had this name by then and is in the Trash now. Put it back from there"])
             continue
@@ -461,7 +474,7 @@ func trash(_ looks: String) {
 
 func places() async {
     var line = 0
-    while let text = readLine() {
+    while let text = next() {
         let at = text.split(separator: "\t").compactMap { Double($0) }
         // No name is fine: the owner can write one. Asked one at a time, because Apple refuses many at once.
         let found = at.count == 2 ? try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: at[0], longitude: at[1])).first : nil
@@ -475,12 +488,12 @@ func places() async {
 
 func map(_ out: String, _ width: Double, _ height: Double) async throws {
     let world = MKMapRect.world.width
-    var at: [MKMapPoint] = [], text = readLine()
+    var at: [MKMapPoint] = [], text = next()
     while let line = text {
         let p = line.split(separator: "\t").compactMap { Double($0) }
         guard p.count == 2, CLLocationCoordinate2DIsValid(.init(latitude: p[0], longitude: p[1])) else { fail("That isn't a place") }
         at.append(MKMapPoint(CLLocationCoordinate2D(latitude: p[0], longitude: p[1])))
-        text = readLine()
+        text = next()
     }
     guard let first = at.first else { fail("There's no place to show") }
     // Fiji is one place, not both ends of the map.
@@ -611,7 +624,7 @@ case "trash": trash(a.count > 2 ? a[2] : "")
 case "packages": packages()
 case "camera-list": cameraList()
 case "camera-fetch": let before = imported(); cameraFetch(a[2], a[3]) { !known($0, before) }
-case "camera-check": let only = lines(); cameraFetch(a[2], a[3]) { only.contains(sized($0)) }
+case "camera-check": let only = Set(lines()); cameraFetch(a[2], a[3]) { only.contains(sized($0)) }
 case "camera-free": let keys = first(); cameraFree(a[2], a[3], keys)
 default: fail("Unknown command")
 }

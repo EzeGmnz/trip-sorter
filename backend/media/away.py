@@ -358,15 +358,7 @@ def to_trash(trip, look, unit, found, allowed):
                 look.held.there()
                 why = "It changed just now, so it stays"
             else:
-                why, moved = "", {}
-                # The helper compares what arrived in the Trash and puts another file straight back, also when this app closes. It's looked at here once more.
-                for out in helper.stream("trash", json.dumps({p: looks[p][1:] for p in paths}), lines=paths):
-                    if "error" in out:
-                        why = why or f"{Path(out.get('key', paths[0])).name}: {out['error']}"
-                    else:
-                        moved[out["trashed"]] = out.get("to", "")
-                        if space.is_other(moved[out["trashed"]], looks[out["trashed"]]):
-                            why = why or f"{Path(out['trashed']).name}: Another file had this name by then"
+                moved, why = space.send(paths, looks)
                 if not why and moved.keys() != set(paths):
                     why = "It couldn't be moved to the Trash"
                 try:
