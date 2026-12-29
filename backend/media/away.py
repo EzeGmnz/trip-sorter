@@ -426,6 +426,14 @@ def to_trash(trip, look, unit, found, allowed):
     return why
 
 
+def is_another(path, looks):
+    """Whether there's a file at this place that isn't the one that was there when it was written down. One that was saved again in place still is."""
+    try:
+        return os.lstat(path).st_ino != looks[path][0]
+    except (OSError, KeyError):
+        return False
+
+
 def settle(trip, rows, went):
     """Say of each file that was written down whether it's gone, by looking. `went` are the ones that may be in the Trash: if there's another file at their place
     now, the photo's own is still gone."""
@@ -474,7 +482,9 @@ def recover(trip):
                          "Moving it to the Trash was interrupted, so all of it is back where it was"}]
             with transaction.atomic():
                 tell.say(trip, said)
-                settle(trip, rows, note["looks"])
+                # Only what the helper said it moved, or what isn't there. An original can also have gone right before the app closed, and another file took
+                # its place since: then that one is a file of its own.
+                settle(trip, rows, {*space.missing(note, [r.path for r in rows]), *(r.path for r in rows if r.copy.role == ORIGINAL and is_another(r.path, note["looks"]))})
         if not Away.objects.filter(path__in=list(note["looks"]), gone=False).exists():
             space.forget(at.stem)
     if rows := list(trip.away.filter(gone=False).exclude(id__in=waiting(trip)).select_related("copy", "media")):

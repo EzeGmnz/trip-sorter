@@ -843,6 +843,35 @@ class AwayTest(AwayCase):
         self.assertEqual((out["back"], out["problems"], Path(m.path).read_bytes(), m.state), (1, [], was, Media.ACTIVE))
         self.assertEqual((files.originals_dir(self.trip, "photo") / "DSC_0001.NEF").read_bytes(), b"something else")
 
+    def test_edited_after_the_app_closed_and_before_the_helper_heard(self):
+        """Nothing ever left, so nothing is away, whichever file it was. An app can save in the file itself, or put a new one in its place."""
+        base = files.photo_dir(self.trip)
+        note = base / "Originals/DSC_0001.xmp"
+        note.write_text("<edits/>")
+        a = self.archive()
+        keys = self.check(a)[1]
+
+        def dies(*args, **k):
+            raise Closed
+            yield
+        raw = self.trip.media.get(filename="DSC_0001.NEF")
+        for key, path, new in (("album:Album/DSC_0001.jpg", base / "Album/DSC_0001.jpg", False), ("album:Album/DSC_0000.jpg", base / "Album/DSC_0000.jpg", True),
+                               (f"photo:{raw.id}", note, False), (f"photo:{raw.id}", note, True), (f"photo:{raw.id}", Path(raw.path), False)):
+            with self.subTest(file=path.name, new=new):
+                was = path.read_bytes()
+                with mock.patch("media.helper.stream", dies), self.assertRaises(Closed):
+                    away.remove(self.trip, quiet, a, {key: keys[key]})
+                self.assertTrue(self.trip.away.exists())
+                if new:
+                    (self.root / "new").write_bytes(b"the owner's edit")
+                    os.replace(self.root / "new", path)
+                else:
+                    path.write_bytes(b"the owner's edit")
+                worker.recover()
+                raw.refresh_from_db()
+                self.assertEqual((self.trip.away.count(), raw.state, path.read_bytes()), (0, Media.ACTIVE, b"the owner's edit"))
+                path.write_bytes(was)
+
     def test_put_back_from_the_trash_by_hand(self):
         before, a = self.here(), self.archive()
         self.remove(a)
