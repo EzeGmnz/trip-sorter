@@ -3,6 +3,7 @@
 Uncertain faces are left alone, because a wrong match is worse than a missing one. What the owner corrects stays that way.
 Face data is only ever in the database. It's never logged, and only names, counts and ids are sent to the browser.
 """
+import math
 import os
 import urllib.request
 
@@ -12,7 +13,7 @@ from django.conf import settings
 from django.db import connection, transaction
 from PIL import Image
 
-from . import analysis, choices, files
+from . import analysis, choices, files, helper
 from .auth import UserError
 from .models import Face, Job, Look, Media, Trip
 
@@ -22,18 +23,29 @@ MODELS = {
     "yunet": (f"{ZOO}/face_detection_yunet/face_detection_yunet_2023mar.onnx", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
     "sface": (f"{ZOO}/face_recognition_sface/face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
 }
-# Changing the models or the limits below starts over with every photo, except for what the owner corrected.
-METHOD = "1"
-# How sure a face must be, and its least size in the 2048 px view. Smaller ones say too little about who it is.
-SURE, SMALL = .85, 48
-# The picture is searched at these sizes.
+# Changing the models, the search or the limits below starts over with every photo, except for what the owner corrected.
+METHOD = "2"
+# How sure the closer look must be when Apple Vision found the face too, and when it didn't. Without Vision it also has to be LARGE.
+SURE, ALONE, LARGE = .7, .9, 48
+# The least size of a face, in the 2048 px view. Smaller ones say too little about who it is.
+SMALL = 22
+# The whole picture is searched at these sizes, on top of what Vision finds.
 SIZES = (1280, 480)
+# The closer look is a square this large, and a face fills this much of it.
+CLOSE, FILL = 256, .45
 # SFace calls .363 the same person. These are stricter, because strangers must not be mixed in.
-SAME, APART = .5, .07
+# SAME is for whole groups on average, and JOIN for the few faces of a person that one looks most like.
+SAME, JOIN, APART = .5, .6, .07
+# A face that shows this badly has to be more alike by this much. Different people looked most alike among these.
+UNCLEAR, CAUTION = .2, .1
+# Two groups at least this alike, seen as a whole, are shown to the owner as maybe one person. They're never joined for them.
+MAYBE = .6
 # A group needs this many photos before it's suggested.
 ENOUGH = 3
 # How much two boxes overlap to be the same face after looking again.
 OVERLAP = .5
+# Photos given to Vision at a time. What it did is lost when something else has to run.
+BATCH = 96
 
 
 def model(name):
@@ -63,31 +75,104 @@ class Finder:
         self.detector = cv2.FaceDetectorYN.create(model("yunet"), "", (320, 320), SURE, .3, 500)
         self.recognizer = cv2.FaceRecognizerSF.create(model("sface"), "")
 
-    def look(self, path):
-        """The faces in an upright picture, as [(box as shares of the picture, 128 numbers)]."""
+    def look(self, photos):
+        """Yield each photo with its faces, as [(box as shares of the picture as shown, 128 numbers, quality)], or None if it can't be read."""
+        for start in range(0, len(photos), BATCH):
+            by_path = {str(analysis.folder(m.id) / "view.jpg"): m for m in photos[start:start + BATCH]}
+            for out in helper.stream("faces", lines=by_path):
+                try:
+                    found = self.faces(out["path"], out["faces"])
+                except OSError:
+                    found = None
+                yield by_path[out["path"]], found
+
+    def faces(self, path, seen):
+        """Apple Vision finds small and turned faces, and this detector finds others. Each one gets a closer look before it counts."""
         with Image.open(path) as im:
             picture = np.asarray(im.convert("RGB"))[:, :, ::-1].copy()
         h, w = picture.shape[:2]
-        out = []
-        for f in self.detect(picture):
-            if min(f[2], f[3]) >= SMALL * max(w, h) / 2048:
-                vector = self.recognizer.feature(self.recognizer.alignCrop(picture, f)).flatten()
-                out.append(([float(f[0] / w), float(f[1] / h), float(f[2] / w), float(f[3] / h)], vector / np.linalg.norm(vector)))
-        return out
+        spots = [((f[0] * w, f[1] * h, f[2] * w, f[3] * h), -math.degrees(f[4]), f[5]) for f in seen]
+        spots += [(box, 0, None) for box in self.search(picture)]
+        kept = []
+        # The one that shows best stands for every time the same face was found.
+        for spot, turn, quality in sorted(spots, key=lambda s: -1 if s[2] is None else s[2], reverse=True):
+            if any(overlap(spot, k[0]) >= .3 for k in kept):
+                continue
+            close = self.closer(picture, spot, turn)
+            sure, least = (ALONE, LARGE) if quality is None else (SURE, SMALL)
+            if close and close[1][14] >= sure and min(close[0][2:]) >= least * max(w, h) / 2048 and all(overlap(close[0], k[0]) < .3 for k in kept):
+                kept.append((*close, quality))
+        return [([box[0] / w, box[1] / h, box[2] / w, box[3] / h], self.describe(cut_out(picture, cut), face), quality or 0) for box, face, cut, quality in kept]
 
-    def detect(self, picture):
-        """Faces of every size. The detector misses close ones in a large picture and small ones in a small picture."""
+    def describe(self, square, face):
+        """What a face looks like. It and its mirror image are the same person, and together they say it more reliably."""
+        straight = self.recognizer.alignCrop(square, face)
+        vector = sum(self.recognizer.feature(c).flatten() for c in (straight, straight[:, ::-1].copy()))
+        return vector / np.linalg.norm(vector)
+
+    def search(self, picture):
+        """Where faces of every size may be. The detector misses close ones in a large picture and small ones in a small picture."""
         kept = []
         for longest in SIZES:
             scale = min(1, longest / max(picture.shape[:2]))
             small = cv2.resize(picture, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else picture
-            self.detector.setInputSize((small.shape[1], small.shape[0]))
-            _, found = self.detector.detect(small)
-            for f in found if found is not None else []:
-                f = np.concatenate([f[:14] / scale, f[14:]])
-                if all(overlap(f, k) < .3 for k in kept):
-                    kept.append(f)
+            kept += [f[:4] / scale for f in self.detect(small)]
         return kept
+
+    def detect(self, picture):
+        self.detector.setInputSize((picture.shape[1], picture.shape[0]))
+        _, found = self.detector.detect(picture)
+        return found if found is not None else []
+
+    def closer(self, picture, box, turn):
+        """Look at one face again, larger and upright. Returns (box, face in the square, how the square was cut), or None if there isn't one."""
+        best = None
+        # Vision's turn is rough, so upright is tried as well, and then the turn the eyes show.
+        for angle in dict.fromkeys((turn if abs(turn) > 15 else 0, 0)):
+            best = max(best, self.once(picture, box, angle), key=sureness)
+        if best:
+            off = math.degrees(math.atan2(best[1][7] - best[1][5], best[1][6] - best[1][4]))
+            if abs(off) > 10:
+                best = max(best, self.once(picture, box, best[3] + off), key=sureness)
+        return best and best[:3]
+
+    def once(self, picture, box, angle):
+        cut = square(box, angle)
+        faces = self.detect(cut_out(picture, cut))
+        # Only the one in the middle. A neighbor gets its own look.
+        face = min(faces, key=lambda f: math.dist(middle(f), (CLOSE / 2, CLOSE / 2)), default=None)
+        if face is None or math.dist(middle(face), (CLOSE / 2, CLOSE / 2)) > CLOSE / 5:
+            return None
+        x, y = cv2.invertAffineTransform(cut) @ (*middle(face), 1)
+        w, h = face[2:4] / math.hypot(*cut[0, :2])
+        if round(angle / 90) % 2:
+            w, h = h, w
+        return [float(v) for v in (x - w / 2, y - h / 2, w, h)], face, cut, angle
+
+
+def middle(b):
+    return float(b[0] + b[2] / 2), float(b[1] + b[3] / 2)
+
+
+def sureness(found):
+    return found[1][14] if found else 0
+
+
+def square(box, angle):
+    """How to cut a turned square around a box, with the face upright in it."""
+    scale, (x, y) = CLOSE * FILL / max(box[2], box[3]), middle(box)
+    cut = cv2.getRotationMatrix2D((x, y), angle, scale)
+    cut[:, 2] += CLOSE / 2 - x, CLOSE / 2 - y
+    return cut
+
+
+def cut_out(picture, cut):
+    scale = math.hypot(*cut[0, :2])
+    if scale < .5:
+        # Shrinking a lot in one step leaves out most pixels.
+        near = 2 * scale
+        picture, cut = cv2.resize(picture, None, fx=near, fy=near, interpolation=cv2.INTER_AREA), np.hstack([cut[:, :2] / near, cut[:, 2:]])
+    return cv2.warpAffine(picture, cut, (CLOSE, CLOSE), flags=cv2.INTER_LINEAR if scale < 1 else cv2.INTER_CUBIC)
 
 
 def key_of(m):
@@ -112,25 +197,32 @@ def later(trip):
 def find(trip, progress, busy=lambda: False):
     """Look at the photos that are new and suggest who is who. Steps aside as soon as anything else has to run."""
     todo = waiting(trip)
-    finder = Finder() if todo else None
+    start_over(trip, todo)
     threads = cv2.getNumThreads()
     # Leaves the Mac to whoever is sorting.
     cv2.setNumThreads(2)
     try:
-        for n, m in enumerate(todo):
+        for n, (m, found) in enumerate(Finder().look(todo) if todo else []):
+            if found is not None:
+                keep(m, found)
+            progress(n + 1, len(todo), "")
             if busy():
                 return None
-            progress(n, len(todo), "")
-            try:
-                found = finder.look(analysis.folder(m.id) / "view.jpg")
-            except OSError:
-                continue
-            keep(m, found)
     finally:
         cv2.setNumThreads(threads)
     progress(len(todo), len(todo), "")
     suggest(trip)
     return {"looked": len(todo)}
+
+
+def start_over(trip, todo):
+    """After METHOD changed, let go of groups nobody named or corrected, because they'd come out better now."""
+    if not Look.objects.filter(media__in=todo).exclude(key__startswith=f"{METHOD}:").exists():
+        return
+    with transaction.atomic():
+        found = Face.objects.filter(media__trip=trip)
+        seen = {who for never in found.exclude(never=[]).values_list("never", flat=True) for who in never}
+        trip.lookalikes.filter(name="").exclude(id__in=seen).exclude(faces__fixed=True).delete()
 
 
 def overlap(a, b):
@@ -148,7 +240,7 @@ def keep(m, found):
         if key_of(now) != key_of(m) or not now.trip.find_faces:
             return
         old = list(m.found.all())
-        for shown, vector in found:
+        for shown, vector, quality in found:
             box = analysis.unturn_box(shown, m.orientation)
             same = max(old, key=lambda f: overlap(f.box, box), default=None)
             if same and overlap(same.box, box) < OVERLAP:
@@ -156,7 +248,7 @@ def keep(m, found):
             face = same or Face(media=m)
             if same:
                 old.remove(same)
-            face.box, face.vector = box, vector.astype(np.float32).tobytes()
+            face.box, face.vector, face.quality = box, vector.astype(np.float32).tobytes(), quality
             face.save()
         # A correction is worth more than one look that missed the face.
         Face.objects.filter(id__in=[f.id for f in old if not f.fixed]).delete()
@@ -173,49 +265,66 @@ def suggest(trip):
         if not Trip.objects.filter(id=trip.id, find_faces=True).exists():
             return
         faces = list(Face.objects.filter(media__trip=trip).exclude(media__state=Media.TRASHED).order_by("id"))
-        looks, groups = vectors(faces), {}
-        for i, f in enumerate(faces):
-            if f.who_id:
-                groups.setdefault(f.who_id, []).append(i)
+        looks, before = vectors(faces), {f.id for f in faces if f.who_id}
         strangers = [i for i, f in enumerate(faces) if f.ignored]
-        loose, joined, passed = [], [], []
-        for i, f in enumerate(faces):
-            if f.who_id or f.ignored:
-                continue
-            # The few it looks most like, so a person can have a side view and a front view.
-            near = sorted(((float(np.sort(looks[g] @ looks[i])[-3:].mean()), who) for who, g in groups.items()), reverse=True)
-            if strangers and np.sort(looks[strangers] @ looks[i])[-3:].mean() >= max(SAME, near[0][0] if near else 0):
-                # Someone the owner already didn't want to find.
-                f.ignored = True
-                passed.append(f)
-                continue
-            taken = {faces[j].who_id for j in range(len(faces)) if faces[j].media_id == f.media_id}
-            clear = near and near[0][0] >= SAME and (len(near) == 1 or near[0][0] - near[1][0] >= APART)
-            if clear and near[0][1] not in f.never and near[0][1] not in taken:
-                joined.append((f, near[0][1]))
-            else:
-                loose.append(i)
-        for f, who in joined:
-            f.who_id = who
-        for members in cluster(looks[loose], [faces[i].media_id for i in loose]):
+        passed = join(faces, looks, strangers)
+        loose = [i for i, f in enumerate(faces) if not f.who_id and not f.ignored]
+        for members in cluster(looks[loose], [faces[i].media_id for i in loose], caution([faces[i] for i in loose])):
             group = [faces[loose[k]] for k in members]
             if len({f.media_id for f in group}) >= ENOUGH:
                 who = trip.lookalikes.create()
                 for f in group:
                     f.who_id = who.id
-                    joined.append((f, who.id))
-        Face.objects.bulk_update([f for f, _ in joined], ["who"])
+        # Some of what's left may clearly look like one of the new groups.
+        passed += join(faces, looks, strangers)
+        joined = [f for f in faces if f.who_id and f.id not in before]
+        Face.objects.bulk_update(joined, ["who"])
         Face.objects.bulk_update(passed, ["ignored"])
         if joined:
-            choices.touch(trip.id, {f.media_id for f, _ in joined})
+            choices.touch(trip.id, {f.media_id for f in joined})
 
 
-def cluster(looks, photos):
+def caution(faces):
+    """How much more alike each face has to be, because it shows too little."""
+    return np.array([CAUTION if f.quality < UNCLEAR else 0. for f in faces])
+
+
+def join(faces, looks, strangers):
+    """Give loose faces to who they clearly look like, the surest first. Returns those of someone the owner didn't want to find."""
+    groups, sure, passed, wary = {}, [], [], caution(faces)
+    for i, f in enumerate(faces):
+        if f.who_id:
+            groups.setdefault(f.who_id, []).append(i)
+    for i, f in enumerate(faces):
+        if f.who_id or f.ignored:
+            continue
+        near = sorted(((closest(looks[g] @ looks[i]), who) for who, g in groups.items()), reverse=True)
+        if strangers and closest(looks[strangers] @ looks[i]) >= max(SAME, near[0][0] if near else 0):
+            # Someone the owner already didn't want to find.
+            f.ignored = True
+            passed.append(f)
+        elif near and near[0][0] >= JOIN + wary[i] and (len(near) == 1 or near[0][0] - near[1][0] >= APART) and near[0][1] not in f.never:
+            sure.append((*near[0], i))
+    # Two faces in one photo are never the same person.
+    taken = {(f.media_id, f.who_id) for f in faces if f.who_id}
+    for _, who, i in sorted(sure, reverse=True):
+        if (faces[i].media_id, who) not in taken:
+            faces[i].who_id = who
+            taken.add((faces[i].media_id, who))
+    return passed
+
+
+def closest(alike):
+    """How alike a face is to the few it looks most like, so a person can have a side view and a front view. At most half of a small group."""
+    return float(np.sort(alike)[-min(3, (len(alike) + 1) // 2):].mean())
+
+
+def cluster(looks, photos, wary):
     """Join the two most alike groups until none are alike enough on average. Two faces in one photo are never the same person."""
     n = len(looks)
     if n < 2:
         return [[i] for i in range(n)]
-    total, size, members = looks @ looks.T, np.ones(n), {i: [i] for i in range(n)}
+    total, size, members = looks @ looks.T - np.maximum(wary[:, None], wary), np.ones(n), {i: [i] for i in range(n)}
     photos = np.array(photos)
     apart = photos[:, None] == photos[None, :]
     alike = np.where(apart, -1., total)
@@ -240,14 +349,27 @@ def cluster(looks, photos):
 # What the owner sees and corrects
 
 def people_in(trip):
-    """Who was found: {id, name, photos, faces to show}. A name is empty while it's only a suggestion."""
-    out = {}
-    for who, name, face, media in Face.objects.filter(media__trip=trip).exclude(who=None).exclude(media__state=Media.TRASHED).order_by("media__taken_at", "id").values_list("who", "who__name", "id", "media"):
+    """Who was found: {id, name, photos, faces to show, who it may be}. A name is empty while it's only a suggestion."""
+    out, looks = {}, {}
+    for who, name, face, media, vector in Face.objects.filter(media__trip=trip).exclude(who=None).exclude(media__state=Media.TRASHED).order_by("media__taken_at", "id").values_list("who", "who__name", "id", "media", "vector"):
         p = out.setdefault(who, {"id": who, "name": name, "media": set(), "faces": []})
         p["media"].add(media)
         p["faces"].append(face)
-    rows = [{**p, "media": len(p["media"]), "faces": p["faces"] if len(p["faces"]) <= 4 else [p["faces"][len(p["faces"]) * k // 4] for k in range(4)]} for p in out.values()]
+        looks[who] = looks.get(who, 0) + np.frombuffer(vector, np.float32)
+    maybe = {who: maybe_same(p, out, looks) for who, p in out.items()}
+    rows = [{**p, "maybe": maybe[p["id"]], "media": len(p["media"]), "faces": p["faces"] if len(p["faces"]) <= 4 else [p["faces"][len(p["faces"]) * k // 4] for k in range(4)]} for p in out.values()]
     return sorted(rows, key=lambda p: (not p["name"], p["name"].lower(), -p["media"], p["id"]))
+
+
+def maybe_same(p, people, looks):
+    """Who a suggestion may be as well: someone named or in more photos, never in the same one. Glasses or a hat can split a person in two."""
+    if p["name"]:
+        return None
+    rank = {who: (bool(o["name"]), len(o["media"]), -who) for who, o in people.items()}
+    alike = {who: float(looks[who] @ looks[p["id"]] / np.linalg.norm(looks[who]) / np.linalg.norm(looks[p["id"]]))
+             for who, o in people.items() if rank[who] > rank[p["id"]] and not o["media"] & p["media"]}
+    best = max(alike, key=alike.get, default=None)
+    return best if best and alike[best] >= MAYBE else None
 
 
 def named(trip):
