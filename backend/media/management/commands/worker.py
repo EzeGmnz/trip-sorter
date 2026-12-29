@@ -23,7 +23,9 @@ def run(job):
     progress = progress_for(job)
     if job.kind == "import":
         source = Source.objects.select_related("trip").get(id=job.params["source"])
-        result = importer.run(source, progress)
+        # Sorting can start on the first photos while the rest come in.
+        with analysis.alongside(source.trip):
+            result = importer.run(source, progress)
         Job.objects.create(trip=job.trip, kind="analyze")
         return result
     if job.kind == "analyze":

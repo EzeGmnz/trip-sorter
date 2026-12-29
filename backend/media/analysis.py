@@ -1,11 +1,13 @@
 """Previews, orientation, sharpness and similar-shot groups."""
 import base64
 import json
+import logging
 import math
 import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,13 +15,14 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from PIL import Image, UnidentifiedImageError
 
 from . import choices, files, helper
 from .auth import UserError
 from .models import Group, Media
 
+logger = logging.getLogger(__name__)
 TILES = 24
 # The longest side of a phone's view. A third of the bytes of the large one, and still over two pixels for each point.
 PHONE = 1440
@@ -39,6 +42,8 @@ TURNING = threading.Lock()
 # A Live Photo is about 3 seconds long, so this many frames are a tenth of a second apart.
 MOMENTS = 30
 LISTING = threading.Lock()
+# What an import already did for photos it didn't get to show, by trip. The analysis right after it goes on from there.
+STARTED = {}
 # How much of a photo's longest side the loupe shows. `lib/loupe.ts` draws it, so it has the same number.
 SPOT = .12
 
@@ -322,13 +327,16 @@ def batches(items):
     """Split photos in time order. Each batch ends at the longest pause near its end, because neighbors help each other."""
     out = []
     while items:
-        size = BATCH if out else FIRST
-        end = len(items)
-        if end > size:
-            end = max(range(size // 2 + 1, size + 1), key=lambda i: (items[i].taken_at - items[i - 1].taken_at, i))
+        end = pause(items, BATCH if out else FIRST)
         out.append(items[:end])
         items = items[end:]
     return out
+
+
+def pause(items, size):
+    if len(items) <= size:
+        return len(items)
+    return max(range(size // 2 + 1, size + 1), key=lambda i: (items[i].taken_at - items[i - 1].taken_at, i))
 
 
 def first_look(m):
@@ -345,11 +353,85 @@ def first_look(m):
     return m
 
 
+def attempt(m):
+    try:
+        return m, (prepare(m) if m.kind == Media.PHOTO else prepare_video(m)), ""
+    except Exception as e:
+        # One unreadable file must never stop the rest.
+        return m, None, problem(e)
+
+
+class Early:
+    """Gets photos ready while an import is still bringing in the rest, so nobody waits for a whole card.
+
+    Only full batches, because shots close in time help each other with rotation. Only photos, because a clip can't be told from
+    an ordinary video until its Live Photo is here. `analyze` does everything that's left.
+    """
+
+    def __init__(self, trip, pool, before=None):
+        self.trip, self.pool, self.waiting, self.last = trip, pool, [], 0
+        # Two imports in a row are one analysis.
+        self.run, self.shown, self.live = (before.run, before.shown, before.live) if before else ([], 0, 0)
+
+    def step(self):
+        """Take in what arrived and show one batch if there's enough for it. Says whether it did."""
+        new = list(self.trip.media.filter(state=Media.ACTIVE, kind=Media.PHOTO, analyzed=False, id__gt=self.last).order_by("id"))
+        if new:
+            self.last = new[-1].id
+            self.waiting += [(m, self.pool.submit(attempt, m)) for m in map(first_look, new)]
+            self.waiting.sort(key=lambda w: (w[0].taken_at, w[0].filename))
+        size = BATCH if self.shown else FIRST
+        # One more than it takes, to see the pause after the last one.
+        if len(self.waiting) <= size:
+            return False
+        end = pause([m for m, _ in self.waiting], size)
+        batch, self.waiting = self.waiting[:end], self.waiting[end:]
+        # Ones that couldn't be opened are left for `analyze`, which says why.
+        done = [f.result() for _, f in batch]
+        photos = [m for m, _, error in done if not error]
+        if photos:
+            self.live += show(self.trip, photos, {m.id for m, needs, error in done if needs and not error}, self.run, lambda m: None)
+        self.shown += len(photos)
+        return True
+
+
+@contextmanager
+def alongside(trip):
+    """Show photos as they come in while something else brings them. A problem here never stops that."""
+    over, before = threading.Event(), STARTED.pop(trip.id, None)
+
+    def work():
+        try:
+            with ThreadPoolExecutor(WORKERS) as pool:
+                early = Early(trip, pool, before)
+                try:
+                    while not over.is_set():
+                        if not early.step():
+                            over.wait(.3)
+                finally:
+                    pool.shutdown(wait=True, cancel_futures=True)
+            STARTED[trip.id] = early
+        except Exception:
+            logger.exception("Couldn't get photos ready during an import. They'll be made after it.")
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()
+
+
 def analyze(trip, progress):
     """Get photos ready a batch at a time, so sorting can start on the first ones while the rest are made."""
+    early = STARTED.pop(trip.id, None)
+    opened = {m.id: f for m, f in early.waiting if f.done() and not f.cancelled()} if early else {}
     # Files that couldn't be opened are tried again, because a drive may have been unplugged.
     todo = list(trip.media.filter(state=Media.ACTIVE).exclude(analyzed=True, error=""))
-    total, steps, ready, live, run = len(todo), 0, 0, 0, []
+    total, steps, ready, live, run = len(todo), 0, 0, 0, early.run if early else []
 
     def step(m):
         # Each photo takes two steps, but people count photos.
@@ -357,19 +439,16 @@ def analyze(trip, progress):
         steps += 1
         progress(steps // 2, total, m.filename)
 
-    def attempt(m):
-        try:
-            return m, (prepare(m) if m.kind == Media.PHOTO else prepare_video(m)), ""
-        except Exception as e:
-            # One unreadable file must never stop the rest.
-            return m, None, problem(e)
+    def start(m):
+        known = opened.get(m.id)
+        return known if known and known.result()[0].path == m.path and not known.result()[2] else pool.submit(attempt, m)
 
     with ThreadPoolExecutor(WORKERS) as pool:
         todo = sorted(pool.map(first_look, todo), key=lambda m: (m.taken_at, m.filename))
         # Videos take far longer each, so the photos go first.
         parts = batches([m for m in todo if m.kind == Media.PHOTO]) + batches([m for m in todo if m.kind == Media.VIDEO])
         # Files keep being opened here while Vision looks at the batch before them.
-        waiting = [[pool.submit(attempt, m) for m in part] for part in parts]
+        waiting = [[start(m) for m in part] for part in parts]
         try:
             for part in waiting:
                 photos, unsure = [], set()
@@ -391,7 +470,16 @@ def analyze(trip, progress):
             for f in (f for part in waiting for f in part):
                 f.cancel()
     progress(total, total, "")
-    return {"analyzed": ready, "unreadable": total - ready, "live": live}
+    return {"analyzed": ready + (early.shown if early else 0), "unreadable": total - ready, "live": live + (early.live if early else 0)}
+
+
+def nearby(run, fresh):
+    """The evidence of photos taken just before these or among them. Batches of an import don't always come in time order."""
+    if not fresh:
+        return []
+    known = sorted((r for r in run if r[0].taken_at <= fresh[-1][0].taken_at), key=lambda r: r[0].taken_at)
+    before = sum(r[0].taken_at <= fresh[0][0].taken_at for r in known)
+    return known[max(0, before - BATCH):]
 
 
 def show(trip, photos, unsure, run, step):
@@ -409,8 +497,8 @@ def show(trip, photos, unsure, run, step):
     fresh = [(m, seen.get(m.id, empty)["faces"], seen.get(m.id, empty)["scene"], None if m.id in unsure else m.orientation,
               m.orientation if m.orientation_source == "sidecar" else None) for m in photos if m.kind == Media.PHOTO]
     # The earlier ones only lend their evidence. They're already on screen, so they get copies to be settled on.
-    before = [(SimpleNamespace(taken_at=m.taken_at, orientation=1, orientation_source=""), *rest) for m, *rest in run[-BATCH:]]
-    settle_orientation(before + fresh)
+    known = [(SimpleNamespace(taken_at=m.taken_at, orientation=1, orientation_source=""), *rest) for m, *rest in nearby(run, fresh)]
+    settle_orientation(sorted(known + fresh, key=lambda r: r[0].taken_at))
     run += fresh
     # Before anything shows, so nobody is asked about a clip that belongs to a photo.
     for m in photos:

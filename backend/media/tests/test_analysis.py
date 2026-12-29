@@ -1,5 +1,7 @@
 import base64
 import io
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +11,7 @@ import numpy as np
 from django.conf import settings
 from PIL import Image
 
-from media import analysis, files
+from media import analysis, files, importer
 from media.models import Group, Media, Source
 
 from .base import SorterTest, picture, write_jpeg, write_nef
@@ -256,6 +258,81 @@ class AnalysisTest(SorterTest):
         with mock.patch("media.analysis.FIRST", 4), mock.patch("media.analysis.BATCH", 4):
             self.assertEqual([len(b) for b in analysis.batches(ms)], [3, 4, 2])
             self.assertEqual([len(b) for b in analysis.batches([])], [])
+
+    def test_photos_show_while_an_import_brings_in_the_rest(self):
+        self.photos(9)
+        source = Source.objects.create(trip=self.trip, kind=Source.CARD, location=str(self.card), label="Card")
+        asked = []
+        with mock.patch("media.analysis.FIRST", 2), mock.patch("media.analysis.BATCH", 3), self.seen(asked), ThreadPoolExecutor(2) as pool:
+            early = analysis.Early(self.trip, pool)
+            self.assertFalse(early.step())
+            with mock.patch("media.importer.Importer.attempt", self.stop_after(6)):
+                importer.run(source, lambda *a: None)
+            self.assertEqual([early.step() for _ in range(3)], [True, True, False])
+            ready = Media.objects.filter(analyzed=True)
+            self.assertEqual(list(ready.values_list("filename", flat=True)), [f"DSC_{i:04}.NEF" for i in range(5)])
+            self.trip.refresh_from_db()
+            self.assertEqual({m.changed > 0 for m in ready}, {True})
+            importer.run(source, lambda *a: None)
+            analysis.STARTED[self.trip.id] = early
+            # The rest go on where it stopped, and nothing is made twice.
+            opened = []
+            real = analysis.prepare
+            with mock.patch("media.analysis.prepare", lambda m: opened.append(m.filename) or real(m)):
+                result = analysis.analyze(self.trip, lambda *a: None)
+        self.assertEqual((result["analyzed"], sorted(opened)), (9, ["DSC_0006.NEF", "DSC_0007.NEF", "DSC_0008.NEF"]))
+        self.assertEqual(analysis.STARTED, {})
+        self.assertEqual({m.version for m in Media.objects.all()}, {1})
+
+    def stop_after(self, wanted):
+        real, seen = importer.Importer.attempt, []
+
+        def attempt(imp, item):
+            seen.append(item)
+            if len(seen) <= wanted:
+                real(imp, item)
+        return attempt
+
+    def test_a_broken_file_and_a_clip_wait_for_the_whole_import(self):
+        self.photos(5)
+        self.bring_in(analyze=False)
+        Path(Media.objects.get(filename="DSC_0001.NEF").path).write_bytes(b"not a photo")
+        Media.objects.filter(filename="DSC_0002.NEF").update(kind=Media.VIDEO)
+        with mock.patch("media.analysis.FIRST", 2), self.seen(), ThreadPoolExecutor(2) as pool:
+            early = analysis.Early(self.trip, pool)
+            while early.step():
+                pass
+        self.assertEqual(list(Media.objects.filter(analyzed=True).values_list("filename", flat=True)), ["DSC_0000.NEF", "DSC_0003.NEF"])
+        self.assertEqual(set(Media.objects.values_list("error", flat=True)), {""})
+        with self.seen():
+            analysis.analyze(self.trip, lambda *a: None)
+        self.assertNotEqual(Media.objects.get(filename="DSC_0001.NEF").error, "")
+
+    def test_a_problem_with_previews_never_stops_an_import(self):
+        self.photos(3)
+        tried = []
+
+        def fails(early):
+            tried.append(early)
+            raise OSError("The helper stopped")
+        with mock.patch("media.analysis.Early.step", fails), self.assertLogs("media.analysis", "ERROR"), analysis.alongside(self.trip):
+            self.assertEqual(self.bring_in(analyze=False)["added"], 3)
+        self.assertEqual((len(tried), analysis.STARTED), (1, {}))
+        with self.seen():
+            self.assertEqual(analysis.analyze(self.trip, lambda *a: None)["analyzed"], 3)
+        # An import that fails doesn't leave it running either.
+        with mock.patch("media.analysis.Early.step", lambda early: False), self.assertRaises(KeyboardInterrupt), analysis.alongside(self.trip):
+            raise KeyboardInterrupt
+        self.assertFalse([t for t in threading.enumerate() if "work" in t.name])
+        analysis.STARTED.clear()
+
+    def test_evidence_only_comes_from_photos_taken_before_or_among_these(self):
+        """With several cameras in one import, a batch can be older than the one before it."""
+        def at(*minutes):
+            return [(SimpleNamespace(taken_at=datetime(2026, 5, 1, 10) + timedelta(minutes=m)), m) for m in minutes]
+        with mock.patch("media.analysis.BATCH", 2):
+            self.assertEqual([r[1] for r in analysis.nearby(at(50, 60, 1, 2, 3, 12), at(10, 20))], [2, 3, 12])
+            self.assertEqual(analysis.nearby(at(50), []), [])
 
     def test_a_large_photo_is_opened_small(self):
         """Opening every pixel only to shrink it took most of the wait."""
