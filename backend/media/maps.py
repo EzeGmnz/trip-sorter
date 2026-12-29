@@ -121,8 +121,9 @@ def of_part(trip, part, width):
 
 
 def of_photo(trip, media, width):
-    """Where one photo was. A borrowed place says from how many minutes away, and whether it was taken on the way."""
-    allowed(trip)
+    """Where one photo was. A borrowed place says from how many minutes away."""
+    if not trip.find_parts:
+        return {"map": None, "pins": [], "off": True}
     shot = next((s for s in parts.shots_of(trip)[0] if s.id == media), None)
     if not shot or not shot.spot:
         return {"map": None, "pins": [], "minutes": None}

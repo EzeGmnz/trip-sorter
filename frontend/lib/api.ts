@@ -126,8 +126,22 @@ export type Named = { id: number; name: string };
 export type Found = Named & { media: number; faces: number[] };
 export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<Job, "state" | "done" | "total" | "error"> | null };
 /** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
-export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; photos: { id: number; v: number }[] };
-export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; job: Pick<Job, "state" | "error"> | null };
+export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; /** What Apple calls where it was. */ near: string; /** Why these are together, by the way they were found. */ why: "" | "place" | "days" | "break" | "base" | "time"; photos: { id: number; v: number }[] };
+export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; /** Cameras whose clock was off, by how many minutes behind. */ clocks: { camera: string; minutes: number }[]; job: Pick<Job, "state" | "error"> | null };
+/** A spot on a map in pixels from its top left corner. `lent` of its photos borrowed their place from another. */
+export type MapPin = { x: number; y: number; parts: number[]; count: number; lent: number };
+/** A map the Mac drew. There's none when nothing says where it was. */
+export type MapAnswer = {
+  map: { key: string; w: number; h: number } | null;
+  pins: MapPin[];
+  /** Pins that didn't fit. */ outside?: number;
+  /** Parts without any place. */ nowhere?: number[];
+  /** Photos of one part with a place, a borrowed one and none. */ own?: number;
+  lent?: number;
+  none?: number;
+  /** The owner hasn't asked to find parts, so Apple isn't asked for maps. */ off?: boolean;
+  /** For one photo: how long before or after it the one that lent its place was taken. */ minutes?: number | null;
+};
 export type Device = { kind: "card" | "camera"; id: string; name: string };
 
 export type Space = {

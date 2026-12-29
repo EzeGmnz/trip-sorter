@@ -44,7 +44,8 @@ class MapsTest(SorterTest):
     def test_nothing_is_asked_before_the_owner_asks_for_parts(self):
         photo = self.shoot(0, CITY)
         Trip.objects.update(find_parts=False)
-        for query in ("", f"?photo={photo.id}", "?part=1"):
+        self.assertEqual(self.client.get(f"{self.url}?photo={photo.id}").json(), {"map": None, "pins": [], "off": True})
+        for query in ("", "?part=1"):
             r = self.client.get(self.url + query)
             self.assertEqual((r.status_code, "Find the parts" in r.json()["error"]), (400, True))
         self.assertEqual(self.asked, [])
