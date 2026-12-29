@@ -278,11 +278,13 @@ function Cropper({ item, target, crop, width, on, still, onPick, onCrop }: Cropp
     clearTimeout(timer.current);
     timer.current = setTimeout(save, SETTLED);
   };
-  // The new place is drawn in the same moment that the transform goes.
+  // The new place is drawn in the same moment that the transform goes. Only for another place: the answer to the last change can come
+  // while the next one is being made, and says the same as what's shown.
+  const place = !crop ? "" : isWhole(crop) ? "whole" : `${crop.x} ${crop.y} ${crop.z}`;
   useLayoutEffect(() => {
     live.current = undefined;
     if (layer.current) layer.current.style.transform = "";
-  }, [crop, target[0], target[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [place, target[0], target[1]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const wheel = useEffectEvent((e: WheelEvent) => {
     e.preventDefault();

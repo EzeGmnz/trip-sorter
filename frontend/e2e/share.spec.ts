@@ -89,6 +89,35 @@ test("a photo moves with the pointer, stays where it's left, and goes back to au
   expect(mac.crops.feed).toEqual({});
 });
 
+test("the answer to one change never undoes the next, while that's still being made", async ({ page, mac }) => {
+  await page.goto(PAGE);
+  await tile(page, 1).click();
+  const frame = page.getByTestId("cropper");
+  const picture = frame.locator("img").first();
+  let answer = () => {};
+  const asked = new Promise<void>((go) => (answer = go));
+  await page.route("**/api/trips/1/share", async (route) => {
+    if (route.request().method() === "POST") await asked;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Larger" }).click();
+  const box = (await frame.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y, { steps: 4 });
+  const during = (await picture.boundingBox())!;
+  const answered = page.waitForResponse((r) => r.url().endsWith("/trips/1/share") && r.request().method() === "POST");
+  answer();
+  await (await answered).finished();
+  await page.waitForTimeout(150);
+  near((await picture.boundingBox())!.x, during.x);
+  await page.mouse.up();
+  await expect.poll(() => bodies(mac).length).toBe(2);
+  near((await picture.boundingBox())!.x, during.x);
+  expect(mac.crops.story[2]).toMatchObject({ z: 1.25 });
+});
+
 test("two fingers zoom around what's between them", async ({ page, mac, browserName }) => {
   test.skip(browserName !== "chromium", "Real touches only work in Chrome");
   await page.goto(PAGE);
