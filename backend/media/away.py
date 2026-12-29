@@ -535,7 +535,8 @@ def fetch(trip, a, held, rows, progress, out, problems):
                 else:
                     # Somebody edited it, and finishing would only make the one without that.
                     out["lost"].append(r.id)
-                    why += ". It's a version you edited in Album. If it's still in the Trash, put it back from there"
+                    why += ". It's a version you edited in Album. " + ("Move the other one somewhere else first, and then bring this one back" if os.path.lexists(r.path) else
+                                                                       "If it's still in the Trash, put it back from there")
             problems.append({"file": Path(r.path).name, "problem": why})
 
 

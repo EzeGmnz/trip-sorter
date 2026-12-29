@@ -40,6 +40,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - frees the camera and moves rejects to the Trash. Only this and `away.py` remove a user's files.
   - `media/drives.py` - external drives: which ones can hold an archive and why not, and one held open so it can't be swapped.
+  - `media/tell.py` - what the owner has to hear although nobody was looking, like what was found after the app closed. It stays until they've seen it.
   - `media/archive.py` - copies a finished trip to an external drive, and checks it there later. `archive_views.py` has its address.
   - `media/away.py` - moves archived photos from this Mac to its Trash, and brings them back from the drive.
   - `media/assistant/` - what AI assistants may see and do, and the owner's switches and log. `access.py`, `look.py` and `views.py` say more at the top.
@@ -69,7 +70,8 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
    the Trash, and only those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
    So it's one photo at a time, with the choice asked again inside the transaction that votes wait for, and only if each file is still the one the app put
    there. It's written down first, and `space.recover` settles what an interruption left. What arrived in the Trash is compared as well. If it's another file, or
-   one of a photo's files can't go, all of them come back.
+   one of a photo's files can't go, all of them come back. The helper refuses any file it wasn't given a look of before it moves one. A file that isn't at its
+   path is only in the Trash if a note says it was sent there (`space.missing`), never because it's missing.
    A linked photo is often the only original, so for `space.trash_linked` all of this has to be true as well. Never widen it:
    - It was there when the trip was finished and wasn't kept, it's rejected now, and the owner said yes to a signed list of exactly these files with these
      contents, with every folder that loses one. If anything about a photo is different when it goes, all of it stays.
@@ -86,12 +88,13 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
    Nothing can be deleted while a photo that's chosen for the album has no confirmed copy in Google, unless it counts as already
    there. A file whose photo was added after the last finish stays until the next finish and upload are confirmed.
    The Mac's copy has to be there now, as a real file of its own (`files.own`) and not a link. So what went to the Trash stays on the camera.
+   Both are read from their disks and never from memory (`files.hash_on_disk`), and the Mac's is looked at once more right before the card's file goes.
    Compare and delete each file in one go: on a card while the file is held open, after giving it a hidden name, because a name can get another file at any
    moment. On a USB camera in the session that handed it over. What an interruption leaves hidden gets its name back in `recover_card`.
    A video only counts as in Google once Google says it's ready.
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
-7. Undo must keep any file that was edited after the app made it.
+7. Undo must keep any file that was edited after the app made it, and a copy whose original isn't there or isn't what was imported anymore: it may be the last good one.
 8. Each trip is reviewed in one of two ways. Only `choices.py` and `decision()` in `frontend/lib/media.ts` know which.
    - Everyone reviews everything (the default): the owner's vote decides. Other people's votes are advice.
    - Split deck: the first No, Album or Share for a photo stands, whoever made it. A later one never replaces it unless it
@@ -103,13 +106,14 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
    An undo only takes back the exact choice it names, never a newer one, also not by the same person.
 9. Log a file move before making it, so an interruption at any point can be undone. Save the log after each file made
    too: one that's missing from it looks edited, so it would never be updated or removed. Closing the window counts.
+   What settling an interruption finds goes to `tell.say`, because nobody may be looking right then.
 10. Anything that moves or removes trip files runs in the worker or inside `files.exclusive()`, never alongside a task.
     Nothing is moved or removed in a folder that two trips share.
 11. Google and device tokens stay in private files in `data/`. Never log them or send them to the browser.
 12. What's archived on an external drive with its originals can go from this Mac to its Trash, never further, and only when the owner asks. It takes a check
     that moves nothing and three separate confirmations, the last one with the trip's name. The drive has to be one that an archive can be on (`drives.why_not`), and is held
     open until the end. Then, right before each photo, all of this has to be true again: that very drive is still there. Both copies were just read, the drive's past what the Mac
-    remembers of it, and they're the same, and an original is still what was imported. Nobody wrote to either since. It's an import in a file of its own that no
+    remembers of it, and they're the same, and an original is still what was imported. The two are on different disks, also behind links. The drive has every note on edits next to the photo. Nobody wrote to either since. It's an import in a file of its own that no
     other photo of any trip uses, it can be opened, and the owner still keeps it. If anything's off, the file stays and the owner hears why.
     What the drive doesn't have always stays: rejects, not sure, unsorted, and files in Album that changed or that somebody added.
     The owner says yes to exact files with exact contents, all in what was signed: anything added or changed since needs a new check. Each file is in `Away` before it
@@ -118,7 +122,7 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
     Originals in linked folders stay unless the owner includes them. Then the page names every folder one of their files is in, and all of rule 3's `linked.refusal` has to be true
     as well, twice: before reading and right before moving. Each file has to have the contents the app read. Bringing back makes those among the app's files first.
     A drive's copy never counts as the Mac's for freeing a camera. Bringing back copies like an import, and never replaces a file.
-    Nothing on the drive is changed or removed by any of this.
+    Nothing on the drive is changed or removed by any of this. Files the app doesn't know are never archived or moved, but always listed (`archive.others`).
 
 ## Design
 
@@ -381,6 +385,14 @@ Use throwaway data while developing, never the real library:
 - An import passes over a photo that's away, and doesn't bring it back: only the owner does, on the Finish page or with Put Back in the Trash, which `recover` notices.
 - `SORTER_RANDOM=60 uv run python manage.py test media.tests.test_away.RandomTest` archives, changes, removes and brings back for a minute, while the app closes and the
   drive is pulled out at random. It prints its seed, and `SORTER_SEED` repeats one. Run it after changing `archive.py`, `away.py` or how files move.
+- macOS answers from memory even when a file is opened with F_NOCACHE. `system.past_cache` drops that first and says whether it could. If not, `files.hash_on_disk` fails and the
+  file stays. It was tried on APFS, exFAT and FAT.
+- Paths go to the helper as JSON, one on each line, because a name can have a line break in it. Never join paths with one, or with a tab.
+- Notes in `data/to-trash` say which files the helper was asked to move, from before it's asked until all of them are settled.
+- A file can be locked in Finder. `files.not_moved` says so, and the rest goes on.
+- An import that offers photos only a drive has doesn't count them as copies: it says `on_drive`. Then the Finish page offers to take them from there, which is an import with
+  `away`, and brings back only the very same contents. What a phone sends is always kept, so that photo is back.
+- An edited photo of Album that can't be brought back stays in `Away` until the owner goes on without it. One the app made is forgotten, because finishing makes it again.
 - `mac.VOLUMES` and `mac.IMAGES` let tests use disk images. Only a test can set them: no setting, address or environment variable does.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
   other task is waiting. It only reads previews: cutting small faces from the originals instead barely helped (86% of pairs against 84%).

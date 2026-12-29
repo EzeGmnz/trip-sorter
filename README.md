@@ -11,7 +11,7 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 7. Finish to create `Album`, and `Share` with `Feed`, `Reels` and `Stories`, as you saw them and in the sizes Instagram takes.
 8. Upload the album to Google Photos, then free up the camera.
 9. Archive the album and the originals on an external drive, and check them there whenever you like.
-10. To free up the Mac, move what's on the drive to the Trash. You can still look through the trip, and bring the photos back later.
+10. To free up the Mac, move what's on the drive to the Trash. You can still look through the trip, and bring the photos back later, or import them from the card again.
 
 A trip with places can also become a **Journey**: a map that moves from place to place with the photos of each, as one page that opens without the app and as a
 video. It says where you were, so you choose which places and photos go in it and how exact they are.
@@ -28,6 +28,9 @@ What gets removed, and only after you confirm it:
 Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
 your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that. For the map of a
 Journey it asks Protomaps and Amazon for areas of about 15 km or more, once you say so.
+
+The app downloads three things, each once and only when you first ask for what needs it: the model for searching from Hugging Face (659 MB), the files for finding people
+from GitHub, and a list of towns for the Journey from GeoNames. No photo, place or word you search for goes with that.
 
 Double-click `start.command` to run it. Phones must be on the same Wi-Fi.
 

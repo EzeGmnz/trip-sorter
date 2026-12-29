@@ -647,6 +647,55 @@ class AwayTest(AwayCase):
         self.assertEqual(self.ask(action="without", archive=a).status_code, 200)
         self.assertEqual((self.trip.away.count(), finish.finish(self.trip, quiet)["album"]), (0, 2))
 
+    def test_a_camera_has_them_too(self):
+        """The helper passes over what was imported, and says so. When asked for them, it hands those over and nothing else is kept."""
+        camera = {f"DCIM/DSC_{n}.NEF": write_nef(self.root / "camera" / f"DSC_{n}.NEF", 50 + n, when=datetime(2026, 5, 3, 10, n)) for n in (1, 2)}
+        given = []
+
+        def stream(command, device, folder, lines=()):
+            known = {tuple(line.split("\t")[:2]) for line in lines}
+            for key, p in camera.items():
+                size = p.stat().st_size
+                if (str(size), key) in known:
+                    yield {"skipped": key, "size": size}
+                    continue
+                given.append(p.name)
+                to = Path(shutil.copy(p, folder))
+                yield {"key": key, "name": p.name, "size": size, "path": str(to), "created": datetime(2026, 5, 3, 10).timestamp()}
+
+        def add(**more):
+            given.clear()
+            source, _ = Source.objects.get_or_create(trip=self.trip, kind=Source.CAMERA, location="camera-1", defaults={"label": "D5600"})
+            with mock.patch("media.helper.stream", stream):
+                return importer.run(source, quiet, **more)
+        self.assertEqual(add()["added"], 2)
+        # What getting them ready finds. A camera's photo is known by when it was taken once its copy isn't here.
+        self.trip.media.filter(source__kind=Source.CAMERA).update(taken_at=datetime(2026, 5, 3, 10), analyzed=True)
+        m = self.trip.media.get(filename="DSC_1.NEF", origin="DCIM/DSC_1.NEF")
+        choices.save(self.owner, {m.id: choices.read_change({"choice": "album"})})
+        finish.finish(self.trip, quiet)
+        self.trip.refresh_from_db()
+        a = self.archive()
+        self.remove(a)
+        count = self.trip.media.count()
+        self.assertEqual((add()["on_drive"], given), ({"count": 1, "name": "Old photos"}, []))
+        out = add(away=True)
+        self.assertEqual((out["restored"], out["added"], self.trip.media.count()), (1, 0, count))
+        m.refresh_from_db()
+        self.assertEqual((m.state, Path(m.path).read_bytes()), (Media.ACTIVE, camera["DCIM/DSC_1.NEF"].read_bytes()))
+
+    def test_an_older_version_of_an_album_photo_has_its_place(self):
+        photo = files.photo_dir(self.trip) / "Album/DSC_0001.jpg"
+        photo.write_bytes(b"the newer edit")
+        a = self.archive()
+        self.remove(a)
+        photo.write_bytes(b"the older edit")
+        out = away.bring_back(self.trip, quiet, a)
+        self.assertEqual((photo.read_bytes(), self.trip.away.get().path), (b"the older edit", str(photo)))
+        self.assertIn("Move the other one somewhere else first", out["problems"][0]["problem"])
+        photo.rename(self.root / "older.jpg")
+        self.assertEqual((away.bring_back(self.trip, quiet, a)["problems"], photo.read_bytes()), ([], b"the newer edit"))
+
     def test_another_file_has_the_name_when_the_app_starts_again(self):
         """It closed right after a photo went to the Trash."""
         a, m = self.archive(), self.trip.media.get(filename="DSC_0001.NEF")
@@ -1194,8 +1243,11 @@ class RandomTest(AwayCase):
                 self.assertEqual(originals - here - set(there.values()), set())
                 for m in self.trip.media.all():
                     self.assertEqual(m.state == Media.AWAY, not Path(m.path).exists(), f"{m.filename} is {m.state}")
-                self.assertEqual({p for p in self.trip.away.values_list("path", flat=True) if os.path.lexists(p)}, set())
-        # In the end everything can come back.
+                # Only another version of an album photo can have the name of one that's away.
+                self.assertEqual([r.path for r in self.trip.away.all() if os.path.lexists(r.path) and (r.copy.role != "album" or files.hash_file(r.path) == r.copy.sha256)], [])
+        # In the end everything can come back, once an older version that has its place in Album is out of the way.
+        for r in self.trip.away.filter(copy__role="album"):
+            Path(r.path).unlink(missing_ok=True)
         if not self.disk.device:
             self.disk.plug_in()
         self.assertEqual(away.bring_back(self.trip, quiet, self.trip.archives.get().id)["problems"], [])
