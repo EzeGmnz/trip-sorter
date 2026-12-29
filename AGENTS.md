@@ -83,7 +83,7 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.
    What belongs to a RAW there, its JPEG and sidecar, goes with it under the same checks, each against its own copy on the Mac. A photo goes whole or not at
-   all, over all its cards (`survey`): if one of its files isn't the same, or is on a card that isn't connected, all stay. They go before the RAW, and it's only noted as freed once nothing of it is left. Where a file next to a RAW
+   all, over all its cards (`survey`): if one of its files isn't the same, isn't on the card that's in, or is on a card that isn't connected, all stay. They go before the RAW, and it's only noted as freed once nothing of it is left. Where a file next to a RAW
    came from is in `Media.beside`. For older photos only the one file with its name, ending and exact contents counts.
    Nothing can be deleted while a photo that's chosen for the album has no confirmed copy in Google, unless it counts as already
    there. A file whose photo was added after the last finish stays until the next finish and upload are confirmed.
@@ -95,6 +95,8 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
 7. Undo must keep any file that was edited after the app made it, and a copy whose original isn't there or isn't what was imported anymore: it may be the last good one.
+   An original only counts as good unread if it looks exactly as when the copy was made (`was` in the log). A copy that stays although its photo isn't chosen goes to
+   `Kept copies`, which is never uploaded, archived or imported. It goes once the original is good again, or was just read on the drive that has it.
 8. Each trip is reviewed in one of two ways. Only `choices.py` and `decision()` in `frontend/lib/media.ts` know which.
    - Everyone reviews everything (the default): the owner's vote decides. Other people's votes are advice.
    - Split deck: the first No, Album or Share for a photo stands, whoever made it. A later one never replaces it unless it
@@ -392,7 +394,10 @@ Use throwaway data while developing, never the real library:
 - A file can be locked in Finder. `files.not_moved` says so, and the rest goes on.
 - An import that offers photos only a drive has doesn't count them as copies: it says `on_drive`. Then the Finish page offers to take them from there, which is an import with
   `away`, and brings back only the very same contents. What a phone sends is always kept, so that photo is back.
-- An edited photo of Album that can't be brought back stays in `Away` until the owner goes on without it. One the app made is forgotten, because finishing makes it again.
+- An edited photo of Album that can't be brought back stays in `Away` until the owner goes on without it. One the app made is forgotten, because finishing makes it again
+  (`away.made_again`). Once nothing else is needed from a drive, the trip isn't finished anymore (`let_go`), or an upload would take those photos out of Google's album.
+- Notes on edits next to two photos with one name can be about either. The drive gets them, and they stay on the Mac too (`Wish.unsure`).
+- A Live Photo and its clip go to `Rejects` and to the Trash as one, or not at all. Finishing brings home what an undo had to leave in `Rejects`.
 - `mac.VOLUMES` and `mac.IMAGES` let tests use disk images. Only a test can set them: no setting, address or environment variable does.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
   other task is waiting. It only reads previews: cutting small faces from the originals instead barely helped (86% of pairs against 84%).
