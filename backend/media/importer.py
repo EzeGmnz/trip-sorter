@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from django.conf import settings
 
-from . import choices, files, formats, helper, pairs, stop, system, titles
+from . import choices, files, formats, helper, linked, pairs, stop, system, titles
 from .auth import UserError
 from .inuse import InUse
 from .models import Job, Media, Source
@@ -53,10 +53,7 @@ def still(path, size, mtime):
 def made_here(folder):
     """Whether it's in a folder that finishing a trip fills and empties, also through a link. Originals are fine: nothing that's used is ever moved out of those."""
     p = Path(folder).resolve()
-    for top in (settings.PHOTO_TRIPS.resolve(), settings.VIDEO_TRIPS.resolve()):
-        if p.is_relative_to(top) and {files.same(part) for part in p.relative_to(top).parts[1:2]} & {files.same(name) for name in OURS}:
-            return True
-    return False
+    return any(files.same(up.name) in map(files.same, OURS) and any(linked.one_folder(up.parent.parent, top) for top in (settings.PHOTO_TRIPS, settings.VIDEO_TRIPS)) for up in (p, *p.parents))
 
 
 class Item:
