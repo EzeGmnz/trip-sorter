@@ -62,9 +62,11 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 3. Only `space.py` removes a user's files. On the Mac it can only move rejected imports to the Trash, and only
    those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
    So it's one photo at a time, with the choice asked again inside the transaction that votes wait for, and only if each file is still the one the app put
-   there. It's written down first, and `space.recover` settles what an interruption left.
+   there. It's written down first, and `space.recover` settles what an interruption left. What arrived in the Trash is compared as well. If it's another file, or
+   one of a photo's files can't go, all of them come back.
    A linked photo is often the only original, so for `space.trash_linked` all of this has to be true as well. Never widen it:
-   - It was there when the trip was finished and wasn't kept, it's rejected now, and the owner saw it in the list of originals and said yes to that list.
+   - It was there when the trip was finished and wasn't kept, it's rejected now, and the owner said yes to a signed list of exactly these files with these
+     contents, with every folder that loses one. If anything about a photo is different when it goes, all of it stays.
    - It's a real file on the Mac's own startup disk (`system.on_own_disk`). Not another disk, a card, a disk image, a network, anything behind a link, a folder
      of the app, or inside a package like a Photos library. What can't be told counts as no, and on Linux it's always no. `linked.refusal` asks all of it.
    - No other photo uses it, and no other trip uses it or is linked to a folder it's in.
@@ -73,12 +75,13 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.
    What belongs to a RAW there, its JPEG and sidecar, goes with it under the same checks, each against its own copy on the Mac. A photo goes whole or not at
-   all: if one of its files isn't the same, all stay. They go before the RAW, and it's only noted as freed once nothing of it is left. Where a file next to a RAW
+   all, over all its cards (`survey`): if one of its files isn't the same, or is on a card that isn't connected, all stay. They go before the RAW, and it's only noted as freed once nothing of it is left. Where a file next to a RAW
    came from is in `Media.beside`. For older photos only the one file with its name, ending and exact contents counts.
    Nothing can be deleted while a photo that's chosen for the album has no confirmed copy in Google, unless it counts as already
    there. A file whose photo was added after the last finish stays until the next finish and upload are confirmed.
    The Mac's copy has to be there now, as a real file of its own (`files.own`) and not a link. So what went to the Trash stays on the camera.
-   Compare and delete each file in one go: on a card while the file and its folder are held open, on a USB camera in the session that handed it over.
+   Compare and delete each file in one go: on a card while the file is held open, after giving it a hidden name, because a name can get another file at any
+   moment. On a USB camera in the session that handed it over. What an interruption leaves hidden gets its name back in `recover_card`.
    A video only counts as in Google once Google says it's ready.
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
