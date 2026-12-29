@@ -361,7 +361,7 @@
 .detail header {
   display: flex;
   align-items: center;
-  padding: 8px 12px;
+  padding: 8px 8px;
 }
 
 .detail header button:focus-visible {
