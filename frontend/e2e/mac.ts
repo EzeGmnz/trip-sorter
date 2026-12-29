@@ -675,7 +675,7 @@ export { expect } from "@playwright/test";
 
 export const card = (page: Page) => page.getByTestId("card");
 
-type Touch = (type: "touchStart" | "touchMove" | "touchEnd", points: [number, number][]) => Promise<unknown>;
+type Touch = (type: "touchStart" | "touchMove" | "touchEnd", points: [number, number][], at?: number) => Promise<unknown>;
 
 /**
  * Fingers on the screen. Chrome gets real touches. Playwright can't send those to WebKit,
@@ -684,24 +684,25 @@ type Touch = (type: "touchStart" | "touchMove" | "touchEnd", points: [number, nu
 export async function touches(page: Page): Promise<Touch> {
   if (page.context().browser()?.browserType().name() === "chromium") {
     const session = await page.context().newCDPSession(page);
-    return (type, points) => session.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    return (type, points, at) => session.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })), timestamp: at && at / 1000 });
   }
   await page.evaluate(() => {
     Element.prototype.setPointerCapture = () => {};
   });
   let before: [number, number][] = [];
-  return async (type, points) => {
+  return async (type, points, at) => {
     await page.evaluate(
-      ({ before, points }) => {
+      ({ before, points, at }) => {
         const target = document.querySelector("[data-testid=card]") ?? document.body;
-        const send = (name: string, [x, y]: number[], id: number) =>
-          (document.elementFromPoint(x, y)?.closest("[data-testid=card]") ?? target).dispatchEvent(
-            new PointerEvent(name, { bubbles: true, cancelable: true, pointerId: id + 10, pointerType: "touch", isPrimary: id === 0, button: name === "pointermove" ? -1 : 0, clientX: x, clientY: y }),
-          );
+        const send = (name: string, [x, y]: number[], id: number) => {
+          const event = new PointerEvent(name, { bubbles: true, cancelable: true, pointerId: id + 10, pointerType: "touch", isPrimary: id === 0, button: name === "pointermove" ? -1 : 0, clientX: x, clientY: y });
+          if (at) Object.defineProperty(event, "timeStamp", { value: at - performance.timeOrigin });
+          (document.elementFromPoint(x, y)?.closest("[data-testid=card]") ?? target).dispatchEvent(event);
+        };
         points.forEach((p, id) => send(before[id] ? "pointermove" : "pointerdown", p, id));
         before.forEach((p, id) => points[id] || send("pointerup", p, id));
       },
-      { before, points },
+      { before, points, at },
     );
     before = points;
   };
