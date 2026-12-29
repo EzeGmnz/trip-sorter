@@ -280,7 +280,7 @@ function Unseen({ trip, n, split }: { trip: number; n: number; split: boolean })
   return (
     <Message>
       <p>
-        {split ? `Someone else rejected ${count(n, "photo")} you haven't looked at.` : `Someone else kept ${count(n, "photo")} you said no to.`} {n === 1 ? "It" : "They"} can&apos;t go to the Trash until you look and say no too.
+        {split ? `${count(n, "reject was", "rejects were")} decided or kept by someone else.` : `Someone else kept ${count(n, "photo")} you said no to.`} {n === 1 ? "It" : "They"} can&apos;t go to the Trash until you look and say no too.
       </p>
       <div className="actions">
         <ButtonLink href={reviewLink(trip, "sort", split ? "theirno" : "theypicked")}>Review {n === 1 ? "it" : "them"}</ButtonLink>

@@ -17,7 +17,7 @@ from . import parts as splitting
 from . import space as storage
 from . import sources as kinds
 from .auth import UserError, api
-from .models import Face, Job, Media, Person, Source, Trip, Vote
+from .models import Face, Job, Media, Person, Rescue, Source, Trip, Vote
 
 
 logger = logging.getLogger(__name__)
@@ -221,11 +221,14 @@ def list_json(trip, person, media):
     made, items = finishing.made_from(trip) if owner else None, []
     media = media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED)
     known, inside, parts = choices.shown(person, media), faces.named(trip), splitting.named(trip)
+    # Only the owner has to look at those again.
+    rescued = set(Rescue.objects.filter(media__trip=trip).values_list("media", flat=True)) if owner else ()
     for m in media.select_related("clip", "lut").defer("fingerprint", "clip__fingerprint"):
         if m.id not in known:
             continue
         items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
                       "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.",
+                      "rescued": m.id in rescued,
                       # A photo in Rejects gives away the owner's No, so it says so only where that shows too.
                       "state": m.state if owner or trip.mode == Trip.SPLIT or known[m.id]["votes"] else Media.ACTIVE,
                       "place": m.latitude is not None, "source": m.source_id, "part": m.part_id if m.part_id in parts else None, "who": inside.get(m.id, []), **known[m.id],

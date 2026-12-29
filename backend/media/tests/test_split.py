@@ -2,7 +2,7 @@ from pathlib import Path
 from unittest import mock
 
 from media import analysis, choices, deal, files, finish, space
-from media.models import Decision, Group, Media, Person, Trip, Vote
+from media.models import Decision, Group, Media, Person, Rescue, Trip, Vote
 
 from .base import SorterTest, quiet
 from .test_space import fake_trash
@@ -372,6 +372,68 @@ class SplitTest(SorterTest):
         self.assertEqual(self.trash(), 0)
         self.send(self.owner, b, "reject")
         self.assertEqual(self.trash(), 1)
+
+    def test_a_rescue_lasts_until_someone_says_no_again(self):
+        """Not being sure, taking it back, a third person's No and changing how the trip is reviewed don't end it."""
+        a, b, *_ = self.ids
+        third = Person.objects.create(name="Third")
+
+        def unsure():
+            self.change(self.friend, b, "maybe")
+
+        def undone():
+            self.undo(self.friend, b, Decision.objects.get(media=b).earlier[-1][2], None)
+
+        def third_says_no():
+            self.change(third, b, "reject")
+
+        def late_no():
+            self.assertTrue(self.swipe(self.owner, b, "reject")["kept"])
+        self.split()
+        self.swipe(self.owner, a, "album")
+        for then in (unsure, undone, third_says_no, late_no):
+            for mode in (Trip.SPLIT, Trip.EVERYONE):
+                with self.subTest(then=then.__name__, mode=mode):
+                    choices.switch(self.trip, Trip.SPLIT)
+                    Decision.objects.filter(media=b).delete()
+                    self.swipe(self.owner, b, "reject")
+                    self.put_in_rejects()
+                    self.assertEqual(space.rejects(self.trip).count(), 1)
+                    self.change(self.friend, b, "album")
+                    then()
+                    choices.switch(self.trip, mode)
+                    self.assertEqual((space.rejects(self.trip).count(), self.trash()), (0, 0))
+                    self.assertTrue(self.listed(self.owner)[b]["rescued"])
+                    self.assertFalse(self.listed(self.friend)[b]["rescued"])
+                    # The owner looks at it again.
+                    known = Decision.objects.filter(media=b).first()
+                    self.send(self.owner, b, "reject", seen=[known.tag] if known else [])
+                    self.assertFalse(self.listed(self.owner)[b]["rescued"])
+                    self.assertEqual(space.rejects(self.trip).count(), 1)
+
+    def test_whoever_rescued_it_can_say_no_too(self):
+        a, b, *_ = self.ids
+        self.split()
+        self.swipe(self.owner, a, "album")
+        self.swipe(self.owner, b, "reject")
+        self.change(self.friend, b, "share")
+        self.change(self.friend, b, "maybe")
+        self.put_in_rejects()
+        self.assertEqual(self.trash(), 0)
+        self.swipe(self.friend, b, "reject")
+        self.put_in_rejects()
+        self.assertEqual(self.trash(), 1)
+
+    def test_rescues_from_before_are_found_when_updating(self):
+        from importlib import import_module
+
+        from django.apps import apps
+        me, them, at = self.owner.id, self.friend.id, "2026-05-01T10:00:00"
+        for media, steps in zip(self.ids, ([[me, "reject"], [them, "album"], [them, ""]], [[them, "album"], [me, "reject"]], [[me, "reject"], [them, "share"]], [[me, "album"], [them, "reject"]])):
+            steps = [[*s, f"t{n}", at] for n, s in enumerate(steps)]
+            Decision.objects.create(media_id=media, person_id=steps[-1][0], choice=steps[-1][1], tag=steps[-1][2], decided_at=at, earlier=steps[:-1])
+        import_module("media.migrations.0011_rescue").remember(apps, None)
+        self.assertEqual(sorted(Rescue.objects.values_list("media", "person")), [(self.ids[0], them), (self.ids[2], them)])
 
     def test_one_that_is_rescued_while_the_trash_fills_stays(self):
         a, b, c, d = self.ids

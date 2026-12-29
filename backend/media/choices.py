@@ -8,7 +8,7 @@ from django.db import transaction
 from django.db.models import Count, F, Q
 
 from .auth import UserError
-from .models import Decision, Media, Person, Trip, Vote
+from .models import Decision, Media, Person, Rescue, Trip, Vote
 
 KEPT = (Vote.SHARE, Vote.ALBUM)
 FIRM = (*KEPT, Vote.REJECT)
@@ -26,14 +26,13 @@ def decided(trip):
 
 def confirmed_rejects(trip):
     """Photos that were decided against and that the owner said no to as well. Only these may ever go to the Trash."""
-    no = Vote.objects.filter(media__trip=trip, person__role=Person.OWNER, choice=Vote.REJECT)
-    if trip.mode == Trip.SPLIT:
-        return no.filter(media__decision__choice=Vote.REJECT).values("media")
-    # One that somebody rescued from a split deck stays safe until the owner looks at it again.
-    return no.exclude(media__in=rescued(trip).values("media")).values("media")
+    # One that somebody rescued from a split deck stays safe until the owner looks at it again, whatever was decided since.
+    no = Vote.objects.filter(media__trip=trip, person__role=Person.OWNER, choice=Vote.REJECT, media__rescue=None)
+    return (no.filter(media__decision__choice=Vote.REJECT) if trip.mode == Trip.SPLIT else no).values("media")
 
 
-def rescued(trip):
+def kept_by_others(trip):
+    """What someone else's choice to keep it still decides, or would in a split deck."""
     return Decision.objects.filter(media__trip=trip, choice__in=KEPT).exclude(person__role=Person.OWNER)
 
 
@@ -115,6 +114,7 @@ def save(person, wanted):
             raise UserError("This trip is a split deck, where the first choice stands. Assistants can't choose in it.")
         before = {d.media_id: steps_of(d) for d in Decision.objects.filter(media__in=shared)}
         votes, decisions, open_ = {}, [], []
+        owner = Person.objects.filter(role=Person.OWNER).values_list("id", flat=True).first()
         for i, trip_id, mode in found:
             change = wanted[i]
             touched.setdefault(trip_id, []).append(i)
@@ -132,10 +132,13 @@ def save(person, wanted):
         Decision.objects.filter(media__in=open_).delete()
         Decision.objects.bulk_create(decisions, update_conflicts=True, unique_fields=["media"], update_fields=["person", "choice", "tag", "decided_at", "earlier"])
         write_votes(person, votes)
-        # Once the owner looks again and says no, or whoever rescued it does, a rescue from a split deck no longer protects it.
-        again = [i for i, c in votes.items() if i not in shared and c == Vote.REJECT and not wanted[i].undo]
-        rescues = Decision.objects.filter(media__in=again)
-        (rescues if person.role == Person.OWNER else rescues.filter(person=person)).delete()
+        rescues = [Rescue(media_id=d.media_id, person_id=d.person_id) for d in decisions if d.choice in KEPT and d.person_id != owner]
+        Rescue.objects.bulk_create(rescues, update_conflicts=True, unique_fields=["media"], update_fields=["person"])
+        # Once the owner looks again and says no, or whoever rescued it does, that no longer protects it. A No that came too late in a split deck was
+        # said without knowing, and an undo says nothing new.
+        again = [i for i, c in votes.items() if c == Vote.REJECT and i not in kept and not wanted[i].undo]
+        for ended in (Rescue.objects.filter(media__in=again), Decision.objects.filter(media__in=[i for i in again if i not in shared])):
+            (ended if person.role == Person.OWNER else ended.filter(person=person)).delete()
         for trip_id, ids in touched.items():
             touch(trip_id, ids)
     return kept
@@ -197,7 +200,7 @@ def split_plan(trip):
             others.setdefault(media_id, (person_id, choice))
     plan = {**others, **owners}
     # A photo somebody rescued in an earlier split deck stays rescued until the owner looks at it again.
-    plan.update((d.media_id, (d.person_id, d.choice)) for d in rescued(trip) if plan.get(d.media_id, (0, ""))[1] == Vote.REJECT)
+    plan.update((d.media_id, (d.person_id, d.choice)) for d in kept_by_others(trip) if plan.get(d.media_id, (0, ""))[1] == Vote.REJECT)
     return {i: (p, c) for i, (p, c) in plan.items() if c in FIRM}
 
 

@@ -175,6 +175,13 @@ class Decision(models.Model):
     earlier = models.JSONField(default=list)
 
 
+class Rescue(models.Model):
+    """That someone other than the owner kept this photo in a split deck. It outlives the decision, and keeps the photo out of the Trash until the
+    owner or that person says no again. Only `choices.py` makes and ends them."""
+    media = models.OneToOneField(Media, models.CASCADE, related_name="rescue")
+    person = models.ForeignKey(Person, models.CASCADE, related_name="rescues")
+
+
 class Upload(models.Model):
     """A file from the Album folder that Google Photos confirmed receiving."""
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="uploads")

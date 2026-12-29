@@ -45,6 +45,8 @@ export type Item = {
   decided?: Decided | null;
   /** In a split deck only: two people weren't sure, so it waits for the owner. */
   stuck?: boolean;
+  /** Someone else kept it in a split deck, so it can't go to the Trash until the owner says no again. Only the owner knows. */
+  rescued?: boolean;
   /** The rotation, as cameras number it. */
   o: number;
   /** A Live Photo, so one of its frames can stand for it. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyFilter, describeFilter, EVERYTHING, facetCounts, filterParts, filterQuery, FLAGS, isNarrowed, parseFilter, similarGroups, TO_SORT, type Filter, inReview, type ReviewFlag } from "@/lib/filter";
 import type { Item } from "@/lib/api";
+import { differs, withChange } from "@/lib/media";
 import { make } from "./make";
 
 const items = [
@@ -201,4 +202,14 @@ it("filters by part, or by being in none", () => {
   expect(filterQuery({ ...EVERYTHING, part: [3, 0] }, EVERYTHING)).toBe("part=3,0");
   expect(parseFilter("part=0,3,x", EVERYTHING).part).toEqual([0, 3]);
   expect(describeFilter({ ...EVERYTHING, blurry: true, part: [3, 0] }, [], [], [{ id: 3, name: "Sintra" }])).toBe("May be blurry, Sintra, Not in a part");
+});
+
+it("lists what someone kept before, until the owner says no again", () => {
+  const viewer = { me: 1, similar: new Set<number>() };
+  const [unsure, split] = [make(1, { votes: { 1: "reject", 2: "maybe" }, rescued: true }), make(2, { votes: { 1: "reject" }, rescued: true, decided: { choice: "reject", by: 1, tag: "t" } })];
+  const shown = (item: Item, flag: ReviewFlag) => applyFilter([item], { ...EVERYTHING, [flag]: true }, viewer).length;
+  expect([shown(unsure, "theypicked"), shown(split, "theirno")]).toEqual([1, 1]);
+  const again = [unsure, split].map((item) => withChange(item, 1, { choice: "reject", seen: ["t"] }, true));
+  expect([shown(again[0], "theypicked"), shown(again[1], "theirno"), differs(unsure, 1, "reject"), differs(again[0], 1, "reject")]).toEqual([0, 0, true, false]);
+  expect(withChange(unsure, 1, { choice: "reject", undo: true }, true).rescued).toBe(true);
 });
