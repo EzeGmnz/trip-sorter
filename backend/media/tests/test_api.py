@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -7,10 +8,13 @@ from unittest import mock
 
 from django.conf import settings
 from django.test import SimpleTestCase
+from waitress.adjustments import Adjustments
+from waitress.parser import HTTPRequestParser
 
 from media import auth, choices, files, finish, space
 from media.auth import UserError
 from media.models import Device, Group, Media, PairCode, Person, Trip, Vote
+from media.sources.phone import PIECE
 
 from .base import SorterTest, quiet
 
@@ -170,6 +174,17 @@ class ApiTest(SorterTest):
         self.sign_in()
         self.post(f"/api/people/{self.friend.id}", method="delete")
         self.assertEqual([self.post("/api/pair", {"code": c}).status_code for c in (theirs, mine)], [400, 200])
+
+    def test_a_request_far_larger_than_a_piece_of_a_file_isnt_taken_in(self):
+        """Anyone on the Wi-Fi can send one, and it would wait on the disk before the app even looks who it's from."""
+        starts = [p for p in (settings.BASE_DIR.parent / "start.command", settings.BASE_DIR / "Dockerfile") if p.exists()]
+        for p in starts:
+            most = re.search(r"waitress-serve.*--max-request-body-size=(\d+)", p.read_text())
+            limits = Adjustments(**({"max_request_body_size": most[1]} if most else {}))
+            for size, fine in ((PIECE, True), (10 * PIECE, False)):
+                asked = HTTPRequestParser(limits)
+                asked.received(f"PUT /api/trips/1/send/x HTTP/1.1\r\nHost: localhost\r\nContent-Length: {size}\r\n\r\n".encode())
+                self.assertEqual(asked.error is None, fine, (p.name, size))
 
     def test_many_votes_at_once(self):
         a, b, c = self.ids

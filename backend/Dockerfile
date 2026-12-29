@@ -17,4 +17,4 @@ ENV PATH=/app/backend/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE
     SORTER_DATA=/data SORTER_WORKSPACE=/trips SORTER_INBOX=/inbox SORTER_FACE_FINDER=/opt/face-finder.onnx
 USER sorter
 EXPOSE 8000
-CMD ["sh", "-c", "python manage.py migrate -v 0 && exec waitress-serve --listen=0.0.0.0:8000 --threads=12 config.wsgi:application"]
+CMD ["sh", "-c", "python manage.py migrate -v 0 && exec waitress-serve --listen=0.0.0.0:8000 --threads=12 --max-request-body-size=5000000 config.wsgi:application"]

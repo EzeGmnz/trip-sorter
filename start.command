@@ -32,7 +32,7 @@ cd ..
 set +e
 
 trap 'trap - EXIT INT TERM HUP; kill 0' EXIT INT TERM HUP
-(cd backend && exec uv run --frozen waitress-serve --listen=127.0.0.1:8000 --threads=12 config.wsgi:application) &
+(cd backend && exec uv run --frozen waitress-serve --listen=127.0.0.1:8000 --threads=12 --max-request-body-size=5000000 config.wsgi:application) &
 (cd backend && exec uv run --frozen python manage.py worker) &
 (cd frontend && exec npx next start -H 0.0.0.0 -p 3000) &
 caffeinate -i -w $$ &
