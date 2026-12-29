@@ -30,13 +30,6 @@ export function SpotPicker({ trip, place, onClose, onPick }: { trip: number; pla
   const [name, setName] = useState(place.name);
   const [towns, setTowns] = useState<Town[]>();
   const [view, setView] = useState<View>();
-  const [ready, setReady] = useState<ReadonlySet<string>>(new Set());
-  const [missing, setMissing] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const { w, h } = useSize(ref);
-  const drag = useRef<[number, number] | null>(null);
-  const shown = view && w ? squaresOf(view, w, h) : [];
-  const wanted = JSON.stringify(shown.map((s) => s.at));
 
   const search = () =>
     run(async () => {
@@ -44,36 +37,6 @@ export function SpotPicker({ trip, place, onClose, onPick }: { trip: number; pla
       setTowns(towns);
       if (towns[0]) setView({ x: towns[0].at[0], y: towns[0].at[1], z: 9 });
     });
-
-  // Waits until the map stays still, so moving across it doesn't ask for everything on the way.
-  useEffect(() => {
-    const squares = (JSON.parse(wanted) as [number, number, number][]).filter((s) => !ready.has(s.join("/")));
-    if (!squares.length) return;
-    let current = true;
-    const timer = setTimeout(() => {
-      api(`trips/${trip}/journey`, { action: "squares", squares }, { timeout: 120000 }).then(
-        () => {
-          if (!current) return;
-          setMissing(false);
-          setReady((r) => new Set([...r, ...squares.map((s) => s.join("/"))]));
-        },
-        () => current && setMissing(true),
-      );
-    }, 300);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [trip, wanted, ready]);
-
-  const move = (e: PointerEvent) => {
-    if (!drag.current || !view) return;
-    const [x, y] = [e.clientX - drag.current[0], e.clientY - drag.current[1]];
-    drag.current = [e.clientX, e.clientY];
-    const all = SQUARE * 2 ** view.z;
-    setView(held({ ...view, x: view.x - x / all, y: view.y - y / all }));
-  };
-  const zoom = (by: number) => setView((v) => v && held({ ...v, z: v.z + by }));
 
   return (
     <Dialog title={`Where was ${place.name}?`} onClose={onClose}>
@@ -102,8 +65,61 @@ export function SpotPicker({ trip, place, onClose, onPick }: { trip: number; pla
           ))}
         </ul>
       )}
-      {view && (
-        <>
+      {view && <PinMap trip={trip} view={view} onMove={setView} />}
+      <div className="dialog-actions">
+        <Button type="button" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="button" kind="primary" disabled={!view} onClick={() => view && onPick([view.x, view.y])}>
+          Put it here
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** A map that moves under a pin. The Mac fetches what shows, in areas of at least 15 km. */
+function PinMap({ trip, view, onMove }: { trip: number; view: View; onMove: (view: View) => void }) {
+  const [ready, setReady] = useState<ReadonlySet<string>>(new Set());
+  const [missing, setMissing] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const { w, h } = useSize(ref);
+  const drag = useRef<[number, number] | null>(null);
+  const shown = w ? squaresOf(view, w, h) : [];
+  const wanted = JSON.stringify(shown.map((s) => s.at));
+
+  // Waits until the map stays still, so moving across it doesn't ask for everything on the way.
+  useEffect(() => {
+    const squares = (JSON.parse(wanted) as [number, number, number][]).filter((s) => !ready.has(s.join("/")));
+    if (!squares.length) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      api(`trips/${trip}/journey`, { action: "squares", squares }, { timeout: 120000 }).then(
+        () => {
+          if (!current) return;
+          setMissing(false);
+          setReady((r) => new Set([...r, ...squares.map((s) => s.join("/"))]));
+        },
+        () => current && setMissing(true),
+      );
+    }, 300);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [trip, wanted, ready]);
+
+  const move = (e: PointerEvent) => {
+    if (!drag.current) return;
+    const [x, y] = [e.clientX - drag.current[0], e.clientY - drag.current[1]];
+    drag.current = [e.clientX, e.clientY];
+    const all = SQUARE * 2 ** view.z;
+    onMove(held({ ...view, x: view.x - x / all, y: view.y - y / all }));
+  };
+  const zoom = (by: number) => onMove(held({ ...view, z: view.z + by }));
+
+  return (
+    <>
           <div
             ref={ref}
             className={styles.map}
@@ -122,7 +138,7 @@ export function SpotPicker({ trip, place, onClose, onPick }: { trip: number; pla
               const [x, y] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0];
               if (!x && !y) return;
               e.preventDefault();
-              setView(held({ ...view, x: view.x + x * step, y: view.y + y * step }));
+              onMove(held({ ...view, x: view.x + x * step, y: view.y + y * step }));
             }}
           >
             {shown.map((s) => ready.has(s.at.join("/")) && (
@@ -144,15 +160,5 @@ export function SpotPicker({ trip, place, onClose, onPick }: { trip: number; pla
             </IconButton>
           </div>
         </>
-      )}
-      <div className="dialog-actions">
-        <Button type="button" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button type="button" kind="primary" disabled={!view} onClick={() => view && onPick([view.x, view.y])}>
-          Put it here
-        </Button>
-      </div>
-    </Dialog>
   );
 }

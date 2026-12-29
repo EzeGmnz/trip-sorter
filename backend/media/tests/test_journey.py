@@ -298,10 +298,10 @@ class LandTest(JourneyTest):
         zig = lambda n: (n << 1) ^ (n >> 31)
         shape = b"".join(map(varint, [9, 0, 0, 26, zig(2048), 0, 0, zig(4096), zig(-2048), 0, 15]))
         point = b"".join(map(varint, [9, zig(1024), zig(1024)]))
-        def layer(name, kind, geometry, **said):
+        def layer(called, form, geometry, **said):
             keys, values = list(said), list(said.values())
             tags = b"".join(varint(n) for k in range(len(keys)) for n in (k, k))
-            return field(3, field(1, name.encode()) + field(2, field(2, tags) + field(3, kind) + field(4, geometry)) + b"".join(field(3, k.encode()) for k in keys) + b"".join(field(4, field(1, v.encode())) for v in values) + field(5, 4096))
+            return field(3, field(1, called.encode()) + field(2, field(2, tags) + field(3, form) + field(4, geometry)) + b"".join(field(3, k.encode()) for k in keys) + b"".join(field(4, field(1, v.encode())) for v in values) + field(5, 4096))
         land.save(land.path("map", (3, 4, 3)), gzip.compress(layer("earth", 3, shape, kind="earth") + layer("places", 1, point, kind="locality", name="Town")))
         out = io.BytesIO()
         Image.new("RGB", (256, 256), (128, 50, 0)).save(out, "PNG")
@@ -379,6 +379,7 @@ class MakeTest(JourneyTest):
         first = self.made_page()
         old = first.read_text()
         story.change(self.trip, {"near": story.EXACT})
+        self.with_land()
         with mock.patch.object(make.os, "replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.made_page()
         self.assertEqual(first.read_text(), old)

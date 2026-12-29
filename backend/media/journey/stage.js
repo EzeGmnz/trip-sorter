@@ -323,13 +323,13 @@ const scene = () => camera(moment(t), size.w, size.h), now = () => (own ? (back 
 const ICON = { play: '<svg viewBox="0 0 24 24"><path d="M7 4.500v15l12.500-7.500z"/></svg>', pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4.500v14H6zM13.500 5H18v14h-4.500z"/></svg>' };
 const many = (n) => `${n.toLocaleString('en')} ${n === 1 ? 'photo' : 'photos'}`;
 const made = (tag, text = '', more = {}) => Object.assign(document.createElement(tag), { textContent: text, ...more });
-$('stops').append(...STOPS.map((s, i) => { const li = made('li'), b = made('button'); b.dataset.i = i; b.append(made('img', '', { src: srcOf(s.pages[0][0]) ?? '', alt: '', loading: 'lazy' }), made('b', s.name), made('span', [s.when, many(s.count)].filter(Boolean).join(', '))); li.append(b); return li; }));
+$('stops').append(...STOPS.map((s, i) => { const li = made('li'), b = made('button'); b.dataset.i = i; b.append(made('img', '', { src: srcOf(s.pages[0][0]) ?? '', alt: '', loading: 'lazy' }), made('b', s.name), made('span', [s.when.replace(/^(\w{3})\w*day /, '$1 '), many(s.count)].filter(Boolean).join(', '))); li.append(b); return li; }));
 function about() {
   const m = moment(t), s = STOPS[m.i], key = [view, m.is, m.i, playing].join();
   $('seek').value = Math.round((t / T) * 1000);
   if (key === says) return; says = key;
   $('play').innerHTML = ICON[playing ? 'pause' : 'play']; $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
-  const how = BY[s?.how], [name, more] = view === 'video' ? ['The same journey as a video', FILM?.about ?? ''] : view === 'heat' ? ['The warmest places', 'Press one to see its photos'] : m.is === 'start' ? [STOPS.length > 1 ? `${STOPS.length} places` : STOPS[0].name, DATES] : m.is === 'end' ? ['The whole trip', COUNT]
+  const how = BY[s?.how], [name, more] = view === 'video' ? ['As a video', FILM?.about ?? ''] : view === 'heat' ? ['The warmest places', 'Press one to see its photos'] : m.is === 'start' ? [STOPS.length > 1 ? `${STOPS.length} places` : STOPS[0].name, DATES] : m.is === 'end' ? ['The whole trip', COUNT]
     : m.is === 'go' ? [`To ${s.name}`, how ? how[0].toUpperCase() + how.slice(1) : s.when] : [s.name, [s.when, many(s.count)].filter(Boolean).join(', ')];
   $('place').textContent = name; $('about').textContent = more; $('seek').setAttribute('aria-valuetext', name);
   document.querySelectorAll('#stops button').forEach((b, i) => { const on = view === 'journey' && i === m.i && m.is !== 'end'; if (on === b.hasAttribute('aria-current')) return; b.toggleAttribute('aria-current', on); if (on) { const box = innerWidth < 900 ? $('stops') : document.querySelector('aside'), to = { behavior: still ? 'auto' : 'smooth' }; if (innerWidth < 900) box.scrollTo({ left: b.offsetLeft - box.offsetLeft - 16, ...to }); else if (b.offsetTop < box.scrollTop || b.offsetTop + b.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTo({ top: b.offsetTop - box.clientHeight / 2, ...to }); } });
