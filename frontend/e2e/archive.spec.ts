@@ -5,6 +5,7 @@ const drive = (changes: Partial<ArchiveDrive> = {}): ArchiveDrive => ({ id: "A",
 
 test.beforeEach(({ mac }) => {
   mac.trip.finished = true;
+  mac.division.made = "";
   mac.change(1, { votes: { 1: "album" }, made: ["album", 1, null, ""] });
 });
 
@@ -122,4 +123,9 @@ test("a check from before never leads to the Trash, and an archive of only the a
   await page.getByText("Free up this Mac").click();
   await expect(page.getByRole("button", { name: "Check what can go" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Move to the Trash" })).toHaveCount(0);
+  // Something changed, so the drive doesn't have the trip as it is now.
+  mac.change(1, { o: 6 });
+  await page.reload();
+  await expect(page.getByText("finish again first if the changes have to be on the drive too")).toBeVisible();
+  await expect(page.getByText("Free up this Mac")).toHaveCount(0);
 });
