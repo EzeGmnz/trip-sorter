@@ -29,7 +29,7 @@ export function ReviewLists({ trip, items, me, split, people }: { trip: number; 
   return (
     <section className={styles.review} aria-labelledby="review">
       <h2 id="review" className="display">
-        Review
+        Each other&apos;s choices
       </h2>
       {!shown.length && <p className="muted small">{split ? "What the other person rejects shows up here, so you can look at it too." : "Photos you've both chosen for show up here, so you can compare."}</p>}
       <ul className="list">

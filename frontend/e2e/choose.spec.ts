@@ -22,6 +22,8 @@ test("duplicates: keep the best, reject the rest", async ({ page, mac, isMobile 
   await page.keyboard.press("1");
   await page.keyboard.press("Enter");
   await expect(page.getByText("Nothing left to choose")).toBeVisible();
+  // It leads on instead of back.
+  await expect(page.getByRole("link", { name: "Keep sorting 1 left" })).toHaveAttribute("href", "/trips/1/sort");
   expect(mac.sent("trips/1/groups/6")).toEqual([{ keep: [5], choice: "album" }]);
   await page.getByRole("button", { name: "All", exact: true }).click();
   await expect(page.getByText("1 of 2")).toBeVisible();

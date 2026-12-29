@@ -2,7 +2,7 @@ import { card, expect, test } from "./mac";
 import type { Page } from "@playwright/test";
 
 const shows = (page: Page, id: number) => expect(card(page)).toHaveAttribute("data-id", String(id));
-const review = (page: Page) => page.getByRole("region", { name: "Review" });
+const review = (page: Page) => page.getByRole("region", { name: "Each other's choices" });
 const FRIEND = 2;
 
 test("each person looks through what the other picked, and only changes their own vote", async ({ page, mac }) => {

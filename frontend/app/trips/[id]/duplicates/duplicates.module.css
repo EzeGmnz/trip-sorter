@@ -25,8 +25,11 @@
 }
 
 .top h1 {
+  overflow: hidden;
   font-size: 28px;
   line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .progress {
@@ -315,6 +318,20 @@
   min-width: 200px;
   min-height: 48px;
   white-space: nowrap;
+}
+
+/* On the smallest phones too, so the photo keeps the rest. */
+@media (max-width: 359px) and (orientation: portrait) {
+  .bottom {
+    gap: 8px 4px;
+    padding: 8px 8px 12px;
+  }
+
+  .bottom > .none,
+  .bottom > .confirm {
+    min-width: 0;
+    padding: 0 10px;
+  }
 }
 
 .result .caption {

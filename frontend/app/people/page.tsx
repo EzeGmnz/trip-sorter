@@ -68,7 +68,7 @@ export default function PeoplePage() {
             </li>
           ))}
         </ul>
-        <p className="muted small">You both sort on your own. Other people see your choice for a photo only after making theirs.</p>
+        {(data?.people.length ?? 0) > 1 && <p className="muted small">Everyone sorts on their own, and sees someone else&apos;s choice for a photo only after making theirs.</p>}
       </section>
 
       <form

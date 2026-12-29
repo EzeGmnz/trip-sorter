@@ -94,7 +94,14 @@
 }
 
 .said > :global(.save-status):not(:empty) {
-  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The filter's name makes room first. */
+.said:has(:global(.save-status):not(:empty)) > p:first-child {
+  flex-shrink: 100;
 }
 
 /* Being told that something isn't saved matters more than how many there are. */

@@ -199,12 +199,15 @@ export default function TripPage() {
               </Link>
             )}
             <nav className="list" aria-label="Trip">
-              <Row href={`${base}/duplicates`} name="Similar shots">
-                {open ? `${count(open, "set")} to choose from` : "Nothing left to choose"}
-              </Row>
-              {(!split || owner) && (
+              {/* First what there's something to do about. */}
+              {open > 0 && (
+                <Row href={`${base}/duplicates`} name="Similar shots">
+                  {count(open, "set")} to choose from
+                </Row>
+              )}
+              {unsure > 0 && (
                 <Row href={`${base}/compare`} name="Compare">
-                  {unsure ? `${number(unsure)} not sure` : split ? "Nothing nobody was sure of" : "Nothing marked not sure"}
+                  {number(unsure)} not sure
                 </Row>
               )}
               {guesses > 0 && (
@@ -244,7 +247,7 @@ export default function TripPage() {
               )}
               {owner && (
                 <Row href={`${base}/finish`} name="Finish">
-                  {!trip.finished ? "Make the folders" : trip.share_changed && !changed ? "Share was arranged again" : changed ? `${count(changed, "change")} not in the folders` : "Finished"}
+                  {!trip.finished ? "Make the folders" : trip.share_changed && !changed ? "Share was arranged again" : changed ? `${count(changed, "change")} not in the folders` : trip.album_verified ? "Album is in Google Photos" : "Folders made, album not uploaded"}
                 </Row>
               )}
             </nav>
@@ -255,7 +258,7 @@ export default function TripPage() {
             )}
           </section>
           <ReviewLists trip={id} items={readable} me={me.id} split={split} people={trip.people} />
-          <ReviewMode trip={id} mode={split ? "split" : "everyone"} reload={() => Promise.all([reload(), reloadMedia()])} />
+          {(split || trip.people.some((p) => p.id !== me.id && p.role !== "assistant")) && <ReviewMode trip={id} mode={split ? "split" : "everyone"} reload={() => Promise.all([reload(), reloadMedia()])} />}
         </div>
         <TripNav trip={id} on="Trip" />
       </main>
