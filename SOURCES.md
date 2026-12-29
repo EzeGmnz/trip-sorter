@@ -49,7 +49,7 @@ Each source says what it can do: `account` (sign in first), `link` (use files wh
 AirDrop and a cable need a Mac next to the phone. Online, the app hides them, and cameras and cards too.
 
 **Wi-Fi.** The code lets a phone add to one trip for 12 hours. It can't see photos, vote or do anything else, and nobody needs to pair.
-Files go in 4 MB pieces, each with its sum. If the screen locks or Wi-Fi drops, it waits and goes on. If the browser closes the page, the
+If the owner stops the import, the phone waits until they press Import again or a phone scans a new code. Files go in 4 MB pieces, each with its sum. If the screen locks or Wi-Fi drops, it waits and goes on. If the browser closes the page, the
 person chooses the same photos again and only what's missing is sent. A page on plain HTTP can't keep the screen on or send in the
 background ([wake lock](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API) needs HTTPS). Online, it keeps the screen on.
 
@@ -133,7 +133,7 @@ By how useful it is for the work it takes:
 5. **Google Photos Picker.** Easy to use, but it loses location and video quality, so only for photos nobody has another way.
 6. iCloud online: no.
 
-Two improvements help more than another service: a button to stop an import, since a big cloud folder can take hours and other tasks wait for it, and showing Dropbox team folders.
+Showing Dropbox team folders would help more than another service.
 
 ## Setting up Dropbox
 
@@ -153,8 +153,7 @@ Online, add `https://<address>/api/sources/dropbox/callback` too, and set `SORTE
 2. **AirDrop copies.** The trip gets its own copies, because Downloads gets emptied. Using them in place would save space, but deleting them there would lose them from the trip. Keep copying?
 3. **Who can send from a phone.** Anyone who scans the code, for 12 hours, without a name. Is that right, or only people you've paired?
 4. **The Dropbox key.** It isn't secret, so it could be part of the app and nobody would set it up again. Only worth it if other people install the app.
-5. **A stop button for imports**: shall I add it?
-6. **Safety rule 11** names Google and device tokens. I suggest adding "and cloud sign-ins". The code already treats them that way. I didn't change any rule.
+5. **Safety rule 11** names Google and device tokens. I suggest adding "and cloud sign-ins". The code already treats them that way. I didn't change any rule.
 
 ## Online
 

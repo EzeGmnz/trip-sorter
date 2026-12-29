@@ -28,6 +28,8 @@ class FakeDropbox(ThreadingHTTPServer):
         self.entries, self.calls, self.ranges, self.codes, self.refresh, self.access = {}, [], [], {}, {}, {}
         # What goes wrong next: {"files/download": [500, 429, ...]}, and after how many bytes a download is cut off.
         self.fail, self.cut, self.page = {}, [], 2
+        # After how many bytes a download goes quiet, what to tell then, and what to wait for.
+        self.hang = None
         self.ignore_ranges, self.garble, self.scopes, self.email = False, 0, None, "sam@example.com"
         self.add("/")
         threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
@@ -191,7 +193,14 @@ class Handler(BaseHTTPRequestHandler):
         if start:
             self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
         self.end_headers()
-        if fake.cut:
+        if fake.hang and len(part) > fake.hang[0]:
+            size, hanging, done = fake.hang
+            self.wfile.write(part[:size])
+            self.wfile.flush()
+            hanging.set()
+            done.wait(60)
+            self.close_connection = True
+        elif fake.cut:
             self.wfile.write(part[:fake.cut.pop(0)])
             self.wfile.flush()
             self.close_connection = True

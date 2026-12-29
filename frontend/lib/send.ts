@@ -6,7 +6,7 @@ export type Known = { have: number; state: "" | "added" | "there" | "problem"; p
 type Offer = { id: string; name: string; size: number; modified: number };
 export type Link = {
   /** Says which files there are, and hears what the Mac has of each. */
-  offer: (files: Offer[]) => Promise<{ trip: string; piece: number; files: Record<string, Known> }>;
+  offer: (files: Offer[]) => Promise<{ trip: string; piece: number; files: Record<string, Known>; /** The owner stopped the import, so nothing new is taken. */ stopped?: boolean }>;
   /** Sends one piece. Returns how much the Mac has then. */
   put: (id: string, at: number, data: Uint8Array<ArrayBuffer>, total: string) => Promise<number>;
 };
@@ -25,6 +25,7 @@ export type Progress = {
   problems: { file: string; problem: string }[];
   lost: Lost;
   /** Nothing gets through now, but it keeps trying. */ stuck: boolean;
+  /** The owner stopped the import. It goes on once they carry on with it. */ paused: boolean;
   /** It won't work again by itself, like after the link expired. */ refused: string;
   finished: boolean;
 };
@@ -33,6 +34,9 @@ const LANES = 2;
 const SLOWEST = 15000;
 const EVERY = 2000;
 const AT_ONCE = 200;
+/** The Mac answers with this while the import is stopped, and how often to ask whether it still is. */
+const STOPPED = 409;
+const PAUSED = 5000;
 
 /** A phone's connection to the Mac. It isn't signed in: the link it scanned lets it add to one trip. */
 export function connect(trip: number, invite: string): Link {
@@ -78,6 +82,7 @@ export class Sender {
   private snapshot: Progress;
   private failures = 0;
   private refused = "";
+  private paused = false;
   private lanes = 0;
   private asking = false;
   private waking: (() => void)[] = [];
@@ -128,9 +133,10 @@ export class Sender {
           if (/expired|free/.test(e.message)) this.refused = e.message;
         } else {
           row.state = "waiting";
-          this.failures++;
+          if (e instanceof ApiError && e.status === STOPPED) this.paused = true;
+          else this.failures++;
           this.tell();
-          await Promise.race([this.wait(Math.min(SLOWEST, 500 * 2 ** this.failures)), new Promise<void>((go) => this.waking.push(go))]);
+          await Promise.race([this.wait(this.paused ? PAUSED : Math.min(SLOWEST, 500 * 2 ** this.failures)), new Promise<void>((go) => this.waking.push(go))]);
         }
       }
       this.tell();
@@ -144,7 +150,10 @@ export class Sender {
     row.first ??= await sum(await read(file, 0, this.piece));
     row.offer ??= { id: await nameOf(file, this.piece, row.first), name: file.name, size: file.size, modified: file.lastModified };
     const { id } = row.offer;
-    this.learn(row, (await this.link.offer([row.offer])).files[id]);
+    const { files, stopped } = await this.link.offer([row.offer]);
+    if (stopped && !files[id]?.state) throw new ApiError(STOPPED, "");
+    this.learn(row, files[id]);
+    this.paused = !!stopped;
     this.arrived();
     if (row.state !== "sending") return;
     do {
@@ -174,7 +183,8 @@ export class Sender {
     for (let sent; (sent = this.rows.filter((r) => r.state === "sent").slice(0, AT_ONCE)).length && !this.refused;) {
       await Promise.race([this.wait(EVERY), new Promise<void>((go) => this.waking.push(go))]);
       try {
-        const { files } = await this.link.offer(sent.map((r) => r.offer!));
+        const { files, stopped } = await this.link.offer(sent.map((r) => r.offer!));
+        this.paused = !!stopped;
         for (const row of sent) {
           const known = files[row.offer!.id];
           this.learn(row, known);
@@ -206,6 +216,7 @@ export class Sender {
       problems: of("problem").map((r) => ({ file: r.file.name, problem: r.problem })),
       lost,
       stuck: this.failures > 1,
+      paused: this.paused,
       refused: this.refused,
       finished: this.rows.length > 0 && !of("waiting", "sending", "sent").length,
     };
