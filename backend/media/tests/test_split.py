@@ -380,7 +380,7 @@ class SplitTest(SorterTest):
         self.swipe(self.friend, a, "album")
         for i in (b, c, d):
             self.swipe(self.friend, i, "reject")
-        real, n = finish.os.rename, []
+        real, n = files.give_name, []
 
         def dies(x, y):
             if "Rejects" in str(y):
@@ -388,7 +388,7 @@ class SplitTest(SorterTest):
                 if len(n) == 2:
                     raise KeyboardInterrupt
             real(x, y)
-        with mock.patch("media.finish.os.rename", dies), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.files.give_name", dies), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.trip, quiet)
         finish.undo_last(self.trip)
         self.assertEqual(len(list(files.originals_dir(self.trip, "photo").iterdir())), 4)

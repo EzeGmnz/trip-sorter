@@ -133,7 +133,7 @@ def workshop(trip):
 
 def clear(trip):
     """Remove what was made for a finish and didn't get a name, also by one that was interrupted."""
-    for name in set(finishes(trip).values_list("details__making", flat=True)) - {None}:
+    for name in set(finishes(trip).values_list("details__making", flat=True)) - {None, ""}:
         shutil.rmtree(files.photo_dir(trip) / name, ignore_errors=True)
 
 
@@ -541,13 +541,15 @@ def finish(trip, progress, by=None):
                         problems.append({"file": Path(p).name, "problem": f"{names} uses this file where it is, so it wasn't moved to Rejects"})
                 else:
                     # Written down before it happens, so an interruption at any point can be undone.
-                    target = str(files.free_path(folder, Path(p).name, users.taken))
-                    entry["files"].append([p, target])
-                    entry.setdefault("looks", {})[target] = look_of(p)
-                    if p != m.path:
-                        entry.setdefault("sums", {})[target] = files.hash_file(p)
-                    action.save()
-                    os.rename(p, target)
+                    look, sha, before = look_of(p), files.hash_file(p) if p != m.path else None, list(entry["files"])
+
+                    def note(target, p=p, look=look, sha=sha, before=before, entry=entry):
+                        entry["files"] = [*before, [p, str(target)]]
+                        entry.setdefault("looks", {})[str(target)] = look
+                        if sha:
+                            entry.setdefault("sums", {})[str(target)] = sha
+                        action.save()
+                    files.give_free_name(p, folder, Path(p).name, users.taken, note)
             moved = dict(entry["files"])
             m.path, m.companions, m.state = moved.get(m.path, m.path), [moved.get(c, c) for c in m.companions], Media.REJECTED
             m.save(update_fields=["path", "companions", "state"])
@@ -629,22 +631,33 @@ def settle(trip):
         choices.touch(trip.id, [m.id])
 
 
+def hide(p, sha, hidden):
+    """Move a file out of sight if it's still what the app made. Only what's hidden may be removed, because an editor can save at any moment where people can see it."""
+    before = look_of(p)
+    if files.hash_file(p) != sha:
+        return False
+    hidden.parent.mkdir(exist_ok=True)
+    os.rename(p, hidden)
+    if before != look_of(hidden):
+        # Edited in the moment between the two. It goes straight back, next to one that was saved there since.
+        files.give_free_name(hidden, p.parent, p.name)
+        return False
+    return True
+
+
 def set_aside(c, aside, work):
     """Hide an unedited file and list it by what it's made from. False if it has to be looked at like any other."""
-    p, hidden = Path(c["path"]), work / c.get("of", "")
-    if not c.get("of") or c["of"] in aside:
+    if not c.get("of") or c["of"] in aside or not hide(Path(c["path"]), c["sha256"], work / c["of"]):
         return False
-    before = p.stat()
-    if files.hash_file(p) != c["sha256"]:
+    aside[c["of"]] = {**c, "path": str(work / c["of"])}
+    return True
+
+
+def remove_made(p, sha, work):
+    """Remove a file the app made. False if it's another one by now, which stays."""
+    if not hide(p, sha, work / "gone"):
         return False
-    work.mkdir(exist_ok=True)
-    os.rename(p, hidden)
-    after = hidden.stat()
-    if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
-        # Edited in the moment between the two. It goes straight back.
-        files.give_name(hidden, p)
-        return False
-    aside[c["of"]] = {**c, "path": str(hidden)}
+    (work / "gone").unlink()
     return True
 
 
@@ -659,19 +672,22 @@ def undo_last(trip, aside=None, work=None):
     if not action:
         return None
     kept, problems, album, moves, users = [], [], files.photo_dir(trip) / "Album", None, InUse()
-    if work:
-        action.details["making"] = work.name
-        action.save()
+    work = work or workshop(trip)
+    action.details["making"] = work.name
+    action.save()
     for entry in action.details["moves"]:
         m = Media.objects.filter(id=entry["media"]).exclude(state=Media.TRASHED).first()
         if not m:
             continue
         back = {}
         for old, new in entry["files"]:
-            at, target = whereabouts(m, entry, old, new, users), old
-            if at in (None, new) and (os.path.lexists(old) or users.others(old, m.id)):
-                # A newer photo has its old name by now.
-                target = str(files.free_path(Path(old).parent, Path(old).name, users.taken))
+            at, target, home = whereabouts(m, entry, old, new, users), old, Path(old)
+
+            def taken(path, old=old, m=m):
+                # Its old name is kept for it, unless a newer photo has that by now.
+                return os.path.lexists(path) or bool(users.others(path, m.id)) if str(path) == old else users.taken(path)
+            if at is None and taken(home):
+                target = str(files.free_path(home.parent, home.name, taken))
             if at is None:
                 if os.path.lexists(new):
                     problems.append({"file": Path(new).name, "problem": "Another file has its place in Rejects, so that one stays there. The photo that was in it isn't here anymore"})
@@ -679,12 +695,14 @@ def undo_last(trip, aside=None, work=None):
                 problems.append({"file": Path(new).name, "problem": f"{names} uses this file where it is, so it stays in Rejects"})
                 target = new
             elif at == new:
-                Path(target).parent.mkdir(parents=True, exist_ok=True)
-                if target != old:
-                    # Written down before it happens, like every move.
-                    entry.setdefault("back", {})[new] = target
-                    action.save()
-                os.rename(new, target)
+                home.parent.mkdir(parents=True, exist_ok=True)
+
+                def note(path, old=old, new=new, entry=entry):
+                    if str(path) != old:
+                        # Written down before it happens, like every move.
+                        entry.setdefault("back", {})[new] = str(path)
+                        action.save()
+                target = str(files.give_free_name(new, home.parent, home.name, taken, note))
             else:
                 # An interrupted undo already moved it.
                 target = at
@@ -700,19 +718,17 @@ def undo_last(trip, aside=None, work=None):
         if p.exists() and aside is not None and set_aside(c, aside, work):
             continue
         if p.exists():
-            if files.hash_file(p) == c["sha256"]:
-                p.unlink()
-            else:
+            if not remove_made(p, c["sha256"], work):
                 kept.append(str(p))
         elif p.is_relative_to(album):
             # Put in another section by hand. Unless it was edited too, it's still the app's.
             if moves is None:
                 moves = [q for folder in [album, *section_folders(trip)] for q in listed(folder)]
             for moved in (q for q in moves if q.name == p.name and q.exists() and not users.others(q)):
-                if files.hash_file(moved) == c["sha256"]:
-                    moved.unlink()
-                elif c.get("title") is None:
+                if not remove_made(moved, c["sha256"], work) and c.get("title") is None:
                     kept.append(str(moved))
+    if aside is None:
+        clear(trip)
     tidy(trip)
     action.undone_at = datetime.now()
     action.save()

@@ -115,6 +115,18 @@ def give_name(temp, path):
         os.rename(temp, path)
 
 
+def give_free_name(temp, folder, name, taken=os.path.lexists, before=lambda path: None):
+    """Rename a file to a name that's free in this folder, and never over one that shows up in between. `before` hears each name just before it's tried."""
+    while True:
+        path = free_path(folder, name, taken)
+        before(path)
+        try:
+            give_name(temp, path)
+            return path
+        except FileExistsError:
+            continue
+
+
 def hash_file(path):
     with open(path, "rb") as f:
         return hash_open(f)
@@ -156,8 +168,7 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=
         if not (used and (used.claimed(final) or used.others(final))) and own(final) and final.stat().st_size == size and hash_file(final) == sha:
             # Left by an import that was interrupted before it was recorded.
             return final, sha, size
-        final = free_path(folder, name, used.taken if used else os.path.lexists)
-        os.rename(part, final)
+        final = give_free_name(part, folder, name, used.taken if used else os.path.lexists)
         sync_folder(folder)
         return final, sha, size
     finally:

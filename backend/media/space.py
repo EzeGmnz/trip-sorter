@@ -151,8 +151,11 @@ def move_to_trash(trip, m, paths, before):
 
 def put_back(moved):
     for path, to in moved.items():
-        if to and os.path.exists(to) and not os.path.lexists(path):
-            os.rename(to, path)
+        if to and os.path.exists(to):
+            try:
+                files.give_name(to, path)
+            except FileExistsError:
+                pass
 
 
 def recover(trip):
