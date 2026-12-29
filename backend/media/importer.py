@@ -38,6 +38,18 @@ class Lost(UserError):
     """The whole source stopped answering, so there's no use in trying its other files. Importing again carries on from there."""
 
 
+CHANGED = "It changed or was cut off while it was being read, so it wasn't added. Check the file and import again"
+
+
+def still(path, size, mtime):
+    """Whether a file is as it was when it was listed."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return (st.st_size, st.st_mtime) == (size, mtime)
+
+
 class Item:
     """One photo or video waiting to be imported."""
     def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None, fetch=nullcontext, same=None, left="", leave=None, beside=()):
@@ -53,6 +65,11 @@ class Item:
         self.left, self.kind = left, None
         # Tells the source that it stays out, and why, so it isn't offered again and again.
         self.leave = leave
+
+    def whole(self, size):
+        """Raises if what was read isn't the file that was listed: cut off, still being written, or changed meanwhile."""
+        if self.size is not None and size != self.size or self.path and not still(self.path, self.size, self.mtime):
+            raise UserError(CHANGED)
 
     def when(self):
         """About when it was taken, without opening it. Cameras set it on the file."""
@@ -268,10 +285,11 @@ class Importer:
         if self.source.managed:
             folder = files.originals_dir(self.trip, kind)
             with item.opener() as stream:
-                path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, self.held, self.used)
+                path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, self.held, self.used, item.whole)
         else:
             path, size = item.path, item.size
             sha = item.sha.result() if item.sha else files.hash_file(path)
+            item.whole(size)
         if sha in self.known:
             m = self.trip.media.get(sha256=sha)
             if (path is None or not self.source.managed) and self.held(sha):
@@ -285,8 +303,12 @@ class Importer:
         for c in item.companions:
             if self.source.managed:
                 # The JPEG of a RAW is an original too, so it's copied and compared just as carefully. The RAW has its name by now, so there's no stopping here.
-                with stop.after(), open(c, "rb") as stream:
-                    companions.append(str(files.save_stream(stream, folder, path.stem + c.suffix, c.stat().st_mtime, used=self.used)[0]))
+                try:
+                    with stop.after(), open(c, "rb") as stream:
+                        companions.append(str(self.copy_companion(c, stream, folder, path.stem)))
+                except (OSError, UserError) as e:
+                    # The photo itself is here, so it counts. Importing again adds this one to it.
+                    self.problems.append({"file": Path(c).name, "problem": str(e)})
             else:
                 companions.append(str(c))
         extra = {k: v for k, v in item.extra.items() if k != "title"}
@@ -318,12 +340,20 @@ class Importer:
         """Give a photo whose copy is gone from this Mac its file again. Its choices and everything else about it stay."""
         if not self.source.managed:
             with open(item.path, "rb") as stream:
-                path = files.save_stream(stream, files.originals_dir(self.trip, m.kind), item.name, item.mtime, used=self.used)[0]
+                path = files.save_stream(stream, files.originals_dir(self.trip, m.kind), item.name, item.mtime, used=self.used, whole=item.whole)[0]
         m.path, m.state = str(path), Media.ACTIVE
         m.save(update_fields=["path", "state"])
         self.used.add(path, m.id, self.trip.id)
         choices.touch(self.trip.id, [m.id])
         self.restored += 1
+
+    def copy_companion(self, c, stream, folder, stem):
+        st = os.fstat(stream.fileno())
+
+        def whole(size):
+            if size != st.st_size or not still(c, st.st_size, st.st_mtime):
+                raise UserError(f"{c.name} next to it changed or was cut off while it was being read. Import again to add it")
+        return files.save_stream(stream, folder, stem + c.suffix, st.st_mtime, used=self.used, whole=whole)[0]
 
     def attach(self, m, companions):
         """Add the files next to a photo that came later than the photo itself. A different one with the same ending is left out, and said so."""
@@ -341,7 +371,7 @@ class Importer:
             path = str(c)
             if m.managed:
                 with stop.after(), open(c, "rb") as stream:
-                    path = str(files.save_stream(stream, files.originals_dir(self.trip, m.kind), Path(m.path).stem + c.suffix, st.st_mtime, used=self.used)[0])
+                    path = str(self.copy_companion(c, stream, files.originals_dir(self.trip, m.kind), Path(m.path).stem))
             # In place of one with that ending that's gone.
             m.companions = [p for p in m.companions if Path(p).suffix.lower() != c.suffix.lower()] + [path]
             m.save(update_fields=["companions"])

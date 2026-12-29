@@ -88,6 +88,54 @@ class ImportTest(SorterTest):
         self.assertEqual(self.bring_in()["duplicates"], 1)
         self.assertEqual(len(Media.objects.get().companions), 1)
 
+    def test_a_file_that_isnt_whole_or_changes_meanwhile_isnt_added(self):
+        """The copy matches what was read, but that isn't what was listed."""
+        def cut(p):
+            p.write_bytes(p.read_bytes()[:-1000])
+
+        def grown(p):
+            p.write_bytes(p.read_bytes() + b"more")
+
+        def rewritten(p):
+            p.write_bytes(p.read_bytes()[:-1] + b"x")
+            os.utime(p, (1, 1))
+        for change in (cut, grown, rewritten):
+            for managed in (True, False):
+                with self.subTest(change=change.__name__, managed=managed):
+                    folder = self.root / f"{change.__name__} {managed}"
+                    p = write_jpeg(folder / "a.jpg", 1)
+                    data, at = p.read_bytes(), p.stat().st_mtime
+                    source = Source.objects.create(trip=self.trip, kind=Source.FOLDER, managed=managed, location=str(folder))
+                    items = list(importer.folder_items(folder))
+                    change(p)
+                    imp = importer.Importer(source, quiet)
+                    imp.run(items)
+                    self.assertEqual((imp.added, [x["problem"] for x in imp.problems]), (0, [importer.CHANGED]))
+                    self.assertEqual([p for p in files.originals_dir(self.trip, "photo").glob("*")], [])
+                    p.write_bytes(data)
+                    os.utime(p, (at, at))
+                    self.assertEqual(importer.run(source, quiet)["added"], 1)
+                    for m in Media.objects.all():
+                        if m.managed:
+                            Path(m.path).unlink()
+                        m.delete()
+
+    def test_a_raw_counts_when_its_sidecar_cant_be_read(self):
+        write_nef(self.card / "A.NEF", 1)
+        sidecar = self.card / "A.xmp"
+        sidecar.write_text("<x/>")
+        real = files.save_stream
+
+        def cut(stream, folder, name, *args, **more):
+            if name.endswith(".xmp"):
+                sidecar.write_text("")
+            return real(stream, folder, name, *args, **more)
+        with mock.patch("media.files.save_stream", cut):
+            result = self.bring_in(analyze=False)
+        self.assertEqual((result["added"], [p["file"] for p in result["problems"]], Media.objects.get().companions), (1, ["A.xmp"], []))
+        sidecar.write_text("<x/>")
+        self.assertEqual(self.bring_in(analyze=False)["attached"], 1)
+
     def test_bad_copy_is_reported_and_removed(self):
         self.photos(2)
         real, calls = files.hash_file, []
@@ -223,8 +271,9 @@ class ImportTest(SorterTest):
                 return "wrong"
             return real(path)
         with mock.patch("media.files.hash_file", corrupted):
-            self.assertEqual(self.bring_in()["problems"], [{"file": "A.NEF", "problem": "A.JPG didn't copy correctly"}])
-        self.assertEqual(self.bring_in()["added"], 1)
+            result = self.bring_in()
+        self.assertEqual((result["added"], result["problems"]), (1, [{"file": "A.JPG", "problem": "A.JPG didn't copy correctly"}]))
+        self.assertEqual(self.bring_in()["attached"], 1)
         self.assertEqual(sorted(p.name for p in files.originals_dir(self.trip, "photo").iterdir()), ["A.JPG", "A.NEF"])
         self.assertEqual(Path(Media.objects.get().companions[0]).read_bytes(), jpeg.read_bytes())
 

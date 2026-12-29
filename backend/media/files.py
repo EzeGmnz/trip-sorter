@@ -114,8 +114,9 @@ def hash_open(f):
     return h.hexdigest()
 
 
-def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=None):
-    """Copy a stream to folder and re-read it from disk to verify. `used` knows which files belong to a photo, as an `InUse`. Returns (path or None if known, sha, size)."""
+def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=None, whole=lambda size: None):
+    """Copy a stream to folder and re-read it from disk to verify. `used` knows which files belong to a photo, as an `InUse`. `whole` gets how much was
+    copied and raises if that isn't all of it: comparing the copy only proves that it's what was read. Returns (path or None if known, sha, size)."""
     folder.mkdir(parents=True, exist_ok=True)
     part = folder / f".{name[:240]}.part"
     h, size = hashlib.sha256(), 0
@@ -129,6 +130,7 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=
                 stop.check()
             out.flush()
             os.fsync(out.fileno())
+        whole(size)
         sha = h.hexdigest()
         if known(sha):
             return None, sha, size
