@@ -235,6 +235,19 @@ export function useParts(id: number) {
   return { change, busy };
 }
 
+/** Picks a look for the trip, or for some of its photos. Answers how many it couldn't go on. */
+export function useLook(id: number) {
+  const store = mediaStore(id, useSession());
+  const { busy, run } = useAction();
+  const choose = (data: { look: number | null; strength: number; ids?: number[]; follow?: boolean }) =>
+    run(async () => {
+      const answer = await api<{ left: number }>(`trips/${id}/look`, data);
+      await Promise.all([tripStore(id).load(), store.catchUp()]);
+      return answer;
+    });
+  return { choose, busy };
+}
+
 type Query = { shown: string; seen: string; written: string[]; here: boolean };
 
 const readAddress = () => decodeURIComponent(new URLSearchParams(window.location.search).toString());

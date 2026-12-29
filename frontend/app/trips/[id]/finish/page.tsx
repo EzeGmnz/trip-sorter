@@ -19,7 +19,7 @@ import { api, type Division, type JobResult, type Problem, type Space } from "@/
 import { inReview } from "@/lib/filter";
 import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
-import { changedSince, countChoices, decision, finishPlan, isKept } from "@/lib/media";
+import { changedCopies, changedSince, countChoices, decision, finishPlan, isKept } from "@/lib/media";
 import { Store } from "@/lib/store";
 import styles from "./finish.module.css";
 
@@ -173,6 +173,7 @@ export default function FinishPage() {
                     <ul className="stack">
                       <li>
                         <strong>Album</strong> has copies for Google Photos.{trip.parts.length > 0 && ` There, ${trip.parts.length === 1 ? "one part" : `each of the ${number(trip.parts.length)} parts`} of the trip also gets its own album.`}
+                        {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
                       </li>
                       <li>
                         <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16.
@@ -220,7 +221,7 @@ export default function FinishPage() {
             </Stop>
           )}
 
-          {space.data && <CameraCleanup key={id} trip={trip} space={space.data} reload={reload} />}
+          {space.data && <CameraCleanup key={id} trip={trip} space={space.data} looks={changedCopies(items)} reload={reload} />}
 
           <section className={styles.space}>
             <h2>Space</h2>

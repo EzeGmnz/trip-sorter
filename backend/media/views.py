@@ -10,7 +10,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, choices, deal, faces, files, google, maps, system
+from . import analysis, auth, choices, deal, faces, files, google, looks, maps, system
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
@@ -173,6 +173,7 @@ def trip(request, trip_id):
     return {"id": t.id, "name": t.name, "mode": t.mode, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
             "color": cover.color or None if cover else None,
             "parts": [{"id": i, "name": name} for i, name in splitting.named(t).items()],
+            "look": {"id": t.lut_id, "strength": t.lut_strength} if owner else None,
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
@@ -214,14 +215,20 @@ def list_json(trip, person, media):
     made, items = finishing.made_from(trip) if owner else None, []
     media = media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED)
     known, inside, parts = choices.shown(person, media), faces.named(trip), splitting.named(trip)
-    for m in media.select_related("clip").defer("fingerprint", "clip__fingerprint"):
+    for m in media.select_related("clip", "lut").defer("fingerprint", "clip__fingerprint"):
         if m.id not in known:
             continue
         items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
                       "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
                       "place": m.latitude is not None, "source": m.source_id, "part": m.part_id if m.part_id in parts else None, "who": inside.get(m.id, []), **known[m.id],
-                      "made": None if made is None else (made.get(str(m.id), ["", m.orientation]) + [None])[:3]})
+                      "look": looks.as_json(m) if owner else None, "log": looks.log_of(m), "made": None if made is None else was(made, m)})
     return items
+
+
+def was(made, m):
+    """What the folders were made from. Before there were looks or frames, nothing was said about them."""
+    found = made.get(str(m.id), ["", m.orientation])
+    return found + [None, ""][len(found) - 2:]
 
 
 def groups_json(trip):

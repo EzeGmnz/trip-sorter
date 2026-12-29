@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useSession } from "@/components/App";
 import { ContactStrip } from "@/components/ContactStrip";
 import { ChoiceLinks } from "@/components/FilterBar";
@@ -18,7 +18,8 @@ import type { Item } from "@/lib/api";
 import { toneStyle } from "@/lib/color";
 import { NO_PART, NO_PART_NAME } from "@/lib/filter";
 import { count, daysInShort, number, shortDay } from "@/lib/format";
-import { useMedia, useReloadAfterJobs, useTrip, useTripId } from "@/lib/hooks";
+import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
+import { looksStore, lookInWords } from "@/lib/looks";
 import { byDay, changedSince, countChoices, coverOf, dayOf, groupsOf, swipesSaved } from "@/lib/media";
 import { nextSteps } from "@/lib/next";
 import { keepInView, pictureOf } from "@/lib/picture";
@@ -51,6 +52,14 @@ export default function TripPage() {
   const { items, groups, split, error: mediaError, reload: reloadMedia } = useMedia(id);
   useReloadAfterJobs(trip, reloadMedia);
   const upright = useUpright();
+
+  const { data: known } = useStore(looksStore);
+  const looks = known?.looks;
+  // Its name, which only a trip with a look needs.
+  const named = owner && !!trip?.look?.id;
+  useEffect(() => {
+    if (named) void looksStore.refresh();
+  }, [named]);
 
   const readable = useMemo(() => (items ?? NOTHING).filter((m) => !m.error), [items]);
   const cover = useMemo(() => coverOf(readable, me.id, upright), [readable, me.id, upright]);
@@ -105,7 +114,7 @@ export default function TripPage() {
     );
 
   const [next] = nextSteps({ counts, sets: open, unsure, changed, owner, trip });
-  const named = bands.some((b) => b.key.startsWith("part-"));
+  const inParts = bands.some((b) => b.key.startsWith("part-"));
   return (
     <div className="ground" data-tone style={toneStyle(cover?.color ?? trip.color)}>
       <main className={styles.trip}>
@@ -149,7 +158,7 @@ export default function TripPage() {
           </div>
         </section>
 
-        <ul className={styles.bands} aria-label={named ? "Parts of the trip" : "Days"}>
+        <ul className={styles.bands} aria-label={inParts ? "Parts of the trip" : "Days"}>
           {bands.map(({ key, name, about, shots, query }) => {
             const left = countChoices(shots, me.id).todo;
             const shown = coverOf(shots, me.id, !upright && bands.length > 2) ?? shots[0];
@@ -212,6 +221,11 @@ export default function TripPage() {
               {owner && (
                 <Row href={`${base}/who`} name="People in photos">
                   {trip.who.length ? count(trip.who.length, "person", "people") : "Filter by who's in them"}
+                </Row>
+              )}
+              {owner && (
+                <Row href={`${base}/look`} name="Look">
+                  {lookInWords(looks, trip.look) || "Colors for the copies, from a .cube file"}
                 </Row>
               )}
               {owner && (

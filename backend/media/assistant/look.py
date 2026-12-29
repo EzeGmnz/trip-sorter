@@ -1,7 +1,7 @@
 """What assistants may know. Every answer is built from the names below, so something new in the app stays private until it's added here.
 
 Left out on purpose: votes on photos they haven't chosen for (as for anyone else), who is in a photo and where faces are, coordinates,
-full paths, album links, and anything that gives away a single choice of the owner, like the name of the file a task is on.
+full paths, album links, looks, and anything that gives away a single choice of the owner, like the name of the file a task is on.
 """
 import io
 import re
@@ -212,7 +212,10 @@ def task(j):
 
 
 def finishing(t):
-    """What finishing would do now, in numbers. Follows `finishPlan` in `lib/media.ts`."""
+    """What finishing would do now, in numbers. Follows `finishPlan` in `lib/media.ts`, except that assistants hear nothing about looks.
+
+    So a photo from Google that gets a copy because of its look still counts as already there.
+    """
     votes, out = choices.decided(t), dict.fromkeys(("album", "share", "already_in_google_photos", "moved_to_rejects", "rejected_but_left_in_place"), 0)
     for i, error, frame, managed, source in ready(t).values_list("id", "error", "frame", "managed", "source__kind"):
         choice = votes.get(i)

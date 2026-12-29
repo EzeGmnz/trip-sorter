@@ -116,8 +116,10 @@ it("plans the finish: linked files stay, Takeout photos aren't copied twice", ()
     make(6, { source: 2, votes: { 1: "reject" } }),
     make(7, { votes: { 2: "share" } }),
     make(8, { votes: { 1: "maybe" } }),
+    // With a look it's no longer what Google has.
+    make(9, { source: 3, votes: { 1: "album" }, look: { id: 1, strength: 70, own: true, key: "a:rec709:70" } }),
   ];
-  expect(finishPlan(items, sources, ME)).toEqual({ album: 3, feedAndStories: 1, shareVideos: 1, inGoogle: 1, rejectsMoved: 1, rejectsLeft: 1 });
+  expect(finishPlan(items, sources, ME)).toEqual({ album: 4, feedAndStories: 1, shareVideos: 1, looks: 1, inGoogle: 1, rejectsMoved: 1, rejectsLeft: 1 });
 });
 
 describe("folders that are out of date", () => {
@@ -127,28 +129,34 @@ describe("folders that are out of date", () => {
   ];
   const changed = (...items: Parameters<typeof changedSince>[0]) => changedSince(items, sources, ME).map((m) => m.id);
 
-  it("counts choices and rotations that differ from what the folders were made from", () => {
+  const look = (key: string) => ({ id: 1, strength: 70, own: false, key });
+
+  it("counts choices, rotations and looks that differ from what the folders were made from", () => {
     expect(
       changed(
-        make(1, { votes: { 1: "album" }, made: ["album", 1, null] }),
-        make(2, { votes: { 1: "reject" }, made: ["album", 1, null] }),
-        make(3, { votes: { 1: "album" }, made: ["", 1, null] }),
-        make(4, { votes: { 1: "share" }, made: ["share", 1, null], o: 6 }),
-        make(5, { made: ["reject", 1, null] }),
-        make(6, { votes: { 1: "album" }, made: ["album", 1, null], live: true, frame: 1.2 }),
+        make(1, { votes: { 1: "album" }, made: ["album", 1, null, ""] }),
+        make(2, { votes: { 1: "reject" }, made: ["album", 1, null, ""] }),
+        make(3, { votes: { 1: "album" }, made: ["", 1, null, ""] }),
+        make(4, { votes: { 1: "share" }, made: ["share", 1, null, ""], o: 6 }),
+        make(5, { made: ["reject", 1, null, ""] }),
+        make(6, { votes: { 1: "album" }, made: ["album", 1, null, ""], live: true, frame: 1.2 }),
+        make(7, { votes: { 1: "album" }, made: ["album", 1, null, ""], look: look("a:rec709:70") }),
+        make(8, { votes: { 1: "album" }, made: ["album", 1, null, "a:rec709:70"], look: look("") }),
       ),
-    ).toEqual([2, 3, 4, 5, 6]);
+    ).toEqual([2, 3, 4, 5, 6, 7, 8]);
   });
 
   it("leaves out changes that make no difference to them", () => {
     expect(
       changed(
-        make(1, { votes: { 1: "maybe" }, made: ["", 1, null] }),
-        make(2, { votes: { 1: "reject" }, made: ["reject", 1, null], o: 6 }),
-        make(3, { votes: { 1: "reject" }, made: ["", 1, null], source: 2 }),
+        make(1, { votes: { 1: "maybe" }, made: ["", 1, null, ""] }),
+        make(2, { votes: { 1: "reject" }, made: ["reject", 1, null, ""], o: 6 }),
+        make(3, { votes: { 1: "reject" }, made: ["", 1, null, ""], source: 2 }),
         make(4, { votes: { 1: "album" }, made: null }),
-        make(5, { made: ["", 1, null], o: 8 }),
-        make(6, { made: ["", 1, null], error: "Damaged" }),
+        make(5, { made: ["", 1, null, ""], o: 8 }),
+        make(6, { made: ["", 1, null, ""], error: "Damaged" }),
+        make(7, { made: ["", 1, null, ""], look: look("a:rec709:70") }),
+        make(8, { votes: { 1: "album" }, made: ["album", 1, null, "a:rec709:70"], look: look("a:rec709:70") }),
       ),
     ).toEqual([]);
   });

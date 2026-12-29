@@ -229,7 +229,7 @@ def prepare_video(m):
     d.mkdir(parents=True, exist_ok=True)
     info = video.read(m.path, d, 6)
     m.duration, m.width, m.height, m.camera = info["duration"], info["width"], info["height"], info.get("camera", "")
-    m.live_id = info.get("live_id", "")
+    m.live_id, m.log = info.get("live_id", ""), formats.video_look(m.path).log
     created = re.match(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(Z|[+-]\d\d:?\d\d)?", info.get("created", ""))
     # Some phones write a zero for the time, which is in 1904.
     if created and created[1] >= "1990":

@@ -90,6 +90,28 @@ test("freeing the camera takes a check and three separate confirmations", async 
   ]);
 });
 
+test("freeing the camera says when Google only has copies with other colors", async ({ page, mac }) => {
+  mac.space.album_verified = true;
+  mac.trip.finished = true;
+  mac.change(1, { made: ["share", 1, null, "k1:100"] });
+  mac.change(2, { made: ["album", 1, null, ""] });
+  // Not in the album, so it isn't in Google either.
+  mac.change(3, { made: ["reject", 1, null, "k1:100"] });
+  await page.goto("/trips/1/finish");
+  const said = "1 copy has a look, so Google Photos has it with changed colors. Its original is only on this Mac.";
+  await expect(page.getByText(said)).toBeVisible();
+  await page.getByRole("button", { name: "Check the camera or card" }).click();
+  await page.getByRole("button", { name: "Delete from camera or card" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByText("Step 2 of 3")).toBeVisible();
+  await expect(dialog.getByText(said)).toBeVisible();
+  mac.change(1, { made: ["share", 1, null, ""] });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeEnabled();
+  await expect(page.getByText("has a look")).toBeHidden();
+});
+
 test("only the owner can finish", async ({ page, mac }) => {
   mac.me = { id: 2, name: "Alex", role: "voter" };
   await page.goto("/trips/1");

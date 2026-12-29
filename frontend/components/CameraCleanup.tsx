@@ -15,7 +15,15 @@ type Step = { step: 1 | 2 | 3; token: string };
 /** Long enough that a double click on one step can't also press the next. */
 const PAUSE = 900;
 
-export function CameraCleanup({ trip, space, reload }: { trip: Trip; space: Space; reload: () => Promise<void> }) {
+/** Said wherever files on a camera may go, so nobody counts on Google for the original. */
+const Changed = ({ looks }: { looks: number }) =>
+  looks > 0 && (
+    <p>
+      {count(looks, "copy has", "copies have")} a look, so Google Photos has {looks === 1 ? "it" : "them"} with changed colors. {looks === 1 ? "Its original is" : "The originals are"} only on this Mac.
+    </p>
+  );
+
+export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; space: Space; /** Copies that a look gave other colors. */ looks: number; reload: () => Promise<void> }) {
   const { busy, run } = useAction();
   // Only a check started here can lead to deleting, so an old one is never reused.
   const [checkId, setCheckId] = useState<number>();
@@ -59,6 +67,7 @@ export function CameraCleanup({ trip, space, reload }: { trip: Trip; space: Spac
       ) : (
         <>
           <p>Your original RAW files must stay on this Mac, because Google keeps JPEGs only. First, every file on the camera or card is compared with this Mac&apos;s copy. Nothing is deleted during the check.</p>
+          <Changed looks={looks} />
           {erase?.state === "done" && (
             <div role="status">
               <p>Deleted {count(erase.result.deleted ?? 0, "file")} from the camera or card.</p>
@@ -96,6 +105,7 @@ export function CameraCleanup({ trip, space, reload }: { trip: Trip; space: Spac
           size={formatSize(bytes)}
           total={ids.length}
           trashed={trashed}
+          looks={looks}
           onAnswer={(text) => answer(confirming, text)}
           onClose={() => setConfirming(undefined)}
         />
@@ -104,9 +114,9 @@ export function CameraCleanup({ trip, space, reload }: { trip: Trip; space: Spac
   );
 }
 
-type StepProps = { step: 1 | 2 | 3; tripName: string; files: string; size: string; total: number; trashed: number; onAnswer: (text: string) => Promise<void>; onClose: () => void };
+type StepProps = { step: 1 | 2 | 3; tripName: string; files: string; size: string; total: number; trashed: number; looks: number; onAnswer: (text: string) => Promise<void>; onClose: () => void };
 
-function CleanupStep({ step, tripName, files, size, total, trashed, onAnswer, onClose }: StepProps) {
+function CleanupStep({ step, tripName, files, size, total, trashed, looks, onAnswer, onClose }: StepProps) {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
@@ -143,6 +153,7 @@ function CleanupStep({ step, tripName, files, size, total, trashed, onAnswer, on
         </p>
       )}
       {step === 2 && total > trashed && <p>{trashed ? `The other ${count(total - trashed, "original")} ${total - trashed === 1 ? "stays" : "stay"} on this Mac.` : "The originals stay on this Mac."}</p>}
+      {step === 2 && <Changed looks={looks} />}
       {step === 3 && (
         <label className="field">
           <span>

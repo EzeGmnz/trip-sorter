@@ -18,7 +18,7 @@ const running = (kind: Job["kind"], done: number, total: number): Job => ({ id: 
 const finished = (t: Trip) => {
   Object.assign(t.trip, { finished: true });
   t.division = { ...t.division, made: t.division.by };
-  for (const m of t.items) m.made = [m.votes[1] === "maybe" || (m.votes[1] === "reject" && m.source === 2) ? "" : m.votes[1], m.o, m.frame];
+  for (const m of t.items) m.made = [m.votes[1] === "maybe" || (m.votes[1] === "reject" && m.source === 2) ? "" : m.votes[1], m.o, m.frame, ""];
   t.jobs = [{ ...running("finish", 9, 9), state: "done", result: { album: 172, share: 38, rejected: 131, check_crop: 3, problems: [], folder: "/Users/sam/Trip Sorter/Photos/02 Trips/Azores, September" } }];
 };
 const button = (name: string | RegExp) => (p: Page) => p.getByRole("button", { name }).first().click();
@@ -98,6 +98,11 @@ const STATES: State[] = [
   { name: "finish-google-upload", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { t.withParts(); finished(t); t.google = { configured: true, connected: true, account: "sam@example.com" }; } },
   { name: "finish-google-running", path: `${T}/finish`, progress: "all", prepare: (t) => { finished(t); t.jobs.unshift({ ...running("upload", 58, 172), id: 91 }); t.google = { configured: true, connected: true, account: "sam@example.com" }; } },
   { name: "finish-done", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { t.withParts(); finished(t); t.google = { configured: true, connected: true, account: "sam@example.com" }; Object.assign(t.trip, { album_verified: true, album_url: "https://photos.google.com/x" }); Object.assign(t.space, { album_verified: true, album_files: 172 }); t.jobs.unshift({ ...running("upload", 1, 1), id: 91, state: "done", result: { count: 172, uploaded: 172, already: 0, removed: 0, problems: [] } }); } },
+  { name: "look-none", path: `${T}/look`, prepare: (t) => { t.nearby = [{ path: "/a", file: "Meadow.cube", folder: "Videos/Looks" }]; } },
+  { name: "look", path: `${T}/look`, full: true, prepare: (t) => { t.addLook({ name: "Meadow" }); t.addLook({ name: "Late sun", takes: "srgb" }); t.addLook({ name: "Haze", takes: "applelog" }); t.look = { id: 1, strength: 70 }; } },
+  { name: "look-photo", path: `${T}/grid?photo=${idOf("d4-b03")}`, prepare: (t) => { t.addLook({ name: "Meadow" }); t.addLook({ name: "Late sun" }); t.look = { id: 1, strength: 70 }; }, then: (p) => p.getByRole("button", { name: "Look", exact: true }).click() },
+  { name: "assistants", path: "/assistants", prepare: (t) => { t.assistants.on = true; } },
+  { name: "assistants-off", path: "/assistants" },
   { name: "finish-voter", path: `${T}/finish`, prepare: (t) => { t.me = { id: 2, name: "Alex", role: "voter" }; } },
 ];
 

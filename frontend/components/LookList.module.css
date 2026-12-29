@@ -1,0 +1,49 @@
+.looks > li {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px 20px;
+  overflow-wrap: anywhere;
+}
+
+.looks p > strong {
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 30px;
+  font-weight: 800;
+}
+
+.looks p > span {
+  display: block;
+}
+
+.nearby > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 72px;
+  padding: 12px 12px 12px 20px;
+}
+
+.nearby > li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nearby > li > span > span {
+  display: block;
+}
+
+.nearby button {
+  flex: none;
+}
+
+.looks + *,
+.nearby + * {
+  margin-top: 16px;
+}
+
+.rename {
+  display: grid;
+  gap: 16px;
+}

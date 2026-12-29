@@ -1,0 +1,46 @@
+.picker {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  background: var(--surface);
+  padding: var(--safe-top) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
+}
+
+.picker header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 8px 8px;
+}
+
+.picker header p {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker header a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+  text-underline-offset: 4px;
+}
+
+.picker > div {
+  flex: 1;
+  width: 100%;
+}
+
+/* The photo has the whole width. What's below it stays readable on a wide screen. */
+.picker > div > :not(:first-child) {
+  width: calc(100% - 32px);
+  max-width: 640px;
+  margin-inline: auto;
+}

@@ -159,7 +159,7 @@ class LiveTest(SorterTest):
         self.assertAlmostEqual(self.shade(base / "Share/Feed/IMG_1.jpg"), picked, delta=2)
         with Image.open(base / "Album/IMG_1.jpg") as im:
             self.assertEqual((im.size, im.getexif().get_ifd(34665)[36867]), ((320, 240), "2026:05:01 10:00:00"))
-        self.assertEqual(self.shown()[0]["made"], ["share", 1, listed["at"][11]])
+        self.assertEqual(self.shown()[0]["made"], ["share", 1, listed["at"][11], ""])
 
         # Back to the photo itself, exactly as it was. Neither original ever changed.
         m = self.pick(None).json()["media"][0]

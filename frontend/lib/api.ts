@@ -53,9 +53,22 @@ export type Item = {
   frame: number | null;
   /** What color it is. Nothing while that isn't known. */
   color: Color | null;
-  /** The choice, rotation and frame the folders were made from. Nothing if the trip isn't finished or it isn't known. */
-  made: [Choice | "", number, number | null] | null;
+  /** The look its copies get. Only the owner knows. */
+  look: ItemLook | null;
+  /** The kind of log a video is in, or nothing. */
+  log: string;
+  /** The choice, rotation, frame and look the folders were made from. Nothing if the trip isn't finished or it isn't known. */
+  made: [Choice | "", number, number | null, string] | null;
 };
+
+/** What a look is made for. Nothing until the owner says, when its file doesn't. */
+export type Takes = "" | "rec709" | "srgb" | "applelog" | "other";
+/** `key` changes with the file, `said` are the words in it about what it's made for, and `trips` and `photos` how many were given it. */
+export type Look = { id: number; key: string; name: string; file: string; takes: Takes; said: string; size: string; trips: number; photos: number };
+export type Looks = { looks: Look[]; /** On the Mac, not loaded yet. */ nearby: { path: string; file: string; folder: string }[]; problems: Problem[]; added: number | null };
+export type PickedLook = { id: number | null; strength: number };
+/** `own` was picked for this one, whatever the trip has. `key` is what the look does to its copies, or nothing when they get none. */
+export type ItemLook = PickedLook & { own: boolean; key: string };
 
 /** What turning a photo or picking a frame can change. */
 export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "faces" | "soft" | "guessed" | "unsure" | "frame" | "color">;
@@ -143,6 +156,7 @@ export type Trip = {
   /** People found in the photos, not users of the app. */ who: Named[];
   /** Places and activities, in the order they were visited. */ parts: Named[];
   /** The parts changed since their albums were last uploaded. */ parts_changed: boolean;
+  /** Only the owner knows. */ look: PickedLook | null;
   sources: Source[];
 };
 export type Named = { id: number; name: string };
