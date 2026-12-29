@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import cv2
 import numpy as np
 from django.conf import settings
 from PIL import Image
@@ -23,6 +24,31 @@ class AnalysisTest(SorterTest):
         soft, _ = analysis.subject_sharpness(analysis.tile_sharpness(picture(1, blur=6)), [])
         self.assertLess(soft * 5, sharp)
         self.assertLess(soft, analysis.SOFT)
+
+    def test_tiles_are_averaged_the_way_the_limits_were_set(self):
+        """The limits for blur were tuned on OpenCV's area resize, so this has to give the same numbers."""
+        for shape in ((2000, 3000), (2999, 2003), (240, 24)):
+            a = np.random.default_rng(1).random(shape, np.float32) * 255
+            same = cv2.resize(a, (analysis.TILES, analysis.TILES), interpolation=cv2.INTER_AREA)
+            np.testing.assert_allclose(analysis.tile_means(a), same, rtol=1e-5)
+
+    def test_shrinking_looks_like_it_did(self):
+        photo = picture(3, size=(3000, 2000), blur=1)
+        for longest in (2048, 520):
+            out, same, other = files.shrunk(photo, longest), photo.copy(), photo.copy()
+            same.thumbnail((longest, longest), Image.Resampling.LANCZOS)
+            other.thumbnail((longest, longest), Image.Resampling.BICUBIC)
+            self.assertEqual((out.size, out.mode), (same.size, "RGB"))
+            off = [float(np.square(np.asarray(im, np.float32) - np.asarray(same, np.float32)).mean()) for im in (out, other)]
+            # Closer to Pillow's Lanczos than its next best is.
+            self.assertLess(off[0], off[1])
+        self.assertIs(files.shrunk(photo, 3000), photo)
+        self.assertEqual(files.shrunk(Image.new("RGB", (900, 2)), 100).size, (100, 1))
+        with mock.patch("media.files.ACCELERATE") as broken:
+            broken.vImageScale_ARGB8888.return_value = -21771
+            self.assertEqual(files.shrunk(photo, 520).size, (520, 347))
+        with mock.patch("media.files.ACCELERATE", None):
+            self.assertEqual(files.shrunk(photo, 520).size, (520, 347))
 
     def test_boxes_turn_and_return(self):
         b = [.1, .2, .3, .15]

@@ -1,4 +1,5 @@
 """File operations. Every write goes to a new file and is checked before it counts."""
+import ctypes
 import fcntl
 import hashlib
 import io
@@ -7,11 +8,14 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+import cv2
+import numpy as np
 from django.conf import settings
 from PIL import Image
 from pillow_heif import register_heif_opener
@@ -178,6 +182,38 @@ def open_photo(path, min_width=0):
         out.unlink()
         return im
     return Image.open(path)
+
+
+class Pixels(ctypes.Structure):
+    """How Accelerate is told where an image is in memory."""
+    _fields_ = [("data", ctypes.c_void_p), ("height", ctypes.c_ulong), ("width", ctypes.c_ulong), ("row", ctypes.c_size_t)]
+
+    @classmethod
+    def of(cls, a):
+        return ctypes.byref(cls(a.ctypes.data, a.shape[0], a.shape[1], a.strides[0]))
+
+
+# Part of macOS. Pillow does the same work anywhere else.
+ACCELERATE = ctypes.CDLL("/System/Library/Frameworks/Accelerate.framework/Accelerate") if sys.platform == "darwin" else None
+if ACCELERATE:
+    ACCELERATE.vImageScale_ARGB8888.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    ACCELERATE.vImageScale_ARGB8888.restype = ctypes.c_ssize_t
+# Lanczos, on the thread that asked, because photos are already made several at a time.
+HIGH_QUALITY, ONE_THREAD = 32, 16
+
+
+def shrunk(im, longest):
+    """An RGB image with its longest side at most this long. As good as Pillow's Lanczos in a quarter of the time."""
+    scale = longest / max(im.size)
+    if scale >= 1:
+        return im
+    w, h = (max(1, round(side * scale)) for side in im.size)
+    if not ACCELERATE:
+        return im.resize((w, h), Image.Resampling.LANCZOS)
+    a, out = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2RGBA), np.empty((h, w, 4), np.uint8)
+    if ACCELERATE.vImageScale_ARGB8888(Pixels.of(a), Pixels.of(out), None, HIGH_QUALITY | ONE_THREAD):
+        return im.resize((w, h), Image.Resampling.LANCZOS)
+    return Image.fromarray(cv2.cvtColor(out, cv2.COLOR_RGBA2RGB))
 
 
 def rotated(im, orientation):

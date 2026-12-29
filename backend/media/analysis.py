@@ -9,6 +9,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -52,14 +53,26 @@ def folder(media_id):
     return settings.CACHE_DIR / str(media_id)
 
 
+@lru_cache(16)
+def shares(length):
+    """How much of each tile every pixel along one side takes up. Pixels on an edge between two tiles count for both."""
+    edges, at = np.arange(TILES + 1) * length / TILES, np.arange(length)
+    return (np.clip(np.minimum(edges[1:, None], at + 1) - np.maximum(edges[:-1, None], at), 0, None) * TILES / length).astype(np.float32)
+
+
+def tile_means(a):
+    """The mean of each tile, the same as OpenCV's area resize in a tenth of the time."""
+    return shares(a.shape[0]) @ (a @ shares(a.shape[1]).T)
+
+
 def tile_sharpness(im):
     """Two grids: fine detail relative to contrast (so plain skies don't count as blur), and brightness."""
     gray = np.asarray(im.convert("L"), dtype=np.float32)
     gray = cv2.GaussianBlur(gray, (0, 0), 0.8)
     fine = cv2.Laplacian(gray, cv2.CV_32F) ** 2
-    mean = cv2.resize(gray, (TILES, TILES), interpolation=cv2.INTER_AREA)
-    spread = cv2.resize(gray ** 2, (TILES, TILES), interpolation=cv2.INTER_AREA) - mean ** 2
-    detail = cv2.resize(fine, (TILES, TILES), interpolation=cv2.INTER_AREA)
+    mean = tile_means(gray)
+    spread = tile_means(gray ** 2) - mean ** 2
+    detail = tile_means(fine)
     return np.stack([np.where(spread > 25, detail / (spread + 40), 0), mean])
 
 
@@ -123,11 +136,9 @@ def open_full(m):
 def write_views(m):
     """Make the rotated thumbnail and screen-size view from the stored base image."""
     with Image.open(base_path(m)) as base:
-        base.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-        view = files.rotated(files.to_srgb(base), m.orientation)
+        view = files.rotated(files.shrunk(files.to_srgb(base), 2048), m.orientation)
     save_whole(view, folder(m.id) / "view.jpg", 88)
-    view.thumbnail((520, 520), Image.Resampling.LANCZOS)
-    save_whole(view, folder(m.id) / "thumb.jpg", 82)
+    save_whole(files.shrunk(view, 520), folder(m.id) / "thumb.jpg", 82)
 
 
 def phone_view(m):
@@ -136,8 +147,7 @@ def phone_view(m):
     out = home / f"phone-{m.version}.jpg"
     if not out.exists() and (home / "view.jpg").exists():
         with Image.open(home / "view.jpg") as im:
-            im.thumbnail((PHONE, PHONE), Image.Resampling.LANCZOS)
-            save_whole(im, out, 80)
+            save_whole(files.shrunk(im.convert("RGB"), PHONE), out, 80)
         for old in home.glob("phone-*.jpg"):
             if old != out:
                 old.unlink(missing_ok=True)
@@ -167,8 +177,7 @@ def prepare(m):
         im = files.to_srgb(im)
     im.thumbnail((3000, 3000), Image.Resampling.BOX)
     np.save(d / "tiles.npy", tile_sharpness(im))
-    im.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-    im.save(d / "base.jpg", quality=92)
+    files.shrunk(im, 2048).save(d / "base.jpg", quality=92)
     return m.orientation_source in ("", "sidecar") and m.orientation in (1, 6, 8)
 
 
