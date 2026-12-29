@@ -1,33 +1,49 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 import { useSession } from "@/components/App";
 import { Dialog } from "@/components/Dialog";
+import { NextIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
 import { Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
-import { Button, ButtonLink } from "@/components/ui";
-import { api, type Device, type JobResult, type SourceKind } from "@/lib/api";
+import { Button, ButtonLink, Message } from "@/components/ui";
+import { api, type AirDrop, type JobResult, type Place, type SourceKind } from "@/lib/api";
 import { count } from "@/lib/format";
-import { isActive, useAction, useTrip, useTripId } from "@/lib/hooks";
+import { isActive, useAction, useLoadWhenVisible, useStore, useTrip, useTripId } from "@/lib/hooks";
+import { FULLER, lostLines } from "@/lib/lost";
+import { Store } from "@/lib/store";
+import { Cable } from "./Cable";
+import { ChooseFolder, SetUp, type Cloud } from "./Cloud";
+import { Deliveries, FromPhone } from "./FromPhone";
+import { Row } from "./Row";
+import type { Import } from "./start";
 import styles from "./add.module.css";
 
-type Import = { kind: SourceKind; location: string; label?: string; managed?: boolean };
+const KIND: Record<SourceKind, string> = { folder: "Folder", card: "Card", camera: "Cable", takeout: "Google Takeout", google: "Google Photos", dropbox: "Dropbox", phone: "Wi-Fi", airdrop: "AirDrop" };
 
-const KIND: Record<SourceKind, string> = { folder: "Folder", card: "Card", camera: "Camera", takeout: "Google Takeout", google: "Google Photos" };
+/** What went wrong with a sign-in, by the word the Mac adds to the address on the way back. */
+const PROBLEM: Record<string, string> = {
+  cancelled: "The sign-in was cancelled.",
+  permissions: "Trip Sorter needs to be allowed to read files. In its settings at Dropbox, turn on files.metadata.read and files.content.read, then connect again.",
+  failed: "The sign-in didn't work. Try again, and check the app key if it keeps happening.",
+};
+
+const POLL = 2000;
+const PATIENCE = 5 * 60000;
+
+const places = new Store(() => api<{ sources: Place[] }>("sources"));
+
+type Open = "phone" | "cable" | "takeout" | SourceKind;
 
 export default function AddPage() {
   const id = useTripId();
   const { owner } = useSession();
   const { trip, error, reload } = useTrip(id);
-  const { busy, run } = useAction();
-  const [looking, setLooking] = useState(false);
-  const [devices, setDevices] = useState<Device[]>();
-  const [choosing, setChoosing] = useState("");
-  const [folder, setFolder] = useState<string>();
   const back = { href: `/trips/${id}`, label: "trip" };
-
   if (!owner)
     return (
       <Page title="Add photos" back={back}>
@@ -40,102 +56,146 @@ export default function AddPage() {
         {error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading trip" />}
       </Page>
     );
+  return (
+    <Page title="Add photos" back={back}>
+      <Add trip={trip} reload={reload} />
+    </Page>
+  );
+}
+
+function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["trip"]>; reload: () => Promise<void> }) {
+  const { id } = trip;
+  const { busy, run } = useAction();
+  const { data, error } = useStore(places);
+  const params = useSearchParams();
+  // Where a sign-in just came back from, and how it went.
+  const [came, setCame] = useState(() => ({ from: params.get("connected"), problem: params.get("problem") }));
+  const [open, setOpen] = useState<Open | undefined>(() => (came.from && !came.problem && !trip.sources.some((s) => s.kind === came.from) ? (came.from as SourceKind) : undefined));
+  const [airdrop, setAirdrop] = useState<AirDrop>();
+  const [choosing, setChoosing] = useState(false);
+  const [folder, setFolder] = useState<string>();
+  const [until, setUntil] = useState<number>();
+  const [onPhone] = useState(() => /iPhone|iPad|Android/.test(navigator.userAgent));
+  useLoadWhenVisible(places.refresh);
+
+  useEffect(() => {
+    // Shown once, so loading the page again doesn't open it again.
+    if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+
+  const here = new Map(data?.sources.map((p) => [p.kind, p]));
+  const nearby = here.has("airdrop");
+  const jobs = trip.jobs.length ? trip.jobs[0].id : 0;
+  useEffect(() => {
+    // Looks again after each import, because what was added isn't new anymore.
+    if (nearby) void api<AirDrop>(`trips/${id}/airdrop`).then(setAirdrop, () => {});
+  }, [id, nearby, jobs]);
 
   const start = (source: Import) =>
-    run(async () => {
+    void run(async () => {
+      setOpen(undefined);
+      setCame({ from: null, problem: null });
       await api(`trips/${id}/import`, source);
       await reload();
     });
 
-  async function look() {
-    setLooking(true);
-    setDevices(undefined);
-    await run(async () => setDevices((await api<{ devices: Device[] }>("connected")).devices));
-    setLooking(false);
+  /** Opens the Mac's own window and waits for a choice. */
+  async function choose(zip: boolean, then: (path: string) => void) {
+    setOpen(undefined);
+    setChoosing(true);
+    await run(async () => {
+      const { path } = await api<{ path: string }>("choose", { zip });
+      if (path) then(path);
+    });
+    setChoosing(false);
   }
 
-  /** Opens the Mac's own window and waits for a choice. */
-  async function choose(what: "folder" | "takeout-folder" | "zip") {
-    setChoosing(what);
-    await run(async () => {
-      const { path } = await api<{ path: string }>("choose", { zip: what === "zip" });
-      if (!path) return;
-      if (what === "folder") setFolder(path);
-      else await start({ kind: "takeout", location: path });
+  const clouds = (data?.sources ?? []).filter((p): p is Cloud => !!p.account);
+  const cloud = clouds.find((c) => c.kind === open);
+  const connect = (kind: SourceKind) =>
+    void run(async () => {
+      const { page } = await api<{ page?: string }>(`sources/${kind}`, { action: "connect", trip: id, from: window.location.origin });
+      // Away to the service and straight back here. From a phone it opens on the Mac instead, because the service can't find the phone.
+      if (page) window.location.assign(page);
+      else setUntil(Date.now() + PATIENCE);
     });
-    setChoosing("");
-  }
+
+  const waiting = until !== undefined && !clouds.some((c) => c.account.connected);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => (Date.now() > until ? setUntil(undefined) : document.hidden || void places.load()), POLL);
+    return () => clearInterval(timer);
+  }, [waiting, until]);
 
   const running = trip.jobs.some((j) => isActive(j) && (j.kind === "import" || j.kind === "analyze"));
   const last = trip.jobs.find((j) => j.kind === "import" && j.state === "done");
   const live = trip.jobs.find((j) => j.kind === "analyze" && j.state === "done")?.result.live ?? 0;
-  const blocked = busy || !!choosing;
+  const blocked = busy || choosing;
 
   return (
-    <Page title="Add photos" back={back}>
+    <>
       <JobProgress jobs={trip.jobs} kinds={["import", "analyze"]} />
       {!running && last && <Result result={last.result} live={live} tripId={id} />}
       {choosing && (
-        <p role="status" className={styles.waiting}>
+        <p role="status" className={styles.note}>
           A window opened on your Mac. Choose there to continue.
         </p>
       )}
-
-      <section className={styles.way}>
-        <h2>Camera or card</h2>
-        <p className="muted">Plug it into the Mac and turn it on. Files are copied into this trip and checked.</p>
-        <Button onClick={() => void look()} disabled={looking}>
-          {looking ? "Looking" : "Look for a camera or card"}
-        </Button>
-        <div role="status">
-          {looking && <p className="muted small">This takes a few seconds.</p>}
-          {devices?.length === 0 && <p>Nothing found. Check the cable, turn the camera on, then look again.</p>}
-        </div>
-        {!!devices?.length && (
-          <ul className={`rows ${styles.wide}`}>
-            {devices.map((d) => (
-              <li key={d.id}>
-                <span>
-                  {d.name} <span className="muted small">{KIND[d.kind]}</span>
-                </span>
-                <Button disabled={blocked} onClick={() => void start({ kind: d.kind, location: d.id, label: d.name })} aria-label={`Import from ${d.name}`}>
-                  Import
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className={styles.way}>
-        <h2>Folder on this Mac</h2>
-        <p className="muted">You can copy the photos into the trip, or use them where they are.</p>
-        <Button onClick={() => void choose("folder")} disabled={blocked}>
-          Choose a folder
-        </Button>
-      </section>
-
-      <section className={styles.way}>
-        <h2>Google Takeout</h2>
-        <p className="muted">
-          Google no longer lets apps browse your library, so to bring in a whole album, download it from{" "}
-          <a href="https://takeout.google.com" target="_blank" rel="noreferrer">
-            takeout.google.com
-          </a>{" "}
-          first.
+      {waiting && (
+        <p role="status" className={styles.note}>
+          Finish signing in on your Mac, in the browser window that opened.
         </p>
-        <div className="actions">
-          <Button onClick={() => void choose("zip")} disabled={blocked}>
-            Choose a zip
-          </Button>
-          <Button onClick={() => void choose("takeout-folder")} disabled={blocked}>
-            Choose a folder of zips
-          </Button>
+      )}
+      {came.problem && (
+        <p role="alert" className={styles.note}>
+          {PROBLEM[came.problem] ?? PROBLEM.failed}
+        </p>
+      )}
+      {airdrop && airdrop.deliveries.length > 0 && !open && (
+        <div className={styles.note}>
+          <Deliveries found={airdrop} busy={blocked} start={start} />
         </div>
-      </section>
+      )}
+
+      <h2 className={styles.ask}>Where are the photos?</h2>
+      {!data && (error ? <ErrorNote error={error} retry={places.load} /> : <Loading label="Loading" />)}
+      {data && (
+        <ul className={`list ${styles.places}`}>
+          {onPhone && (
+            <li>
+              <Link className={styles.row} href={`/send?trip=${id}`} prefetch={false}>
+                <span>
+                  <strong>On this phone</strong>
+                  <span className="muted small">Choose photos and videos to send</span>
+                </span>
+                <NextIcon />
+              </Link>
+            </li>
+          )}
+          <Row title={onPhone ? "On another phone" : "On a phone"} onClick={() => setOpen("phone")} disabled={blocked}>
+            {nearby ? "Over Wi-Fi, with AirDrop or with a cable" : "Sent from its browser"}
+          </Row>
+          {here.has("card") && (
+            <Row title="On a camera or card" onClick={() => setOpen("cable")} disabled={blocked}>
+              Plug it into the Mac
+            </Row>
+          )}
+          {clouds.map((c) => (
+            <Row key={c.kind} title={`In ${c.name}`} onClick={() => (c.account.connected || !c.account.configured ? setOpen(c.kind) : connect(c.kind))} disabled={blocked}>
+              {c.account.connected ? "Choose a folder" : c.account.configured ? "Sign in, then choose a folder" : "Set it up once, then choose a folder"}
+            </Row>
+          ))}
+          <Row title="In a folder on this Mac" onClick={() => void choose(false, setFolder)} disabled={blocked}>
+            Copy them, or use them where they are
+          </Row>
+          <Row title="In Google Photos" onClick={() => setOpen("takeout")} disabled={blocked}>
+            Download them from Google first
+          </Row>
+        </ul>
+      )}
 
       {trip.sources.length > 0 && (
-        <section className={styles.way}>
+        <section className={styles.added}>
           <h2>Already added</h2>
           <ul className={`rows ${styles.wide}`}>
             {trip.sources.map((s) => (
@@ -148,6 +208,11 @@ export default function AddPage() {
                   </span>
                 </span>
                 <span>{count(s.count, "item")}</span>
+                {s.again && (clouds.find((c) => c.kind === s.kind)?.account.connected ?? true) && (
+                  <Button disabled={blocked || running} onClick={() => start({ again: s.id })} aria-label={`Import from ${s.label} again`}>
+                    Import again
+                  </Button>
+                )}
                 {s.problems.length > 0 && <Problems problems={s.problems} />}
               </li>
             ))}
@@ -155,6 +220,68 @@ export default function AddPage() {
         </section>
       )}
 
+      {open === "phone" && <FromPhone trip={id} airdrop={airdrop} setAirdrop={setAirdrop} busy={blocked} start={start} onClose={() => setOpen(undefined)} nearby={nearby} />}
+      {open === "cable" && (
+        <Dialog title="From a camera or card" onClose={() => setOpen(undefined)}>
+          <Cable busy={blocked} start={start} />
+          <div className="dialog-actions">
+            <Button data-autofocus onClick={() => setOpen(undefined)}>
+              Cancel
+            </Button>
+          </div>
+        </Dialog>
+      )}
+      {open === "takeout" && (
+        <Dialog title="From Google Photos" onClose={() => setOpen(undefined)}>
+          <p>
+            Google no longer lets apps browse your library. To bring in a whole album, download it from{" "}
+            <a href="https://takeout.google.com" target="_blank" rel="noreferrer">
+              takeout.google.com
+            </a>
+            , then choose what you downloaded.
+          </p>
+          <div className="actions">
+            <Button kind="primary" onClick={() => void choose(true, (path) => start({ kind: "takeout", location: path }))} disabled={blocked}>
+              Choose a zip
+            </Button>
+            <Button onClick={() => void choose(false, (path) => start({ kind: "takeout", location: path }))} disabled={blocked}>
+              Choose a folder of zips
+            </Button>
+          </div>
+          <div className="dialog-actions">
+            <Button data-autofocus onClick={() => setOpen(undefined)}>
+              Cancel
+            </Button>
+          </div>
+        </Dialog>
+      )}
+      {cloud && !cloud.account.configured && (
+        <SetUp
+          cloud={cloud}
+          onClose={() => setOpen(undefined)}
+          onDone={() => {
+            setOpen(undefined);
+            void places.load();
+            connect(cloud.kind);
+          }}
+        />
+      )}
+      {cloud?.account.connected && (
+        <ChooseFolder
+          cloud={cloud}
+          busy={blocked}
+          start={start}
+          onClose={() => setOpen(undefined)}
+          onDisconnect={() =>
+            void run(async () => {
+              await api(`sources/${cloud.kind}`, { action: "disconnect" });
+              setUntil(undefined);
+              setOpen(undefined);
+              await places.load();
+            })
+          }
+        />
+      )}
       {folder && (
         <Dialog title="How should this trip use the folder?" onClose={() => setFolder(undefined)}>
           <p className={`muted small ${styles.path}`}>{folder}</p>
@@ -168,7 +295,7 @@ export default function AddPage() {
               disabled={busy}
               onClick={() => {
                 setFolder(undefined);
-                void start({ kind: "folder", location: folder, managed: way.managed });
+                start({ kind: "folder", location: folder, managed: way.managed });
               }}
             >
               <strong>{way.title}</strong>
@@ -180,22 +307,40 @@ export default function AddPage() {
           </div>
         </Dialog>
       )}
-    </Page>
+    </>
   );
 }
 
 function Result({ result, live, tripId }: { result: JobResult; live: number; tripId: number }) {
+  const lines = lostLines(result.lost ?? {});
   return (
-    <div className={styles.result} role="status">
-      <p>
-        {result.added ? `Added ${count(result.added, "item")}.` : "Nothing new to add."}
-        {!!result.duplicates && ` Left out ${count(result.duplicates, "exact copy", "exact copies")}.`}
-        {!!result.problems?.length && ` ${count(result.problems.length, "file")} had a problem.`}
-        {live > 0 && ` ${count(live, "Live Photo counts", "Live Photos count")} as one each, though ${live === 1 ? "it has" : "they have"} two files.`}
-      </p>
-      <ButtonLink kind="primary" href={`/trips/${tripId}/sort`}>
-        Start sorting
-      </ButtonLink>
+    <div className={styles.result}>
+      <div className={styles.said} role="status">
+        <p>
+          {result.added ? `Added ${count(result.added, "item")}.` : result.empty ? "Nothing could be seen on it. On an Android phone, tap the USB notification, choose PTP or Transfer photos, then try again." : "Nothing new to add."}
+          {!!result.duplicates && ` Left out ${count(result.duplicates, "exact copy", "exact copies")}.`}
+          {!!result.problems?.length && ` ${count(result.problems.length, "file")} had a problem.`}
+          {live > 0 && ` ${count(live, "Live Photo counts", "Live Photos count")} as one each, though ${live === 1 ? "it has" : "they have"} two files.`}
+        </p>
+        <ButtonLink kind="primary" href={`/trips/${tripId}/sort`}>
+          Start sorting
+        </ButtonLink>
+      </div>
+      {result.icloud && (
+        <Message>
+          <p>This iPhone uses iCloud Photos, so some originals may be only in iCloud. A cable can&apos;t get those. Use AirDrop for them, or choose Download and Keep Originals in the iPhone&apos;s iCloud settings first.</p>
+        </Message>
+      )}
+      {lines.length > 0 && (
+        <Message>
+          <ul className="stack">
+            {lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <p className="muted small">{FULLER}</p>
+        </Message>
+      )}
     </div>
   );
 }

@@ -179,7 +179,15 @@ final class Camera: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
         if let wanted, Camera.id(d) == wanted { fail("The camera was disconnected") }
     }
     func deviceDidBecomeReady(withCompleteContentCatalog d: ICCameraDevice) { ready?(d); ready = nil }
-    func device(_ d: ICDevice, didOpenSessionWithError e: Error?) { if let e { fail("Couldn't open the camera: \(e.localizedDescription)") } }
+    func device(_ d: ICDevice, didOpenSessionWithError e: Error?) {
+        if let e { fail("Couldn't open the camera: \(e.localizedDescription)") }
+        askForOriginals(d)
+    }
+    // Without this, an iPhone hands over JPEG and H.264 copies made on the spot, and lists those instead of what it really has.
+    func askForOriginals(_ d: ICDevice) {
+        guard ready != nil, let c = d as? ICCameraDevice, c.capabilities.contains(ICDeviceCapability.cameraDeviceSupportsHEIF.rawValue) else { return }
+        c.mediaPresentation = .originalAssets
+    }
     func device(_ d: ICDevice, didCloseSessionWithError e: Error?) {}
     func didRemove(_ d: ICDevice) { fail("The camera was disconnected") }
     func cameraDevice(_ c: ICCameraDevice, didAdd items: [ICCameraItem]) {}
@@ -188,9 +196,9 @@ final class Camera: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
     func cameraDevice(_ c: ICCameraDevice, didReceiveThumbnail t: CGImage?, for i: ICCameraItem, error: Error?) {}
     func cameraDevice(_ c: ICCameraDevice, didReceiveMetadata m: [AnyHashable: Any]?, for i: ICCameraItem, error: Error?) {}
     func cameraDevice(_ c: ICCameraDevice, didReceivePTPEvent e: Data) {}
-    func cameraDeviceDidChangeCapability(_ c: ICCameraDevice) {}
+    func cameraDeviceDidChangeCapability(_ c: ICCameraDevice) { askForOriginals(c) }
     func cameraDeviceDidRemoveAccessRestriction(_ d: ICDevice) {}
-    func cameraDeviceDidEnableAccessRestriction(_ d: ICDevice) { fail("Unlock the device and tap Trust, then try again") }
+    func cameraDeviceDidEnableAccessRestriction(_ d: ICDevice) { fail("Unlock the phone. If it asks, tap Trust and enter its passcode, then try again.") }
 }
 
 func open(_ id: String, _ use: @escaping (ICCameraDevice) -> Void) -> Never {
@@ -198,7 +206,17 @@ func open(_ id: String, _ use: @escaping (ICCameraDevice) -> Void) -> Never {
     camera.wanted = id
     camera.ready = use
     camera.start()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { if camera.ready != nil { fail("The camera didn't respond. Check that it's on and unlocked.") } }
+    // A phone with many thousands of photos needs minutes to list them, so only give up when it stops getting further.
+    func wait(_ before: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
+            guard camera.ready != nil else { return }
+            let device = (camera.browser.devices ?? []).first { Camera.id($0) == id } as? ICCameraDevice
+            let listed = device?.contentCatalogPercentCompleted ?? 0
+            if listed <= before { fail("The camera didn't respond. Check that it's on and unlocked.") }
+            wait(listed)
+        }
+    }
+    wait(0)
     withExtendedLifetime(camera) { RunLoop.main.run() }
     exit(0)
 }
@@ -207,7 +225,9 @@ func cameraList() {
     let camera = Camera()
     camera.start()
     RunLoop.main.run(until: Date().addingTimeInterval(2.5))
-    emit(["cameras": (camera.browser.devices ?? []).map { ["id": Camera.id($0), "name": $0.name ?? "Camera"] }])
+    emit(["cameras": (camera.browser.devices ?? []).map { d in
+        ["id": Camera.id(d), "name": d.name ?? "Camera", "locked": (d as? ICCameraDevice)?.isAccessRestrictedAppleDevice ?? false]
+    }])
 }
 
 func lines() -> Set<String> { var s = Set<String>(); while let l = readLine() { s.insert(l) }; return s }
@@ -217,7 +237,8 @@ func sized(_ f: ICCameraFile) -> String { "\(f.fileSize)\t\(Camera.key(f))" }
 func cameraFetch(_ id: String, _ folder: String, only: Set<String>?, skip: Set<String>) -> Never {
     open(id) { camera in
         let files = Camera.files(camera).filter { only?.contains(sized($0)) ?? !skip.contains(sized($0)) }
-        emit(["total": files.count])
+        // Originals an iPhone keeps only in iCloud aren't listed. An Android phone lists nothing until it's told to act as a camera.
+        emit(["total": files.count, "icloud": camera.iCloudPhotosEnabled, "empty": Camera.files(camera).isEmpty])
         func next(_ i: Int) {
             guard i < files.count else { emit(["finished": true]); exit(0) }
             let f = files[i], name = "\(i)-\(f.name ?? "file")"

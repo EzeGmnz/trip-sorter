@@ -10,10 +10,11 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, choices, deal, faces, files, google, helper, importer, maps, system
+from . import analysis, auth, choices, deal, faces, files, google, maps, system
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
+from . import sources as kinds
 from .auth import UserError, api
 from .models import Face, Job, Media, Person, Source, Trip, Vote
 
@@ -77,8 +78,7 @@ def person(request, person_id):
 
 @api("GET", owner=True)
 def connected(request):
-    cameras = [{"kind": Source.CAMERA, **c} for c in helper.run("camera-list")[-1]["cameras"]]
-    return {"devices": importer.cards() + cameras}
+    return {"devices": kinds.attached()}
 
 
 @api("POST", owner=True)
@@ -157,22 +157,25 @@ def trip(request, trip_id):
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
             "people": [person_json(p) for p in Person.objects.all()], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
-            "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else []}
+            "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
+                         "again": owner and s.kind in kinds.KINDS and kinds.get(s.kind).again(s)}
                         for s in t.sources.annotate(count=Count("media", filter=Q(media__still=None))).order_by("id")]}
 
 
 @api("POST", owner=True)
 def start_import(request, trip_id):
     t = get_object_or_404(Trip, id=trip_id)
-    kind, location = request.data.get("kind"), str(request.data.get("location", ""))
-    if kind not in (Source.FOLDER, Source.CARD, Source.CAMERA, Source.TAKEOUT):
-        raise UserError("Unknown source")
-    if kind != Source.CAMERA and not (system.may_import(location) and Path(location).exists()):
-        raise UserError("That location isn't available")
-    managed = kind != Source.FOLDER or bool(request.data.get("managed", True))
-    label = str(request.data.get("label") or Path(location).name)[:200]
-    s, _ = Source.objects.get_or_create(trip=t, kind=kind, location=location, managed=managed, defaults={"label": label})
-    return {"job": Job.objects.create(trip=t, kind="import", params={"source": s.id}).id}
+    if "again" in request.data:
+        s = get_object_or_404(t.sources, id=request.data["again"])
+        kinds.get(s.kind).check(s.location)
+    else:
+        kind, location = kinds.get(request.data.get("kind")), str(request.data.get("location", ""))
+        kind.check(location)
+        managed = not kind.link or bool(request.data.get("managed", True))
+        label = str(request.data.get("label") or Path(location).name)[:200]
+        s, _ = Source.objects.get_or_create(trip=t, kind=kind.id, location=location, managed=managed, defaults={"label": label})
+    only = {"only": [float(n) for n in request.data["only"]][:2]} if "only" in request.data else {}
+    return {"job": Job.objects.create(trip=t, kind="import", params={"source": s.id, **only}).id}
 
 
 def view_json(m):

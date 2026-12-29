@@ -44,7 +44,7 @@ class Trip(models.Model):
 
 
 class Source(models.Model):
-    FOLDER, CARD, CAMERA, TAKEOUT, GOOGLE = "folder", "card", "camera", "takeout", "google"
+    FOLDER, CARD, CAMERA, TAKEOUT, GOOGLE, DROPBOX, PHONE, AIRDROP = "folder", "card", "camera", "takeout", "google", "dropbox", "phone", "airdrop"
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="sources")
     kind = models.CharField(max_length=10)
     label = models.CharField(max_length=200)
@@ -84,7 +84,7 @@ class Media(models.Model):
     managed = models.BooleanField(default=True)
     filename = models.CharField(max_length=255)
     path = models.TextField()
-    # Where it came from: a card path, a camera file or a Takeout member.
+    # Where it came from: a card path, a camera file, a Takeout member, a file in a cloud with its version, or a phone's file by its contents.
     origin = models.TextField(blank=True)
     companions = models.JSONField(default=list)
     # A Live Photo is a photo and a clip that share an ID. The clip follows its photo and is never chosen on its own.

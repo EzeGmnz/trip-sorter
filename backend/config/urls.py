@@ -1,6 +1,7 @@
 from django.urls import path
 
 from media import views as v
+from media.sources import views as s
 
 urlpatterns = [
     path("api/me", v.me),
@@ -10,6 +11,14 @@ urlpatterns = [
     path("api/connected", v.connected),
     path("api/choose", v.choose),
     path("api/google", v.google_account),
+    path("api/sources", s.sources),
+    path("api/trips/<int:trip_id>/airdrop", s.airdrop),
+    path("api/trips/<int:trip_id>/invite", s.invite),
+    path("api/trips/<int:trip_id>/send", s.send),
+    path("api/trips/<int:trip_id>/send/<slug:key>", s.piece),
+    path("api/sources/<slug:kind>", s.account),
+    path("api/sources/<slug:kind>/folder", s.folder),
+    path("api/sources/<slug:kind>/callback", s.callback),
     path("google/callback", v.google_callback),
     path("api/trips", v.trips),
     path("api/trips/<int:trip_id>", v.trip),

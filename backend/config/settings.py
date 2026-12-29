@@ -21,8 +21,9 @@ DATA_DIR = Path(os.environ.get("SORTER_DATA", BASE_DIR.parent / "data"))
 CACHE_DIR = DATA_DIR / "cache"
 PHOTO_TRIPS = WORKSPACE / "Photos" / "02 Trips"
 VIDEO_TRIPS = WORKSPACE / "Videos" / "02 Trips"
-# A server without anyone sitting at it: the only folder to import from, and where people open the app. A Mac needs neither.
+# A server without anyone sitting at it: the only folder to import from. A Mac doesn't need it.
 INBOX = Path(os.environ["SORTER_INBOX"]) if os.environ.get("SORTER_INBOX") else None
+# Where people open the app, when that isn't this Mac. Signing in to a cloud comes back here.
 ADDRESS = os.environ.get("SORTER_ADDRESS", "").rstrip("/")
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
