@@ -284,7 +284,9 @@ def finish(trip, progress, by=None):
         raise UserError("Nothing is marked for the album yet")
     # One that an interrupted finish was moving to Rejects is still there, and comes back below.
     last = finishes(trip).filter(undone_at=None).first()
-    moving = {old: new for entry in (last.details["moves"] if last else []) for old, new in entry["files"]}
+    entries = last.details["moves"] if last else []
+    # And one that an interrupted undo was moving is already back.
+    moving = {**{old: new for e in entries for old, new in e["files"]}, **{new: e.get("back", {}).get(new, old) for e in entries for old, new in e["files"]}}
     missing = [x.filename for m in chosen for x in ([m] if m.frame is None else [m, m.clip]) if not Path(x.path).exists() and not Path(moving.get(x.path, x.path)).exists()]
     if missing:
         raise UserError(f"{len(missing)} originals aren't available, starting with {missing[0]}. Reconnect the drive and try again.")
@@ -454,11 +456,15 @@ def undo_last(trip):
             if Path(new).exists():
                 target = Path(old) if not Path(old).exists() else files.free_path(Path(old).parent, Path(old).name)
                 target.parent.mkdir(parents=True, exist_ok=True)
+                if str(target) != old:
+                    # A newer photo has its old name by now. Written down before it happens, like every move.
+                    entry.setdefault("back", {})[new] = str(target)
+                    action.save()
                 os.rename(new, target)
                 back[new] = str(target)
-            elif Path(old).exists() and same(old) not in map(same, trip.paths(but=m.id)):
-                # An interrupted undo already moved it. A newer photo can have its old name by now, and keeps its file.
-                back[new] = old
+            elif Path(there := entry.get("back", {}).get(new, old)).exists() and same(there) not in map(same, trip.paths(but=m.id)):
+                # An interrupted undo already moved it.
+                back[new] = there
         m.path, m.companions, m.state = back.get(m.path, m.path), [back.get(c, c) for c in m.companions], Media.ACTIVE
         m.save(update_fields=["path", "companions", "state"])
     for c in action.details["created"]:

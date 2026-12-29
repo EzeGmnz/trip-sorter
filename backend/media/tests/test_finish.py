@@ -171,6 +171,25 @@ class FinishTest(SorterTest):
         self.assertEqual(finish.finish(self.trip, quiet)["album"], 2)
         self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (2, []))
 
+    def test_an_undo_interrupted_while_giving_a_file_another_name(self):
+        """A newer photo took its old name while it was in Rejects."""
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        for again in (finish.undo_last, lambda trip: finish.finish(trip, quiet)):
+            finish.finish(self.trip, quiet)
+            old = Media.objects.get(state=Media.REJECTED)
+            write_nef(self.root / "later" / Path(old.path).name, old.id + 90)
+            self.bring_in(Source.FOLDER, self.root / "later")
+            with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                finish.undo_last(self.trip)
+            # The owner changes their mind too, so finishing needs it.
+            Vote.objects.filter(media=old).update(choice="album")
+            again(self.trip)
+            old.refresh_from_db()
+            self.assertEqual((files.hash_file(old.path), Path(old.path).parent.name), (old.sha256, "Originals"))
+            Vote.objects.filter(media=old).update(choice="reject")
+
     def save_until_dead(self, n):
         """A killed process never reaches its cleanup, so nothing is saved after the interruption."""
         real, before = finish.Action.save, []
