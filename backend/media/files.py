@@ -192,6 +192,13 @@ def sync_folder(folder, last=False):
         os.close(fd)
 
 
+def settled():
+    """Wait until the disk wrote everything that was synced or saved so far, and doesn't only have it in its own memory. For before someone hears that it's safe."""
+    # Usually one disk.
+    for folder in {os.stat(d).st_dev: d for d in (settings.DATA_DIR, settings.WORKSPACE) if os.path.isdir(d)}.values():
+        sync_folder(folder, last=True)
+
+
 def clone(src, dst):
     """Copy a file without using extra space when the disk supports it."""
     dst.parent.mkdir(parents=True, exist_ok=True)

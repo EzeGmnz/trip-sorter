@@ -78,7 +78,8 @@ DATABASES = {
         'OPTIONS': {
             'timeout': 30,
             'transaction_mode': 'IMMEDIATE',
-            'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
+            # What's written down has to outlive a power cut as well as the file moves that come after it. `wsgi.py` asks for more.
+            'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA checkpoint_fullfsync=ON;',
         },
     }
 }

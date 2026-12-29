@@ -200,6 +200,8 @@ class Command(BaseCommand):
                 else:
                     with files.exclusive(wait=True):
                         state, result = Job.DONE, run(job)
+                        # Someone may format their card once this says it's done.
+                        files.settled()
                 end(job, state=state, result=result, message="")
             except UserError as e:
                 end(job, state=Job.FAILED, error=str(e))

@@ -183,6 +183,8 @@ class Phone(Kind):
             except Exception as e:
                 waiting.note(state="problem", problem=str(e))
                 raise
+            # The phone's owner may delete it there once they hear that it's here.
+            files.settled()
             # One of the app's own title pictures is left out on purpose, so there's no use in sending it again.
             waiting.note(state="added" if trip.media.filter(origin=origin(key)).exists() else "there", lost=missing, skipped=not self.known(trip, key, info["size"]))
             waiting.drop()
