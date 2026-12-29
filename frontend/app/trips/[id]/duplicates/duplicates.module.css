@@ -180,7 +180,7 @@
 .under {
   display: grid;
   gap: 8px;
-  padding: 0 12px 8px;
+  padding: 8px 12px;
 }
 
 .actions {
@@ -415,6 +415,11 @@
 
   .strip {
     height: 48px;
+  }
+
+  /* The result already shows every shot, and there's no room for both. */
+  .under[data-over] .strip {
+    display: none;
   }
 
   .strip button {

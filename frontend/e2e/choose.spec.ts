@@ -211,6 +211,9 @@ test.describe("two at a time on a phone", () => {
     await expect.poll(() => pair(page)).toEqual([3]);
     await page.getByRole("button", { name: "Open shot 1, rejected" }).click();
     await expect(page.getByTestId("solo")).toBeVisible();
+    // The buttons under the photo stand free of it.
+    const [photo, back] = await Promise.all([page.getByTestId("solo"), page.getByRole("button", { name: "Back to comparing" })].map((l) => l.boundingBox()));
+    expect(back!.y - photo!.y - photo!.height).toBeGreaterThanOrEqual(8);
     await page.getByRole("button", { name: "Keep P1.jpg" }).click();
     await page.getByRole("button", { name: "Back to comparing" }).click();
     await expect.poll(() => pair(page)).toEqual([3]);
@@ -268,7 +271,10 @@ test.describe("two at a time on a phone", () => {
           await page.waitForTimeout(50);
         }
         await expect(page.getByRole("button", { name: `Keep 1, reject ${n - 1}` })).toBeInViewport({ ratio: 1 });
-        await expect(page.getByRole("button", { name: /^Open shot/ })).toHaveCount(2 * n);
+        await expect(page.getByRole("button", { name: /^Open shot/ })).toHaveCount(name === "landscape" ? n : 2 * n);
+        // Nothing covers anything else.
+        const [all, album] = await Promise.all(["All", "Album"].map((label) => page.getByRole("button", { name: label, exact: true }).boundingBox()));
+        expect(album!.y).toBeGreaterThanOrEqual(all!.y + all!.height);
       });
 });
 

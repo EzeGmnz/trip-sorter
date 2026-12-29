@@ -493,7 +493,7 @@ export default function DuplicatesPage() {
       </div>
 
       {group && single && (
-        <footer className={styles.under}>
+        <footer className={styles.under} data-over={(over && !solo) || undefined}>
           {solo ? (
             <div className={styles.actions}>
               {keepButton(solo)}
