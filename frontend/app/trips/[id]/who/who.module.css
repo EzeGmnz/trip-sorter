@@ -16,7 +16,7 @@
   display: block;
   width: 100%;
   aspect-ratio: 1;
-  border-radius: 12px;
+  border-radius: var(--inner);
   background: var(--raised);
   object-fit: cover;
 }
@@ -61,7 +61,7 @@
   justify-items: start;
   gap: 12px;
   padding: 12px;
-  border-radius: var(--card);
+  border-radius: var(--round);
   background: var(--band);
 }
 
@@ -117,7 +117,7 @@
   width: 100%;
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--inner);
   background: none;
   cursor: pointer;
 }
@@ -135,7 +135,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--accent);
   color: var(--on-light);
 }

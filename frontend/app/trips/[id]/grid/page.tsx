@@ -537,7 +537,7 @@ export default function GridPage() {
               </Button>
             )}
             {picked.length > 0 && (
-              <div className={styles.tools}>
+              <div className={`panel ${styles.tools}`}>
                 {owner && (
                   <Button kind="text" onClick={() => setCollecting(true)}>
                     Collection
@@ -604,10 +604,10 @@ export default function GridPage() {
                     { value: "square", label: "Squares" },
                   ]}
                 />
-                <IconButton className={styles.size} aria-label="Smaller photos" aria-keyshortcuts="-" disabled={tiles.size === 0} onClick={pressed(() => tiles.resize(-1))}>
+                <IconButton className="over" aria-label="Smaller photos" aria-keyshortcuts="-" disabled={tiles.size === 0} onClick={pressed(() => tiles.resize(-1))}>
                   <SmallerIcon />
                 </IconButton>
-                <IconButton className={styles.size} aria-label="Larger photos" aria-keyshortcuts="+" disabled={tiles.size === SIZES.length - 1} onClick={pressed(() => tiles.resize(1))}>
+                <IconButton className="over" aria-label="Larger photos" aria-keyshortcuts="+" disabled={tiles.size === SIZES.length - 1} onClick={pressed(() => tiles.resize(1))}>
                   <LargerIcon />
                 </IconButton>
               </div>
@@ -705,20 +705,22 @@ function Detail({ trip, look, owner, mappable, item, choice, others, place, onTu
     <Dialog title={item.file} onClose={onClose} full color={item.color}>
       <div className={styles.detail}>
         <header>
-          <IconButton onClick={onClose} aria-label="Close" data-autofocus>
+          <IconButton className="over" onClick={onClose} aria-label="Close" data-autofocus>
             <CloseIcon />
           </IconButton>
           <p className={styles.name}>
             <span>{item.file}</span>
             <span className="muted">{[!item.error && clock(item.taken), place].filter(Boolean).join(", ")}</span>
           </p>
-          <Download item={item} />
-          <IconButton onClick={() => onStep(-1)} disabled={first} aria-label="Previous">
-            <BackIcon />
-          </IconButton>
-          <IconButton onClick={() => onStep(1)} disabled={last} aria-label="Next">
-            <NextIcon />
-          </IconButton>
+          <div className="panel">
+            <Download item={item} />
+            <IconButton onClick={() => onStep(-1)} disabled={first} aria-label="Previous">
+              <BackIcon />
+            </IconButton>
+            <IconButton onClick={() => onStep(1)} disabled={last} aria-label="Next">
+              <NextIcon />
+            </IconButton>
+          </div>
         </header>
         <div className={styles.large}>
           {item.error ? (

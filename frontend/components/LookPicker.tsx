@@ -42,7 +42,7 @@ export function LookPicker({ trip, items, usual, onClose, onDone }: Props) {
     <Dialog title="Choose a look" onClose={onClose} full color={items[0]?.color}>
       <div className={styles.picker}>
         <header>
-          <IconButton onClick={onClose} aria-label="Close without changing" data-autofocus>
+          <IconButton className="over" onClick={onClose} aria-label="Close without changing" data-autofocus>
             <CloseIcon />
           </IconButton>
           <p>{items.length === 1 ? items[0].file : `For ${count(items.length, "item")}`}</p>

@@ -54,7 +54,7 @@ function HoldToSave({ item, onClose }: { item: Item; onClose: () => void }) {
       <div className={styles.hold}>
         <header>
           <p role="status">{state === "ready" ? "Press and hold the photo, then tap Save to Photos." : state === "loading" ? "Loading the full-size photo" : "The photo didn't load. Close this and try again."}</p>
-          <IconButton aria-label="Close" onClick={onClose}>
+          <IconButton className="over" aria-label="Close" onClick={onClose}>
             <CloseIcon />
           </IconButton>
         </header>

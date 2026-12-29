@@ -44,7 +44,7 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
 
 /** Something to know about, with what can be done about it. */
 export const Message = ({ children, actions, role }: { children: ReactNode; actions?: ReactNode; role?: "status" | "alert" }) => (
-  <div className={styles.message} role={role}>
+  <div className={styles.message} data-ground="surface" role={role}>
     {children}
     {actions && <div className="actions">{actions}</div>}
   </div>
@@ -94,6 +94,7 @@ export function Sheet({ title, close, onClose, onKeyDown, children }: { title: s
     <motion.section
       ref={ref}
       className={styles.sheet}
+      data-ground="surface"
       aria-label={title}
       tabIndex={-1}
       onKeyDown={onKeyDown}

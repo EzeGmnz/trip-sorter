@@ -286,23 +286,25 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
       {folder && (
         <Dialog title="How should this trip use the folder?" onClose={() => setFolder(undefined)}>
           <p className={`muted small ${styles.path}`}>{folder}</p>
-          {[
-            { managed: true, title: "Copy into this trip", text: "Makes a checked copy in the trip's folder. Needs space on the Mac." },
-            { managed: false, title: "Use where they are", text: "Takes no extra space. The files stay where they are. If they're on this Mac, you can later choose to move rejected ones to the Trash." },
-          ].map((way) => (
-            <button
-              key={way.title}
-              className={styles.option}
-              disabled={busy}
-              onClick={() => {
-                setFolder(undefined);
-                start({ kind: "folder", location: folder, managed: way.managed });
-              }}
-            >
-              <strong>{way.title}</strong>
-              <span className="muted small">{way.text}</span>
-            </button>
-          ))}
+          <div className={`list ${styles.folders}`}>
+            {[
+              { managed: true, title: "Copy into this trip", text: "Makes a checked copy in the trip's folder. Needs space on the Mac." },
+              { managed: false, title: "Use where they are", text: "Takes no extra space. The files stay where they are. If they're on this Mac, you can later choose to move rejected ones to the Trash." },
+            ].map((way) => (
+              <button
+                key={way.title}
+                className={styles.option}
+                disabled={busy}
+                onClick={() => {
+                  setFolder(undefined);
+                  start({ kind: "folder", location: folder, managed: way.managed });
+                }}
+              >
+                <strong>{way.title}</strong>
+                <span className="muted small">{way.text}</span>
+              </button>
+            ))}
+          </div>
           <div className="dialog-actions">
             <Button onClick={() => setFolder(undefined)}>Cancel</Button>
           </div>

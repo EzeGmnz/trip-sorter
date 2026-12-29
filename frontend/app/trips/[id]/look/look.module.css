@@ -26,7 +26,7 @@
   flex: none;
   height: min(46dvh, 560px);
   overflow: hidden;
-  border-radius: var(--card);
+  border-radius: var(--round);
   background: var(--surface);
 }
 

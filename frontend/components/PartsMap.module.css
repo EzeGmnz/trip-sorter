@@ -39,11 +39,13 @@
   background: #fff;
   color: var(--on-light);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 22px;
 }
 
 .here {
+  --control: var(--hover);
+  --control-over: var(--band);
   background: var(--raised);
 }
 
