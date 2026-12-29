@@ -28,7 +28,7 @@ import { applyFilter, describeFilter, EVERYTHING, filterQuery, hasMore, reviewFl
 import { toneStyle } from "@/lib/color";
 import { land } from "@/lib/focus";
 import { clock, count, dayName, duration, number, shortDay } from "@/lib/format";
-import { ARROWS, neighbor, shapeOf, SIZES, useTiles } from "@/lib/grid";
+import { ARROWS, neighbor, piecesOf, shapeOf, SIZES, useNear, useTiles, useWidth } from "@/lib/grid";
 import { GLIDE } from "@/lib/motion";
 import { poster } from "@/lib/picture";
 import { hasModifier, isUndo, nameOf, useFilter, useFound, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
@@ -91,6 +91,9 @@ type DayProps = {
   selected: string;
   focusId?: number;
   /** Photos that leave fade out, and the rest close the gap. */ moving: boolean;
+  /** How wide the rows are, and how high at least. */ width: number;
+  row: number;
+  square: boolean;
 };
 
 const sameDay = (a: DayProps, b: DayProps) =>
@@ -103,13 +106,21 @@ const sameDay = (a: DayProps, b: DayProps) =>
   a.selected === b.selected &&
   a.focusId === b.focusId &&
   a.moving === b.moving &&
+  a.width === b.width &&
+  a.row === b.row &&
+  a.square === b.square &&
   a.items.length === b.items.length &&
   a.items.every((m, i) => m === b.items[i]);
 
 /** Draws again only when something in it changed, which keeps thousands of photos quick to sort. */
-const Day = memo(function Day({ day, title, about, items, me, review, selecting, selected, focusId, moving }: DayProps) {
+const Day = memo(function Day({ day, title, about, items, me, review, selecting, selected, focusId, moving, width, row, square }: DayProps) {
   const chosen = new Set(selected.split(",").map(Number));
   const usable = items.filter((m) => !m.error);
+  const pieces = useMemo(() => (moving ? [] : piecesOf(items.map((m) => (square ? 1 : shapeOf(m))), width, row)), [items, moving, width, row, square]);
+  const focused = pieces.findIndex(({ from, to }) => items.slice(from, to).some((m) => m.id === focusId));
+  const tileOf = (item: Item) => (
+    <Tile item={item} choice={decision(item, me)} note={review && whoChose(item, me, review)} selected={selecting && !item.error ? chosen.has(item.id) : undefined} focusable={item.id === focusId} />
+  );
   return (
     <section className={styles.day} data-tone style={toneStyle(coverOf(usable, me)?.color)}>
       <header>
@@ -126,22 +137,31 @@ const Day = memo(function Day({ day, title, about, items, me, review, selecting,
           <ContactStrip className={styles.strip} items={usable} me={me} />
         </div>
       </header>
-      <ul className={styles.grid}>
-        <Moving on={moving}>
-          {items.map((item) => {
-            const tile = <Tile item={item} choice={decision(item, me)} note={review && whoChose(item, me, review)} selected={selecting && !item.error ? chosen.has(item.id) : undefined} focusable={item.id === focusId} />;
-            return moving ? (
-              <motion.li key={item.id} className={styles.tile} style={shaped(item)} data-id={item.id} layout="position" exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.14 } }} transition={GLIDE}>
-                {tile}
-              </motion.li>
-            ) : (
-              <li key={item.id} className={styles.tile} style={shaped(item)} data-id={item.id}>
-                {tile}
-              </li>
-            );
-          })}
-        </Moving>
-      </ul>
+      <div className={styles.grid}>
+        {moving ? (
+          <ul>
+            <AnimatePresence mode="popLayout" initial={false}>
+              {items.map((item) => (
+                <motion.li key={item.id} className={styles.tile} style={shaped(item)} data-id={item.id} layout="position" exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.14 } }} transition={GLIDE}>
+                  {tileOf(item)}
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ul>
+        ) : (
+          pieces.map(({ from, to, height }, i) => (
+            <Near key={i} height={height} always={focused >= 0 && Math.abs(i - focused) < 2}>
+              {() =>
+                items.slice(from, to).map((item) => (
+                  <li key={item.id} className={styles.tile} style={shaped(item)} data-id={item.id}>
+                    {tileOf(item)}
+                  </li>
+                ))
+              }
+            </Near>
+          ))
+        )}
+      </div>
     </section>
   );
 }, sameDay);
@@ -149,14 +169,15 @@ const Day = memo(function Day({ day, title, about, items, me, review, selecting,
 /** Every row is one height, so a tile's width follows from its shape. */
 const shaped = (item: Item) => ({ "--shape": shapeOf(item) }) as CSSProperties;
 
-const Moving = ({ on, children }: { on: boolean; children: ReactNode }) =>
-  on ? (
-    <AnimatePresence mode="popLayout" initial={false}>
-      {children}
-    </AnimatePresence>
-  ) : (
-    children
+/** Some rows of photos, which are only drawn while they're near the screen. Thousands of tiles at once make a phone stand still. */
+function Near({ height, always, children }: { height: number; always: boolean; children: () => ReactNode }) {
+  const [box, near] = useNear<HTMLUListElement>();
+  return (
+    <ul ref={box} style={{ height }}>
+      {(near || always) && children()}
+    </ul>
   );
+}
 
 type Change = {
   choice: Choice | null;
@@ -200,6 +221,7 @@ export default function GridPage() {
   const [bulk, setBulk] = useState<Change>();
   const [focused, setFocused] = useState<number>();
   const list = useRef<HTMLDivElement>(null);
+  const width = useWidth(list, `.${styles.grid}`, days.length > 0);
   const focusId = drawn.some((m) => m.id === focused) ? focused : drawn[0]?.id;
   const picked = useMemo(() => (selecting ? visible.filter((m) => selected.has(m.id)) : NOTHING), [selecting, visible, selected]);
 
@@ -213,7 +235,19 @@ export default function GridPage() {
   const step = path.indexOf(photo ?? 0);
   const withPhoto = (photoId: number) => [key, `photo=${photoId}`].filter(Boolean).join("&");
 
-  const focusTile = (tileId: number) => list.current?.querySelector<HTMLElement>(`[data-id="${tileId}"] button`)?.focus();
+  // One that's far from the screen has to be drawn first.
+  const toFocus = useRef<number>(undefined);
+  function focusTile(tileId: number) {
+    setFocused(tileId);
+    toFocus.current = tileId;
+    list.current?.querySelector<HTMLElement>(`[data-id="${tileId}"] button`)?.focus();
+  }
+  useEffect(() => {
+    if (toFocus.current !== focused) return;
+    toFocus.current = undefined;
+    const tile = list.current?.querySelector<HTMLElement>(`[data-id="${focused}"] button`);
+    if (tile !== document.activeElement) tile?.focus();
+  }, [focused]);
 
   function open(photoId: number) {
     setSteps(visible.map((m) => m.id));
@@ -302,7 +336,6 @@ export default function GridPage() {
     if (photo !== undefined) write(withPhoto(last.steps[0].id));
     else if (!selecting) {
       // Shows where it happened, and leaves Undo within reach for another press.
-      setFocused(last.steps[0].id);
       focusTile(last.steps[0].id);
     }
   }
@@ -350,9 +383,9 @@ export default function GridPage() {
       // The first press shows where you are instead of moving on from an unseen place.
       const onTile = (e.target as HTMLElement).closest("li[data-id]");
       const at = drawn.findIndex((m) => m.id === focusId);
-      const boxes = () => [...list.current!.querySelectorAll<HTMLElement>("li[data-id]")].map((li) => li.getBoundingClientRect()).map(({ x, y, width: w }) => ({ x, y, w }));
+      const there = new Map([...list.current!.querySelectorAll<HTMLElement>("li[data-id]")].map((li) => [Number(li.dataset.id), li.getBoundingClientRect()]));
+      const boxes = () => drawn.map((m) => there.get(m.id)).map((box) => box && { x: box.x, y: box.y, w: box.width });
       const next = drawn[onTile ? neighbor(boxes(), at, e.key) : at];
-      setFocused(next.id);
       focusTile(next.id);
     } else if (e.key === "/") setSearching(true);
     else if (e.key === "f") setFiltering(!filtering);
@@ -483,6 +516,9 @@ export default function GridPage() {
                 me={me.id}
                 review={review}
                 moving={drawn.length <= FEW}
+                width={width}
+                row={SIZES[tiles.size]}
+                square={tiles.square}
                 selecting={selecting}
                 selected={
                   picked.length

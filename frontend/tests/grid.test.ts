@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { neighbor, shapeOf, type Tile } from "@/lib/grid";
+import { neighbor, piecesOf, shapeOf, type Tile } from "@/lib/grid";
 
 // Rows of photos in their own shapes. A new day starts after 4 and after 6.
 //  0-------- 1---- 2--------
@@ -29,4 +29,34 @@ it("keeps a photo's shape, within reason", () => {
   expect(shapeOf({ w: 6000, h: 4000, error: "" })).toBe(1.5);
   expect(shapeOf({ w: 12000, h: 2000, error: "" })).toBe(2.4);
   expect([shapeOf({ w: 0, h: 0, error: "" }), shapeOf({ w: 6000, h: 4000, error: "Damaged" })]).toEqual([1, 1]);
+});
+
+it("goes on one by one where the next row isn't drawn", () => {
+  const drawn = tiles.map((tile, i) => (i > 2 && i < 7 ? tile : undefined));
+  expect([neighbor(drawn, 3, "ArrowUp"), neighbor(drawn, 6, "ArrowDown"), neighbor(drawn, 3, "ArrowDown"), neighbor(drawn, 9, "ArrowDown")]).toEqual([2, 7, 5, 10]);
+});
+
+it("knows how high rows are before they're drawn", () => {
+  // 100 px high at least, so 150 px wide: two fit in 400 with their gap, and grow until they fill it.
+  // The last row isn't stretched, apart from the little that whatever fills it leaves.
+  const [{ from, to, height }] = piecesOf([1.5, 1.5, 1.5], 400, 100);
+  expect([from, to]).toEqual([0, 3]);
+  expect(height).toBeCloseTo(397 / 3 + 3 + 100 + 247 / 1001.5, 5);
+  // One that's wider than the screen is as wide as the screen.
+  expect(piecesOf([2.4, 1], 390, 340)[0].height).toBeCloseTo(390 / 2.4 + 3 + 340 + 47 / 1001, 5);
+  // A tall one with a row for itself doesn't fill it.
+  expect(piecesOf([0.5, 1.5], 390, 250)[0]).toEqual({ from: 0, to: 1, height: 250 + 265 });
+  expect(piecesOf([], 400, 100)).toEqual([]);
+  expect(piecesOf([1.5], 0, 100)).toEqual([]);
+});
+
+it("splits many photos in pieces with whole rows and forgets none", () => {
+  const shapes = Array.from({ length: 5000 }, (_, i) => [1.5, 0.667, 1.333, 2.4, 0.5625, 1][(i * 7 + (i >> 3)) % 6]);
+  const pieces = piecesOf(shapes, 390, 128);
+  expect([pieces[0].from, pieces.at(-1)!.to]).toEqual([0, 5000]);
+  pieces.forEach((p, i) => {
+    if (i) expect(p.from).toBe(pieces[i - 1].to);
+    expect(p.height).toBeLessThan(480 + 390 / 0.5);
+    if (i < pieces.length - 1) expect(p.height).toBeGreaterThanOrEqual(480);
+  });
 });

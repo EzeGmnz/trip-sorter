@@ -44,6 +44,8 @@ MAYBE = .6
 ENOUGH, MANY, FEW = 3, 6, .62
 # How much two boxes overlap to be the same face after looking again.
 OVERLAP = .5
+# Groups that aren't in the database yet are numbered from here, which is more than any that is.
+NEW = 1 << 40
 # Photos given to Vision at a time. What it did is lost when something else has to run.
 BATCH = 96
 
@@ -261,27 +263,41 @@ def vectors(faces):
 
 def suggest(trip):
     """Give faces that belong to nobody yet to a person they clearly look like, or to a new group. Nobody's faces are taken away."""
-    with transaction.atomic():
-        if not Trip.objects.filter(id=trip.id, find_faces=True).exists():
-            return
-        faces = list(Face.objects.filter(media__trip=trip).exclude(media__state=Media.TRASHED).order_by("id"))
-        looks, before = vectors(faces), {f.id for f in faces if f.who_id}
-        strangers = [i for i, f in enumerate(faces) if f.ignored]
-        passed = join(faces, looks, strangers)
-        loose = [i for i, f in enumerate(faces) if not f.who_id and not f.ignored]
-        for members in cluster(looks[loose], [faces[i].media_id for i in loose], caution([faces[i] for i in loose])):
-            group = [faces[loose[k]] for k in members]
-            if len({f.media_id for f in group}) >= ENOUGH and (len(group) >= MANY or together(looks[[loose[k] for k in members]]) >= FEW):
-                who = trip.lookalikes.create()
-                for f in group:
-                    f.who_id = who.id
-        # Some of what's left may clearly look like one of the new groups.
-        passed += join(faces, looks, strangers)
-        joined = [f for f in faces if f.who_id and f.id not in before]
-        Face.objects.bulk_update(joined, ["who"])
-        Face.objects.bulk_update(passed, ["ignored"])
-        if joined:
-            choices.touch(trip.id, {f.media_id for f in joined})
+    faces, saved = Face.objects.filter(media__trip=trip).exclude(media__state=Media.TRASHED).order_by("id"), False
+    while not saved:
+        # Worked out before the transaction, because every vote waits for that and thousands of faces take seconds.
+        known = list(faces.all())
+        before = [(f.id, f.who_id, f.ignored, f.never) for f in known]
+        passed = match(known)
+        with transaction.atomic():
+            if not Trip.objects.filter(id=trip.id, find_faces=True).exists():
+                return
+            # If the owner corrected something meanwhile, that comes first.
+            saved = before == list(faces.values_list("id", "who", "ignored", "never"))
+            if saved:
+                joined = [f for f, (_, who, _, _) in zip(known, before) if f.who_id != who]
+                made = {who: trip.lookalikes.create().id for who in sorted({f.who_id for f in joined if f.who_id >= NEW})}
+                for f in joined:
+                    f.who_id = made.get(f.who_id, f.who_id)
+                Face.objects.bulk_update(joined, ["who"])
+                Face.objects.bulk_update(passed, ["ignored"])
+                if joined:
+                    choices.touch(trip.id, {f.media_id for f in joined})
+
+
+def match(faces):
+    """Say who each loose face is, where that's clear. New groups are numbered from NEW. Returns the ones of someone the owner didn't want to find."""
+    looks, strangers = vectors(faces), [i for i, f in enumerate(faces) if f.ignored]
+    passed = join(faces, looks, strangers)
+    loose, new = [i for i, f in enumerate(faces) if not f.who_id and not f.ignored], NEW
+    for members in cluster(looks[loose], [faces[i].media_id for i in loose], caution([faces[i] for i in loose])):
+        group = [faces[loose[k]] for k in members]
+        if len({f.media_id for f in group}) >= ENOUGH and (len(group) >= MANY or together(looks[[loose[k] for k in members]]) >= FEW):
+            for f in group:
+                f.who_id = new
+            new += 1
+    # Some of what's left may clearly look like one of the new groups.
+    return passed + join(faces, looks, strangers)
 
 
 def together(looks):
@@ -334,9 +350,12 @@ def cluster(looks, photos, wary):
     photos = np.array(photos)
     apart = photos[:, None] == photos[None, :]
     alike = np.where(apart, -1., total)
+    # The most alike in each row, and where that is. Looking through all of it for each pair takes minutes with some thousand faces.
+    most, where = alike.max(1), alike.argmax(1)
     while True:
-        a, b = divmod(int(alike.argmax()), n)
-        if alike[a, b] < SAME:
+        a = int(most.argmax())
+        b = int(where[a])
+        if most[a] < SAME:
             return list(members.values())
         members[a] += members.pop(b)
         total[a] += total[b]
@@ -350,6 +369,11 @@ def cluster(looks, photos, wary):
         alike[a, left] = np.where(apart[a, left], -1, total[a, left] / (size[a] * size[left]))
         alike[a, a] = -1
         alike[:, a] = alike[a]
+        again = (where == a) | (where == b)
+        again[[a, b]] = True
+        closer = (alike[a] > most) | (alike[a] == most) & (where > a)
+        most[closer], where[closer] = alike[a][closer], a
+        most[again], where[again] = alike[again].max(1), alike[again].argmax(1)
 
 
 # What the owner sees and corrects

@@ -65,14 +65,18 @@ class Plan:
 
 def shared(trip):
     """Everything that's Share and can be opened, in the order it was taken."""
-    votes = choices.decided(trip)
-    found = trip.media.filter(still=None, error="").exclude(state=Media.TRASHED).select_related("source", "lut", "clip").defer("fingerprint", "clip__fingerprint")
-    return [m for m in found if votes.get(m.id) == Vote.SHARE]
+    votes, found = choices.decided(trip), trip.media.filter(still=None, error="").exclude(state=Media.TRASHED)
+    # Only loads those, because few of thousands are Share and the page of the trip asks every second or so.
+    ids = [i for i in found.values_list("id", flat=True) if votes.get(i) == Vote.SHARE]
+    rows = found.select_related("source", "lut", "clip").defer("fingerprint", "clip__fingerprint").in_bulk(ids)
+    return [rows[i] for i in ids if i in rows]
 
 
 def merged(saved, media):
     """Saved groups as [(ids, whatever else is known)], with only these photos and all of them."""
     here, left, out = {m.id: m for m in media}, {m.id for m in media}, []
+    if not saved:
+        return [([m], None) for m in media]
     for ids, known in saved:
         kept = [i for i in ids if i in left]
         left -= set(kept)
@@ -80,7 +84,7 @@ def merged(saved, media):
             out.append(([here[i] for i in kept], known))
     for n, m in enumerate(media):
         if m.id in left:
-            at = 1 + next(k for k, (group, _) in enumerate(out) if media[n - 1] in group) if n else 0
+            at = 1 + next(k for k, (group, _) in enumerate(out) if any(x is media[n - 1] for x in group)) if n else 0
             # Behind others that joined there, because those were taken earlier.
             while at < len(out) and out[at][1] is None:
                 at += 1

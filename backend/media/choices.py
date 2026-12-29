@@ -206,11 +206,18 @@ def shown(person, media):
     return out
 
 
+def left_in(person, trips):
+    """How many photos this person still has to look at, as {trip: count}. It asks once for all of them, because the list of trips would go through the whole library for each."""
+    todo = Media.objects.filter(trip__in=[t.id for t in trips if t.mode == Trip.EVERYONE], analyzed=True, still=None, error="").exclude(state=Media.TRASHED)
+    found = dict(todo.exclude(votes__person=person).values_list("trip").annotate(count=Count("id")).order_by())
+    return {t.id: found.get(t.id, 0) if t.mode == Trip.EVERYONE else left(person, t) for t in trips}
+
+
 def left(person, trip):
     """How many photos this person still has to look at. `decision` in `lib/media.ts` counts the same way."""
-    todo = trip.media.filter(analyzed=True, still=None, error="").exclude(state=Media.TRASHED)
     if trip.mode == Trip.EVERYONE:
-        return todo.exclude(votes__person=person).count()
+        return left_in(person, [trip])[trip.id]
+    todo = trip.media.filter(analyzed=True, still=None, error="").exclude(state=Media.TRASHED)
     todo = todo.exclude(decision__choice__in=FIRM).exclude(id__in=Vote.objects.filter(person=person, choice=Vote.MAYBE).values("media"))
     return todo.annotate(unsure=Count("votes", filter=Q(votes__choice=Vote.MAYBE, votes__person__in=reviewers()))).filter(unsure__lt=min(2, reviewers().count())).count()
 

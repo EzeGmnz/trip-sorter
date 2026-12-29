@@ -125,14 +125,23 @@
 
 /* Photos in their own shapes, in rows as wide as the page. Each grows as much as it's wide, so a row stays one height. */
 .grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
   padding: 3px 0;
 }
 
+/* A large day is in several pieces, which `piecesOf` in `lib/grid.ts` works out the same way. */
+.grid ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 3px;
+}
+
+.grid ul + ul {
+  margin-top: 3px;
+}
+
 /* The last row isn't stretched. */
-.grid::after {
+.grid ul:last-child::after {
   content: "";
   flex: 1000 1 0;
 }
@@ -562,7 +571,6 @@
   }
 
   .grid {
-    align-content: flex-start;
     padding: 0;
     background: var(--background);
   }

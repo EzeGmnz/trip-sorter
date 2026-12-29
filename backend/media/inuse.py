@@ -13,9 +13,9 @@ class InUse:
         for media, trip, path, companions in Media.objects.values_list("id", "trip_id", "path", "companions"):
             for p in (path, *companions):
                 self.add(p, media, trip)
-        for details in Action.objects.filter(kind="finish", undone_at=None).values_list("details", flat=True):
+        for action in Action.objects.filter(kind="finish", undone_at=None):
             # On its way when the app closed, maybe. Neither the old name nor the new one is free.
-            for entry in details.get("moves", []):
+            for entry in action.details.get("moves", []):
                 self.moving.update(map(same, [p for pair in entry["files"] for p in pair] + list(entry.get("back", {}).values())))
 
     def add(self, path, media, trip):

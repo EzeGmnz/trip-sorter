@@ -7,7 +7,7 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -348,38 +348,63 @@ def distance(a, b):
     return float(np.linalg.norm(np.frombuffer(a, np.float32) - np.frombuffer(b, np.float32)))
 
 
-def regroup(trip):
-    """Group shots of the same moment. A group you settled stays settled unless it gains a photo. Returns the photos whose group changed."""
-    items = [m for m in trip.media.filter(kind=Media.PHOTO).exclude(state=Media.TRASHED).exclude(fingerprint=None) if m.taken_at]
-    before = {frozenset(g.media.values_list("id", flat=True)): g for g in trip.groups.all()}
-    settled = [ids for ids, g in before.items() if g.resolved]
-    sets = []
-    for m in items:
+def runs(shots):
+    """Shots in the order they were taken, as (photo, when, its set), cut wherever nothing after can go with anything before."""
+    until, out = {group: n for n, (_, _, group) in enumerate(shots) if group}, []
+    last = 0
+    for n, (_, at, group) in enumerate(shots):
+        # A set can be longer than that when a shot in the middle of it went to the Trash.
+        if not n or at - shots[n - 1][1] > SCENE_GAP and last < n:
+            out.append([])
+        out[-1].append(shots[n])
+        last = max(last, until.get(group, 0))
+    return out
+
+
+def alike(shots):
+    """Shots of the same moment, as lists of photos."""
+    prints, sets = dict(Media.objects.filter(id__in=[i for i, _, _ in shots]).values_list("id", "fingerprint")), []
+    for i, at, _ in shots:
         best = None
         for members in sets[-40:]:
-            gap = m.taken_at - members[-1].taken_at
+            gap = at - members[-1][1]
             if gap > SCENE_GAP:
                 continue
             # Compare with the whole group, so a slow pan doesn't chain unrelated shots together.
-            d = np.mean([distance(m.fingerprint, o.fingerprint) for o in members[-8:]])
+            d = np.mean([distance(prints[i], prints[o]) for o, _ in members[-8:]])
             if d < (BURST_DISTANCE if gap <= BURST_GAP else SCENE_DISTANCE) and (not best or d < best[0]):
                 best = d, members
-        best[1].append(m) if best else sets.append([m])
-    kept, moved = [], set()
-    for members in sets:
-        if len(members) > 1:
-            ids = frozenset(m.id for m in members)
+        best[1].append((i, at)) if best else sets.append([(i, at)])
+    return [[i for i, _ in members] for members in sets]
+
+
+def regroup(trip, new=None):
+    """Group shots of the same moment. A group you settled stays settled unless it gains a photo. Returns the photos whose group changed.
+
+    With the ids of `new` photos it only looks around those, because an import asks after each batch, and every vote waits until that's saved.
+    """
+    shots = trip.media.filter(kind=Media.PHOTO).exclude(state=Media.TRASHED).exclude(fingerprint=None).exclude(taken_at=None)
+    near = [run for run in runs(list(shots.values_list("id", "taken_at", "group"))) if new is None or any(i in new for i, _, _ in run)]
+    sets = [frozenset(members) for run in near for members in alike(run) if len(members) > 1]
+    with transaction.atomic():
+        groups = trip.groups.all() if new is None else trip.groups.filter(id__in={g for run in near for _, _, g in run if g})
+        old, inside = dict(groups.values_list("id", "resolved")), {}
+        for i, g in trip.media.filter(group__in=groups).values_list("id", "group"):
+            inside.setdefault(g, set()).add(i)
+        before, settled = {frozenset(ids): g for g, ids in inside.items()}, [ids for g, ids in inside.items() if old[g]]
+        kept, moved = set(), set()
+        for ids in sets:
             # An unchanged group keeps its number, because someone may be choosing from it right now.
             g = before.get(ids)
             if not g:
-                g = Group.objects.create(trip=trip, resolved=any(old.issuperset(ids) for old in settled))
+                g = Group.objects.create(trip=trip, resolved=any(was >= ids for was in settled)).id
                 Media.objects.filter(id__in=ids).update(group=g)
                 moved |= ids
-            kept.append(g.id)
-    alone = trip.media.exclude(group=None).exclude(group__in=kept)
-    moved.update(alone.values_list("id", flat=True))
-    alone.update(group=None)
-    trip.groups.exclude(id__in=kept).delete()
+            kept.add(g)
+        alone = trip.media.filter(group__in=old.keys() - kept)
+        moved.update(alone.values_list("id", flat=True))
+        alone.update(group=None)
+        trip.groups.filter(id__in=old.keys() - kept).delete()
     return moved
 
 
@@ -568,6 +593,9 @@ def analyze(trip, progress):
         finally:
             for f in (f for part in waiting for f in part):
                 f.cancel()
+    # Photos that went to the Trash since the last import can change sets far from the new ones.
+    if moved := regroup(trip):
+        choices.touch(trip.id, moved)
     progress(total, total, "")
     return {"analyzed": ready + (early.shown if early else 0), "unreadable": total - ready, "live": live + (early.live if early else 0)}
 
@@ -620,7 +648,7 @@ def show(trip, photos, unsure, run, step):
         for m in done:
             m.save()
         # A clip that just joined its photo leaves the list.
-        choices.touch(trip.id, {m.id for m in done} | pairs.keys() | regroup(trip))
+        choices.touch(trip.id, {m.id for m in done} | pairs.keys() | regroup(trip, {m.id for m in done}))
     return len(pairs)
 
 
@@ -649,6 +677,30 @@ def rotate(photos, turns):
         choices.touch(photos[0].trip_id, [m.id for m in photos])
 
 
+NEWEST, COUNTING = {}, threading.Lock()
+
+
+def too_old(made, called, most):
+    """Files that make room for the one that was just made, so there are never more than `most` that are called like this.
+
+    All folders are only looked through once, because a large library has one for each of ten thousands of photos.
+    """
+    with COUNTING:
+        kept = NEWEST.get((settings.CACHE_DIR, called))
+        if kept is None:
+            found = []
+            for p in settings.CACHE_DIR.glob(f"*/{called}"):
+                with suppress(FileNotFoundError):
+                    found.append((p.stat().st_mtime, p))
+            kept = NEWEST[settings.CACHE_DIR, called] = [p for _, p in sorted(found)]
+        if made in kept:
+            kept.remove(made)
+        kept.append(made)
+        old = kept[:-most]
+        del kept[:-most]
+    return old
+
+
 def moments(m):
     """Frames across a Live Photo's clip to pick one from, and the photo itself, all turned the way it stands now.
 
@@ -675,7 +727,7 @@ def moments(m):
             size, flip = (found["width"], found["height"]), files.sideways(m.orientation)
             out = {"at": found["at"], "size": size[::-1] if flip != files.sideways(tag) else size, "main": main[::-1] if flip else main, "o": m.orientation}
             listed.write_text(json.dumps(out))
-            for old in sorted(settings.CACHE_DIR.glob("*/moments.json"), key=lambda p: p.stat().st_mtime)[:-40]:
+            for old in too_old(listed, "moments.json", 40):
                 for p in [old, *old.parent.glob("moment-*.jpg")]:
                     p.unlink(missing_ok=True)
         return out
@@ -710,7 +762,6 @@ def full_image(m):
         with open_full(m) as im:
             im = files.rotated(files.to_srgb(im), m.orientation)
         save_whole(im, out, 90)
-        old = sorted(settings.CACHE_DIR.glob("*/full-*.jpg"), key=lambda p: p.stat().st_mtime)[:-150]
-        for p in old:
+        for p in too_old(out, "full-*.jpg", 150):
             p.unlink(missing_ok=True)
     return out

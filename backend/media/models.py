@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction
 
 
 class Person(models.Model):
@@ -288,12 +288,50 @@ class Job(models.Model):
 
 
 class Action(models.Model):
-    """Log of file moves, so finishing a trip can be undone."""
+    """Log of file moves, so finishing a trip can be undone.
+
+    The log of a finish is saved before each file gets its name, and with thousands of files it's megabytes. So `add` only saves the end of a list, in a small
+    row whose kind is `STEP` and the number of the finish. Loading a finish puts those in their place, also after an interruption, and saving it takes them
+    away. So never read the `details` of a finish with `values`, which knows nothing of them.
+    """
+    STEP, MOST = "step:", 200
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="actions")
     kind = models.CharField(max_length=20)
     details = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)
     undone_at = models.DateTimeField(null=True, blank=True)
+    # How long each list was when it was last saved, and in how many steps since all of it was.
+    saved, small = None, 0
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        action = super().from_db(db, field_names, values)
+        if action.__dict__.get("kind") == "finish" and "details" in action.__dict__:
+            for step in action.steps().order_by("id").values_list("details", flat=True):
+                action.details[step["key"]][step["from"]:] = step["rows"]
+        return action
+
+    def steps(self):
+        # Not by anything in `details`, or SQLite would read the megabytes of every finish to see if it's one of these.
+        return Action.objects.filter(trip=self.trip_id, kind=f"{self.STEP}{self.id}")
+
+    def save(self, *args, **kwargs):
+        if self.kind != "finish":
+            return super().save(*args, **kwargs)
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if "details" in (kwargs.get("update_fields") or ["details"]):
+                self.steps().delete()
+                self.saved, self.small = {key: len(rows) for key, rows in self.details.items() if isinstance(rows, list)}, 0
+
+    def add(self, key):
+        """Save what was just put at the end of a list in `details`, or taken from it. The one before goes along, because it may have changed."""
+        rows = self.details[key]
+        if self.saved is None or self.small >= self.MOST or any(len(self.details[k]) != n for k, n in self.saved.items() if k != key):
+            return self.save()
+        start = max(0, min(self.saved[key], len(rows)) - 1)
+        Action(trip_id=self.trip_id, kind=f"{self.STEP}{self.id}", details={"key": key, "from": start, "rows": rows[start:]}).save()
+        self.saved[key], self.small = len(rows), self.small + 1
 
 
 class Archive(models.Model):

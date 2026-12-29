@@ -73,7 +73,7 @@ def all_here(rows):
 
 def made(trip):
     """The sums of everything the app ever made for this trip."""
-    return {c["sha256"] for d in finish.finishes(trip).values_list("details", flat=True) for c in d["created"]}
+    return {c["sha256"] for a in finish.finishes(trip) for c in a.details["created"]}
 
 
 def made_again(trip):

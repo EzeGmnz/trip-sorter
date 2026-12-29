@@ -7,13 +7,15 @@ from datetime import datetime, timedelta
 from unittest import mock
 
 from django.conf import settings
+from django.db import connection
 from django.test import SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 from waitress.adjustments import Adjustments
 from waitress.parser import HTTPRequestParser
 
-from media import auth, choices, files, finish, space
+from media import auth, choices, files, finish, space, views
 from media.auth import UserError
-from media.models import Device, Group, Media, PairCode, Person, Trip, Vote
+from media.models import Device, Group, Media, PairCode, Person, Source, Trip, Vote
 from media.sources.phone import PIECE
 
 from .base import SorterTest, quiet
@@ -316,6 +318,37 @@ class ApiTest(SorterTest):
         self.assertEqual(left(), 1)
         Media.objects.filter(id=ids[4]).update(error="Damaged")
         self.assertEqual(left(), 0)
+
+    def test_the_list_of_trips_asks_once_for_all_of_them(self):
+        """One by one, each trip would go through every photo of the whole library. It says the same as asking for each."""
+        def more(n, **trip):
+            t = Trip.objects.create(name=f"More {n}", **trip)
+            source = Source.objects.create(trip=t, kind="folder", label="x", location=f"x{n}")
+            for i in range(4):
+                m = Media.objects.create(trip=t, source=source, filename=f"{i}.jpg", path=f"{n}-{i}", sha256=f"{n}-{i}", analyzed=i > 0, width=3, height=4 if i == n % 4 else 2, taken_at=datetime(2026, 5, 9 - i))
+                if (i + n) % 3 == 0:
+                    Vote.objects.create(person=self.owner, media=m, choice=["share", "maybe", "reject"][n % 3])
+                    Vote.objects.create(person=self.friend, media=m, choice="album")
+
+        def asked():
+            with CaptureQueriesContext(connection) as queries:
+                rows = self.client.get("/api/trips").json()["trips"]
+            return len(queries), rows
+        self.sign_in(self.owner)
+        more(0)
+        before, _ = asked()
+        for n in range(1, 7):
+            more(n)
+        after, rows = asked()
+        self.assertEqual((after, len(rows)), (before, 8))
+        for row in rows:
+            t = Trip.objects.get(id=row["id"])
+            self.assertEqual(row["left"], choices.left(self.owner, t))
+            self.assertEqual(row["cover"]["id"], views.covers(self.owner, [t])[t.id].id)
+            self.assertEqual(row["left"], t.media.filter(analyzed=True).exclude(votes__person=self.owner).count())
+        # A trip without photos has none to show.
+        Trip.objects.create(name="Empty")
+        self.assertEqual([(r["left"], r["cover"]) for r in asked()[1] if r["name"] == "Empty"], [(0, None)])
 
     def test_a_photo_brings_its_color(self):
         self.sign_in()

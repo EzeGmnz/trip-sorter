@@ -271,6 +271,7 @@ Use throwaway data while developing, never the real library:
   Google listing an album in its order, which its documentation doesn't promise. Albums that were never divided are never put in order.
 - In `finish`, a file is made in a hidden folder and logged with its hash before it gets its place and name, so one that can be seen is always known.
   Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
+- The log is megabytes for thousands of files, so `Action.add` saves only the new end of a list, in a row of its own, and loading a finish puts it in place. Never read `details` of a finish with `values`.
 - That hidden folder is new for each finish, `.making-` and a random name, and it's in the log (`making`) before it exists. Only folders named there are ever
   cleared. Never remove a file because of how its name starts: it could be the owner's.
 - An editor can still have a file open that was set aside in that folder, and save it. So `finish.clear` compares each with the log just before removing it,
@@ -280,7 +281,7 @@ Use throwaway data while developing, never the real library:
   `==` or `casefold`: an accent can be written in two ways, and to the disk they're one name.
 - `ahead.py` draws the next few photos on 4 threads while one thread does everything else, in order: the log, names, moves and problems. What threads run
   (`finish.draw`) must not ask the database or write outside that hidden folder. The result is the same byte for byte as drawing one by one.
-  On an M1 Pro, 200 photos of 24 megapixels went from 48 s to 14 s, and memory from 0.6 to 1.1 GB. With a look on all it takes up to about 2 GB.
+  On an M1 Pro, 200 photos of 24 megapixels went from 48 s to 14 s, and memory from 0.6 to 1.1 GB. With a look on all it takes up to about 2 GB, and with 50 of 1,000 in Share up to 2.8.
 - `ahead.MOST` limits how many pixels are drawn at once, and `formats.room` how many are being opened. Always take them in that order, or they could wait
   for each other forever.
 - The sRGB profile in JPEGs has a fixed date (`files.srgb_profile`). With today's, the same photo was a new file every time the app had been restarted,
@@ -344,7 +345,8 @@ Use throwaway data while developing, never the real library:
 - Phones load `phone` (1440 px) and larger screens `view` (2048 px), chosen with `srcset` in `lib/picture.ts`. `phone` is made
   when first asked for. In Chrome with a slowed CPU, at 12 Mbps, going from 763 KB to 186 KB a swipe took quick swiping (350 ms
   each) from 15 blank cards in 25 to none, and the first photo from 3.4 s to 0.7 s. It hasn't been measured on a real phone.
-- Next already compresses the photo list, and Grid scrolls 1,100 tiles smoothly, so neither needs more work.
+- Next already compresses the photo list. Grid only draws rows near the screen: `piecesOf` in `lib/grid.ts` works out where rows break as the style sheet does, so
+  change both together. All 10,000 tiles of a trip at once made a slowed phone show 6 pictures a second.
 - Downloads take the `full` JPEG and add the date without encoding it again. An iPhone can't save a download to Photos over HTTP,
   so it shows the photo to press and hold. Don't use HEAD requests: waitress answers them with a body, which breaks Next's proxy.
 - `Person` is someone who uses the app, and `Lookalike` is someone found in photos. `Media.faces` comes from Apple Vision and only
