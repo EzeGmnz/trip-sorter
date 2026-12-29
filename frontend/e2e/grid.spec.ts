@@ -254,6 +254,24 @@ test("files that couldn't be opened can be found", async ({ page, mac }) => {
   await expect(page.getByRole("group", { name: "Choice", exact: true }).getByRole("button", { name: "All 6" })).toBeVisible();
 });
 
+test("the counts are equally wide and fit the smallest phone, and what has none can't be pressed", async ({ page, mac }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  mac.items = Array.from({ length: 8888 }, (_, i) => mac.item(i + 1, { votes: i % 2 ? { 1: "album" } : i % 4 ? { 1: "maybe" } : {} }));
+  await page.goto("/trips/1/grid?choice=album");
+  const tabs = page.getByRole("group", { name: "Choice", exact: true }).getByRole("button");
+  await expect(tabs).toHaveText(["All 8,888", "To sort 2,222", "Album 4,444", "Share 0", "Not sure 2,222", "No 0"]);
+  const boxes = await tabs.evaluateAll((all) => all.map((t) => ({ ...t.getBoundingClientRect().toJSON(), said: Math.max(...[...t.children].map((c) => c.getBoundingClientRect().width)), ground: getComputedStyle(t).backgroundColor })));
+  for (const { width, height, said } of boxes) {
+    expect(Math.abs(width - boxes[0].width)).toBeLessThan(1);
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    expect(said).toBeLessThanOrEqual(width);
+  }
+  // Only what shows now stands on something.
+  expect(boxes.map(({ ground }) => ground !== "rgba(0, 0, 0, 0)")).toEqual([false, false, true, false, false, false]);
+  for (const name of ["Share 0", "No 0"]) await expect(page.getByRole("button", { name, exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Album 4,444" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("on a phone every choice tab fits, and so does an open photo's position", async ({ page, mac }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   mac.items = Array.from({ length: 1234 }, (_, i) => mac.item(i + 1, { taken: `2026-05-01T10:00:00.${String(i).padStart(6, "0")}`, file: `P${i + 1}-${"long-name-".repeat(8)}.jpg` }));

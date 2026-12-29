@@ -82,8 +82,12 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
   all of them at 4.5:1 or more whatever the photo is, because `lib/color.ts` darkens a surface until they can, and `tests/color.test.ts` tries every
   hue at its extremes. Gray, foggy and unknown photos get neutral grays. Someone who asked for more contrast gets black and white.
 - A place has the color of the photo that stands for it (`coverOf`), in the trip, the grid and Parts. A page of a trip has the color of its cover.
-- No is red, Not sure gray, Share yellow and Album green, always with dark text and its own icon. The four are filled with their colors, and once
-  one is chosen only that one keeps its color. On a Mac they stay dark until then, so no bright color sits next to the photo being judged.
+- No is red, Not sure gray, Share yellow and Album green, each with its own icon. The choices are one quiet panel in the dark color of the photo, split
+  by thin lines, with white words: only the icons have the colors (`ChoiceBar`). What's chosen is filled with its color and has dark text, and so is
+  what's pressed or where a swipe is heading, one at a time. It fills at once and fades after, so a short press is seen too. No bright color sits
+  next to the photo being judged. Other buttons that choose, like Reject both, get `data-choice` and the icon.
+- Counts of the choices are a plain bar without boxes, all as wide as each other (`FilterBar`). Only what shows now stands on a raised surface. The
+  longest number decides how large all of them are, so four digits fit a phone of 320 px.
 - In Sort on a phone each choice is where its swipe goes, with Undo right above No. On a Mac they stand at the side, so a wide photo gets all of
   the rest. `useBeside` and the style sheets ask for that the same way. Turning is at least 40 px away from choosing.
 - In Sort a tall photo fills a phone's screen, and one button shows it whole. That choice stays on the device (`lib/fit.ts`). A wide

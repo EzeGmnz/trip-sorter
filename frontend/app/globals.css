@@ -342,6 +342,15 @@ button.chip:active:not(:disabled) {
   font-weight: 650;
 }
 
+/* One that chooses: its icon has the color of the choice. */
+.button[data-choice] {
+  padding-inline: 12px;
+}
+
+.button[data-choice] > svg {
+  color: var(--choice);
+}
+
 .button.danger {
   background: #3a2320;
   color: var(--danger);

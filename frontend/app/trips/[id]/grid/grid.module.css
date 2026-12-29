@@ -378,6 +378,7 @@
 }
 
 .detail > [role="group"] {
+  --key: var(--background);
   flex: none;
   padding: 10px 12px 0;
 }

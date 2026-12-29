@@ -1,7 +1,8 @@
-/* The choices, each as wide as there are photos of it. What's a filter in the grid is a way there on the trip page. */
+/* How many there are of each choice, in a plain bar. What's a filter in the grid is a way there on the trip page. */
 .tabs {
+  container-type: inline-size;
   display: flex;
-  gap: 3px;
+  gap: 2px;
   width: 100%;
 }
 
@@ -11,41 +12,50 @@
   align-content: center;
   justify-items: center;
   gap: 1px;
-  min-width: 54px;
+  min-width: 0;
   height: 58px;
   padding: 0;
   border: 0;
-  border-radius: 14px;
-  background: var(--choice, var(--surface));
-  color: var(--text);
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
   font-size: 12px;
   line-height: 16px;
-  font-weight: 650;
+  font-weight: 500;
   letter-spacing: -0.01em;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.tabs > [data-choice] {
-  color: var(--on-light);
-}
-
-.tabs > [data-choice="todo"],
-.tabs > [data-choice="all"] {
-  color: var(--text);
-}
-
-.tabs > [data-choice="all"] {
-  flex: 0 0 48px;
-  min-width: 48px;
-}
-
+/* As large as the longest number leaves room for. */
 .tabs strong {
   order: -1;
-  font-size: 17px;
-  line-height: 20px;
-  font-weight: 750;
+  display: flex;
+  align-items: center;
+  gap: 0.18em;
+  color: var(--text);
+  font-size: min(17px, (100cqi / var(--of) - 4px) / var(--widest));
+  line-height: 22px;
+  letter-spacing: 0;
+}
+
+.tabs svg {
+  flex: none;
+  width: 0.88em;
+  height: 0.88em;
+  color: var(--choice);
+  stroke-width: 2.4;
+}
+
+.tabs > :active:not(:disabled) {
+  background: var(--raised);
+}
+
+/* Only what shows now is raised. */
+.tabs > [aria-pressed="true"] {
+  background: var(--hover) !important;
+  color: var(--text);
 }
 
 .tabs > :disabled {
@@ -53,20 +63,15 @@
   cursor: default;
 }
 
-/* With one on, only that one keeps its color. */
-.tabs[data-some] > :not([aria-pressed="true"]) {
-  background: var(--surface);
-  color: var(--text);
-}
-
-.tabs > [aria-pressed="true"]:is([data-choice="todo"], [data-choice="all"]) {
-  background: var(--soft);
-  color: var(--on-light);
-}
-
 .tabs > :focus-visible,
 .parts button:focus-visible {
   outline-offset: -2px;
+}
+
+@media (prefers-contrast: more) {
+  .tabs > [aria-pressed="true"] {
+    box-shadow: inset 0 0 0 2px var(--text);
+  }
 }
 
 .parts {
@@ -112,8 +117,8 @@
 }
 
 @media (hover: hover) {
-  .tabs > :hover:not(:disabled) {
-    filter: brightness(1.1);
+  .tabs > :hover:not(:disabled, :active) {
+    background: var(--surface);
   }
 
   .parts button:not(.clear):hover {

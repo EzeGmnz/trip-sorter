@@ -286,6 +286,7 @@
 @media (max-width: 759px) and (orientation: portrait) {
   .bottom {
     flex-wrap: wrap;
+    gap: 8px;
   }
 
   .bottom::after {
@@ -361,6 +362,17 @@
     padding: 4px;
     font-size: 13px;
     white-space: nowrap;
+  }
+
+  /* So the two still stand next to each other. */
+  .actions > :global(.button[data-choice]) {
+    gap: 4px;
+    padding-inline: 0;
+  }
+
+  .actions > :global(.button[data-choice]) svg {
+    width: 14px;
+    height: 14px;
   }
 
   .compared {

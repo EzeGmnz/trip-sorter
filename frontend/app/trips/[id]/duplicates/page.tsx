@@ -485,8 +485,16 @@ export default function DuplicatesPage() {
             </div>
           ) : (
             <div className={styles.actions}>
-              {pair.length > 1 && <Button onClick={pressed(() => pick("both"))}>Keep both</Button>}
-              <Button onClick={pressed(() => pick("neither"))}>{pair.length > 1 ? "Reject both" : "Reject"}</Button>
+              {pair.length > 1 && (
+                <Button data-choice="album" onClick={pressed(() => pick("both"))}>
+                  <CheckIcon />
+                  Keep both
+                </Button>
+              )}
+              <Button data-choice="reject" onClick={pressed(() => pick("neither"))}>
+                <CloseIcon />
+                {pair.length > 1 ? "Reject both" : "Reject"}
+              </Button>
             </div>
           )}
           {strip}
@@ -514,7 +522,8 @@ export default function DuplicatesPage() {
             {undoButton}
           </div>
           {albumOrShare}
-          <Button className={styles.none} disabled={!free.length || busy} onClick={() => confirm([])}>
+          <Button className={styles.none} data-choice="reject" disabled={!free.length || busy} onClick={() => confirm([])}>
+            <CloseIcon />
             Reject all
           </Button>
           <Button kind="primary" className={styles.confirm} disabled={!keep.length || busy} onClick={() => confirm(keep)}>

@@ -23,8 +23,8 @@ describe("text on a color taken from a photo", () => {
 
   it("also in the colors that mean something", () => {
     for (const color of every) {
-      const { background, surface } = tonesOf(color);
-      for (const name of ["danger", "share", "album", "reject", "maybe"]) for (const under of [background, surface]) expect(contrast(read(token(name)), under), `${name} of ${color}`).toBeGreaterThanOrEqual(ENOUGH);
+      const { background, surface, raised, hover } = tonesOf(color);
+      for (const name of ["danger", "share", "album", "reject", "maybe"]) for (const under of [background, surface, raised, hover]) expect(contrast(read(token(name)), under), `${name} of ${color}`).toBeGreaterThanOrEqual(ENOUGH);
     }
     for (const name of ["share", "album", "reject", "maybe", "accent"]) expect(contrast(INK, read(token(name)))).toBeGreaterThanOrEqual(ENOUGH);
   });
