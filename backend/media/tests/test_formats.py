@@ -481,17 +481,15 @@ class FinishTest(SorterTest):
         samples.clip(home / "edit.mov", "prores_ks", "yuv422p10le", seconds=2)
         samples.clip(home / "plain.mp4", sound="aac")
         found = self.made("share")
-        self.assertEqual(set(found), {f"Album/{n}" for n in ("web.mp4", "hdr.mov", "log.mp4", "edit.mp4", "plain.mp4")} | {f"Share/Feed/{n}.mov" for n in ("web", "hdr", "log", "edit", "plain")})
+        self.assertEqual(set(found), {f"Album/{n}" for n in ("web.mp4", "hdr.mov", "log.mp4", "edit.mp4", "plain.mp4")} | {f"Share/{f}/{n}.mov" for f in ("Reels", "Stories") for n in ("web", "hdr", "log", "edit", "plain")})
         for name in ("hdr.mov", "plain.mp4"):
             self.assertEqual(found[f"Album/{name}"].read_bytes(), (home / name).read_bytes())
-        for name, wanted in (("Share/Feed/hdr.mov", 233), ("Share/Feed/log.mov", 118), ("Album/log.mp4", 118)):
+        for name, wanted in (("Share/Reels/log.mov", 118), ("Album/log.mp4", 118)):
             with av.open(str(found[name])) as f:
                 frame = next(f.decode(video=0))
                 self.assertNotIn(int(frame.color_trc), (16, 18))
                 near(self, samples.grays(frame.to_image(), 2), [wanted] * 2, 8)
-                if name.startswith("Share"):
-                    self.assertNotIn(b"+1.5", found[name].read_bytes())
-        for name in ("Share/Feed/web.mov", "Album/web.mp4", "Album/edit.mp4", "Share/Feed/plain.mov"):
+        for name in ("Album/web.mp4", "Album/edit.mp4"):
             with av.open(str(found[name])) as f:
                 near(self, seen(next(f.decode(video=0)).to_image()), CORNERS, 14)
                 self.assertEqual(bool(f.streams.audio), "edit" not in name)

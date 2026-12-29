@@ -241,7 +241,7 @@ class FinishTest(LooksTest):
         before = self.finish()
         originals = [m.path for m in self.trip.media.all()]
         looks.choose(self.trip, looks.add(self.cube()), 100, [self.trip.media.first().id])
-        with mock.patch("media.finish.save_jpeg", side_effect=KeyboardInterrupt), mock.patch("media.finish.shutil.rmtree"), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.finish.save_jpeg", side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=[]), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.fresh(), quiet)
         self.assertTrue(list(self.base.glob(f"{finish.MAKING}*/*")))
         looks.choose(self.trip, None, 100, [self.trip.media.first().id])
@@ -312,18 +312,18 @@ class FinishTest(LooksTest):
         shots = {"plain": (hill, cube.Shot()), "log": (haze, cube.Shot(2, 9, "apple")), "log2": (hill, cube.Shot(2, 9, "apple2"))}
         with mock.patch("media.finish.video.convert", side_effect=finish.video.convert) as converted:
             made = self.finish()
-        # Encoded once, though each is both in Album and in Share.
+        # Album's own. Those for Instagram are made apart, from the original.
         self.assertEqual(converted.call_count, 3)
-        self.assertEqual(set(made), {f"{f}/{n}.mov" for n in shots for f in ("Album", "Share/Feed")})
+        self.assertEqual(set(made), {f"{f}/{n}.mov" for n in shots for f in ("Album", "Share/Reels", "Share/Stories")})
         for name, (lut, shot) in shots.items():
             want = looks.open_look(lut).on_frame(color, shot)[0] * 255
-            for folder in ("Album", "Share/Feed"):
+            for folder, codec in (("Album", "h264"), ("Share/Reels", "hevc")):
                 with av.open(str(self.base / folder / f"{name}.mov")) as f:
-                    self.assertEqual((f.streams.video[0].codec_context.name, bool(f.streams.audio)), ("h264", name == "plain"))
+                    self.assertEqual((f.streams.video[0].codec_context.name, bool(f.streams.audio)), (codec, name == "plain"))
                     got = next(f.decode(video=0)).to_image().getpixel((100, 100))
-                np.testing.assert_allclose(got, want, atol=3, err_msg=f"{folder}/{name}")
+                np.testing.assert_allclose(got, want, atol=4, err_msg=f"{folder}/{name}")
         self.assertIn(b"+01.5000-002.5000", (self.base / "Album/plain.mov").read_bytes())
-        self.assertNotIn(b"+01.5", (self.base / "Share/Feed/plain.mov").read_bytes())
+        self.assertNotIn(b"+01.5", (self.base / "Share/Reels/plain.mov").read_bytes())
         self.assertEqual({p: files.hash_file(p) for p in originals}, originals)
         # What the owner tried on is what came out.
         for m in self.trip.media.all():

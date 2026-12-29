@@ -8,7 +8,7 @@ import type { Vector } from "@/lib/swipe";
 import { Dialog } from "../Dialog";
 import { BackIcon, CloseIcon, FitIcon, LargerIcon, NextIcon, PlusIcon, SmallerIcon, SwapIcon } from "../Icons";
 import { Button, IconButton } from "../ui";
-import { Frame, isCut, isReel, partsOf, placeAt, postSize, shotOf, useShown } from "./Frame";
+import { clipSays, Frame, isCut, isReel, partsOf, placeAt, postSize, shotOf, useShown } from "./Frame";
 import styles from "./share.module.css";
 
 type Props = {
@@ -32,7 +32,7 @@ const MIDDLE = { x: 0.5, y: 0.5 };
 export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd }: Props) {
   const shown = useShown();
   const { share, itemOf } = shown;
-  const { sizes, posts, stories, videos } = share;
+  const { sizes, posts, stories } = share;
   const [swapping, setSwapping] = useState(false);
   const isStory = where === "story";
   const at = isStory ? stories.findIndex((s) => s.photos.includes(open)) : posts.findIndex((p) => p.includes(open));
@@ -80,8 +80,8 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
   const says = swapping
     ? "Press the photo to swap it with"
     : [
-        reel && "A video that's posted alone is a reel. The feed shows its middle.",
-        item.kind === "video" && !videos.cropped && "Videos aren't cropped in the folder yet.",
+        reel && "A video is posted as a reel. The feed shows its middle.",
+        ...(item.kind === "video" ? clipSays(shown, item) : []),
         cut && "Something may be cut off. Move the photo or show all of it.",
       ]
         .filter(Boolean)

@@ -1,4 +1,4 @@
-"""How Instagram shows pictures, and where each one goes in its frame. Every size it uses is here, with where it was read.
+"""Where each picture goes in its frame, for posts, stories and layouts. `platforms.py` has the sizes.
 
 `frontend/lib/share.ts` works out the same places to show them. `backend/media/tests/crops.json` has examples that both are tested with.
 Nothing is ever sent to Instagram, and none of this touches a file.
@@ -8,26 +8,10 @@ import re
 
 from PIL import Image
 
-# The sizes files are made at. Nothing else may name one: everything here works in shares of a picture or of its frame, so these can change on their own.
-# Read on 29 December 2026.
-# A post in the feed, 4:5. https://buffer.com/resources/instagram-image-size/ (reviewed December 2026) also names 1080 x 1440 (3:4), but what Meta lets apps post
-# goes from 4:5 to 1.91:1: https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media
-FEED = (1080, 1350)
-# A story or a reel, 9:16. The same two pages. A video that's posted alone is a reel, and the feed shows the middle of it at 4:5.
-STORY = (1080, 1920)
-# The profile shows the middle of every post at 3:4. The same page of Buffer. The crop of a 4:5 post, 3% off each side, follows from that.
-GRID = (3, 4)
-# How much of a story is under the name at the top and the answer field at the bottom, as shares of its height.
-# Top: https://www.facebook.com/business/ads-guide/update/image/instagram-story. It asks for 35% at the bottom, but that's for the button of an ad.
-# Bottom: about 250 of 1920, from Buffer.
-COVERED = {"top": .14, "bottom": .13}
-# Photos and videos in one post. Both pages of the feed say so.
-MOST_IN_POST = 20
-# How long a photo in a story shows. Meta doesn't say. Others say 5 to 7: https://techyorker.com/?p=212339 and https://www.movavi.com/support/how-to/how-long-is-an-instagram-story
-SECONDS = 5
+from . import export, platforms
+from .platforms import around_whole, whole_box, whole_number
 
-# What copies of videos have by now: the crop from the preview, and HDR when the clip has it. The page says so while they don't.
-VIDEOS = {"cropped": False, "hdr": False}
+FEED, STORY = platforms.LIMITS[platforms.FEED].photo, platforms.LIMITS[platforms.STORY].photo
 
 # The most a picture can be enlarged in its frame, from the largest part of it that fits.
 CLOSEST = 5
@@ -42,11 +26,6 @@ LAYOUTS = {
     "rows-2-2": None, "rows-1-1-1-1": None, "rows-1-3": [.65, .35],
     "rows-2-2-2": None, "rows-3-3": None,
 }
-
-
-def whole_number(v):
-    """Rounded the way browsers do, so both sides agree."""
-    return math.floor(v + .5)
 
 
 def counts(layout):
@@ -122,36 +101,28 @@ def crop_box(width, height, target, boxes, crop=None):
     return tuple(round(v) for v in box), cut
 
 
-def part(width, height, target, boxes, crop=None):
-    """The same crop as (left, top, width, height) in shares of the upright picture, for whoever cuts it at another size, like a video at its own."""
-    left, top, right, bottom = crop_place(width, height, target, boxes, crop)[0]
-    return left / width, top / height, (right - left) / width, (bottom - top) / height
-
-
 def is_whole(crop):
     return bool(crop and crop.get("whole"))
 
 
-def cuts_a_face(width, height, target, boxes, crop=None):
-    return not is_whole(crop) and crop_box(width, height, target, boxes, crop)[1]
+def cuts_a_face(width, height, target, faces, crop=None):
+    """Only faces are worth saying: of a landscape something is nearly always cut off."""
+    return not is_whole(crop) and crop_box(width, height, target, faces, crop)[1]
 
 
-def whole_box(width, height, target):
-    """Where all of a picture goes in the middle of a frame, as (left, top, right, bottom)."""
-    scale = min(target[0] / width, target[1] / height)
-    w, h = max(1, whole_number(width * scale)), max(1, whole_number(height * scale))
-    left, top = (target[0] - w) // 2, (target[1] - h) // 2
-    return left, top, left + w, top + h
+def picture(im, size, boxes, crop=None, around="#000000", exact=False):
+    """What a frame shows of a photo, at this size or less when the photo has less. `around` is what's next to one that shows whole.
 
-
-def picture(im, size, boxes, crop=None, around="#000000"):
-    """What a frame of this size shows of a photo. `around` is what's next to one that shows whole."""
+    A place in a layout has to be `exact`, because the others are at that size too.
+    """
     if not is_whole(crop):
-        # Exact for the owner's, so it's what they saw. The app's own were always in whole pixels, and stay the same files.
-        return im.resize(size, Image.Resampling.LANCZOS, box=(crop_place if crop else crop_box)(*im.size, size, boxes, crop)[0])
+        # Exact for the owner's, so it's what they saw.
+        box = (crop_place if crop else crop_box)(*im.size, size, boxes, crop)[0]
+        return export.resized(im, box, size if exact else platforms.fit(size, box[2] - box[0], box[3] - box[1]))
+    size = size if exact else platforms.fit(size, *around_whole(*im.size, size))
     left, top, right, bottom = whole_box(*im.size, size)
     out = Image.new("RGB", size, around)
-    out.paste(im.resize((right - left, bottom - top), Image.Resampling.LANCZOS), (left, top))
+    out.paste(export.resized(im, (0, 0, *im.size), (right - left, bottom - top)), (left, top))
     return out
 
 

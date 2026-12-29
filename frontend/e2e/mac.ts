@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, InstagramPlan, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -59,6 +59,7 @@ export class Mac {
       { folder: "02 Saturday 2 May", count: 1 },
     ],
   };
+  instagram: InstagramPlan = { hdr: true, photos: 0, feed: [1440, 1800], story: [1440, 2560], clips: [], changed: 0 };
   dropbox: Account = { configured: true, connected: false, name: "", callback: "http://localhost:3000/api/sources/dropbox/callback" };
   /** Folders in Dropbox by their ID. Nothing is the top. */
   cloud: Record<string, Folder> = {
@@ -109,13 +110,10 @@ export class Mac {
   shareRevision = 0;
   shareChanged = false;
   /** Whether the copies of videos follow the preview. */
-  shareVideos: Share["videos"] = { cropped: false, hdr: false };
-  hdr = new Set<number>();
   private shareAnswer(body: Record<string, unknown>): ShareAnswer | string {
     const on = (m: Item) => (m.decided === undefined ? m.votes[1] : m.decided?.choice) === "share" && !m.error;
     if (this.me.role !== "owner" && this.mode === "everyone" && this.items.some((m) => !this.vote(m.id))) return { wait: true };
     const about = this.items.filter(on);
-    const goes = (where: Where) => about.filter((m) => m.kind === "photo" || (where === "story") === m.h > m.w).map((m) => m.id);
     if (body.action === "crop") {
       const { id, where, crop } = body as { id: number; where: Where; crop: Crop | null };
       if (crop && "whole" in crop) this.crops[where][id] = { whole: true };
@@ -132,13 +130,12 @@ export class Mac {
       this.shareChanged = this.trip.finished;
     }
     return {
-      posts: this.posts ?? goes("feed").map((id) => [id]),
-      stories: this.stories ?? goes("story").map((id) => ({ photos: [id], layout: "", lines: null, gap: true })),
+      posts: this.posts ?? about.map((m) => [m.id]),
+      stories: this.stories ?? about.map((m) => ({ photos: [m.id], layout: "", lines: null, gap: true })),
       crops: structuredClone(this.crops),
-      about: Object.fromEntries(about.map((m) => [m.id, { subject: m.face, around: "#203040", hdr: this.hdr.has(m.id) }])),
+      about: Object.fromEntries(about.map((m) => [m.id, { subject: m.face, around: "#203040" }])),
       revision: this.shareRevision,
       sizes: { feed: [400, 500], story: [900, 1600], grid: [3, 4], covered: { top: 0.14, bottom: 0.13 }, seconds: 1, most: 20, closest: 5, space: 0.011, space_color: "#ffffff", least: 0.15 },
-      videos: this.shareVideos,
       layouts: [
         { key: "columns-1-1", bands: [0.5, 0.5], cells: [[1], [1]] },
         { key: "rows-1-1", bands: [0.5, 0.5], cells: [[1], [1]] },
@@ -526,6 +523,10 @@ export class Mac {
       }
       this.groups[gid] = true;
       return { undo: before, kept };
+    }
+    if (action === "instagram") {
+      if (method === "POST") Object.assign(this.instagram.clips.find((c) => c.id === body.id)!, { slow: body.slow });
+      return structuredClone(this.instagram);
     }
     if (action === "finish" && method === "GET") return this.division;
     if (action === "finish") {

@@ -7,7 +7,7 @@ import { reducedMotion } from "@/lib/motion";
 import { Dialog } from "../Dialog";
 import { BackIcon, CloseIcon, NextIcon, PauseIcon, PlayIcon, SoundIcon } from "../Icons";
 import { Button, IconButton } from "../ui";
-import { StoryPicture, useShown } from "./Frame";
+import { clipSays, StoryPicture, useShown } from "./Frame";
 import styles from "./share.module.css";
 
 /** Held this long, a press stops it for as long as it lasts, instead of going on to the next. */
@@ -17,8 +17,9 @@ const PATIENCE = 4000;
 
 /** The stories one after another, the way Instagram shows them on a phone. */
 export function StoryPlayer({ start, name, onClose }: { start: number; name: string; onClose: () => void }) {
-  const { share, itemOf } = useShown();
-  const { stories, sizes, videos } = share;
+  const shown = useShown();
+  const { share, itemOf, clips } = shown;
+  const { stories, sizes } = share;
   const [at, setAt] = useState(Math.min(start, stories.length - 1));
   // Someone who asked for less movement starts it themselves.
   const [paused, setPaused] = useState(reducedMotion);
@@ -30,7 +31,8 @@ export function StoryPlayer({ start, name, onClose }: { start: number; name: str
   const story = stories[at];
   const item = itemOf(story.photos[0]);
   const video = item?.kind === "video" ? item : undefined;
-  const seconds = video?.seconds || sizes.seconds;
+  const clip = video && clips?.find((c) => c.id === video.id);
+  const seconds = clip?.seconds || video?.seconds || sizes.seconds;
   const key = story.photos.join();
   const runs = !paused && !held && ready.has(key);
   const isReady = (which: string) => setReady((all) => (all.has(which) ? all : new Set(all).add(which)));
@@ -60,11 +62,7 @@ export function StoryPlayer({ start, name, onClose }: { start: number; name: str
     clearTimeout(press.current?.timer);
     setHeld(false);
   };
-  const says = [
-    video && !videos.cropped && "Videos aren't cropped in the folder yet.",
-    share.about[story.photos[0]]?.hdr && (videos.hdr ? "HDR. Your screen may show it plainer." : "It's HDR, but its copy gets normal colors for now."),
-    video?.look?.key && "It plays without its look here.",
-  ].filter(Boolean);
+  const says = video ? clipSays(shown, video) : [];
 
   return (
     <Dialog title={`Story ${at + 1} of ${stories.length}`} onClose={onClose} full color={item?.color}>
@@ -125,7 +123,7 @@ export function StoryPlayer({ start, name, onClose }: { start: number; name: str
             <IconButton aria-label="Next" disabled={at === stories.length - 1} onClick={() => go(1)}>
               <NextIcon />
             </IconButton>
-            {video && (
+            {video && !clip?.slow && (
               <IconButton aria-label={sound ? "Turn sound off" : "Turn sound on"} onClick={() => setSound(!sound)}>
                 <SoundIcon on={sound} />
               </IconButton>

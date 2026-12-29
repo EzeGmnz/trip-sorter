@@ -20,8 +20,10 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/analysis.py` - previews, orientation, sharpness and similar-shot groups.
   - `media/choices.py` - saves votes and says what was decided for each photo, in both ways of reviewing.
   - `media/deal.py` - who is on which photos in a split deck. Only a courtesy, so it's kept in memory.
-  - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
-  - `media/instagram.py` - every size and layout Instagram's pictures have, with where it was read, and where each photo goes in its frame. No Django in it.
+  - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Reels`, `Share/Stories` and `Rejects`, and undoes it.
+  - `media/platforms.py` - every size and limit Instagram has, with its source. Nothing else may name one.
+  - `media/export.py` and `media/clips.py` - the best photo, and how a video is made, within those limits. `ffmpeg.py` makes the video (`share`).
+  - `media/instagram.py` - the layouts, and where each picture goes in its frame. No Django in it.
   - `media/arrange.py` - how the owner arranged Share: the posts, the stories with several photos, their order and the crops.
   - `media/cube.py` - reads looks (`.cube` files) and works out their colors, for photos and as filters for FFmpeg.
   - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
@@ -210,6 +212,8 @@ Use throwaway data while developing, never the real library:
   Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
 - That hidden folder is new for each finish, `.making-` and a random name, and it's in the log (`making`) before it exists. Only folders named there are ever
   cleared. Never remove a file because of how its name starts: it could be the owner's.
+- An editor can still have a file open that was set aside in that folder, and save it. So `finish.clear` compares each with the log just before removing it,
+  also after an interruption. An edited one gets its name back, or the nearest free one (`put_back`), and is reported. One that can't be read stays.
 - An editor can save into the folders at any moment, and takes no lock. So files get their name through `files.give_name`, which never replaces one that's
   there. The other file stays and is reported, and counts as the photo's edited version from the next finish on. Compare names with `files.same`, never with
   `==` or `casefold`: an accent can be written in two ways, and to the disk they're one name.
@@ -231,12 +235,18 @@ Use throwaway data while developing, never the real library:
 - `Look.table` works a look out for all 16.7 million colors a photo can have (1 to 2 s, once for each look and strength) and then only looks pixels up:
   about .3 s for 24 megapixels instead of 8, with exactly the same numbers. `test_cube.py` compares everything with FFmpeg's `lut3d` and prints the difference.
 - FFmpeg ignores where a look's range starts, so `Look.filter` writes those again from 0 to 1. Don't hand it the owner's file.
+- Raise `export.VERSION` or `clips.VERSION` when photos or videos for Instagram start coming out differently. They're in `recipe`, so finishing again makes those anew.
+  `Action.details["shared"]` holds what each one was made from, and `finish.for_instagram` compares it to say when that would help.
+- Videos for Instagram have no edit list, so nothing hides the 1024 samples of silence AAC starts with. `ffmpeg.share` drops as many from the start of the sound to keep
+  it in time. `test_instagram_videos.broken_limits` checks a finished file against every limit. Use it for any change there.
+- iPhones write `com.apple.quicktime.full-frame-rate-playback-intent` as 0 for slow motion. `Media.slow` is what the owner said, and wins.
+- Photos are made smaller in light, with Hamming and not Lanczos, which puts dark rings around stars.
 - Looks only go in the files for Album and Share. Sort, Grid and downloads show photos without them, so they cost nothing there. The page to try them lays
   the picture with the look over the one without, so its strength changes without asking the Mac.
 - A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the
   original, like the JPEG of a RAW. `looks.key` names what a look does to a photo, and is in `used` like the
   rotation. Assistants hear nothing about looks and can't choose them, but a finish they start still follows them.
-- `instagram.py` is the only place that names a size. The page gets them from the API, and `lib/share.ts` works out the same places from them.
+- The page gets sizes from the API, and `lib/share.ts` works out the same places as `instagram.py` from them.
   Both are tested with `tests/crops.json`: after changing where pictures go on purpose, write `test_arrange.examples()` to it and make the page follow.
 - A crop is saved as its middle in shares of the upright photo, how close it is (1 is the largest part that fits) and the rotation it was made in. So it's the same
   spot at any size, in any frame and after a turn. `whole` shows all of the photo with its own color around it.
@@ -245,7 +255,12 @@ Use throwaway data while developing, never the real library:
 - Names in `Share` get a number in front only once the owner put posts or stories in order, and only if the names alone wouldn't give it. `share` in the log says which
   post or story a file is, so an edited one moves to its new number and is never made again next to it, unless `InUse` says another trip uses it: then it keeps its name. `details["share"]` is what the page compares to say it's out of date.
 - A story with several photos is put together after all photos are drawn, from pieces that `draw` left in the hidden folder. One photo that can't be drawn only costs that story.
-- Videos have crops too, but their copies don't follow them yet, and HDR gets normal colors. `instagram.VIDEOS` says what copies have, and the page tells the owner what's missing.
+- A video is always a post of its own, because Instagram makes a reel of it, and a story too. Posts and reels have one row of numbers, so `03` in `Reels` comes after `02` in `Feed`.
+  A long one is several files in `Stories` with the number of its story, and the log knows each piece on its own (`story:7:2/3`).
+- The owner's crop of a video goes through `clip_job`. Showing all of it is done by `ffmpeg.py`, with a color that looks the same in HDR (`color.as_hdr`).
+- The preview plays a small HDR copy of a clip (`files/<id>/hdr`, made when first asked for) if its files will be HDR, and `play.mp4` until that's there.
+- Picking another frame of a Live Photo goes back to the automatic crops (`arrange.forget`). Only cut faces are marked: of a landscape something is nearly always cut.
+- `details["shared"]` says what each file in Share was made from, and `details["share"]` how they were arranged. Finish says it once when either is out of date.
 - Others may see Stories and feed only when it can't tell them a choice they may not know yet (`arrange.may_look`). Assistants hear nothing about it.
 - Every file in the log has `of`, which names all it's made from (`finish.recipe`). Finishing again sets files aside in the hidden folder and puts
   back those with the same `of`, so only what changed is made. Raise `RECIPE` when the app starts making the same file differently.

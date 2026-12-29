@@ -9,7 +9,7 @@ import numpy as np
 from django.test import SimpleTestCase
 from PIL import Image
 
-from media import analysis, arrange, choices, files, finish, instagram, looks
+from media import analysis, arrange, choices, export, files, finish, instagram, looks, platforms
 from media.auth import UserError
 from media.models import Arrangement, Decision, Media, Trip, Vote
 
@@ -63,11 +63,6 @@ class PlacesTest(SimpleTestCase):
             with self.assertRaises(ValueError):
                 instagram.read_lines("rows-1-1", sent)
         self.assertEqual(instagram.read_lines("rows-1-1", {"bands": [1, 3], "cells": [[1], [2]]}), {"bands": [.25, .75], "cells": [[1.0], [1.0]]})
-
-    def test_a_part_of_a_video_at_its_own_size(self):
-        left, top, width, height = instagram.part(3840, 2160, (9, 16), [], {"x": .25, "y": .5, "z": 1})
-        self.assertAlmostEqual(width * 3840 / (height * 2160), 9 / 16, 2)
-        self.assertAlmostEqual(left + width / 2, .25, 3)
 
     def test_the_color_around_a_photo(self):
         for color in (None, [], [.5, .3, 20], [.9, .3, 110], [.2, .01, 250], [.6, .2, 145]):
@@ -162,30 +157,48 @@ class PlanTest(ArrangeTest):
                 arrange.crop(self.trip, a, "feed", crop)
         with self.assertRaises(UserError):
             arrange.crop(self.trip, a, "album", None)
-        with mock.patch("media.instagram.MOST_IN_POST", 2), self.assertRaisesMessage(UserError, "up to 2"):
+        with mock.patch("media.platforms.MOST_IN_POST", 2), self.assertRaisesMessage(UserError, "up to 2"):
             self.order([[a, b, c]], None)
         self.assertFalse(any(x.posts or x.stories for x in Arrangement.objects.all()))
         self.order([[c], [a, b]], None)
         with self.assertRaisesMessage(UserError, "another device"):
             arrange.order(self.trip, 0, posts=[[a]])
 
-    def test_videos_go_where_their_shape_fits_and_stay_out_of_layouts(self):
+    def test_videos_are_reels_and_stories_and_stay_out_of_layouts_and_posts(self):
         self.share(3)
-        Media.objects.filter(id=self.ids[1]).update(kind=Media.VIDEO, width=1920, height=1080)
-        Media.objects.filter(id=self.ids[2]).update(kind=Media.VIDEO, width=1080, height=1920)
+        a, b, c = self.ids
+        Media.objects.filter(id=b).update(kind=Media.VIDEO, width=1920, height=1080)
         plan = arrange.plan(self.trip)
-        self.assertEqual(([m.id for p in plan.posts for m in p], [m.id for s in plan.stories for m in s.photos]), ([self.ids[0], self.ids[1]], [self.ids[0], self.ids[2]]))
+        self.assertEqual(([[m.id for m in p] for p in plan.posts], [[m.id for m in s.photos] for s in plan.stories]), ([[a], [b], [c]],) * 2)
+        self.assertEqual({finish.share_frames(plan)[b][what][0] for what in ("feed_file", "story_file")}, {finish.STORY})
         with self.assertRaisesMessage(UserError, "Videos can't"):
-            self.order(None, [self.story(0, 2, layout="rows-1-1")])
-        # One that's posted alone is a reel, and one among others a part of the post.
-        self.assertEqual(finish.share_frames(plan)[self.ids[1]]["feed_file"][0], finish.STORY)
-        self.order([[self.ids[0], self.ids[1]]], None)
-        self.assertEqual(finish.share_frames(arrange.plan(self.trip))[self.ids[1]]["feed_file"][0], finish.FEED)
-        # Its crop waits until the copies of videos follow it.
-        arrange.crop(self.trip, self.ids[1], "feed", {"x": .2, "y": .5, "z": 1.5, "o": 1})
-        self.assertEqual(arrange.plan(self.trip).says()["crops"]["feed"], {})
-        with mock.patch.dict(instagram.VIDEOS, cropped=True):
-            self.assertIn(str(self.ids[1]), arrange.plan(self.trip).says()["crops"]["feed"])
+            self.order(None, [self.story(0, 1, layout="rows-1-1")])
+        with self.assertRaisesMessage(UserError, "as a reel"):
+            self.order([[a, b], [c]], None)
+        # Something else could have saved one.
+        self.order([[a], [b], [c]], None)
+        Arrangement.objects.update(posts=[[c, b, a]])
+        self.assertEqual([[m.id for m in p] for p in arrange.plan(self.trip).posts], [[c, a], [b]])
+        arrange.crop(self.trip, b, "feed", {"x": .2, "y": .5, "z": 1.5, "o": 1})
+        self.assertIn(str(b), arrange.plan(self.trip).says()["crops"]["feed"])
+
+    def test_picking_another_frame_goes_back_to_automatic(self):
+        self.share(2)
+        a, b = self.all
+        for m in (a, b):
+            for where in arrange.WHERE:
+                arrange.crop(self.trip, m.id, where, {"x": .3, "y": .6, "z": 2, "o": m.orientation})
+        self.sign_in()
+
+        def pick(m, seconds):
+            Media.objects.filter(id=m.id).update(frame=seconds)
+        with mock.patch("media.views.live_photo", side_effect=lambda i: Media.objects.get(id=i)), mock.patch("media.analysis.pick_frame", side_effect=pick):
+            # The same one again changes nothing.
+            self.assertEqual(self.post(f"/api/media/{a.id}/frame", {"seconds": None}).status_code, 200)
+            self.assertTrue(arrange.plan(self.trip).crop(a, "feed"))
+            self.assertEqual(self.post(f"/api/media/{a.id}/frame", {"seconds": .5}).status_code, 200)
+        plan = arrange.plan(self.trip)
+        self.assertEqual([[bool(plan.crop(m, where)) for where in arrange.WHERE] for m in (a, b)], [[False, False], [True, True]])
 
 
 class MadeTest(ArrangeTest):
@@ -202,13 +215,14 @@ class MadeTest(ArrangeTest):
         with Image.open(self.base / "Share" / path) as im:
             return np.asarray(im.convert("RGB"), np.float32)
 
-    def shown(self, m, size, box):
-        """A part of the upright photo at this size, the way a browser would draw it."""
+    def shown(self, m, size, box, exact=False):
+        """A part of the upright photo at this size, or its own when that's less, the way a browser would draw it."""
         im = finish.upright(Media.objects.get(id=m.id))
         (w, h), (x, y, z), ratio = im.size, box, size[0] / size[1]
         cw, ch = (w, w / ratio) if w / h < ratio else (h * ratio, h)
         cw, ch = cw / z, ch / z
         left, top = min(max(x * w - cw / 2, 0), w - cw), min(max(y * h - ch / 2, 0), h - ch)
+        size = size if exact else platforms.fit(size, cw, ch)
         return np.asarray(im.resize(size, Image.Resampling.BICUBIC, box=(left, top, left + cw, top + ch)), np.float32)
 
     def close(self, a, b):
@@ -234,10 +248,11 @@ class MadeTest(ArrangeTest):
         self.close(self.pixels("Stories/DSC_0000.jpg"), self.shown(a, finish.STORY, (.7, .4, 1.3)))
         self.close(self.pixels("Feed/DSC_0001.jpg"), self.shown(b, finish.FEED, (.6, .25, 1.5)))
         whole = self.pixels("Stories/DSC_0002.jpg")
-        self.assertEqual(whole.shape, (*finish.STORY[::-1], 3))
+        # As large as the photo is, and not larger.
+        self.assertEqual(whole.shape, (1600, 900, 3))
         want = tuple(bytes.fromhex(instagram.around([.5, .2, 30])[1:]))
         np.testing.assert_allclose(whole[20, 20], want, atol=3)
-        left, top, right, bottom = instagram.whole_box(900, 600, finish.STORY)
+        left, top, right, bottom = instagram.whole_box(900, 600, (900, 1600))
         self.close(whole[top:bottom, left:right], np.asarray(finish.upright(c).resize((right - left, bottom - top), Image.Resampling.BICUBIC), np.float32))
 
     def test_a_mirrored_photo_and_another_frame(self):
@@ -250,7 +265,6 @@ class MadeTest(ArrangeTest):
         self.finish()
         self.close(self.pixels("Feed/DSC_0000.jpg"), self.shown(m, finish.FEED, (.3, .7, 1.8)))
         # A frame of its clip has another size. The crop is a share, so it's the same spot.
-        want = self.shown(m, finish.FEED, (.3, .7, 1.8))
         frame = files.unrotated(finish.upright(m).resize((400, 600), Image.Resampling.BICUBIC), 5)
         frame.save(self.root / "frame.png")
         clip = Media.objects.create(trip=self.trip, source=m.source, kind=Media.VIDEO, filename="a.mov", path=m.path, sha256="c" * 64, still=m, analyzed=True)
@@ -258,7 +272,8 @@ class MadeTest(ArrangeTest):
         self.assertTrue(clip.still_id)
         with mock.patch("media.analysis.frame_path", return_value=self.root / "frame.png"):
             self.finish()
-        self.close(self.pixels("Feed/DSC_0000.jpg"), want)
+            made = self.pixels("Feed/DSC_0000.jpg")
+            self.close(made, self.shown(m, made.shape[1::-1], (.3, .7, 1.8), exact=True))
 
     def test_every_layout_comes_out_as_its_drawn(self):
         self.share(6)
@@ -273,7 +288,7 @@ class MadeTest(ArrangeTest):
                 made = self.pixels(f"Stories/01 DSC_{used[0]:04} +{n - 1}.jpg")
                 rest = np.ones(made.shape[:2], bool)
                 for k, (i, (left, top, right, bottom)) in enumerate(zip(used, instagram.frames(layout, finish.STORY, where, gap))):
-                    self.close(made[top:bottom, left:right], self.shown(self.all[i], (right - left, bottom - top), (.4, .5, 1.4) if not k else (.5, .5, 1)))
+                    self.close(made[top:bottom, left:right], self.shown(self.all[i], (right - left, bottom - top), (.4, .5, 1.4) if not k else (.5, .5, 1), exact=True))
                     rest[top:bottom, left:right] = False
                 self.assertEqual(rest.any(), gap)
                 if gap:
@@ -312,6 +327,11 @@ class MadeTest(ArrangeTest):
         Media.objects.update(faces=[[.02, .3, .1, .1], [.88, .3, .1, .1]])
         self.order(None, [self.story(0, 1, layout="rows-1-1"), self.story(2)])
         self.assertEqual(self.finish()["check_crop"], 3)
+        # Of a landscape something is nearly always cut off, so only faces are said.
+        found = Media.objects.get(id=self.ids[0]).faces
+        Media.objects.update(faces=[], focus=[.02, .3, .96, .1])
+        self.assertEqual(self.finish()["check_crop"], 0)
+        Media.objects.update(faces=found, focus=[])
         for i in self.ids:
             for where in arrange.WHERE:
                 arrange.crop(self.trip, i, where, {"whole": True})
@@ -399,6 +419,27 @@ class AgainTest(ArrangeTest):
         self.assertEqual(len(self.names("Stories")), 5)
         self.assertEqual(finish.undo_last(self.trip)["kept_edited"], [])
         self.assertEqual((self.names("Feed"), self.names("Stories")), (["DSC_0001.jpg"], ["01 DSC_0001 +1.jpg"]))
+
+    def test_one_thats_edited_while_the_folders_are_made_follows_its_post(self):
+        self.share(3)
+        a, b, c = self.ids
+        self.order([[a], [c], [b]], None)
+        self.finish()
+        real = finish.undo_last
+
+        def saved_meanwhile(trip, aside, work):
+            out = real(trip, aside, work)
+            # An editor that had the first one open saves it where it is now.
+            next(Path(f["path"]) for f in aside.values() if f.get("share") == f"feed:{a}").write_bytes(b"edited")
+            return out
+        self.order([[b], [a], [c]], None)
+        with mock.patch("media.finish.undo_last", saved_meanwhile):
+            self.finish()
+        self.assertEqual((self.base / "Share/Feed/02 DSC_0000.jpg").read_bytes(), b"edited")
+        self.order([[b], [c], [a]], None)
+        self.finish()
+        self.assertEqual((self.base / "Share/Feed/03 DSC_0000.jpg").read_bytes(), b"edited")
+        self.assertEqual(len(self.names("Feed")), 3)
 
     def test_a_file_that_another_trip_uses_keeps_its_name(self):
         self.share(3)
@@ -489,7 +530,7 @@ class LookTest(LooksTest):
         for m, (left, top, right, bottom) in zip((a, b), instagram.frames("rows-1-1", finish.STORY, gap=False)):
             m = Media.objects.select_related("trip", "lut").get(id=m.id)
             want = looks.on_photo(finish.upright(m), m)
-            want = np.asarray(want.resize((right - left, bottom - top), Image.Resampling.LANCZOS, box=instagram.crop_box(*want.size, (right - left, bottom - top), [])[0]), np.float32)
+            want = np.asarray(export.resized(want, instagram.crop_box(*want.size, (right - left, bottom - top), [])[0], (right - left, bottom - top)), np.float32)
             self.assertLess(np.abs(got[top:bottom, left:right] - want).mean(), 3)
 
 

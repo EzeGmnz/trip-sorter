@@ -436,6 +436,7 @@ def frame(request, media_id):
         m = live_photo(media_id)
         if seconds != m.frame:
             analysis.pick_frame(m, seconds)
+            arrange.forget(m)
     return {"media": [view_json(m)]}
 
 
@@ -505,7 +506,23 @@ def finish(request, trip_id):
     by = request.data.get("by")
     if by not in (None, *finishing.DIVISIONS):
         raise UserError("Unknown way to divide the album")
-    return queue(t, "finish", by=by)
+    hdr = request.data.get("hdr")
+    if hdr not in (None, True, False):
+        raise UserError("Unknown way to share HDR")
+    return queue(t, "finish", by=by, **({} if hdr is None else {"hdr": hdr}))
+
+
+@api("GET", "POST", owner=True)
+def instagram(request, trip_id):
+    """What finishing makes for Instagram, and whether a fast video is slow motion. Nothing means the way the phone meant it."""
+    t = get_object_or_404(Trip, id=trip_id)
+    if request.method == "POST":
+        slow = request.data["slow"]
+        if slow not in (None, True, False):
+            raise UserError("Unknown speed")
+        t.media.filter(id=int(request.data["id"]), kind=Media.VIDEO).update(slow=slow)
+    hdr = request.GET.get("hdr")
+    return finishing.for_instagram(t, None if hdr is None else hdr == "1")
 
 
 @api("GET", "POST")
@@ -576,6 +593,10 @@ def serve(request, media_id, name):
             return HttpResponse(status=404)
     elif name == "phone" and m.analyzed and not m.error:
         path = analysis.phone_view(m)
+    elif name == "hdr":
+        path = finishing.hdr_view(m)
+        if not path:
+            return HttpResponse(status=404)
     elif name in NAMES or re.fullmatch(r"frame[0-5]|moment-\d\d?", name):
         path = analysis.folder(m.id) / NAMES.get(name, f"{name}.jpg")
     else:
@@ -624,7 +645,7 @@ def download(request, m):
 def ranged(request, path):
     """Serve a file with byte ranges, which Safari needs for video."""
     size = path.stat().st_size
-    kind = "video/mp4" if path.suffix == ".mp4" else "image/jpeg"
+    kind = "video/mp4" if path.suffix in (".mp4", ".mov") else "image/jpeg"
     wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", request.headers.get("Range", ""))
     if wanted and (wanted[1] or wanted[2]):
         start = int(wanted[1]) if wanted[1] else max(0, size - int(wanted[2]))

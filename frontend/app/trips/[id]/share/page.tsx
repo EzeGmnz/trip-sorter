@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/App";
+import { instagramStore } from "@/components/ForInstagram";
 import { SeveralIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
@@ -14,6 +15,7 @@ import { Tiles } from "@/components/share/Tiles";
 import styles from "@/components/share/share.module.css";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink, Message, Segmented } from "@/components/ui";
+import { fileUrl, type Item } from "@/lib/api";
 import { useShare } from "@/lib/arrange";
 import { count, duration, number } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
@@ -34,7 +36,15 @@ export default function SharePage() {
   const [open, setOpen] = useState<Open>();
   /** Suggestions that were turned down, until the page is loaded again. */
   const [no, setNo] = useState<ReadonlySet<string>>(new Set());
-  useReloadAfterJobs(trip, () => void Promise.all([reloadMedia(), reloadShare()]));
+  const making = instagramStore(id);
+  const { data: made } = useStore(making);
+  const clips = owner ? made?.clips : undefined;
+  const videos = owner && !!share?.posts.some((post) => byId.get(post[0])?.kind === "video");
+  useEffect(() => {
+    if (videos) void making.refresh();
+  }, [videos, making]);
+  const bright = useBright(clips?.filter((c) => c.hdr).flatMap((c) => byId.get(c.id) ?? []) ?? []);
+  useReloadAfterJobs(trip, () => void Promise.all([reloadMedia(), reloadShare(), videos && making.load()]));
   const looked = owner && !!items?.some((m) => m.look?.key);
   useEffect(() => {
     if (looked) void looksStore.refresh();
@@ -73,7 +83,7 @@ export default function SharePage() {
     );
 
   const itemOf = (one: number) => byId.get(one);
-  const shown: Shown = { share, itemOf, looks: known?.looks };
+  const shown: Shown = { share, itemOf, looks: known?.looks, clips, bright };
   const { stories, posts, sizes } = share;
   const story = where === "story";
   const close = () => setOpen(undefined);
@@ -83,11 +93,13 @@ export default function SharePage() {
     const first = itemOf(ids[0]);
     return ids.length > 1 ? `${ids.length} photos` : first?.kind === "video" ? `Video, ${duration(first.seconds ?? 0)}` : "";
   };
+  const pieces = (one: number) => clips?.find((c) => c.id === one)?.stories ?? 1;
+  const files = stories.reduce((sum, s) => sum + pieces(s.photos[0]), 0);
   const tiles = story
     ? stories.map((s, i) => ({
         key: s.photos.join(),
         label: `Story ${i + 1}, ${extra(s.photos) || itemOf(s.photos[0])?.file}`,
-        note: partsOf(s, share).some((p) => cutsFace(shown, p.id, p.target, "story")) ? "Check crop" : extra(s.photos),
+        note: partsOf(s, share).some((p) => cutsFace(shown, p.id, p.target, "story")) ? "Check crop" : pieces(s.photos[0]) > 1 ? `${pieces(s.photos[0])} stories` : extra(s.photos),
         picture: <StoryPicture story={s} width="min(33vw, 160px)" lazy />,
       }))
     : posts.map((post, i) => ({
@@ -176,7 +188,7 @@ export default function SharePage() {
               onMove={owner ? (from, to) => void order(story ? { stories: moved(stories, from, to) } : { posts: moved(posts, from, to) }) : undefined}
             />
           ) : (
-            <p className="muted">{story ? "Nothing here is tall enough for a story." : "Nothing here goes in the feed."}</p>
+            <p className="muted">Nothing here yet.</p>
           )}
           {owner && tiles.length > 0 && (
             <p className="muted small">
@@ -187,7 +199,7 @@ export default function SharePage() {
             </p>
           )}
           <p className="muted small">
-            {count(share.posts.flat().length, "item")} in the feed and {count(stories.length, "story", "stories")}. Finishing makes the files like this. Nothing is posted for you.
+            {count(share.posts.flat().length, "item")} in the feed and {count(files, "story", "stories")}. Finishing makes the files like this. Nothing is posted for you.
           </p>
         </div>
 
@@ -209,4 +221,23 @@ export default function SharePage() {
       </ShownProvider>
     </Page>
   );
+}
+
+/** Asks for a small HDR copy of each of these, one after another, and says which are there. The Mac makes them the first time. */
+function useBright(items: Item[]) {
+  const [ready, setReady] = useState<ReadonlySet<number>>(new Set());
+  const all = JSON.stringify(items.map((m) => [m.id, fileUrl(m, "hdr")]));
+  useEffect(() => {
+    const stop = new AbortController();
+    void (async () => {
+      for (const [id, url] of JSON.parse(all) as [number, string][]) {
+        // It's only to know that it's there, so nothing more is loaded.
+        const answer = await fetch(url, { signal: stop.signal, headers: { Range: "bytes=0-0" } }).catch(() => undefined);
+        if (stop.signal.aborted) return;
+        if (answer?.ok) setReady((before) => new Set(before).add(id));
+      }
+    })();
+    return () => stop.abort();
+  }, [all]);
+  return ready;
 }

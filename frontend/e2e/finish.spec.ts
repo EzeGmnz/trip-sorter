@@ -11,7 +11,7 @@ test("finishing shows the plan, the result, and can be undone", async ({ page, m
   await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
   await expect(page.getByText("2 items in Album, 1 to share, 1 reject moved.")).toBeVisible();
   await expect(page.getByText("/Trips/Test trip")).toBeVisible();
-  await expect(page.getByText("1 photo may have the subject cut off")).toBeVisible();
+  await expect(page.getByText("1 item may have a face cut off")).toBeVisible();
   await expect(page.getByText("1 item was already in Google Photos")).toBeVisible();
 
   await page.getByRole("button", { name: "Finish again" }).click();

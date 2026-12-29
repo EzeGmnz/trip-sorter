@@ -15,7 +15,7 @@ export type Crop = Place | { whole: true };
 export type Lines = { bands: number[]; cells: number[][] };
 export type Story = { photos: number[]; layout: string; lines: Lines | null; gap: boolean };
 export type Layout = Lines & { key: string };
-export type About = { /** Around every face, or what stands out. */ subject: Box | null; /** The color next to it when it shows whole. */ around: string; hdr: boolean };
+export type About = { /** Around every face, or what stands out. */ subject: Box | null; /** The color next to it when it shows whole. */ around: string };
 export type Sizes = {
   feed: Size;
   story: Size;
@@ -35,8 +35,6 @@ export type Share = {
   about: Record<string, About>;
   revision: number;
   sizes: Sizes;
-  /** What the copies of videos have by now. */
-  videos: { cropped: boolean; hdr: boolean };
   layouts: Layout[];
 };
 /** Someone else's choices would show, so this person has to finish choosing first. */

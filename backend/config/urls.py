@@ -39,6 +39,7 @@ urlpatterns = [
     path("api/trips/<int:trip_id>/groups/<int:group_id>", v.settle_group),
     path("api/trips/<int:trip_id>/finish", v.finish),
     path("api/trips/<int:trip_id>/share", v.share),
+    path("api/trips/<int:trip_id>/instagram", v.instagram),
     path("api/trips/<int:trip_id>/upload", v.upload),
     path("api/trips/<int:trip_id>/undo", v.undo),
     path("api/trips/<int:trip_id>/space", v.space),

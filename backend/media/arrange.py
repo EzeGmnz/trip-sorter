@@ -9,7 +9,7 @@ from pathlib import Path
 
 from django.db import transaction
 
-from . import analysis, choices, files, formats, instagram, looks
+from . import analysis, choices, files, instagram, platforms
 from .auth import UserError
 from .files import same
 from .models import Arrangement, Media, Vote
@@ -53,12 +53,12 @@ class Plan:
         return {"x": round(x, 5), "y": round(y, 5), "z": found["z"]}
 
     def says(self):
-        """Everything the owner can arrange, to tell whether the folders still match it. The crop of a video only counts once its copy gets it."""
+        """Everything the owner can arrange, to tell whether the folders still match it."""
         media = [m for post in self.posts for m in post] + [m for s in self.stories for m in s.photos]
         stems = {m.id: Path(m.filename).stem for m in media}
         # The same order can be in the names or not, when it was put back to how it was taken.
         named = [where for where, groups in ((FEED, self.posts), (STORY, [s.photos for s in self.stories])) if groups and numbered(groups, stems, where in self.ordered)[0][0] != stems[groups[0][0].id]]
-        ids = {str(m.id) for m in media if m.kind == Media.PHOTO or instagram.VIDEOS["cropped"]}
+        ids = {str(m.id) for m in media }
         return json.loads(json.dumps({"posts": [[m.id for m in post] for post in self.posts], "stories": [[[m.id for m in s.photos], s.layout, s.layout and [s.lines or instagram.usual_lines(s.layout), s.gap]] for s in self.stories], "named": named,
                                       "crops": {where: {i: c for i, c in sorted(self.crops.get(where, {}).items()) if i in ids} for where in WHERE}}))
 
@@ -68,16 +68,6 @@ def shared(trip):
     votes = choices.decided(trip)
     found = trip.media.filter(still=None, error="").exclude(state=Media.TRASHED).select_related("source", "lut", "clip").defer("fingerprint", "clip__fingerprint")
     return [m for m in found if votes.get(m.id) == Vote.SHARE]
-
-
-def goes(m, where):
-    """Photos go in both. A video goes where its shape fits best."""
-    return m.kind == Media.PHOTO or (where == STORY) == (m.height > m.width)
-
-
-def is_reel(m, post):
-    """Instagram makes a reel of a video that's posted alone, which is as tall as a story."""
-    return m.kind == Media.VIDEO and len(post) == 1
 
 
 def merged(saved, media):
@@ -102,6 +92,11 @@ def size(m):
     return (m.height, m.width) if files.sideways(m.orientation) else (m.width, m.height)
 
 
+def as_posts(photos):
+    """A saved post without its videos, and those on their own. The app only saves such a post for photos."""
+    return [post for post in ([m for m in photos if m.kind == Media.PHOTO], *([m] for m in photos if m.kind == Media.VIDEO)) if post]
+
+
 def as_stories(photos, known):
     """A saved story with the photos that are left of it. When that's another number, it gets a layout for those."""
     if len(photos) == 1 or not known:
@@ -119,11 +114,14 @@ def as_stories(photos, known):
 
 
 def plan(trip, media=None):
-    """What Share is made of now. `media` is what's in it, when that's known already."""
+    """What Share is made of now. `media` is what's in it, when that's known already.
+
+    Each video is a story and a post of its own, because Instagram makes a reel of it. Posts and reels are in one order, so the numbers in their names say when to post each.
+    """
     media, saved = shared(trip) if media is None else media, Arrangement.objects.filter(trip=trip).first()
-    posts = merged([(ids, True) for ids in saved.posts] if saved else [], [m for m in media if goes(m, FEED)])
-    stories = merged([(s["photos"], s) for s in saved.stories] if saved else [], [m for m in media if goes(m, STORY)])
-    return Plan([photos for photos, _ in posts], [s for photos, known in stories for s in as_stories(photos, known)], saved.crops if saved else {},
+    posts = merged([(ids, True) for ids in saved.posts] if saved else [], media)
+    stories = merged([(s["photos"], s) for s in saved.stories] if saved else [], media)
+    return Plan([post for photos, _ in posts for post in as_posts(photos)], [s for photos, known in stories for s in as_stories(photos, known)], saved.crops if saved else {},
                 tuple(where for where, found in ((FEED, saved and saved.posts), (STORY, saved and saved.stories)) if found))
 
 
@@ -177,23 +175,12 @@ def as_json(trip):
         "posts": [[m.id for m in post] for post in now.posts],
         "stories": [{"photos": [m.id for m in s.photos], "layout": s.layout, "lines": s.lines or (instagram.usual_lines(s.layout) if s.layout else None), "gap": s.gap} for s in now.stories],
         "crops": {where: {i: c for i, m in media.items() if (c := now.crop(m, where))} for where in WHERE},
-        "about": {i: {"subject": around_subject(m), "around": instagram.around(m.color), "hdr": is_hdr(m)} for i, m in media.items()},
+        "about": {i: {"subject": around_subject(m), "around": instagram.around(m.color)} for i, m in media.items()},
         "revision": saved.revision if saved else 0,
-        "sizes": {"feed": instagram.FEED, "story": instagram.STORY, "grid": instagram.GRID, "covered": instagram.COVERED, "seconds": instagram.SECONDS, "most": instagram.MOST_IN_POST,
+        "sizes": {"feed": instagram.FEED, "story": instagram.STORY, "grid": platforms.GRID, "covered": platforms.COVERED, "seconds": platforms.SECONDS, "most": platforms.MOST_IN_POST,
                   "closest": instagram.CLOSEST, "space": instagram.SPACE, "space_color": instagram.SPACE_COLOR, "least": instagram.LEAST},
-        "videos": instagram.VIDEOS,
         "layouts": [{"key": key, **instagram.usual_lines(key)} for key in instagram.LAYOUTS],
     }
-
-
-def is_hdr(m):
-    """Whether a clip is brighter than a plain one can be. A look gives plain colors, and so does the app to log."""
-    if m.kind == Media.PHOTO or looks.used(m):
-        return False
-    try:
-        return formats.video_look(m.path).transfer in (formats.PQ, formats.HLG)
-    except OSError:
-        return False
 
 
 def subject(m):
@@ -235,6 +222,15 @@ def crop(trip, media_id, where, sent):
     save(trip, change)
 
 
+def forget(m):
+    """Back to the automatic crops, because another frame of a Live Photo was picked and the owner's were made on the one before."""
+    found = Arrangement.objects.filter(trip=m.trip_id).first()
+    if found and any(str(m.id) in crops for crops in found.crops.values()):
+        def change(now):
+            now.crops = {where: {i: c for i, c in crops.items() if i != str(m.id)} for where, crops in now.crops.items()}
+        save(m.trip, change)
+
+
 def read_ids(groups, known):
     ids = [i for group in groups for i in group]
     if not all(type(i) is int for i in ids) or len(ids) != len(set(ids)) or not all(groups) or not known >= set(ids):
@@ -247,8 +243,10 @@ def order(trip, seen, **sent):
     kinds = dict(trip.media.filter(still=None).values_list("id", "kind"))
     read_ids(posts or [], kinds.keys())
     read_ids([s["photos"] for s in stories or []], kinds.keys())
-    if any(len(post) > instagram.MOST_IN_POST for post in posts or []):
-        raise UserError(f"A post holds up to {instagram.MOST_IN_POST} photos and videos")
+    if any(len(post) > platforms.MOST_IN_POST for post in posts or []):
+        raise UserError(f"A post holds up to {platforms.MOST_IN_POST} photos")
+    if any(len(post) > 1 and kinds[i] == Media.VIDEO for post in posts or [] for i in post):
+        raise UserError("A video is posted on its own, as a reel")
     made = []
     for s in stories or []:
         photos, layout = s["photos"], s["layout"]

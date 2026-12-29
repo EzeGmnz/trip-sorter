@@ -188,11 +188,12 @@ test("posts with several photos, the feed and the profile", async ({ page, mac }
   await page.getByRole("button", { name: /^Feed/ }).click();
   await expect(tile(page, 5)).toHaveAccessibleName(/Reel/);
   await page.getByRole("button", { name: "Put photos in one post" }).click();
-  for (const n of [3, 6, 1]) await dialog(page).getByRole("button", { name: `P${n}.jpg` }).click();
+  await expect(dialog(page).getByRole("button", { name: "P6.jpg" })).toHaveCount(0);
+  for (const n of [3, 4, 1]) await dialog(page).getByRole("button", { name: `P${n}.jpg` }).click();
   await page.getByRole("button", { name: "Put 3 in one post" }).click();
-  await expect.poll(() => mac.posts).toEqual([[3, 6, 1], [2], [4], [5]]);
+  await expect.poll(() => mac.posts).toEqual([[3, 4, 1], [2], [5], [6]]);
   await page.getByRole("button", { name: "Photo later" }).click();
-  await expect.poll(() => mac.posts![0]).toEqual([6, 3, 1]);
+  await expect.poll(() => mac.posts![0]).toEqual([4, 3, 1]);
   await page.getByRole("button", { name: "Close" }).click();
 
   await page.getByRole("button", { name: "See the feed" }).click();
@@ -206,20 +207,35 @@ test("posts with several photos, the feed and the profile", async ({ page, mac }
   // The last post is the first one there, and it's cut at 3:4.
   const cell = (await grid.first().boundingBox())!;
   near(cell.width / cell.height, 0.75, 0.01);
-  await expect(grid.first().locator("img")).toHaveAttribute("src", /\/files\/5\//);
+  await expect(grid.first().locator("img")).toHaveAttribute("src", /\/files\/6\//);
 });
 
-test("a video is moved in its frame too, and says what its copy doesn't have yet", async ({ page, mac }) => {
-  mac.change(1, { kind: "video", w: 1080, h: 2400, seconds: 3 });
-  mac.hdr.add(1);
+test("a video is a reel and a story, moved in each, and says how its copy is made", async ({ page, mac }) => {
+  mac.change(1, { kind: "video", w: 1920, h: 1080, seconds: 3 });
+  const clip = { id: 1, file: "P1.jpg", seconds: 90, size: [1080, 1920] as [number, number], hdr: true, can_hdr: true, fast: false, slow: false, stories: 2, says: ["becomes 2 stories, because one has 60 seconds at most"] };
+  mac.instagram.clips = [clip];
   await page.goto(PAGE);
+  await expect(tile(page, 0)).toContainText("2 stories");
+  await expect(page.getByText("6 items in the feed and 7 stories.")).toBeVisible();
   await tile(page, 0).click();
-  await expect(page.getByText("Videos aren't cropped in the folder yet.")).toBeVisible();
+  await expect(page.getByText("It becomes 2 stories, because one has 60 seconds at most.")).toBeVisible();
   await page.getByRole("button", { name: "Larger" }).click();
   await expect.poll(() => mac.crops.story[1]).toMatchObject({ z: 1.25 });
   await page.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Play the stories" }).click();
-  await expect(page.getByText("It's HDR, but its copy gets normal colors for now.")).toBeVisible();
+  await expect(page.getByText(/copy (stays that way|is HDR)/)).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: /^Feed/ }).click();
+  await expect(tile(page, 0)).toHaveAccessibleName(/Reel/);
+  await tile(page, 0).click();
+  await page.getByRole("button", { name: "All of it" }).click();
+  await expect.poll(() => mac.crops.feed[1]).toEqual({ whole: true });
+
+  // Normal colors and slow motion are chosen in Finish.
+  mac.instagram.clips = [{ ...clip, hdr: false, slow: true, fast: true, stories: 1, says: [] }];
+  await page.reload();
+  await tile(page, 0).click();
+  await expect(page.getByText("It's in slow motion, without sound. Its copy gets normal colors, as chosen in Finish.")).toBeVisible();
 });
 
 test("photos that belong together are only suggested", async ({ page, mac }) => {

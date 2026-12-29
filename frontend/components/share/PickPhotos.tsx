@@ -5,7 +5,6 @@ import type { Item } from "@/lib/api";
 import { count } from "@/lib/format";
 import { holds, type Where } from "@/lib/share";
 import { Dialog } from "../Dialog";
-import { PlayIcon } from "../Icons";
 import { Picture } from "../Photo";
 import { Button } from "../ui";
 import { fileUrl } from "@/lib/api";
@@ -21,7 +20,7 @@ export function PickPhotos({ where, now = [], onPick, onClose }: Props) {
   const { share, itemOf } = useShown();
   const [picked, setPicked] = useState(now);
   const story = where === "story";
-  const all = (story ? share.stories.flatMap((s) => s.photos) : share.posts.flat()).flatMap((id) => itemOf(id) ?? []).filter((m) => !story || m.kind === "photo");
+  const all = (story ? share.stories.flatMap((s) => s.photos) : share.posts.flat()).flatMap((id) => itemOf(id) ?? []).filter((m) => m.kind === "photo");
   const fits = story ? [...new Set(share.layouts.map((l) => holds(l.key)))].sort((a, b) => a - b) : [];
   const most = story ? fits.at(-1)! : share.sizes.most;
   const works = picked.length > 1 && (!story || fits.includes(picked.length));
@@ -36,11 +35,6 @@ export function PickPhotos({ where, now = [], onPick, onClose }: Props) {
             <li key={m.id}>
               <button aria-pressed={at >= 0} aria-label={m.file} disabled={at < 0 && picked.length >= most} onClick={() => toggle(m)}>
                 <Picture src={fileUrl(m, "thumb")} alt="" lazy />
-                {m.kind === "video" && (
-                  <span className={styles.kind}>
-                    <PlayIcon />
-                  </span>
-                )}
                 {at >= 0 && <span className={styles.number}>{at + 1}</span>}
               </button>
             </li>
