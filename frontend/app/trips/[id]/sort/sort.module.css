@@ -263,7 +263,18 @@
   }
 
   .top {
+    flex-wrap: wrap;
     padding-top: calc(8px + var(--safe-top));
+  }
+
+  /* On a line of its own, or there's no room for the name of the place. */
+  .where {
+    order: 1;
+    flex: 1 0 100%;
+  }
+
+  .top:has(~ .controls[data-done]) .where {
+    display: none;
   }
 
   .controls {
@@ -280,13 +291,30 @@
     right: 0;
   }
 
+  /* Between the two at the top, because it would cover the steps at the bottom. */
+  .controls[data-done] {
+    top: calc(8px + var(--safe-top));
+    right: calc(68px + var(--safe-right));
+    bottom: auto;
+    width: auto;
+    padding: 0;
+  }
+
+  .controls[data-done] .tools {
+    display: none;
+  }
+
   .end > div {
     flex: 1.4 1 0;
-    align-content: center;
-    padding-bottom: 20px;
+    align-content: start;
+    height: fit-content;
+    padding-top: calc(64px + var(--safe-top));
+    padding-bottom: calc(20px + var(--safe-bottom));
   }
 
   .end .kept {
+    position: sticky;
+    top: 0;
     height: 100%;
   }
 }

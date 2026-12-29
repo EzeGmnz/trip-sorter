@@ -136,6 +136,17 @@
   }
 }
 
+/* So the longest name fits in the middle. */
+@media (max-width: 374px), (orientation: landscape) and (max-height: 560px) {
+  .pad .choice {
+    font-size: 14px;
+  }
+
+  .pad .choice:is([data-choice="maybe"], [data-choice="share"]) {
+    gap: 4px;
+  }
+}
+
 /* On a Mac they stand beside the photo, dark until one is chosen, so no bright color sits next to what's being judged. */
 @media (min-width: 900px) and (min-height: 561px) {
   .pad {

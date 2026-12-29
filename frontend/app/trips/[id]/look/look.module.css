@@ -24,7 +24,7 @@
 
 .trip > div > :first-child {
   flex: none;
-  height: min(56dvh, 560px);
+  height: min(46dvh, 560px);
   overflow: hidden;
   border-radius: var(--card);
   background: var(--surface);
@@ -33,7 +33,7 @@
 /* On a phone the photo is as wide as the screen. */
 @media (max-width: 559px) {
   .trip > div > :first-child {
-    height: 44dvh;
+    height: 34dvh;
     margin: 0 -20px;
     border-radius: 0;
   }

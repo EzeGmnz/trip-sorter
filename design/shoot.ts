@@ -11,6 +11,8 @@ mkdirSync(out, { recursive: true });
 const SIZES = {
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
   mac: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+  side: { viewport: { width: 844, height: 390 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true },
+  tablet: { viewport: { width: 820, height: 1180 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true },
 };
 type State = { name: string; path: string; progress?: Progress; first?: boolean; loupe?: boolean; on?: ("phone" | "mac")[]; full?: boolean; prepare?: (t: Trip) => void; then?: (p: Page, t: Trip) => Promise<unknown>; wait?: number };
 
@@ -51,6 +53,9 @@ const STATES: State[] = [
   { name: "trip-finished", path: T, progress: "all", prepare: (t) => { t.withParts(); finished(t); } },
   { name: "trip-loading", path: T, prepare: (t) => void (t.stuck = /media$/), wait: 900 },
   { name: "trip-error", path: T, prepare: (t) => void (t.failing = /trips\/1/) },
+  { name: "fog", path: T, prepare: (t) => { t.withParts(); for (const m of t.items) m.color = [0.7, 0.004, (m.id * 47) % 360]; } },
+  { name: "fog-sort", path: `${T}/sort`, prepare: (t) => { t.withParts(); for (const m of t.items) m.color = [0.7, 0.012, 230]; } },
+  { name: "unknown", path: T, prepare: (t) => { t.withParts(); for (const m of t.items) m.color = null; } },
   { name: "sort-first", path: `${T}/sort`, progress: "none", first: true },
   { name: "sort-wide", path: `${T}/sort?at=${idOf("d4-b03")}`, prepare: (t) => { t.withParts(); } },
   { name: "sort-tall", path: `${T}/sort`, prepare: (t) => { t.withParts(); for (const m of t.items) if (m.id < idOf("d4-b07")) m.votes[1] ??= "album"; } },
@@ -124,7 +129,7 @@ const browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=m
 const found: Record<string, unknown> = {};
 for (const [device, options] of Object.entries(SIZES)) {
   for (const s of STATES) {
-    if ((only && !only.test(`${s.name}.${device}`)) || (s.on && !s.on.includes(device as "phone"))) continue;
+    if ((!only && !["phone", "mac"].includes(device)) || (only && !only.test(`${s.name}.${device}`)) || (s.on && !s.on.includes(device as "phone"))) continue;
     const context = await browser.newContext({ ...options, baseURL: "http://localhost:3205", reducedMotion: "reduce" });
     const page = await context.newPage();
     const trip = new Trip(s.progress);

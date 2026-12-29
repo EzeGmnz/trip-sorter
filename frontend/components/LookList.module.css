@@ -1,3 +1,8 @@
+.looks,
+.nearby {
+  width: 100%;
+}
+
 .looks > li {
   display: grid;
   gap: 12px;

@@ -54,11 +54,15 @@ for (const color of [...HARD, null])
     mac.groups = { 5: false };
     mac.parts = [{ id: 1, name: "Sintra" }];
     mac.splitting = { state: "done", error: "" };
+    mac.addLook({ name: "Meadow" });
+    mac.found = [{ id: 7, name: "", of: [1, 2] }, { id: 8, name: "Ana", of: [3] }];
+    mac.finding = { state: "done", done: 6, total: 6, error: "" };
+    mac.assistants.on = true;
     mac.change(1, { part: 1 });
-    for (const path of ["/", "/trips/1", "/trips/1/sort", "/trips/1/grid", "/trips/1/duplicates", "/trips/1/compare", "/trips/1/parts", "/trips/1/finish", "/trips/1/add"]) {
+    for (const path of ["/", "/trips/1", "/trips/1/sort", "/trips/1/grid", "/trips/1/duplicates", "/trips/1/compare", "/trips/1/parts", "/trips/1/finish", "/trips/1/look", "/trips/1/who", "/trips/1/add", "/people", "/assistants", "/trips/1/grid?photo=1"]) {
       await page.goto(path);
       await expect(page.locator(".loading")).toHaveCount(0);
-      await expect(page.getByRole("main").locator("img").or(page.getByText("Where are the photos?")).filter({ visible: true }).first()).toBeVisible();
+      await expect(page.getByRole("main").locator("img, form, h2, .stack").filter({ visible: true }).first()).toBeVisible();
       expect(await unreadable(page), path).toEqual([]);
     }
   });
@@ -127,6 +131,21 @@ test.describe("on a phone", () => {
     await page.getByRole("button", { name: "Choose frame" }).scrollIntoViewIfNeeded();
     await expect(page.getByRole("button", { name: "Choose frame" })).toBeInViewport({ ratio: 1 });
   });
+});
+
+test("a phone on its side has room for every name, and nothing covers the end", async ({ page, mac }) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  mac.parts = [{ id: 1, name: "Black mountain" }];
+  mac.change(1, { part: 1 });
+  await page.goto("/trips/1/sort");
+  for (const words of [page.getByRole("main").getByText("Black mountain"), page.getByRole("button", { name: "Not sure" })]) expect(await words.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  for (const m of mac.items) mac.change(m.id, { votes: { 1: "album" } });
+  await page.reload();
+  const title = (await page.getByRole("heading", { name: "All sorted" }).boundingBox())!;
+  const back = (await page.getByRole("link", { name: "Back to trip" }).boundingBox())!;
+  expect(title.y).toBeGreaterThanOrEqual(back.y + back.height);
+  const undo = (await page.getByRole("button", { name: "Undo" }).boundingBox())!;
+  expect(undo.y + undo.height).toBeLessThanOrEqual(title.y);
 });
 
 test("on a Mac the choices stand at the side and a wide photo gets the rest", async ({ page, isMobile }) => {

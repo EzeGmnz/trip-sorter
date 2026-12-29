@@ -404,6 +404,7 @@ button.chip:active:not(:disabled) {
 }
 
 .text-button {
+  min-width: 44px;
   min-height: 44px;
   padding: 0;
   border: 0;
@@ -690,4 +691,10 @@ progress::-webkit-progress-value {
 ::placeholder {
   color: var(--muted);
   opacity: 1;
+}
+
+/* A link in a sentence is as easy to hit as a button, without moving the lines apart. */
+p a,
+ol a {
+  padding-block: 14px;
 }

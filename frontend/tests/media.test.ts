@@ -180,8 +180,19 @@ describe("the photo that stands for a trip or a place", () => {
   });
 
   it("is cut around the face or the subject", () => {
-    expect(keepInView(make(1, { face: [0.6, 0.1, 0.2, 0.2] }))).toBe("70% 20%");
+    expect(keepInView(make(1, { face: [0.6, 0.1, 0.2, 0.2] }))).toBe("80% 5%");
+    expect(keepInView(make(1, { face: [0.9, 0.4, 0.1, 0.2] }))).toBe("100% 50%");
     expect(keepInView(make(1))).toBeUndefined();
+  });
+
+  it("shows the whole face wherever it is, also in a space that only fits a third of the photo", () => {
+    for (const shown of [1 / 3, 0.4, 0.5, 0.75])
+      for (let left = 0; left <= 0.8; left += 0.05) {
+        const at = parseInt(keepInView(make(1, { face: [left, 0.4, 0.2, 0.2] }))!) / 100;
+        const from = at * (1 - shown);
+        expect(left, `${left} in ${shown}`).toBeGreaterThanOrEqual(from - 0.01);
+        expect(left + 0.2, `${left} in ${shown}`).toBeLessThanOrEqual(from + shown + 0.01);
+      }
   });
 });
 
