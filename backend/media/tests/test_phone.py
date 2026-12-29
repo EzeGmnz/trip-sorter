@@ -433,7 +433,7 @@ class PhoneTest(SorterTest):
         self.give(sent)
         self.work()
         self.assertEqual((self.about(sent)["state"], len(self.waiting())), ("problem", 2))
-        self.assertIn("Connect that", self.about(sent)["problem"])
+        self.assertIn("Connect the drive", self.about(sent)["problem"])
 
     def test_a_title_picture_isnt_a_photo(self):
         p = self.root / "00 Sintra.jpg"

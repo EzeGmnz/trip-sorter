@@ -333,7 +333,9 @@ class Importer:
         except OSError:
             pass
         if not m.managed:
-            raise UserError(f"The trip already has this one from {m.source.label}, where it can't be read now. Connect that and try again, so nothing gets lost")
+            # Whoever sends from a phone doesn't need to know the names of folders here.
+            where = "" if self.source.kind == Source.PHONE else f" from {m.source.label}"
+            raise UserError(f"The trip already has this one{where}, but its file can't be read now. Connect the drive it's on and try again, so nothing gets lost")
         return False
 
     def bring_back(self, m, item, path):

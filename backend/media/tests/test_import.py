@@ -333,7 +333,7 @@ class ImportTest(SorterTest):
         drive.rename(self.root / "unplugged")
         result = self.bring_in(Source.FOLDER, self.root / "in", analyze=False)
         self.assertEqual((result["added"], result["duplicates"], len(result["problems"])), (0, 0, 1))
-        self.assertIn("Connect that and try again", result["problems"][0]["problem"])
+        self.assertIn("Connect the drive", result["problems"][0]["problem"])
         (self.root / "unplugged").rename(drive)
         self.assertEqual(self.bring_in(Source.FOLDER, self.root / "in", analyze=False)["duplicates"], 1)
 
