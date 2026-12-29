@@ -92,11 +92,15 @@ def free_path(folder, name):
 
 
 def hash_file(path):
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        while b := f.read(CHUNK):
-            h.update(b)
-            stop.check()
+        return hash_open(f)
+
+
+def hash_open(f):
+    h = hashlib.sha256()
+    while b := f.read(CHUNK):
+        h.update(b)
+        stop.check()
     return h.hexdigest()
 
 

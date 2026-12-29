@@ -11,7 +11,7 @@ from django.db.models import Count, Q, Sum
 
 from . import choices, files, finish, google, helper
 from .auth import UserError
-from .models import Media, Source, Vote
+from .models import Media, Source, Trip, Vote
 
 STEPS = 3
 AT_ONCE = 20
@@ -240,41 +240,117 @@ def confirm(trip, ids, token, answer):
     return step, sign(trip, ids, step)
 
 
+def look_of(st):
+    """What tells one file from another, and whether it was written to."""
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def remove_from_card(m, root, disk):
+    """Delete one file from the card, compared once more while it's held open. Returns why not, or an empty string.
+
+    The folder and the file stay open from comparing to deleting, so another file, card or folder with that name is never taken for this one.
+    """
+    changed = "It changed while it was being compared, so it was left alone"
+    if not apart(m, root):
+        return "It isn't on the card anymore, or the Mac's copy isn't a file of its own"
+    there = Path(m.origin)
+    folder = os.open(there.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        with open(os.open(there.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder), "rb") as f:
+            before = look_of(os.fstat(f.fileno()))
+            if before[0] != disk:
+                return "Another card is there now"
+            if files.hash_open(f) != m.sha256 or not on_mac(m):
+                return "Didn't match the copy on this Mac, so it was left alone"
+            now = [look_of(os.fstat(f.fileno())), look_of(os.stat(there.name, dir_fd=folder, follow_symlinks=False)), look_of(os.lstat(there))]
+            if now != [before] * 3 or os.stat(root).st_dev != disk:
+                return changed
+            os.remove(there.name, dir_fd=folder)
+    finally:
+        os.close(folder)
+    return ""
+
+
 def erase(trip, ids, progress):
     """Delete checked files from the card or camera, comparing each with the Mac's copy once more first."""
     google.verify(trip)
-    unlocked(trip)
-    items, gone, problems = list(freeable(trip).filter(id__in=ids).select_related("source")), 0, []
-    tick = ticker(progress, len(items))
+    items, gone, problems, known = [], 0, [], None
+
+    def allowed():
+        """Someone can change a choice at any moment, so this is asked before every single file. It only takes long when something did change."""
+        nonlocal known
+        now = Trip.objects.values_list("revision", "mode", "album_verified_at").get(id=trip.id)
+        if now != known:
+            unlocked(trip)
+            known = now
 
     def mark(m):
+        nonlocal gone
         m.source_deleted_at = datetime.now()
         m.save(update_fields=["source_deleted_at"])
+        gone += 1
 
+    def left(m, why):
+        problems.append({"file": m.filename, "problem": why})
+
+    allowed()
+    items = list(freeable(trip).filter(id__in=ids).select_related("source"))
     for source, mine in by_source(items):
-        good = matches(source, mine, tick)
-        problems += [{"file": m.filename, "problem": "Didn't match the copy on this Mac, so it was left alone"} for m in mine if m not in good]
-        # Comparing takes a while, so this is asked once more with nothing left to do but delete.
         try:
-            unlocked(trip)
+            erase_from(source, mine, progress, allowed, mark, left)
         except UserError as e:
+            # What's gone is gone, so the owner has to hear how many that were.
             problems.append({"file": source.label, "problem": str(e)})
             break
-        if source.kind == Source.CARD:
-            for m in good:
-                try:
-                    os.remove(m.origin)
-                except OSError as e:
-                    problems.append({"file": m.filename, "problem": str(e)})
-                else:
-                    mark(m)
-                    gone += 1
-        elif good:
-            by_key = {m.origin: m for m in good}
-            out = helper.run("camera-delete", source.location, lines=map(camera_line, good))[-1]
-            for key in out["deleted"]:
-                mark(by_key[key])
-                gone += 1
-            if out["problem"]:
-                problems.append({"file": source.label, "problem": out["problem"]})
     return {"deleted": gone, "problems": problems}
+
+
+def erase_from(source, items, progress, allowed, mark, left):
+    if source.kind == Source.CARD:
+        root = Path(source.location).resolve()
+        disk = os.stat(root).st_dev if root.exists() else None
+        # Everything first, so a card that's going bad or was changed shows before anything is gone.
+        good = matches(source, items, ticker(progress, 2 * len(items)))
+        for n, m in enumerate(items):
+            progress(len(items) + n, 2 * len(items), m.filename)
+            if m not in good:
+                left(m, "Didn't match the copy on this Mac, so it was left alone")
+                continue
+            allowed()
+            try:
+                why = remove_from_card(m, root, disk)
+            except OSError as e:
+                why = e.strerror or str(e)
+            left(m, why) if why else mark(m)
+        return
+    # The camera hands over each file and deletes that same one, in one session.
+    temp, by_key, told, tick = settings.DATA_DIR / "check", {}, set(), ticker(progress, len(items))
+    for m in items:
+        by_key.setdefault((m.size, m.origin), []).append(m)
+    shutil.rmtree(temp, ignore_errors=True)
+    temp.mkdir(parents=True)
+    offered = None
+    try:
+        for out, answer in helper.talk("camera-free", source.location, temp, lines=map(camera_line, items)):
+            named = by_key.get((out.get("size"), out.get("key")))
+            if not named:
+                continue
+            if "path" in out:
+                tick(named[0])
+                sha = files.hash_file(out["path"])
+                Path(out["path"]).unlink(missing_ok=True)
+                offered = next((m for m in named if m.sha256 == sha and on_mac(m)), None)
+                if offered:
+                    allowed()
+                answer("delete" if offered else "keep")
+            elif out.get("deleted") and offered:
+                mark(offered)
+                told.add(offered.id)
+            elif "error" in out or "twice" in out:
+                told |= {m.id for m in named}
+                left(offered or named[0], out.get("error") or "The camera has two files with this name, so neither was touched")
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+    for m in items:
+        if m.id not in told:
+            left(m, "Didn't match the copy on this Mac, so it was left alone")

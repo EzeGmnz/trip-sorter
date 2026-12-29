@@ -28,6 +28,24 @@ class HelperTest(SimpleTestCase):
                     helper.build()
                 self.assertEqual((run.call_count, old.read_text()), (1, "new"))
 
+    def test_a_conversation(self):
+        """What `camera-free` needs: it's given a list first, and then waits for an answer to each thing it says."""
+        with tempfile.TemporaryDirectory() as d:
+            other = Path(d) / "helper"
+            other.write_text("""#!/bin/sh
+while read -r line && [ -n "$line" ]; do echo "{\\"key\\": \\"$line\\"}"; done
+echo '{"key": "a", "path": "/a"}'; read answer; echo "{\\"key\\": \\"a\\", \\"heard\\": \\"$answer\\"}"
+echo '{"error": "The camera was disconnected"}'; exit 1
+""")
+            other.chmod(0o755)
+            heard = []
+            with mock.patch.object(helper, "BINARY", other), mock.patch("media.helper.build"), self.assertRaisesMessage(UserError, "disconnected"):
+                for out, answer in helper.talk("camera-free", lines=["one", "two"]):
+                    heard.append(out)
+                    if "path" in out:
+                        answer("delete")
+        self.assertEqual(heard, [{"key": "one"}, {"key": "two"}, {"key": "a", "path": "/a"}, {"key": "a", "heard": "delete"}])
+
     def compile(self, command, **how):
         Path(command[-1]).write_text("new")
         return subprocess.CompletedProcess(command, 0)
