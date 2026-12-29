@@ -120,6 +120,7 @@ class Command(BaseCommand):
     def handle(self, once=False, **options):
         helper.build()
         recover()
+        analysis.forget_places()
         # Only the first time after an update, for photos from before there were colors.
         colors = True
         while True:

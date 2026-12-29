@@ -139,6 +139,8 @@ Use throwaway data while developing, never the real library:
 - `look.py` names everything assistants get. It leaves out what gives away one choice of the owner, like the file a task is on, `state` after finishing,
   and errors from tasks that work on chosen photos. `look.plain` drops any message with a path in it.
 - Next passes on only `/api` and `/files`, so nobody on the Wi-Fi reaches `/assistant/`. Don't add it there.
+- `tests/test_access.py` lists every address with who may use it, and asks each one as everybody. Add a new address there, or the test fails.
+- A phone that sends can be anyone's, so what it hears about a problem goes through `look.plain` like for assistants: errors can name folders on the Mac.
 - An assistant may stop an import, but never carries on with a phone's that was stopped.
 - An assistant's votes are only advice. `choices.reviewers()` is everyone whose choice can count: use it, not `Person.objects`, to count or list people.
 - The MCP Python SDK is version 2 (`MCPServer`, not `FastMCP`). Read its current documentation: most examples elsewhere are for version 1.
@@ -283,6 +285,9 @@ Use throwaway data while developing, never the real library:
   are refused by their stated size, before decoding.
 - `formats.py`, `color.py` and `ffmpeg.py` don't use Django, because `ffmpeg.py` runs on its own. It has to write something every second or so, or
   `video.py` stops it. Damaged videos have made it wait forever.
+- A movie can say that its picture is in another file, and macOS then opens that one, wherever it is. In `helper.swift`, open videos only with `opened`, which
+  refuses those. The option for it that AVFoundation has doesn't stop exports. FFmpeg never follows them unless `enable_drefs` is on.
+- `play.mp4` goes to everyone who sorts, so it never says where a video was made. `analysis.forget_places` cleans ones from before that when the worker starts.
 - Never show or share HDR or log pictures as they are. PyAV and OpenCV both contain FFmpeg, so only `ffmpeg.py` and tests import `av`.
 - While an import brings files in, `analysis.alongside` already gets full batches of photos ready, so sorting starts after the first 25
   files and not after a whole card. The analysis after the import does the rest: videos, because a Live Photo's clip can't be told from

@@ -156,6 +156,13 @@ class ApiTest(SorterTest):
         Device.objects.filter(person=self.friend).delete()
         self.assertEqual(self.client.get("/api/me").status_code, 401)
 
+    def test_signing_out_devices_also_ends_codes(self):
+        """Someone who still had a code could just come back with it."""
+        theirs, mine = auth.new_code(self.friend), auth.new_code(self.owner)
+        self.sign_in()
+        self.post(f"/api/people/{self.friend.id}", method="delete")
+        self.assertEqual([self.post("/api/pair", {"code": c}).status_code for c in (theirs, mine)], [400, 200])
+
     def test_many_votes_at_once(self):
         a, b, c = self.ids
         self.vote(["album", "album"])

@@ -1,9 +1,11 @@
+import errno
 import hashlib
 import os
 import struct
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from django.conf import settings
@@ -76,6 +78,35 @@ class PhoneTest(SorterTest):
         return p
 
     # Sending
+
+    def test_a_problem_doesnt_name_folders_on_the_mac(self):
+        photo = from_iphone(self.root / "IMG_1.jpeg", 1)
+        self.give(photo)
+        with mock.patch("media.files.save_stream", side_effect=OSError(errno.EACCES, "Permission denied", "/Users/someone/Trips/IMG_1.jpeg")):
+            self.work()
+        about = self.about(photo)
+        self.assertEqual(about["state"], "problem")
+        self.assertNotIn("someone", about["problem"])
+        # The owner does see it.
+        self.assertIn("/Users/someone", Source.objects.get().skipped[0]["problem"])
+
+    def test_sending_never_fills_the_disk(self):
+        """Each file fits when it's offered, but not all of them together."""
+        p = self.long()
+        self.about(p)
+        self.put(p, 0)
+        with mock.patch("media.importer.shutil.disk_usage", return_value=SimpleNamespace(free=5e9)):
+            self.assertContains(self.put(p, PIECE), "free", status_code=400)
+        self.assertEqual(self.about(p)["have"], PIECE)
+
+    def test_a_name_that_isnt_text_doesnt_hold_up_the_rest(self):
+        """Half of an emoji can be sent, but not saved as a name or in the database. Every import from this phone would fail on it again."""
+        photo = from_iphone(self.root / "IMG_1.jpeg", 1)
+        offer = [{"id": fingerprint(photo), "name": "\ud83d.jpeg", "size": photo.stat().st_size}]
+        self.client.post(f"{self.url}/send", {"files": offer}, content_type="application/json", headers={"X-Invite": self.invite, "User-Agent": IPHONE})
+        self.put(photo, 0)
+        self.work()
+        self.assertEqual((Job.objects.get(kind="import").state, Media.objects.get().filename), (Job.DONE, "?.jpeg"))
 
     def test_files_arrive_exactly(self):
         photo, clip = from_iphone(self.root / "IMG_1.jpeg", 1), self.long()
