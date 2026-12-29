@@ -910,6 +910,22 @@ class LockTest(SorterTest):
         self.assert_freed(6)
         self.assertEqual([p.name for p in second.iterdir()], ["PAIR.NEF"])
 
+    def test_a_jpeg_that_came_from_a_folder_is_no_reason_to_keep_the_raw_on_the_card(self):
+        """Nothing in a folder is ever freed. Only what's on the card counts, and once that's gone the photo is done."""
+        raw, jpeg, note = self.pair()
+        folder = self.root / "folder"
+        folder.mkdir()
+        jpeg.rename(folder / jpeg.name)
+        note.unlink()
+        self.bring_in()
+        shutil.copy2(raw, folder)
+        self.bring_in(Source.FOLDER, folder)
+        self.finish_and_upload(*["album"] * 4)
+        self.assertEqual(self.trip.media.get(filename="PAIR.NEF").beside[".jpg"]["source"], self.trip.sources.get(kind=Source.FOLDER).id)
+        self.assert_freed(4)
+        self.assertEqual({p.name for p in folder.iterdir()}, {"PAIR.NEF", "PAIR.JPG"})
+        self.assertFalse(space.removable(self.trip).exists())
+
     def test_the_macs_copy_has_to_be_a_file_of_its_own(self):
         """A link to the card, a hard link, and a folder that leads there all read the same as a copy."""
         self.finish_and_upload("album", "album", "album")
