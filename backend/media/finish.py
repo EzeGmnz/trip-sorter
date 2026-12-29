@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, choices, files, helper, titles
+from . import analysis, choices, files, formats, helper, titles, video
 from . import parts as splitting
 from .auth import UserError
 from .models import Action, Media, Source, Vote
@@ -71,12 +71,28 @@ def save_jpeg(im, m, out, place, quality=93):
 
 
 def share_video(m, out):
-    """A copy without the location, at the original quality."""
+    """A copy without the location, at the original quality when it plays everywhere. HDR, log and editing formats get normal colors."""
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(f".{out.stem}.part.mov")
     part.unlink(missing_ok=True)
     try:
-        helper.run("video-share", m.path, part)
+        if formats.shares(m.path):
+            helper.run("video-share", m.path, part)
+        else:
+            video.convert(m.path, part, private=True)
+        os.rename(part, out)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def album_video(m, out):
+    """A video that Google Photos can't take as it is, as one that it can."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    part = out.with_name(f".{out.stem}.part.mp4")
+    part.unlink(missing_ok=True)
+    try:
+        video.convert(m.path, part, private=False, created=m.taken_at)
+        os.utime(part, (m.taken_at.timestamp(),) * 2)
         os.rename(part, out)
     finally:
         part.unlink(missing_ok=True)
@@ -333,17 +349,20 @@ def finish(trip, progress, by=None):
     try:
         for n, m in enumerate(chosen):
             progress(n, total, m.filename)
-            share, name, ext = votes[m.id] == Vote.SHARE, names[m.id], Path(m.path).suffix.lower()
+            share, name = votes[m.id] == Vote.SHARE, names[m.id]
             row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation, "part": parts.get(m.part_id, ""),
                    "share": share, "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
-                same = m.kind == Media.VIDEO or (ext in (".jpg", ".jpeg", ".heic") and m.orientation_source != "manual" and m.frame is None)
+                ext = formats.travels(m.path, m.kind)
+                same = bool(ext) and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
                 image = None if m.kind == Media.VIDEO or (same and not share) else upright(m)
                 if not copied(m, votes[m.id]):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
                 elif same:
                     row["album_file"] = put(m, name + ext, lambda p: files.clone(m.path, p))
+                elif m.kind == Media.VIDEO:
+                    row["album_file"] = put(m, f"{name}.mp4", lambda p: album_video(m, p))
                 else:
                     row["album_file"] = put(m, f"{name}.jpg", lambda p: save_jpeg(image, m, p, place=True))
                 if share and m.kind == Media.VIDEO:

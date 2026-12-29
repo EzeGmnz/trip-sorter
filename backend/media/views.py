@@ -538,7 +538,7 @@ def full_or_none(m):
     """The full-size JPEG, or nothing when its original is somewhere this Mac can't reach now."""
     try:
         return analysis.full_image(m)
-    except (OSError, UserError):
+    except (OSError, ValueError, UserError):
         logger.warning("Media %s has no full-size image, because its original can't be read", m.id)
 
 

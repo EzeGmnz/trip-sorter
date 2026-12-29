@@ -4,7 +4,7 @@ Browsers and AirDrop may convert a photo, drop where it was taken, or keep the v
 """
 from pathlib import Path
 
-from .. import files
+from .. import files, formats
 from ..models import Media
 
 APPLE = ("iPhone", "iPad")
@@ -15,13 +15,13 @@ def left_out(path, any_phone=False):
     if files.kind_of(Path(path).name) != "photo":
         return []
     try:
-        exif = files.read_exif(path)
-    except (OSError, ValueError, SyntaxError):
+        exif, jpeg = files.read_exif(path), formats.what(path) == "jpeg"
+    except Exception:
         return []
     apple = exif.get("camera", "").startswith(APPLE)
     return [what for what, gone in (
         # An iPhone set to "Most Compatible" takes JPEGs itself, so this is only a maybe.
-        ("format", apple and Path(path).suffix.lower() in (".jpg", ".jpeg")),
+        ("format", apple and jpeg),
         ("clip", bool(exif.get("live_id"))),
         ("place", "latitude" not in exif and (apple or any_phone and exif.get("camera")))) if gone]
 

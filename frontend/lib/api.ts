@@ -64,7 +64,8 @@ export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; tags: Re
 export type MediaList = { media: Item[]; groups: Record<string, boolean>; me: number; mode: Mode; revision: number };
 /** What changed since a revision. `full` means the whole list has to be loaded again. `others` are photos someone else is on. */
 export type Changes = { revision: number; full?: boolean; media?: Item[]; gone?: number[]; groups?: Record<string, boolean>; others?: number[] };
-export type Problem = { file: string; problem: string };
+/** A file that something went wrong with, or that was left out on purpose when `left`. A long list ends in a line that stands for `more` files. */
+export type Problem = { file: string; problem: string; left?: boolean; more?: number };
 
 export type JobResult = {
   added?: number;

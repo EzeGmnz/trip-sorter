@@ -177,13 +177,14 @@ class DropboxTest(SorterTest):
         self.assertEqual(self.bring().result, {"added": 0, "duplicates": 3, "problems": []})
         self.assertNotIn("files/download", self.dropbox.calls)
 
-    def test_raw_with_its_jpeg_and_sidecar_is_one_photo(self):
+    def test_a_raw_brings_its_sidecar_and_a_jpeg_that_cant_be_compared_yet_isnt_hidden(self):
         self.connect()
         for name, data in (("A.NEF", write_nef(self.root / "A.NEF", 1).read_bytes()), ("a.jpg", write_jpeg(self.root / "a.jpg", 1).read_bytes()), ("A.xmp", b'<x tiff:Orientation="8"/>')):
             self.dropbox.add(f"/Trips/Lisbon/{name}", data)
         self.bring()
-        m = Media.objects.get()
-        self.assertEqual({Path(c).name for c in m.companions}, {"A.jpg", "A.xmp"})
+        self.assertEqual(sorted(m.filename for m in Media.objects.all()), ["A.NEF", "a.jpg"])
+        m = Media.objects.get(filename="A.NEF")
+        self.assertEqual({Path(c).name for c in m.companions}, {"A.xmp"})
         self.assertEqual(next(Path(c).read_text() for c in m.companions if c.endswith("xmp")), '<x tiff:Orientation="8"/>')
 
     def test_folders_the_app_makes_and_other_files_are_left_out(self):

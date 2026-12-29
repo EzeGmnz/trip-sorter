@@ -8,7 +8,7 @@ import { Dialog } from "@/components/Dialog";
 import { NextIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
-import { Problems } from "@/components/Problems";
+import { howMany, Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink, Message } from "@/components/ui";
 import { api, type AirDrop, type JobResult, type Place, type SourceKind } from "@/lib/api";
@@ -313,13 +313,16 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
 
 function Result({ result, live, tripId }: { result: JobResult; live: number; tripId: number }) {
   const lines = lostLines(result.lost ?? {});
+  const left = howMany(result.problems?.filter((p) => p.left));
+  const failed = howMany(result.problems) - left;
   return (
     <div className={styles.result}>
       <div className={styles.said} role="status">
         <p>
           {result.added ? `Added ${count(result.added, "item")}.` : result.empty ? "Nothing could be seen on it. On an Android phone, tap the USB notification, choose PTP or Transfer photos, then try again." : "Nothing new to add."}
           {!!result.duplicates && ` Left out ${count(result.duplicates, "exact copy", "exact copies")}.`}
-          {!!result.problems?.length && ` ${count(result.problems.length, "file")} had a problem.`}
+          {failed > 0 && ` ${count(failed, "file")} had a problem.`}
+          {left > 0 && ` ${count(left, "file was", "files were")} left out. You can see why under Already added.`}
           {live > 0 && ` ${count(live, "Live Photo counts", "Live Photos count")} as one each, though ${live === 1 ? "it has" : "they have"} two files.`}
         </p>
         <ButtonLink kind="primary" href={`/trips/${tripId}/sort`}>
