@@ -22,10 +22,11 @@ from . import analysis
 from .auth import UserError
 from .models import Gist, Job, Media, Trip
 
-# Google's SigLIP 2 (Apache 2.0) in the form that OpenCV opens, with its numbers rounded to a quarter of the size. Hugging Face made it from Google's.
+# Google's SigLIP 2 (Apache 2.0) in the form that OpenCV opens, which Hugging Face made from Google's. For words its numbers are rounded to a quarter
+# of the size. The one for pictures is whole, because rounded it found clearly less: 64% of the first 10 fell to 53% in the same test.
 HOME = "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad"
 FILES = {
-    "pictures": ("onnx/vision_model_quantized.onnx", 94553333, "5f2b401c1a4fc095702a5d45348e17ad46c4f87064085365b43c6e8eaa5c0070"),
+    "pictures": ("onnx/vision_model.onnx", 371807752, "c0573e3f4140c3a7c4e9cc5912bd6b26a033b46a6a8e8af26cbea262b163bcad"),
     "words": ("onnx/text_model_quantized.onnx", 283438275, "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400"),
     "pieces": ("tokenizer.model", 4241003, "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2"),
 }
@@ -36,6 +37,11 @@ THREADS = 2
 # The side of the square it sees, how many pieces of words it reads, and how many numbers it gives.
 SIDE, LONGEST, NUMBERS = 224, 64, 768
 END, NOTHING = 1, 0
+# Words are read in each of these ways and averaged. "Azulejos" by itself found no tiles at all, and like this 9 of the first 10 were.
+WAYS = ("{}", "a photo of {}", "una foto de {}")
+# A photo probably matches when it's at least this alike, and at least this share of the best one. There's no clear line: over 35 things searched for in
+# two languages in 674 photos, these showed 80% of what was there and 60% of what they showed was right. Words for things that weren't there showed nothing 17 times in 26.
+ALIKE, SHARE = .085, .6
 # Seconds after the last search until the words model leaves the memory. It takes about 300 MB.
 KEEP = 300
 CHUNK = 1 << 20
@@ -63,7 +69,7 @@ def fetch(progress, busy):
                     with urllib.request.urlopen(urllib.request.Request(f"{HOME}/{path}", headers={"Range": f"bytes={have}-"}), timeout=60) as r, open(part, "ab" if have and r.status == 206 else "wb") as f:
                         while chunk := r.read(CHUNK):
                             f.write(chunk)
-                            progress((before + f.tell()) >> 20, SIZE >> 20, "download")
+                            progress((before + f.tell()) // 10 ** 6, SIZE // 10 ** 6, "download")
                             if busy():
                                 return False
             except LOST:
@@ -129,6 +135,10 @@ def learn(trip, progress, busy=lambda: False):
     """Look at the photos that are new. Steps aside as soon as anything else has to run."""
     if not fetch(progress, busy):
         return None
+    if not Trip.objects.filter(id=trip.id, find_things=True).exists():
+        # Turned off while it was downloading.
+        forget_everything()
+        return {"looked": 0}
     todo, eye = waiting(trip), Eye()
     threads = cv2.getNumThreads()
     # Leaves the Mac to whoever is sorting.
@@ -212,9 +222,10 @@ class Reader:
         return [i for p in parts for i in ([self.pieces[p][0]] if p in self.pieces else [self.pieces[f"<0x{b:02X}>"][0] for b in p.encode()])]
 
     def read(self, text):
-        ids = [*self.split(text.lower())[:LONGEST - 1], END]
-        self.net.setInput(np.array([ids + [NOTHING] * (LONGEST - len(ids))], np.int64))
-        v = self.net.forward("pooler_output")[0]
+        rows = [[*self.split(way.format(text.lower()))[:LONGEST - 1], END] for way in WAYS]
+        self.net.setInput(np.array([ids + [NOTHING] * (LONGEST - len(ids)) for ids in rows], np.int64))
+        each = self.net.forward("pooler_output")
+        v = (each / np.linalg.norm(each, axis=1, keepdims=True)).sum(0)
         return v / np.linalg.norm(v)
 
 
@@ -247,13 +258,46 @@ def clean(words):
     return " ".join(words.encode("utf-8", "ignore").decode().split())[:120]
 
 
+def ready():
+    return all(place(name).exists() for name in FILES)
+
+
 def find(trip, words):
-    raise NotImplementedError
+    """All photos that were looked at, the ones that show it best first, and how many of them probably do. Without words it only gets ready."""
+    words = clean(words)
+    if not trip.find_things or not ready():
+        return {"on": trip.find_things, "ids": [], "likely": 0, "left": len(waiting(trip)) if trip.find_things else 0}
+    meaning = read(words)
+    if meaning is None:
+        return {"on": True, "ids": [], "likely": 0, "left": 0}
+    rows = list(Gist.objects.filter(media__in=usable(trip)).order_by("media").values_list("media", "vectors"))
+    seen = [np.frombuffer(v, np.float16).reshape(-1, NUMBERS) for _, v in rows]
+    # A video is as good as its best frame.
+    alike = np.maximum.reduceat(np.concatenate(seen).astype(np.float32) @ meaning, np.cumsum([0, *map(len, seen[:-1])])) if seen else np.zeros(0)
+    order = np.argsort(-alike, kind="stable")
+    likely = int((alike >= max(ALIKE, SHARE * alike.max())).sum()) if seen else 0
+    # Photos that came or were turned since are looked at once there's nothing else to do.
+    later(trip)
+    return {"on": True, "ids": [rows[i][0] for i in order], "likely": likely, "left": len(waiting(trip))}
 
 
 def status(trip):
-    raise NotImplementedError
+    job = trip.jobs.filter(kind=Job.THINGS).order_by("-id").first() if trip.find_things else None
+    return {"on": trip.find_things, "left": len(waiting(trip)) if trip.find_things else 0, "size": 0 if ready() else SIZE // 10 ** 6,
+            "job": job and {"state": job.state, "done": job.done, "total": job.total, "message": job.message, "error": job.error}}
 
 
 def forget_everything():
-    raise NotImplementedError
+    """Stop looking in every trip, and delete what was learned and the model. Overwritten on disk, not only marked as free."""
+    with connection.cursor() as c:
+        c.execute("PRAGMA secure_delete=ON")
+    with transaction.atomic():
+        Trip.objects.update(find_things=False)
+        Job.objects.filter(kind=Job.THINGS, state=Job.QUEUED).delete()
+        Gist.objects.all().delete()
+    rest()
+    for p in (settings.DATA_DIR / "models").glob("*search-*"):
+        p.unlink(missing_ok=True)
+    if not connection.in_atomic_block:
+        with connection.cursor() as c:
+            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
