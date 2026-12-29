@@ -196,6 +196,18 @@ class Decision(models.Model):
     earlier = models.JSONField(default=list)
 
 
+class Arrangement(models.Model):
+    """How the owner arranged what's in Share, as they left it. `arrange.py` says what of it is used."""
+    trip = models.OneToOneField(Trip, models.CASCADE, related_name="arrangement")
+    # The posts as lists of photos, in order. And the stories, as {"photos", "layout", "lines", "gap"}.
+    posts = models.JSONField(default=list)
+    stories = models.JSONField(default=list)
+    # {"feed" or "story": {photo: crop}}, as `instagram.read_crop` makes them. Photos that aren't in it are cropped by the app.
+    crops = models.JSONField(default=dict)
+    # Goes up with every change, so an older page can't undo what another device did.
+    revision = models.IntegerField(default=0)
+
+
 class Rescue(models.Model):
     """That someone other than the owner kept this photo in a split deck. It outlives the decision, and keeps the photo out of the Trash until the
     owner or that person says no again. Only `choices.py` makes and ends them."""

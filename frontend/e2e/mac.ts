@@ -3,6 +3,7 @@ import type { Account, AirDrop, Choice, CollectionsAnswer, Division, Divisions, 
 import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
+import type { Crop, Share, ShareAnswer, Story, Where } from "../lib/share";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -110,6 +111,50 @@ export class Mac {
   private reset = 1;
   private known = new Map<number, { text: string; at: number }>();
   private knownGroups = "";
+
+  /** What the owner arranged for Instagram. Without it, everything's on its own in the order it was taken. */
+  posts?: number[][];
+  stories?: Story[];
+  crops: Share["crops"] = { feed: {}, story: {} };
+  shareRevision = 0;
+  shareChanged = false;
+  /** Whether the copies of videos follow the preview. */
+  private shareAnswer(body: Record<string, unknown>): ShareAnswer | string {
+    const on = (m: Item) => (m.decided === undefined ? m.votes[1] : m.decided?.choice) === "share" && !m.error;
+    if (this.me.role !== "owner" && this.mode === "everyone" && this.items.some((m) => !this.vote(m.id))) return { wait: true };
+    const about = this.items.filter(on);
+    if (body.action === "crop") {
+      const { id, where, crop } = body as { id: number; where: Where; crop: Crop | null };
+      if (crop && "whole" in crop) this.crops[where][id] = { whole: true };
+      else if (crop) this.crops[where][id] = { x: crop.x, y: crop.y, z: crop.z };
+      else delete this.crops[where][id];
+    }
+    if (body.action === "order") {
+      if (body.seen !== this.shareRevision) return "The order was just changed on another device. Take another look and try again.";
+      if ("posts" in body) this.posts = (body.posts as number[][] | null) ?? undefined;
+      if ("stories" in body) this.stories = (body.stories as Story[] | null) ?? undefined;
+    }
+    if (body.action) {
+      this.shareRevision += 1;
+      this.shareChanged = this.trip.finished;
+    }
+    return {
+      posts: this.posts ?? about.map((m) => [m.id]),
+      stories: this.stories ?? about.map((m) => ({ photos: [m.id], layout: "", lines: null, gap: true })),
+      crops: structuredClone(this.crops),
+      about: Object.fromEntries(about.map((m) => [m.id, { subject: m.face, around: "#203040" }])),
+      revision: this.shareRevision,
+      sizes: { feed: [400, 500], story: [900, 1600], grid: [3, 4], covered: { top: 0.14, bottom: 0.13 }, seconds: 1, most: 20, closest: 5, space: 0.011, space_color: "#ffffff", least: 0.15 },
+      layouts: [
+        { key: "columns-1-1", bands: [0.5, 0.5], cells: [[1], [1]] },
+        { key: "rows-1-1", bands: [0.5, 0.5], cells: [[1], [1]] },
+        { key: "rows-1-1-1", bands: [0.3333, 0.3333, 0.3333], cells: [[1], [1], [1]] },
+        { key: "rows-1-2", bands: [0.6, 0.4], cells: [[1], [0.5, 0.5]] },
+        { key: "rows-2-2", bands: [0.5, 0.5], cells: [[0.5, 0.5], [0.5, 0.5]] },
+        { key: "rows-2-2-2", bands: [0.3333, 0.3333, 0.3333], cells: [[0.5, 0.5], [0.5, 0.5], [0.5, 0.5]] },
+      ],
+    };
+  }
 
   assistants: AssistantSettings = { on: false, changes: false, setup: { command: "/opt/homebrew/bin/uv", args: ["--directory", "/Trip Sorter/mcp-server", "run", "server.py"], env: {} }, log: [], older: 0 };
 
@@ -363,7 +408,8 @@ export class Mac {
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
     if (path === "trips/1/journey/preview") return { page: "<!DOCTYPE html><p>The journey itself</p>" };
     if (path === "trips/1/journey") return this.travel(method, body);
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null, share_changed: this.shareChanged };
+    if (path === "trips/1/share") return this.shareAnswer(body);
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();
@@ -542,6 +588,7 @@ export class Mac {
       this.division = { ...this.division, by, made: by, changed: 0 };
       this.space.titles = by ? this.division[by].length : 0;
       Object.assign(this.trip, { finished: true, album_verified: false });
+      this.shareChanged = false;
       for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame, m.look?.key ?? ""];
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
@@ -630,7 +677,7 @@ export { expect } from "@playwright/test";
 
 export const card = (page: Page) => page.getByTestId("card");
 
-type Touch = (type: "touchStart" | "touchMove" | "touchEnd", points: [number, number][]) => Promise<unknown>;
+type Touch = (type: "touchStart" | "touchMove" | "touchEnd", points: [number, number][], at?: number) => Promise<unknown>;
 
 /**
  * Fingers on the screen. Chrome gets real touches. Playwright can't send those to WebKit,
@@ -639,24 +686,25 @@ type Touch = (type: "touchStart" | "touchMove" | "touchEnd", points: [number, nu
 export async function touches(page: Page): Promise<Touch> {
   if (page.context().browser()?.browserType().name() === "chromium") {
     const session = await page.context().newCDPSession(page);
-    return (type, points) => session.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    return (type, points, at) => session.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })), timestamp: at && at / 1000 });
   }
   await page.evaluate(() => {
     Element.prototype.setPointerCapture = () => {};
   });
   let before: [number, number][] = [];
-  return async (type, points) => {
+  return async (type, points, at) => {
     await page.evaluate(
-      ({ before, points }) => {
+      ({ before, points, at }) => {
         const target = document.querySelector("[data-testid=card]") ?? document.body;
-        const send = (name: string, [x, y]: number[], id: number) =>
-          (document.elementFromPoint(x, y)?.closest("[data-testid=card]") ?? target).dispatchEvent(
-            new PointerEvent(name, { bubbles: true, cancelable: true, pointerId: id + 10, pointerType: "touch", isPrimary: id === 0, button: name === "pointermove" ? -1 : 0, clientX: x, clientY: y }),
-          );
+        const send = (name: string, [x, y]: number[], id: number) => {
+          const event = new PointerEvent(name, { bubbles: true, cancelable: true, pointerId: id + 10, pointerType: "touch", isPrimary: id === 0, button: name === "pointermove" ? -1 : 0, clientX: x, clientY: y });
+          if (at) Object.defineProperty(event, "timeStamp", { value: at - performance.timeOrigin });
+          (document.elementFromPoint(x, y)?.closest("[data-testid=card]") ?? target).dispatchEvent(event);
+        };
         points.forEach((p, id) => send(before[id] ? "pointermove" : "pointerdown", p, id));
         before.forEach((p, id) => points[id] || send("pointerup", p, id));
       },
-      { before, points },
+      { before, points, at },
     );
     before = points;
   };

@@ -204,7 +204,8 @@ exec sleep 60
         helper.chmod(0o755)
         job = self.add(Source.CAMERA, "phone-1")
         with mock.patch("media.helper.BINARY", helper):
-            self.assertLess(self.work_until(job, sent.exists), SOON)
+            # The first photo has to be in the trip too. A busy computer could notice Stop before that, and then there's rightly nothing.
+            self.assertLess(self.work_until(job, lambda: sent.exists() and any(p.name[0] != "." for p in self.in_trip())), SOON)
         self.check_clean(job)
         self.assertEqual(job.result["added"], 1)
         with self.assertRaises(ProcessLookupError):

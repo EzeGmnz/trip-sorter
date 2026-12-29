@@ -5,7 +5,7 @@ Doesn't use Django, because `ffmpeg.py` runs on its own. `facts` is what `ffmpeg
 import math
 from fractions import Fraction
 
-from .platforms import LIMITS, RATES, SOUND_RATE, VIDEO_RATE, video_size
+from .platforms import LIMITS, RATES, SOUND_RATE, VIDEO_RATE, around_whole, video_size, whole_box
 
 # Rates as cameras write them. Television's are a thousandth slower.
 EXACT = tuple(sorted([Fraction(n) for n in RATES] + [Fraction(n * 1000, 1001) for n in (24, 30, 60)]))
@@ -73,9 +73,23 @@ def warnings(facts, slow=None):
     return out
 
 
-def job(facts, target, crop, piece=None, slow=None, hdr=True, look=None):
-    """Everything `ffmpeg.py` needs for one file."""
+def job(facts, target, crop, piece=None, slow=None, hdr=True, look=None, around=None):
+    """Everything `ffmpeg.py` needs for one file. With `around`, a color, all of the crop shows in the middle of the frame and that's next to it."""
     rate, times = pace(facts, slow)
     start, end = piece or (0, length(facts, slow))
-    return {"crop": [round(v) for v in crop], "size": video_size(target, crop[2] - crop[0], crop[3] - crop[1]), "rate": str(rate), "times": times, "start": start, "end": end,
+    width, height, inside = crop[2] - crop[0], crop[3] - crop[1], None
+    size = video_size(target, *(around_whole(width, height, LIMITS[target].shape) if around else (width, height)))
+    if around:
+        # On even pixels, because color has half of them.
+        left, top, right, bottom = whole_box(width, height, size)
+        w, h = max(2, (right - left) // 2 * 2), max(2, (bottom - top) // 2 * 2)
+        inside = [(size[0] - w) // 4 * 2, (size[1] - h) // 4 * 2, w, h]
+    return {"crop": [round(v) for v in crop], "size": size, "inside": inside, "around": around, "rate": str(rate), "times": times, "start": start, "end": end,
             "bits": bits(target, end - start, facts["sound"]), "hdr": stays_hdr(facts, hdr, look), "deep": facts["bits"] > 8, "sound": bool(facts["sound"]) and times == 1, "look": look}
+
+
+def small(facts):
+    """All of an HDR clip as it was shot, only smaller, to show it in the preview."""
+    w, h = facts["size"]
+    scale = min(1, 1280 / max(w, h))
+    return job(facts, "reel", (0, 0, w, h), slow=False) | {"size": [max(2, round(n * scale / 2) * 2) for n in (w, h)], "bits": 8_000_000}

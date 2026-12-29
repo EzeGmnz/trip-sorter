@@ -7,8 +7,8 @@ import av
 import numpy as np
 from django.test import SimpleTestCase
 
-from media import analysis, clips, export, ffmpeg, files, finish, formats, looks, platforms
-from media.models import Lut, Media, Source, Trip
+from media import analysis, arrange, clips, color, export, ffmpeg, files, finish, formats, instagram, looks, platforms
+from media.models import Arrangement, Lut, Media, Source, Trip
 
 from . import samples
 from .base import SorterTest, quiet
@@ -117,11 +117,11 @@ class ShareTest(SimpleTestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def share(self, p, target="story", crop=None, piece=None, slow=None, hdr=True, look=None):
+    def share(self, p, target="story", crop=None, piece=None, slow=None, hdr=True, look=None, around=None):
         facts = ffmpeg.Video(p).about()
         crop = crop or finish.crop_box(*facts["size"], (9, 16), [])[0]
         out = self.root / "out.mov"
-        said = ffmpeg.share(p, out, clips.job(facts, target, crop, piece, slow, hdr, look))
+        said = ffmpeg.share(p, out, clips.job(facts, target, crop, piece, slow, hdr, look, around))
         self.assertEqual([x for x in broken_limits(out, target) if not (x.endswith("seconds") and facts["seconds"] < 3)], [], p.name)
         with av.open(str(out)) as f:
             frame = next(f.decode(video=0))
@@ -150,6 +150,22 @@ class ShareTest(SimpleTestCase):
         corner, *_ = self.share(p, crop=(240, 320, 480, 640))
         self.assertEqual((corner.width, corner.height), (240, 320))
         near(self, seen(corner.to_image()), [CORNERS[1]] * 4, 14)
+
+    def test_all_of_it_shows_with_its_color_around(self):
+        p = samples.clip(self.root / "a.mp4", size=(960, 540), seconds=1)
+        frame, *_ = self.share(p, crop=(0, 0, 960, 540), around="#5a2a10")
+        self.assertEqual((frame.width, frame.height), (720, 1280))
+        im = frame.to_image()
+        near(self, seen(im.crop((0, 438, 720, 842))), CORNERS, 14)
+        near(self, [im.getpixel((360, y)) for y in (200, 1100)], [(90, 42, 16)] * 2, 6)
+        for transfer in (18, 16):
+            p = samples.clip(self.root / "b.mov", "libx265", "yuv420p10le", color=(9, transfer, 9), tag="hvc1", seconds=1)
+            for hdr in (True, False):
+                frame, *_ = self.share(p, crop=(0, 0, 640, 480), around="#203a55", hdr=hdr)
+                self.assertEqual(int(frame.color_trc), transfer if hdr else 1)
+                got = frame.reformat(format="rgb48le").to_ndarray()[40:42, 300:302]
+                # In HDR its values are others, but it looks the same.
+                near(self, color.to_normal(got, 9, transfer)[0, 0] if hdr else got[0, 0] >> 8, (32, 58, 85), 7)
 
     def test_slow_motion_and_steady_rates(self):
         fast = samples.clip(self.root / "a.mov", rate=240, seconds=1, sound="aac")
@@ -326,3 +342,97 @@ class FinishTest(SorterTest):
         self.assertEqual((said["hdr"], said["photos"], said["feed"], said["clips"][0]["size"], said["clips"][0]["says"]), (True, 0, [1440, 1800], [270, 480], ["is under 3 seconds, too short for Instagram"]))
         self.assertEqual(self.post(f"/api/trips/{self.trip.id}/instagram", {"id": said["clips"][0]["id"], "slow": "x"}).status_code, 400)
         self.assertEqual(self.post(f"/api/trips/{self.trip.id}/finish", {"hdr": "x"}).status_code, 400)
+
+    def corner(self, path):
+        """The colors a file shows in its corners."""
+        with av.open(str(self.base / "Share" / path)) as f:
+            return seen(next(f.decode(video=0)).to_image())
+
+    def test_the_owners_crop_is_in_the_reel_and_the_story(self):
+        self.bring("a.mov", size=(960, 540))
+        self.bring("b.mov", size=(960, 540), rate=25)
+        a, b = Media.objects.order_by("filename")
+        self.finish()
+        self.assertEqual(finish.for_instagram(Trip.objects.get())["changed"], 0)
+        # A narrow part on the left for the reel, and one on the lower right for the story. The other one shows whole.
+        arrange.crop(self.trip, a.id, "feed", {"x": .2, "y": .5, "z": 1, "o": 1})
+        arrange.crop(self.trip, a.id, "story", {"x": .8, "y": .8, "z": 2, "o": 1})
+        arrange.crop(self.trip, b.id, "story", {"whole": True})
+        self.assertEqual((finish.for_instagram(Trip.objects.get())["changed"], arrange.changed(Trip.objects.get())), (2, True))
+        with mock.patch("media.finish.video.share", side_effect=finish.video.share) as shared:
+            self.finish()
+            # The reel of the second one didn't change.
+            self.assertEqual(shared.call_count, 3)
+            self.finish()
+            self.assertEqual(shared.call_count, 3)
+        near(self, self.corner("Reels/a.mov"), [CORNERS[0], CORNERS[0], CORNERS[2], CORNERS[2]], 14)
+        near(self, self.corner("Stories/a.mov"), [CORNERS[3]] * 4, 14)
+        near(self, self.corner("Stories/b.mov")[0], list(bytes.fromhex(instagram.around(b.color)[1:])), 8)
+        for folder, target in (("Reels", "reel"), ("Stories", "story")):
+            for name in ("a", "b"):
+                self.assertEqual(broken_limits(self.base / "Share" / folder / f"{name}.mov", target), [])
+        self.assertEqual((finish.for_instagram(Trip.objects.get())["changed"], arrange.changed(Trip.objects.get())), (0, False))
+
+    def test_a_long_one_in_an_order_and_an_edited_reel(self):
+        self.bring("a.mov")
+        self.bring("b.mov", rate=25)
+        a, b = (m.id for m in Media.objects.order_by("filename"))
+        one = {"layout": "", "lines": None, "gap": True}
+
+        def order(*ids):
+            seen_ = Arrangement.objects.first()
+            arrange.order(self.trip, seen_.revision if seen_ else 0, posts=[[i] for i in ids], stories=[{"photos": [i], **one} for i in ids])
+        with mock.patch.object(platforms.LIMITS["story"], "longest", 3), mock.patch("media.finish.video.share", side_effect=finish.video.share) as shared:
+            order(b, a)
+            self.assertEqual(set(self.finish()), {"Reels/01 b.mov", "Reels/02 a.mov", "Stories/01 b-1.mov", "Stories/01 b-2.mov", "Stories/02 a-1.mov", "Stories/02 a-2.mov"})
+            made = shared.call_count
+            (self.base / "Share/Reels/01 b.mov").write_bytes(b"graded in Resolve")
+            (self.base / "Share/Stories/01 b-2.mov").write_bytes(b"shorter")
+            order(a, b)
+            again = self.finish()
+            # Every piece follows its story, also those that were edited, and nothing is encoded again.
+            self.assertEqual(set(again), {"Reels/a.mov", "Reels/b.mov", "Stories/a-1.mov", "Stories/a-2.mov", "Stories/b-1.mov", "Stories/b-2.mov"})
+            self.assertEqual(((self.base / "Share/Reels/b.mov").read_bytes(), (self.base / "Share/Stories/b-2.mov").read_bytes()), (b"graded in Resolve", b"shorter"))
+            self.assertEqual(shared.call_count, made)
+            # Stopped anywhere, neither is lost or there twice, and the next time everything is right.
+            order(b, a)
+            for step in range(1, 9):
+                with mock.patch("media.finish.files.give_name", side_effect=self.stopping(step)), self.assertRaises(KeyboardInterrupt):
+                    finish.finish(Trip.objects.get(), quiet)
+                kept = [p.read_bytes() for p in self.base.rglob("*.mov")]
+                self.assertEqual((kept.count(b"graded in Resolve"), kept.count(b"shorter")), (1, 1), step)
+            self.assertEqual(set(self.finish()), {"Reels/01 b.mov", "Reels/02 a.mov", "Stories/01 b-1.mov", "Stories/01 b-2.mov", "Stories/02 a-1.mov", "Stories/02 a-2.mov"})
+            self.assertEqual((self.base / "Share/Reels/01 b.mov").read_bytes(), b"graded in Resolve")
+        kept = finish.undo_last(Trip.objects.get())["kept_edited"]
+        self.assertEqual({p.read_bytes() for p in (self.base / "Share").rglob("*.mov")}, {b"graded in Resolve", b"shorter"})
+        self.assertEqual(kept, [])
+
+    def stopping(self, step):
+        """Names files as usual, until the app is closed right before this one."""
+        real, seen_ = files.give_name, []
+
+        def give(temp, path):
+            seen_.append(path)
+            if len(seen_) == step:
+                raise KeyboardInterrupt
+            return real(temp, path)
+        return give
+
+    def test_the_preview_gets_a_small_hdr_copy(self):
+        self.bring("a.mov", codec="libx265", pixels="yuv420p10le", color=(9, 18, 9), tag="hvc1", place=b"+1.5-2.5/")
+        self.bring("b.mov")
+        a, b = Media.objects.order_by("filename")
+        self.sign_in()
+        answer = self.client.get(f"/files/{a.id}/hdr")
+        data = b"".join(answer.streaming_content)
+        (self.root / "got.mov").write_bytes(data)
+        with av.open(str(self.root / "got.mov")) as f:
+            frame = next(f.decode(video=0))
+            self.assertEqual((int(frame.color_trc), frame.width, frame.height, answer["Content-Type"]), (18, 640, 480, "video/mp4"))
+        self.assertNotIn(b"+1.5", data)
+        self.assertEqual(self.client.get(f"/files/{b.id}/hdr").status_code, 404)
+        # With a look its copies are plain, so the preview is too.
+        cube = self.root / "Hill_Rec709_G24.cube"
+        cube.write_bytes(text(table(film)))
+        looks.choose(self.trip, looks.add(cube), 100)
+        self.assertEqual(self.client.get(f"/files/{a.id}/hdr").status_code, 404)
