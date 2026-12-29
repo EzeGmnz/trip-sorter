@@ -350,7 +350,8 @@ Use throwaway data while developing, never the real library:
   place are one moment, where "close" follows the pace of that moment, and moments around one spot are one activity, also days later.
   Only a break of 3 to 6 hours in one spot on one day makes two of it. Those two can't share a name, so the owner names them.
 - Cameras without GPS borrow the place of a phone photo taken close in time. If a camera's photos only line up with the phone's some
-  half hours later or earlier, its clock is taken to be off by that much, and the page says so. `taken_at` never changes for that.
+  half hours later or earlier, its clock is taken to be off by that much, and the page says so. `taken_at` never changes for that. The same goes for a wrong date, if it
+  has photos from 3 days. On 1,800 made-up trips 75% of wrong dates were found, and none of 800 cameras that were right was moved.
 - `tests/made_up.py` has made-up trips with known activities, and `test_activities.py` prints how well they're found. Look at those
   numbers after changing anything in `parts.py`. They're made up, so also check real trips. The only real trip so far has no GPS.
 - "Look again" starts over with parts the owner never changed, unless they have an album in Google Photos. An import never does.

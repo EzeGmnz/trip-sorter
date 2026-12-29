@@ -229,6 +229,30 @@ class PartsTest(SorterTest):
             self.shoot(hour, n=6, camera="Whenever")
         self.assertNotIn("clocks", self.find())
 
+    def three_days(self, **fields):
+        """Photos at other hours each day, as days of a trip are."""
+        return [self.shoot(hour, n=8, every=7, **fields) for hour in (0, 5, 26, 33, 49)]
+
+    def test_a_camera_with_the_wrong_date_still_follows_the_phone(self):
+        for spot, hour in zip((CITY, HILLS, COAST, CITY, HILLS), (0, 5, 26, 33, 49)):
+            self.shoot(hour, spot, n=8, every=7, camera="Phone")
+        # Its battery ran out, so it started again at a date in winter, when this Mac's own clock is an hour off from summer.
+        behind = timedelta(days=4138, hours=9, minutes=17)
+        camera = self.three_days(camera="Camera")
+        for m in Media.objects.filter(camera="Camera"):
+            Media.objects.filter(id=m.id).update(taken_at=m.taken_at - behind)
+        [clock] = self.find()["clocks"]
+        self.assertAlmostEqual(clock["minutes"], behind.total_seconds() / 60, delta=7)
+        self.assertTrue(all(any(set(photos) < set(there) for there in self.where().values()) for photos in camera))
+
+    def test_a_camera_from_other_days_keeps_its_date(self):
+        for spot, hour in zip((CITY, HILLS, COAST, CITY, HILLS), (0, 5, 26, 33, 49)):
+            self.shoot(hour, spot, n=8, every=7, camera="Phone")
+        # Used on the days after, at hours of its own.
+        for hour in (73, 80, 96, 101, 122.5, 127):
+            self.shoot(hour, n=8, every=7, camera="Camera")
+        self.assertNotIn("clocks", self.find())
+
     def test_what_moves_fast_was_on_the_way(self):
         there = self.shoot(0, CITY)
         window = [i for k in range(12) for i in self.shoot(3 + k / 20, (12 + k * .3, 24 + k * .3), n=1)]

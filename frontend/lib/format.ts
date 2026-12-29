@@ -40,8 +40,10 @@ export function daysInShort(days: string[]): string {
 
 export const clock = (taken: string | null) => taken?.slice(11, 16) ?? "";
 
-/** How far off a clock is: "2 h behind" or "30 min ahead". */
+/** How far off a clock is: "2 h behind", "30 min ahead" or, when it has the wrong date, "about 3 days behind". */
 export function behind(minutes: number) {
+  const days = Math.round(Math.abs(minutes) / 1440);
+  if (Math.abs(minutes) > 1440) return `about ${days < 730 ? count(days, "day") : count(Math.round(days / 365.25), "year")} ${minutes < 0 ? "ahead" : "behind"}`;
   const [h, m] = [Math.floor(Math.abs(minutes) / 60), Math.abs(minutes) % 60];
   return `${[h && `${h} h`, m && `${m} min`].filter(Boolean).join(" ")} ${minutes < 0 ? "ahead" : "behind"}`;
 }
