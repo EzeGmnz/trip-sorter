@@ -1,4 +1,6 @@
 import io
+import os
+import stat
 import struct
 import subprocess
 from pathlib import Path
@@ -73,6 +75,55 @@ class LiveTest(SorterTest):
         self.ids[f"IMG_{n}"] = ID.format(n)
         write_still(self.phone / f"IMG_{n}.JPG", ID.format(n), n, k.pop("orientation", 1))
         write_clip(self.phone / f"IMG_{n}.MOV", **k)
+
+    def test_a_reject_goes_with_its_clip_or_not_at_all(self):
+        """Whichever of the two is locked in Finder, both to Rejects and from there to the Trash."""
+        self.live()
+        self.live(2)
+        self.add()
+        m, other = self.still(), self.trip.media.get(filename="IMG_2.JPG")
+        Vote.objects.create(person=self.owner, media=m, choice="reject")
+        Vote.objects.create(person=self.owner, media=other, choice="album")
+        bin_ = self.root / "bin"
+        bin_.mkdir()
+
+        def trash(command, *args, lines=()):
+            for p in lines:
+                try:
+                    os.rename(p, bin_ / Path(p).name)
+                    yield {"trashed": p, "to": str(bin_ / Path(p).name)}
+                except OSError as e:
+                    yield {"key": p, "error": e.strerror}
+
+        def now():
+            for x in (m, m.clip):
+                x.refresh_from_db()
+            return [m.path, m.clip.path]
+
+        def locked(path, what):
+            os.chflags(path, stat.UF_IMMUTABLE)
+            try:
+                return what()
+            finally:
+                os.chflags(path, 0)
+        paths = now()
+        for path in paths:
+            out = locked(path, lambda: finish.finish(self.trip, quiet))
+            self.assertEqual([p["file"] for p in out["problems"]], [Path(path).name])
+            self.assertEqual((now(), [Path(p).exists() for p in paths]), (paths, [True, True]))
+            with mock.patch("media.helper.stream", trash):
+                self.assertEqual(space.trash_rejects(self.trip), {"trashed": 0, "problems": []})
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        there = now()
+        self.assertEqual({Path(p).parent.name for p in there}, {"Rejects"})
+        for path in there:
+            with mock.patch("media.helper.stream", trash):
+                out = locked(path, lambda: space.trash_rejects(self.trip))
+            self.assertEqual((out["trashed"], len(out["problems"]), [Path(p).exists() for p in there], list(bin_.iterdir())), (0, 1, [True, True], []))
+        with mock.patch("media.helper.stream", trash):
+            self.assertEqual(space.trash_rejects(self.trip), {"trashed": 1, "problems": []})
+        now()
+        self.assertEqual((m.state, m.clip.state, len(list(bin_.iterdir()))), (Media.TRASHED, Media.TRASHED, 2))
 
     def add(self, managed=True):
         self.bring_in(Source.FOLDER, self.phone, managed=managed, analyze=False)

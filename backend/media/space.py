@@ -127,12 +127,13 @@ def trash_rejects(trip):
     gone, sums, users = 0, companion_sums(trip), InUse()
     # Compiling it takes a while, and nobody can vote while a photo moves.
     helper.build()
-    for m in rejects(trip).order_by("id"):
-        if Path(m.path).parent.name != "Rejects":
-            # One that didn't move to Rejects is still used by another photo.
+    for m, whole in units(rejects(trip).order_by("id")):
+        parts = trip.media.filter(Q(id=m.still_id) | Q(still=m)).exclude(state=Media.TRASHED)
+        if any(Path(x.path).parent.name != "Rejects" for x in whole) or parts.exclude(id__in=[x.id for x in whole]).exists():
+            # One that didn't move to Rejects is still used by another photo, or couldn't be moved. What belongs to it waits.
             continue
         try:
-            why = trash_one(trip, m, sums, users)
+            why = trash_one(trip, whole, sums, users)
         except UserError as e:
             # It would fail for the others too.
             if not gone:
@@ -198,25 +199,27 @@ def companion_sums(trip):
     return {p: sha for e in (last.details["moves"] if last else []) for p, sha in e.get("sums", {}).items()}
 
 
-def trash_one(trip, m, sums, users):
-    """Move one photo and the files next to it to the Trash. Returns why not, or an empty string."""
-    paths = [p for p in [m.path, *m.companions] if Path(p).parent.name == "Rejects" and (p == m.path or os.path.lexists(p))]
+def trash_one(trip, whole, sums, users):
+    """Move one photo, its clip and the files next to them to the Trash. Returns why not, or an empty string."""
+    own = {m.path: m for m in whole}
+    whose = {p: m for m in whole for p in [m.path, *m.companions] if Path(p).parent.name == "Rejects" and (p in own or os.path.lexists(p))}
+    paths = list(whose)
     # Reading them takes a while, so that's done before anybody has to wait.
     before = {}
     for p in paths:
-        if names := users.who(p, trip, m.id):
+        if names := users.who(p, trip, whose[p].id):
             return f"{names} uses {Path(p).name} where it is, so it stays in Rejects"
         if not files.own(p):
             return f"{Path(p).name} isn't in Rejects anymore, so nothing was moved"
-        if p != m.path and p not in sums:
+        if p not in own and p not in sums:
             return f"The app doesn't know if {Path(p).name} is still the file it put there. Finish again, then try once more"
         before[p] = look_of(os.lstat(p))
-        if files.hash_file(p) != sums.get(p, m.sha256):
+        if files.hash_file(p) != (own[p].sha256 if p in own else sums[p]):
             return f"{Path(p).name} is another file now, so it stays in Rejects"
 
     def unchanged():
         return before if all(files.own(p) and look_of(os.lstat(p)) == before[p] for p in paths) else None
-    return to_trash(trip, [m], paths, unchanged)
+    return to_trash(trip, whole, paths, unchanged)
 
 
 def to_trash(trip, all_of_it, paths, unchanged):

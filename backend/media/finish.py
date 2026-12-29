@@ -619,6 +619,7 @@ def ready_to_move(trip):
 
 
 def finish(trip, progress, by=None, hdr=None):
+    from . import space
     ready_to_move(trip)
     by, hdr = division(trip) if by is None else by, keeps_hdr(trip) if hdr is None else hdr
     votes = choices.decided(trip)
@@ -811,7 +812,8 @@ def finish(trip, progress, by=None, hdr=None):
 
     # A Live Photo's clip goes wherever its photo goes.
     rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed and m.state != Media.AWAY]
-    total, sizes = len(chosen) + len(rejected), {}
+    whole_ones = space.units(rejected)
+    total, sizes = len(chosen) + len(whole_ones), {}
     ahead = Ahead(draw, pictures())
     try:
         for n, m in enumerate(chosen):
@@ -898,46 +900,54 @@ def finish(trip, progress, by=None, hdr=None):
                 if row := by_id.get(m.id):
                     row["story_file"], row["note"] = path, ", ".join(filter(None, [row["note"], "check story crop" if m.id in cut else ""]))
         users = InUse()
-        for n, m in enumerate(rejected):
-            progress(len(chosen) + n, total, m.filename)
-            folder = files.rejects_dir(trip, m.kind)
-            folder.mkdir(parents=True, exist_ok=True)
-            entry, why = {"media": m.id, "files": []}, ""
-            moves.append(entry)
-            for p in [m.path, *m.companions]:
+        for n, (first, whole) in enumerate(whole_ones):
+            progress(len(chosen) + n, total, first.filename)
+            entries, why = [], ""
+            # A Live Photo moves with its clip or not at all, also when another photo uses one of them.
+            shared = len(whole) > 1 and any(users.others(m.path, m.id) for m in whole)
+            for m, p in ((m, p) for m in whole for p in [m.path, *m.companions]):
+                folder = files.rejects_dir(trip, m.kind)
+                folder.mkdir(parents=True, exist_ok=True)
+                if p == m.path:
+                    entries.append({"media": m.id, "files": []})
+                    moves.append(entries[-1])
                 # The photo's own sum is known. Those of the files next to it are noted here, so nothing else can go to the Trash in their place.
                 if not Path(p).exists():
                     continue
                 # A file that another photo uses too stays, whichever trip that's in and however it gets there.
-                if users.others(p, m.id):
+                if shared or users.others(p, m.id):
                     if names := users.elsewhere(p, trip, m.id):
                         problems.append({"file": Path(p).name, "problem": f"{names} uses this file where it is, so it wasn't moved to Rejects"})
-                else:
-                    # Written down before it happens, so an interruption at any point can be undone.
-                    look, sha, before = look_of(p), files.hash_file(p) if p != m.path else None, list(entry["files"])
+                    continue
+                # Written down before it happens, so an interruption at any point can be undone.
+                entry, look, sha = entries[-1], look_of(p), files.hash_file(p) if p != m.path else None
+                before = list(entry["files"])
 
-                    def note(target, p=p, look=look, sha=sha, before=before, entry=entry):
-                        entry["files"] = [*before, [p, str(target)]]
-                        entry.setdefault("looks", {})[str(target)] = look
-                        if sha:
-                            entry.setdefault("sums", {})[str(target)] = sha
-                        action.save()
-                    try:
-                        files.give_free_name(p, folder, Path(p).name, users.taken, note)
-                    except OSError as e:
-                        # A photo only moves with everything that belongs to it, so nothing of it is left behind later.
-                        entry["files"] = before
-                        why = files.not_moved(p, e, "its photo stays where it was" if p != m.path else "it wasn't moved to Rejects")
-                        for old, new in before:
-                            with suppress(OSError):
-                                files.give_name(new, old)
-                        entry["files"] = [f for f in before if not Path(f[0]).exists()]
-                        action.save()
-                        problems.append({"file": Path(p).name, "problem": why})
-                        break
-            moved = dict(entry["files"])
-            m.path, m.companions, m.state = moved.get(m.path, m.path), [moved.get(c, c) for c in m.companions], Media.ACTIVE if why else Media.REJECTED
-            m.save(update_fields=["path", "companions", "state"])
+                def note(target, p=p, look=look, sha=sha, before=before, entry=entry):
+                    entry["files"] = [*before, [p, str(target)]]
+                    entry.setdefault("looks", {})[str(target)] = look
+                    if sha:
+                        entry.setdefault("sums", {})[str(target)] = sha
+                    action.save()
+                try:
+                    files.give_free_name(p, folder, Path(p).name, users.taken, note)
+                except OSError as e:
+                    # A photo only moves with everything that belongs to it, so nothing of it is left behind later.
+                    entry["files"] = before
+                    why = files.not_moved(p, e, "it wasn't moved to Rejects" if m is first and p == m.path else "its photo stays where it was")
+                    problems.append({"file": Path(p).name, "problem": why})
+                    break
+            if why:
+                for entry in entries:
+                    for old, new in entry["files"]:
+                        with suppress(OSError):
+                            files.give_name(new, old)
+                    entry["files"] = [f for f in entry["files"] if not Path(f[0]).exists()]
+                action.save()
+            for m, entry in zip(whole, entries):
+                moved = dict(entry["files"])
+                m.path, m.companions, m.state = moved.get(m.path, m.path), [moved.get(c, c) for c in m.companions], Media.ACTIVE if why else Media.REJECTED
+                m.save(update_fields=["path", "companions", "state"])
         try:
             write_lists(trip, review, rows, in_google, make)
         except UserError as e:
