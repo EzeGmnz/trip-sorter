@@ -38,6 +38,8 @@ export class Mac {
     rejected_size: 1.5e9,
     rejected_unconfirmed: 0,
     removable: 3,
+    locked: "",
+    later: 0,
     album_verified: false,
   };
   google: Google = { configured: false, connected: false, account: "" };
@@ -494,6 +496,7 @@ export class Mac {
     }
     if (action === "cleanup") {
       if (!this.space.album_verified) return "Confirm the Google Photos album first";
+      if (this.space.locked) return this.space.locked;
       if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0", trashed: this.trashed }) };
       const step = Number(String(body.token).slice(1)) + 1;
       if (body.answer !== (step === 3 ? this.trip.name : "yes")) return "Not confirmed";

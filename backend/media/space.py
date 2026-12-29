@@ -57,7 +57,7 @@ def usage(trip):
         "album": folder_size(photo / "Album")[0], "album_files": len(photos), "titles": len(title_pictures), "share": folder_size(photo / "Share")[0],
         "previews": sum(folder_size(settings.CACHE_DIR / str(i))[0] for i in trip.media.values_list("id", flat=True)),
         "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0, "rejected_unconfirmed": unconfirmed(trip).count(),
-        "removable": removable(trip).count(), "album_verified": bool(trip.album_verified_at),
+        "removable": removable(trip).count(), "locked": lock(trip) if trip.finished_at else "", "later": removable(trip).exclude(id__in=freeable(trip).values("id")).count(), "album_verified": bool(trip.album_verified_at),
     }
 
 
@@ -90,7 +90,46 @@ def trash_some(trip, items):
 
 
 def removable(trip):
+    """What's still on a card or camera as far as the app knows. `freeable` says what may go."""
     return trip.media.filter(source__kind__in=[Source.CARD, Source.CAMERA], managed=True, source_deleted_at=None)
+
+
+def freeable(trip):
+    """Without photos that were added after the last finish: nobody sorted them when Google confirmed the album. Rejects in the Trash were in an earlier one."""
+    return removable(trip).filter(Q(id__in=map(int, finish.made_from(trip) or ())) | Q(state=Media.TRASHED))
+
+
+def without_copy(trip):
+    """Photos chosen for the album that have no file in Album, although they need one. Google confirms every file that is there, so it's missing these."""
+    decided, there = choices.decided(trip), {files.same(p.stem) for p in finish.album_files(trip)[0]}
+    have = {i for name, i in finish.album_names(trip).items() if files.same(name) in there}
+    return [m for m in trip.media.select_related("source", "lut").defer("fingerprint").filter(still=None).exclude(state=Media.TRASHED)
+            if decided.get(m.id) in choices.KEPT and m.id not in have and finish.copied(m, decided[m.id])]
+
+
+def lock(trip):
+    """Why nothing on a card or camera may be freed, whatever Google confirmed, or an empty string. The owner reads it."""
+    again = "Finish again and upload the album, then the camera can be freed."
+    if finish.made_from(trip) is None:
+        return f"The app doesn't know which photos were there when the trip was finished. {again}"
+    missing = without_copy(trip)
+    if broken := [m for m in missing if m.error]:
+        return f"{broken[0].filename} is chosen for the album but can't be opened, so Google Photos has no copy of it. The camera may have the only good one. Change its choice first."
+    if missing:
+        rest = f" and {len(missing) - 1:,} more" if len(missing) > 1 else ""
+        return f"{missing[0].filename}{rest} {'are' if rest else 'is'} chosen for the album but not in Google Photos yet. {again}"
+    if removable(trip).exists() and not freeable(trip).exists():
+        return f"Everything left on the camera was added after the trip was finished. {again}"
+    return ""
+
+
+def unlocked(trip):
+    """Raises UserError while the camera is locked. Reads everything again, because someone can change a choice while files are compared."""
+    trip.refresh_from_db()
+    if not trip.album_verified_at:
+        raise UserError("Confirm the Google Photos album first")
+    if reason := lock(trip):
+        raise UserError(reason)
 
 
 def camera_line(m):
@@ -163,7 +202,8 @@ def ticker(progress, total):
 def check(trip, progress):
     """Compare every camera file with the Mac's copy, byte for byte. Deletes nothing."""
     google.verify(trip)
-    items = list(removable(trip).select_related("source"))
+    unlocked(trip)
+    items = list(freeable(trip).select_related("source"))
     tick = ticker(progress, len(items))
     good = [m for source, mine in by_source(items) for m in matches(source, mine, tick)]
     ids = [m.id for m in good]
@@ -182,6 +222,7 @@ def confirm(trip, ids, token, answer):
         raise UserError("That check has expired. Run it again.")
     if t["trip"] != trip.id or t["files"] != digest(ids) or not trip.album_verified_at:
         raise UserError("The list changed since the check. Run it again.")
+    unlocked(trip)
     step = t["step"] + 1
     if step == STEPS and answer.strip() != trip.name:
         raise UserError(f"Type the trip name exactly: {trip.name}")
@@ -193,7 +234,8 @@ def confirm(trip, ids, token, answer):
 def erase(trip, ids, progress):
     """Delete checked files from the card or camera, comparing each with the Mac's copy once more first."""
     google.verify(trip)
-    items, gone, problems = list(removable(trip).filter(id__in=ids).select_related("source")), 0, []
+    unlocked(trip)
+    items, gone, problems = list(freeable(trip).filter(id__in=ids).select_related("source")), 0, []
     tick = ticker(progress, len(items))
 
     def mark(m):
@@ -203,6 +245,12 @@ def erase(trip, ids, progress):
     for source, mine in by_source(items):
         good = matches(source, mine, tick)
         problems += [{"file": m.filename, "problem": "Didn't match the copy on this Mac, so it was left alone"} for m in mine if m not in good]
+        # Comparing takes a while, so this is asked once more with nothing left to do but delete.
+        try:
+            unlocked(trip)
+        except UserError as e:
+            problems.append({"file": source.label, "problem": str(e)})
+            break
         if source.kind == Source.CARD:
             for m in good:
                 try:
