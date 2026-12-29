@@ -173,6 +173,8 @@ class Importer:
         # Cameras can reuse a name after a card is formatted, so the size has to match too.
         self.origins = set(self.trip.media.filter(source__location=source.location).values_list("origin", "size"))
         self.added, self.duplicates, self.problems = 0, 0, []
+        # Anything else worth telling about where the files came from.
+        self.notes = {}
 
     def save(self, item):
         kind = files.kind_of(item.name)
@@ -235,7 +237,7 @@ class Importer:
         try:
             for out in helper.stream("camera-fetch", self.source.location, temp, lines=[f"{size}\t{key}" for key, size in self.origins]):
                 if "total" in out:
-                    total = out["total"]
+                    total, self.notes = out["total"], {k: True for k in ("icloud", "empty") if out.get(k)}
                 if "key" not in out:
                     continue
                 self.progress(n, total, out["name"])
@@ -253,16 +255,18 @@ class Importer:
             shutil.rmtree(temp, ignore_errors=True)
 
 
-def run(source, progress):
+def run(source, progress, only=None):
     # They describe their files with what's in here.
     from . import sources
-    imp, lost = Importer(source, progress), None
+    kind, imp, lost = sources.get(source.kind), Importer(source, progress), None
+    source.only, before = only, source.media.order_by("-id").values_list("id", flat=True).first() or 0
     try:
-        sources.get(source.kind).bring(imp)
+        kind.bring(imp)
     except Lost as e:
         lost = e
     source.skipped = imp.problems
     source.save()
     if lost:
         raise Lost(f"{lost} {f'{imp.added:,} added so far.' if imp.added else 'Nothing was added.'} Import again to carry on.")
-    return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems}
+    left_out = kind.phone and sources.lost.summary(source.trip, source.media.filter(id__gt=before), source.kind == Source.PHONE)
+    return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems, **imp.notes, **({"lost": left_out} if left_out else {})}

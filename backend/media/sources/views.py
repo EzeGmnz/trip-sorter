@@ -1,11 +1,14 @@
-"""Connecting to clouds and looking for a folder in them."""
+"""Connecting to clouds, receiving from phones, and looking at what AirDrop brought."""
 import subprocess
 
 from django.conf import settings
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
+from django.shortcuts import get_object_or_404
 
 from ..auth import UserError, api
-from . import KINDS, get
+from ..models import Person, Source, Trip
+from . import get, offered
+from .phone import PIECE
 
 
 def cloud(kind):
@@ -18,7 +21,7 @@ def cloud(kind):
 @api("GET", owner=True)
 def sources(request):
     """Everything photos can come from, what each can do, and whether it's connected."""
-    return {"sources": [k.about() for k in KINDS.values()]}
+    return {"sources": [k.about() for k in offered()]}
 
 
 @api("POST", owner=True)
@@ -57,3 +60,54 @@ def callback(request, kind):
         return HttpResponse("<!doctype html><meta charset=utf-8><title>Trip Sorter</title><p>This sign-in has expired. Start again from Trip Sorter.</p>", status=400)
     home = settings.ADDRESS or "http://localhost:3000"
     return HttpResponseRedirect(f"{home}/trips/{trip}/add?connected={kind.id}{f'&problem={problem}' if problem else ''}")
+
+
+@api("GET", "POST", owner=True)
+def airdrop(request, trip_id):
+    """What AirDrop brought that isn't in a trip yet, and the folder to look in."""
+    trip, kind = get_object_or_404(Trip, id=trip_id), get(Source.AIRDROP)
+    if request.method == "POST":
+        kind.use(str(request.data.get("folder", "")))
+    return {"folder": kind.folder, "deliveries": kind.new(trip)}
+
+
+@api("POST", owner=True)
+def invite(request, trip_id):
+    """A link for a phone to send photos to this trip. It goes after the #, which browsers never send to a server."""
+    from ..views import lan_address
+    return {"address": f"{settings.ADDRESS or f'http://{lan_address()}:3000'}/send?trip={trip_id}#{get(Source.PHONE).invite(get_object_or_404(Trip, id=trip_id))}"}
+
+
+def sender(request, trip):
+    """What to call the phone, if it may send to this trip: the owner's, or one that scanned the owner's code."""
+    owner = request.person and request.person.role == Person.OWNER
+    if not owner and not get(Source.PHONE).invited(trip, request.headers.get("X-Invite", "")):
+        raise UserError("This link has expired. Scan the code on the Mac again.")
+    agent = request.headers.get("User-Agent", "")
+    model = next((name for sign, name in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android phone"), ("Mobile", "phone")) if sign in agent), "computer")
+    return f"{request.person.name}'s {model}" if request.person else {"phone": "Phone", "computer": "Computer"}.get(model, model)
+
+
+@api("POST", public=True)
+def send(request, trip_id):
+    """A phone says what it wants to send, and hears what's still missing. Without files it only asks where it is."""
+    trip = get_object_or_404(Trip, id=trip_id)
+    label = sender(request, trip)
+    return {"trip": trip.name, "piece": PIECE, "files": get(Source.PHONE).offer(trip, label, list(request.data.get("files", []))[:200])}
+
+
+def piece(request, trip_id, key):
+    """One piece of a file, as it is."""
+    if request.method != "PUT":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+    trip = get_object_or_404(Trip, id=trip_id)
+    try:
+        label = sender(request, trip)
+        if int(request.headers.get("Content-Length") or 0) > PIECE:
+            raise UserError("That piece is too big")
+        have = get(Source.PHONE).receive(trip, label, key, int(request.GET["at"]), request.headers.get("X-Sum", ""), request.read())
+    except UserError as e:
+        return JsonResponse({"error": str(e)}, status=400)
+    except (KeyError, ValueError):
+        return JsonResponse({"error": "That request didn't make sense"}, status=400)
+    return JsonResponse({"have": have})

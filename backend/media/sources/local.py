@@ -21,6 +21,7 @@ class Folder(Kind):
 
 class Card(Folder):
     id, name, choose, link, frees = Source.CARD, "Card", "attached", False, True
+    nearby = True
 
     def attached(self):
         return importer.cards()
@@ -35,6 +36,7 @@ class Takeout(Folder):
 
 class Camera(Kind):
     id, name, choose, frees = Source.CAMERA, "Camera", "attached", True
+    nearby = phone = True
 
     def attached(self):
         return [{"kind": self.id, **c} for c in helper.run("camera-list")[-1]["cameras"]]

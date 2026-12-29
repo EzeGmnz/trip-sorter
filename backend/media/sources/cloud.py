@@ -245,6 +245,9 @@ class Cloud(Kind):
         if not location:
             raise UserError("Choose a folder")
 
+    def again(self, source):
+        return True
+
     @contextmanager
     def items(self, source):
         folder = self.folder(source)

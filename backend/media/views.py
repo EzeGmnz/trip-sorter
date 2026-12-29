@@ -171,7 +171,8 @@ def trip(request, trip_id):
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
             "people": [person_json(p) for p in Person.objects.all()], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
-            "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else []}
+            "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
+                         "again": owner and s.kind in kinds.KINDS and kinds.get(s.kind).again(s)}
                         for s in t.sources.annotate(count=Count("media", filter=Q(media__still=None))).order_by("id")]}
 
 
@@ -187,7 +188,8 @@ def start_import(request, trip_id):
         managed = not kind.link or bool(request.data.get("managed", True))
         label = str(request.data.get("label") or Path(location).name)[:200]
         s, _ = Source.objects.get_or_create(trip=t, kind=kind.id, location=location, managed=managed, defaults={"label": label})
-    return {"job": Job.objects.create(trip=t, kind="import", params={"source": s.id}).id}
+    only = {"only": [float(n) for n in request.data["only"]][:2]} if "only" in request.data else {}
+    return {"job": Job.objects.create(trip=t, kind="import", params={"source": s.id, **only}).id}
 
 
 def view_json(m):

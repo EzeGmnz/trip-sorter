@@ -2,17 +2,27 @@
 
 To add one, write a `Kind` (or a `Cloud`, for a service someone signs in to), list it here, and give it a name in `Source`.
 """
+import sys
+
 from ..auth import UserError
+from . import lost
+from .airdrop import AirDrop
 from .dropbox import Dropbox
 from .local import Camera, Card, Folder, Takeout
+from .phone import Phone
 
-KINDS = {k.id: k for k in (Card(), Camera(), Dropbox(), Folder(), Takeout())}
+KINDS = {k.id: k for k in (Phone(), AirDrop(), Card(), Camera(), Dropbox(), Folder(), Takeout())}
 
 
 def get(kind):
     if kind not in KINDS:
         raise UserError("Unknown source")
     return KINDS[kind]
+
+
+def offered():
+    """What can be used here. A server on the internet has nobody next to it to plug something in."""
+    return [k for k in KINDS.values() if not k.nearby or sys.platform == "darwin"]
 
 
 def attached():

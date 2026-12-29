@@ -3,7 +3,7 @@ import traceback
 
 from django.core.management.base import BaseCommand
 
-from media import analysis, faces, files, finish, google, helper, importer, parts, space
+from media import analysis, faces, files, finish, google, helper, importer, parts, sources, space
 from media.auth import UserError
 from media.models import Job, Source
 
@@ -24,13 +24,13 @@ def run(job):
     if job.kind == "import":
         source = Source.objects.select_related("trip").get(id=job.params["source"])
         try:
-            result = importer.run(source, progress)
+            result = importer.run(source, progress, job.params.get("only"))
         except importer.Lost:
             # What arrived before the connection was lost can be sorted already.
-            Job.objects.create(trip=job.trip, kind="analyze")
+            prepare(job)
             raise
-        Job.objects.create(trip=job.trip, kind="analyze")
-        return result
+        prepare(job)
+        return together(job.result, result)
     if job.kind == "analyze":
         result = analysis.analyze(job.trip, progress)
         parts.later(job.trip)
@@ -39,6 +39,18 @@ def run(job):
     if job.kind == "erase":
         return space.erase(job.trip, job.params["ids"], progress)
     return {"finish": finish.finish, "upload": google.upload, Job.PARTS: parts.find, "check": space.check}[job.kind](job.trip, progress)
+
+
+def prepare(job):
+    """Get what an import brought ready to sort. An import that's gone back to uses the same task again."""
+    if not job.trip.jobs.filter(kind="analyze", state=Job.DONE, id__gt=job.id).update(state=Job.QUEUED):
+        Job.objects.create(trip=job.trip, kind="analyze")
+
+
+def together(before, now):
+    """What a phone sent so far. Other imports run once, so for them there's nothing before."""
+    lost = {k: before.get("lost", {}).get(k, 0) + now.get("lost", {}).get(k, 0) for k in {**before.get("lost", {}), **now.get("lost", {})}}
+    return {**now, **{k: before.get(k, 0) + now[k] for k in ("added", "duplicates")}, "problems": now["problems"], **({"lost": lost} if lost else {})}
 
 
 def next_job():
@@ -64,7 +76,7 @@ class Command(BaseCommand):
         Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
         Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")
         while True:
-            job = next_job()
+            job = next_job() or sources.get(Source.PHONE).queue()
             if not job:
                 if once:
                     return

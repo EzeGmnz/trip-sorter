@@ -98,6 +98,12 @@ class ImportTest(SorterTest):
         self.assertEqual(Media.objects.get().origin, "DCIM/0.NEF")
 
 
+    def test_a_phone_on_a_cable_says_what_it_keeps_back(self):
+        def stream(command, device, folder, lines=()):
+            yield {"total": 0, "icloud": True, "empty": True}
+        with mock.patch("media.helper.stream", stream):
+            self.assertEqual(self.bring_in(Source.CAMERA, "phone-1"), {"added": 0, "duplicates": 0, "problems": [], "icloud": True, "empty": True})
+
     def test_interrupted_before_recording_leaves_no_second_copy(self):
         self.photos(1)
         with mock.patch("media.importer.Media.objects.create", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):

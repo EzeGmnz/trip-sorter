@@ -9,8 +9,13 @@ from ..auth import UserError
 
 class Kind:
     id = name = ""
-    # How someone says what to import: something "attached", in a "window" of this computer, or in its "folders", shown by the app.
+    # How someone says what to import: something "attached", in a "window" of this computer, in its "folders", shown by the app,
+    # or it was "sent" from a phone or "arrived" by AirDrop.
     choose = ""
+    # Only works next to the computer that runs the app, so not when that's a server on the internet.
+    nearby = False
+    # It's a phone or comes from one, so something may have been left out on the way.
+    phone = False
     # Someone signs in to it first.
     account = False
     # Its files can be used where they are, without copying them.
@@ -34,10 +39,17 @@ class Kind:
     def check(self, location):
         """Raises UserError if there's nothing to import from there."""
 
+    def again(self, source):
+        """Whether importing from the same place later makes sense to offer."""
+        return False
+
     # Importing
 
     def items(self, source):
-        """A context manager with everything to import, as `importer.Item`s. Files stay open or reachable until it ends."""
+        """A context manager with everything to import, as `importer.Item`s. Files stay open or reachable until it ends.
+
+        `source.only` is what someone picked from it, in the source's own terms, or nothing for all of it.
+        """
         raise NotImplementedError
 
     def bring(self, importer):

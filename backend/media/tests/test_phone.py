@@ -1,0 +1,295 @@
+import hashlib
+import os
+import struct
+import time
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+from django.conf import settings
+from django.core.management import call_command
+
+from media import files, sources, space
+from media.models import Job, Media, Source
+from media.sources.phone import PIECE, clean, fingerprint
+
+from .base import SorterTest, exif_for, picture, write_jpeg
+
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 Version/27.0 Mobile/15E148 Safari/604.1"
+
+
+def from_iphone(path, seed=0, live="", gps=True):
+    """A photo with what an iPhone writes in it, including the ID both halves of a Live Photo share."""
+    exif = exif_for(gps=gps, when=datetime(2026, 5, 1, 10, seed))
+    exif[272] = "iPhone 15 Pro"
+    if live:
+        text = live.encode() + b"\0"
+        exif.get_ifd(34665)[37500] = b"Apple iOS\0\0\x01MM" + struct.pack(">HHHII", 1, 17, 2, len(text), 32) + b"\0\0\0\0" + text
+    picture(seed).save(path, "JPEG", quality=92, exif=exif)
+    return path
+
+
+class PhoneTest(SorterTest):
+    def setUp(self):
+        super().setUp()
+        self.url = f"/api/trips/{self.trip.id}"
+        self.sign_in()
+        address = self.post(f"{self.url}/invite").json()["address"]
+        self.assertIn(f"/send?trip={self.trip.id}#", address)
+        self.invite = address.split("#")[1]
+        self.client.cookies.clear()
+        p = mock.patch("media.sources.phone.QUIET", -1)
+        p.start()
+        self.addCleanup(p.stop)
+
+    # What the page on the phone does
+
+    def ask(self, *paths, url=None, invite=None):
+        wanted = [{"id": fingerprint(p), "name": p.name, "size": p.stat().st_size, "modified": 1777630000000} for p in paths]
+        return self.client.post(f"{url or self.url}/send", {"files": wanted}, content_type="application/json", headers={"X-Invite": self.invite if invite is None else invite, "User-Agent": IPHONE})
+
+    def about(self, p):
+        return self.ask(p).json()["files"][fingerprint(p)]
+
+    def put(self, p, at, data=None, total=None, key=None):
+        data = p.read_bytes()[at:at + PIECE] if data is None else data
+        return self.client.put(f"{self.url}/send/{key or fingerprint(p)}?at={at}", data, content_type="application/octet-stream",
+                               headers={"X-Invite": self.invite, "User-Agent": IPHONE, "X-Sum": total or hashlib.sha256(data).hexdigest()})
+
+    def give(self, *paths):
+        for p in paths:
+            have = self.about(p)["have"]
+            while have < p.stat().st_size:
+                have = self.put(p, have).json()["have"]
+
+    def work(self):
+        with mock.patch("media.helper.build"), mock.patch("media.analysis.analyze", return_value={}):
+            call_command("worker", once=True)
+
+    def waiting(self):
+        return [p for p in (settings.DATA_DIR / "received").rglob("*") if p.suffix != ".json" and p.is_file()]
+
+    def long(self, size=2 * PIECE + 1000, name="long.mov"):
+        p = self.root / name
+        p.write_bytes(os.urandom(1000) * (size // 1000) + b"x" * (size % 1000))
+        return p
+
+    # Sending
+
+    def test_files_arrive_exactly(self):
+        photo, clip = from_iphone(self.root / "IMG_1.jpeg", 1), self.long()
+        self.give(photo, clip)
+        self.work()
+        self.assertEqual({m.filename: Path(m.path).read_bytes() for m in Media.objects.all()}, {p.name: p.read_bytes() for p in (photo, clip)})
+        self.assertEqual((self.about(photo)["state"], self.waiting()), ("added", []))
+        source = Source.objects.get()
+        self.assertEqual((source.kind, source.label, source.managed), ("phone", "iPhone", True))
+        self.assertEqual(Job.objects.get(kind="import").result["added"], 2)
+        self.assertFalse(space.removable(self.trip).exists())
+
+    def test_what_is_already_there_isnt_sent(self):
+        p = self.photos(1, maker=write_jpeg)[0]
+        self.bring_in()
+        self.assertEqual(self.about(p)["state"], "there")
+        renamed = self.root / "IMG_9.jpeg"
+        renamed.write_bytes(p.read_bytes())
+        self.assertEqual(self.about(renamed)["state"], "there")
+        self.assertFalse(Source.objects.filter(kind="phone").exists())
+
+    def test_goes_on_after_the_screen_locks(self):
+        p = self.long()
+        self.about(p)
+        self.assertEqual(self.put(p, 0).json()["have"], PIECE)
+        self.work()
+        self.assertFalse(Job.objects.exists())
+        # The browser was closed, and the same video now has another name.
+        again = self.root / "IMG_0042.MOV"
+        again.write_bytes(p.read_bytes())
+        self.assertEqual(self.about(again)["have"], PIECE)
+        self.give(again)
+        self.work()
+        self.assertEqual(Path(Media.objects.get().path).read_bytes(), p.read_bytes())
+
+    def test_a_piece_sent_twice_or_out_of_turn(self):
+        p = self.long()
+        self.about(p)
+        self.assertEqual(self.put(p, PIECE).json()["have"], 0)
+        self.put(p, 0)
+        self.assertEqual(self.put(p, 0).json()["have"], PIECE)
+        self.give(p)
+        self.assertEqual(self.put(p, 0).json()["have"], p.stat().st_size)
+        self.work()
+        self.assertEqual(self.put(p, 0).json()["have"], p.stat().st_size)
+        self.work()
+        self.assertEqual((Media.objects.count(), self.waiting()), (1, []))
+
+    def test_pieces_that_arrive_wrong_are_refused(self):
+        p = self.long()
+        self.about(p)
+        self.assertContains(self.put(p, 0, total="0" * 64), "damaged", status_code=400)
+        self.assertContains(self.put(p, 0, data=b"short"), "damaged", status_code=400)
+        self.assertEqual(self.put(p, 0, data=b"x" * (PIECE + 1)).status_code, 400)
+        self.assertEqual(self.about(p)["have"], 0)
+
+    def test_a_piece_cut_off_by_a_power_cut_is_sent_again(self):
+        p = self.long()
+        self.about(p)
+        self.put(p, 0)
+        with open(next(w for w in self.waiting() if w.suffix == ".mov"), "ab") as f:
+            f.write(b"half a piece")
+        self.assertEqual(self.about(p)["have"], PIECE)
+        self.give(p)
+        self.work()
+        self.assertEqual(Path(Media.objects.get().path).read_bytes(), p.read_bytes())
+
+    def test_damage_while_waiting_is_noticed(self):
+        p = from_iphone(self.root / "IMG_1.jpeg")
+        self.give(p)
+        part = next(w for w in self.waiting() if w.suffix == ".jpeg")
+        part.write_bytes(part.read_bytes()[:-1] + b"?")
+        self.work()
+        self.assertEqual((Media.objects.count(), Job.objects.get(kind="import").result["problems"][0]["problem"]), (0, "It arrived damaged. Send it again."))
+        self.assertEqual(self.about(p)["have"], 0)
+        self.give(p)
+        self.work()
+        self.assertEqual(Path(Media.objects.get().path).read_bytes(), p.read_bytes())
+
+    def test_a_copy_that_goes_wrong_keeps_what_was_sent(self):
+        p = from_iphone(self.root / "IMG_1.jpeg")
+        self.give(p)
+        with mock.patch("media.files.save_stream", side_effect=OSError("No space left on device")):
+            self.work()
+        self.assertEqual(self.about(p)["state"], "problem")
+        jobs = Job.objects.count()
+        self.work()
+        self.assertEqual(Job.objects.count(), jobs)
+        self.sign_in()
+        source = next(s for s in self.client.get(self.url).json()["sources"])
+        self.assertTrue(source["again"])
+        self.assertEqual(self.post(f"{self.url}/import", {"again": source["id"]}).status_code, 200)
+        self.work()
+        self.assertEqual((Media.objects.count(), self.waiting()), (1, []))
+        self.assertFalse(self.client.get(self.url).json()["sources"][0]["again"])
+
+    def test_one_transfer_is_one_import(self):
+        a, b = from_iphone(self.root / "a.jpeg", 1), from_iphone(self.root / "b.jpeg", 2)
+        for p in (a, b):
+            self.give(p)
+            self.work()
+        self.assertEqual(sorted(Job.objects.values_list("kind", flat=True)), ["analyze", "import"])
+        self.assertEqual(Job.objects.get(kind="import").result["added"], 2)
+        Job.objects.create(trip=self.trip, kind="finish", state="done")
+        self.give(from_iphone(self.root / "c.jpeg", 3))
+        self.work()
+        self.assertEqual(Job.objects.filter(kind="import").count(), 2)
+
+    def test_waits_a_moment_for_more(self):
+        self.give(from_iphone(self.root / "a.jpeg"))
+        with mock.patch("media.sources.phone.QUIET", 60):
+            self.work()
+            self.assertFalse(Job.objects.exists())
+            with mock.patch("media.sources.phone.MANY", 1):
+                self.work()
+        self.assertEqual(Media.objects.count(), 1)
+
+    def test_a_failed_import_isnt_tried_over_and_over(self):
+        self.give(from_iphone(self.root / "a.jpeg", 1))
+        with mock.patch("media.importer.check_space", side_effect=OSError("full")):
+            self.work()
+            self.work()
+        self.assertEqual(Job.objects.filter(kind="import").count(), 1)
+        self.give(from_iphone(self.root / "b.jpeg", 2))
+        self.work()
+        self.assertEqual(Media.objects.count(), 2)
+
+    # What was lost
+
+    def lost(self, *paths):
+        self.give(*paths)
+        self.work()
+        return [self.about(p)["lost"] for p in paths]
+
+    def test_says_what_the_phone_left_out(self):
+        whole = self.root / "IMG_1.HEIC"
+        exif = exif_for(gps=True)
+        exif[272] = "iPhone 15 Pro"
+        picture(9).save(whole, "HEIF", exif=exif)
+        found = self.lost(from_iphone(self.root / "IMG_2.jpeg", 2, live="A-B-C", gps=False), whole)
+        self.assertEqual(found, [["format", "clip", "place"], []])
+        self.assertEqual(Job.objects.get(kind="import").result["lost"], {"format": 1, "clip": 1, "place": 1})
+
+    def test_a_live_photo_that_came_whole(self):
+        photo, clip = from_iphone(self.root / "IMG_3.jpeg", live="A-B-C"), self.long(5000, "IMG_3.MOV")
+        self.assertEqual(self.lost(photo, clip), [["format"], []])
+
+    def test_android_drops_the_place(self):
+        self.assertEqual(self.lost(write_jpeg(self.root / "PXL_1.jpg")), [["place"]])
+
+    def test_a_camera_without_gps_left_nothing_out(self):
+        self.photos(1, maker=write_jpeg)
+        self.assertEqual(sources.lost.summary(self.trip, Media.objects.all()), {})
+        self.assertNotIn("lost", self.bring_in())
+
+    # Who may
+
+    def test_the_code_only_lets_a_phone_send_to_one_trip(self):
+        p = from_iphone(self.root / "a.jpeg")
+        other = type(self.trip).objects.create(name="Porto")
+        self.assertContains(self.ask(p, url=f"/api/trips/{other.id}"), "expired", status_code=400)
+        for bad in ("", "made-up", self.invite[:-1]):
+            self.assertContains(self.ask(p, invite=bad), "expired", status_code=400)
+        with mock.patch("django.core.signing.time.time", return_value=time.time() + 13 * 3600):
+            self.assertContains(self.ask(p), "expired", status_code=400)
+        for url in (self.url, f"{self.url}/media", "/api/me", "/api/sources"):
+            self.assertEqual(self.client.get(url, headers={"X-Invite": self.invite}).status_code, 401, url)
+        self.assertEqual(self.post(f"{self.url}/import", {}).status_code, 401)
+
+    def test_someone_else_needs_the_code_too(self):
+        p = from_iphone(self.root / "a.jpeg")
+        self.sign_in(self.friend)
+        self.assertEqual(self.post(f"{self.url}/invite").status_code, 403)
+        self.assertEqual(self.ask(p, invite="").status_code, 400)
+        self.assertEqual(self.ask(p).status_code, 200)
+        self.assertEqual(Source.objects.get().label, "Friend's iPhone")
+        self.sign_in()
+        self.assertEqual(self.ask(p, invite="").status_code, 200)
+
+    def test_other_sites_cannot_send(self):
+        self.sign_in()
+        for kind in ("text/plain", "application/x-www-form-urlencoded", "application/json"):
+            self.assertEqual(self.client.put(f"{self.url}/send/{'0' * 64}?at=0", b"x", content_type=kind).status_code, 415)
+        self.assertEqual(self.client.post(f"{self.url}/send", b"{}", content_type="application/octet-stream").status_code, 415)
+
+    def test_names_cant_leave_the_folder(self):
+        for name, safe in (("../../etc/a.jpg", "a.jpg"), ("..\\..\\b.jpg", "b.jpg"), (".hidden.jpg", "hidden.jpg"), ("a:b.JPG", "a-b.JPG"), ("x\0y.jpg", "x-y.jpg"), ("n" * 300 + ".heic", "n" * 100 + ".heic")):
+            self.assertEqual(clean(name), safe)
+        p = from_iphone(self.root / "a.jpeg")
+        self.client.post(f"{self.url}/send", {"files": [{"id": fingerprint(p), "name": "../../../a.jpeg", "size": p.stat().st_size}]}, content_type="application/json", headers={"X-Invite": self.invite, "User-Agent": IPHONE})
+        self.give(p)
+        self.work()
+        self.assertEqual(Path(Media.objects.get().path).parent, files.originals_dir(self.trip, "photo"))
+        for key in ("../../x", "0" * 63, "Z" * 64):
+            self.assertIn(self.put(p, 0, key=key).status_code, (400, 404))
+
+    def test_only_photos_and_videos(self):
+        p = self.root / "notes.txt"
+        p.write_text("x")
+        self.assertIn("Only photos", self.about(p)["problem"])
+
+    def test_no_space(self):
+        with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=5e9)):
+            self.assertContains(self.ask(from_iphone(self.root / "a.jpeg")), "free", status_code=400)
+
+    def test_old_parts_are_cleared(self):
+        a, b, c = from_iphone(self.root / "a.jpeg", 1), self.long(), from_iphone(self.root / "c.jpeg", 3)
+        self.give(a)
+        self.work()
+        self.about(b)
+        self.put(b, 0)
+        for p in (settings.DATA_DIR / "received").rglob("*.json"):
+            os.utime(p, (0, 0))
+        self.give(c)
+        self.work()
+        self.assertEqual((len(list((settings.DATA_DIR / "received").rglob("*.json"))), self.waiting()), (1, []))
+        self.assertEqual(self.about(a)["state"], "there")
+        self.assertEqual(self.about(b)["have"], 0)
