@@ -303,9 +303,16 @@ class RealTest(unittest.IsolatedAsyncioTestCase):
             r = subprocess.run([sys.executable, str(SERVER)], env={**os.environ, "SORTER_API": elsewhere}, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertNotEqual(r.returncode, 0, elsewhere)
 
-    def test_nothing_is_logged(self):
-        for log in self.root.glob("*.log"):
-            self.assertNotIn(self.token(), log.read_text())
+    def test_the_token_is_never_logged(self):
+        """The backend writes down requests that make no sense, so this sends one with the token."""
+        r = urllib.request.Request(f"{self.app}/assistant/trips/{self.trip}/suggest", b'{"votes": 7}', {"Authorization": f"Bearer {self.token()}", "Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(r, timeout=60)
+        self.assertEqual(refused.exception.code, 400)
+        logs = {log.name: log.read_text() for log in self.root.glob("*.log")}
+        self.assertIn(f"/assistant/trips/{self.trip}/suggest", "".join(logs.values()))
+        for name, text in logs.items():
+            self.assertNotIn(self.token(), text, name)
 
 
 if __name__ == "__main__":

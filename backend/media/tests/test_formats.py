@@ -465,11 +465,12 @@ class FinishTest(SorterTest):
         home = self.root / "in"
         home.mkdir()
         (home / "PXL_1.MP.jpg").write_bytes(samples.jpeg() + samples.clip(self.root / "c.mp4").read_bytes())
-        for name, p in self.made("share").items():
-            if name.startswith("Share"):
-                self.assertNotIn(b"ftyp", p.read_bytes())
-                with Image.open(p) as im:
-                    self.assertEqual((im.format, getattr(im, "n_frames", 1)), ("JPEG", 1))
+        shared = {name: p for name, p in self.made("share").items() if name.startswith("Share")}
+        self.assertEqual({Path(name).parent.name for name in shared}, {"Feed", "Stories"})
+        for p in shared.values():
+            self.assertNotIn(b"ftyp", p.read_bytes())
+            with Image.open(p) as im:
+                self.assertEqual((im.format, getattr(im, "n_frames", 1)), ("JPEG", 1))
 
     def test_videos(self):
         home = self.root / "in"
