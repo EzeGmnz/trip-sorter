@@ -448,7 +448,7 @@ def finish(trip, progress, by=None):
             try:
                 ext, look, as_is = way(m)
 
-                def drawn(what, begun=begun, m=m):
+                def drawn(what):
                     found = begun.result() if begun else {}
                     if what not in found:
                         found = draw(m, base / MAKING, [what] if what != "size" else [])
