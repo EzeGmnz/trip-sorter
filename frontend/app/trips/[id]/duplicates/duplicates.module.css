@@ -290,7 +290,7 @@
 }
 
 /* Two rows: moving around, then what to do with the set. */
-@media (max-width: 759px) and (orientation: portrait) {
+@media (max-width: 759px) and (orientation: portrait), (max-width: 479px) {
   .bottom {
     flex-wrap: wrap;
     gap: 8px;
@@ -321,7 +321,7 @@
 }
 
 /* On the smallest phones too, so the photo keeps the rest. */
-@media (max-width: 359px) and (orientation: portrait) {
+@media (max-width: 359px) {
   .bottom {
     gap: 8px 4px;
     padding: 8px 8px 12px;
@@ -344,7 +344,7 @@
   min-height: 56px;
 }
 
-@media (orientation: landscape) and (max-height: 560px) {
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 560px) {
   .screen {
     display: grid;
     grid-template: "stage top" auto "stage under" minmax(0, 1fr) / minmax(0, 1fr) 216px;
@@ -431,5 +431,13 @@
 
   .result {
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+}
+
+/* A window that's zoomed in so far that it's both narrow and low. Everything keeps its size, and the page scrolls. */
+@media (max-width: 479px) and (max-height: 440px) {
+  .screen {
+    position: relative;
+    height: 600px;
   }
 }

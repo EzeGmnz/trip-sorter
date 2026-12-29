@@ -248,7 +248,7 @@
 }
 
 /* A phone on its side: everything stands in a column beside the photo. */
-@media (orientation: landscape) and (max-height: 560px) {
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 560px) {
   .top,
   .controls {
     left: auto;
@@ -416,5 +416,13 @@
 
   .controls[data-done] .bottom {
     margin: 0 0 0 auto;
+  }
+}
+
+/* A window that's zoomed in so far that it's both narrow and low. Everything keeps its size, and the page scrolls. */
+@media (max-width: 479px) and (max-height: 440px) {
+  .screen {
+    position: relative;
+    height: 600px;
   }
 }

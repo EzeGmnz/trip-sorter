@@ -18,7 +18,7 @@ export const useFill = () => useRemembered("trip-sorter:fit", "fill", "whole");
 export const useLoupe = () => useRemembered("trip-sorter:similar", "loupe", "pairs");
 
 const MAC = "(min-width: 900px) and (min-height: 561px)";
-const ON_ITS_SIDE = "(orientation: landscape) and (max-height: 560px)";
+const ON_ITS_SIDE = "(orientation: landscape) and (min-width: 480px) and (max-height: 560px)";
 const besideNow = () => (window.matchMedia(MAC).matches ? "mac" : window.matchMedia(ON_ITS_SIDE).matches ? "phone" : undefined);
 const watch = (changed: () => void) => {
   const queries = [MAC, ON_ITS_SIDE].map((q) => window.matchMedia(q));
