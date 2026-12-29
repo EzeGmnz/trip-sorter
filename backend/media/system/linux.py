@@ -51,10 +51,6 @@ def clone(src, dst):
     return not subprocess.run(["cp", "--reflink=auto", "-p", str(src), str(dst)], capture_output=True).returncode
 
 
-def raw_to_jpeg(src, dst):
-    return False
-
-
 def choose(what):
     """Nobody sits at a server, so photos come from the one folder it was given for that."""
     if what == "google":
@@ -266,9 +262,19 @@ def no_camera(*args, lines):
     raise UserError("A camera can't be connected to a server. Copy its files here instead.")
 
 
+def no_still(*args, lines):
+    raise UserError("This kind of photo can only be opened on a Mac for now")
+
+
+def no_convert(*args, lines):
+    """`media/ffmpeg.py` converts videos here instead."""
+    raise UserError("This server converts videos with FFmpeg")
+
+
 def no_trash(lines):
     raise UserError("This server has no Trash, so rejected photos stay in the trip's Rejects folder.")
 
 
 COMMANDS = {"vision": vision, "video": video, "moments": moments, "moment": moment, "video-share": video_share, "places": places, "trash": no_trash,
+            "still": no_still, "video-convert": no_convert,
             "camera-list": camera_list, "camera-fetch": no_camera, "camera-check": no_camera, "camera-delete": no_camera}

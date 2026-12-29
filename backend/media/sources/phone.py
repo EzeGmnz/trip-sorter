@@ -146,7 +146,8 @@ class Phone(Kind):
                 raise
             waiting.note(state="added" if trip.media.filter(origin=origin(key)).exists() else "there", lost=missing)
             waiting.drop()
-        return importer.Item(info["name"], origin(key), lambda: open(waiting.part, "rb"), info["modified"] or None, size=info["size"], fetch=fetch)
+        return importer.Item(info["name"], origin(key), lambda: open(waiting.part, "rb"), info["modified"] or None, size=info["size"], fetch=fetch,
+                             leave=lambda why: waiting.note(state="problem", problem=why))
 
     def tidy(self, folder):
         """Forget what was dealt with a day ago, and parts nobody came back for in two weeks."""

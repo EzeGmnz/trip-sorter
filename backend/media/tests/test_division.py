@@ -13,6 +13,7 @@ from media.auth import UserError
 from media.management.commands import worker
 from media.models import Job, Media, Part, Source, Upload
 
+from . import samples
 from .base import SorterTest, quiet, write_jpeg, write_nef
 from .test_google import FakeGoogle
 
@@ -78,6 +79,22 @@ class DivisionTest(SorterTest):
     NAMES = [f"DSC_{i:04}.jpg" for i in range(5)]
 
     # In Finder
+
+    def test_a_converted_video_goes_in_its_section_and_undo_takes_it_out(self):
+        clip = samples.clip(self.root / "web.webm", "libvpx-vp9")
+        before = clip.read_bytes()
+        Media.objects.create(trip=self.trip, source=self.trip.sources.first(), filename=clip.name, path=str(clip), origin=str(clip), sha256="w", size=len(before), kind="video",
+                             width=640, height=480, analyzed=True, orientation=1, orientation_source="camera", taken_at=datetime(2026, 5, 2, 23))
+        self.vote(["album"] * 6)
+        result = self.finish("day")
+        self.assertEqual(result["problems"], [])
+        folder = next(p for p in self.album.iterdir() if (p / "web.mp4").exists())
+        self.assertTrue(folder.name.startswith("02 "))
+        self.assertEqual(self.finish("day")["problems"], [])
+        self.assertEqual(self.copies().count("web.mp4"), 1)
+        finish.undo_last(self.trip)
+        self.assertEqual(self.copies() if self.album.exists() else [], [])
+        self.assertEqual(clip.read_bytes(), before)
 
     def test_not_divided_unless_asked(self):
         self.split(Sintra=[1, 2])

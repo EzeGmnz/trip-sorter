@@ -626,6 +626,10 @@ progress::-webkit-progress-value {
   cursor: pointer;
 }
 
+.problems[data-left] summary {
+  color: var(--muted);
+}
+
 .problems li {
   padding: 4px 0;
   overflow-wrap: anywhere;

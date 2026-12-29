@@ -302,3 +302,13 @@ class PhoneTest(SorterTest):
         self.assertEqual((len(list((settings.DATA_DIR / "received").rglob("*.json"))), self.waiting()), (1, []))
         self.assertEqual(self.about(a)["state"], "there")
         self.assertEqual(self.about(b)["have"], 0)
+
+    def test_a_file_that_turns_out_not_to_be_a_photo_says_so_and_isnt_tried_forever(self):
+        p = self.root / "song.mp4"
+        p.write_bytes(b"\0\0\0\x18ftypM4A \0\0\0\0" + bytes(5000))
+        self.give(p)
+        self.work()
+        self.assertEqual(Media.objects.count(), 0)
+        self.assertEqual(self.about(p)["state"], "problem")
+        self.assertTrue(self.about(p)["problem"])
+        self.assertIsNone(sources.get(Source.PHONE).queue())

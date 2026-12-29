@@ -58,19 +58,65 @@ func vision() {
     }
 }
 
+// MARK: still: a photo that Python can't open, like JPEG XL or a RAW without a picture inside, as a plain one with normal colors.
+
+/// Stops a damaged file from keeping everyone waiting forever. Calling it again gives more time.
+final class Patience: @unchecked Sendable {
+    static let shared = Patience()
+    private let lock = NSLock()
+    private var end = Date.distantFuture
+    private init() {
+        Thread.detachNewThread { while true { Thread.sleep(forTimeInterval: 1); if self.over { fail("It took too long to open, so it may be damaged") } } }
+    }
+    private var over: Bool { lock.lock(); defer { lock.unlock() }; return Date() > end }
+    func set(_ seconds: Double) { lock.lock(); end = Date().addingTimeInterval(seconds); lock.unlock() }
+}
+func giveUp(after seconds: Double) { Patience.shared.set(seconds) }
+/// Getting a video ready can take several times as long as it plays, on a busy Mac.
+func giveUp(playing seconds: Double) { giveUp(after: 300 + (seconds.isFinite ? min(max(seconds, 0), 86400) : 0) * 10) }
+
+func still(_ path: String, _ out: String, _ most: Int) {
+    giveUp(after: 120)
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), CGImageSourceGetCount(source) > 0 else { fail("It's damaged, or it isn't really a photo.") }
+    let main = CGImageSourceGetPrimaryImageIndex(source)
+    guard let about = CGImageSourceCopyPropertiesAtIndex(source, main, nil) as? [CFString: Any], let width = about[kCGImagePropertyPixelWidth] as? Int,
+          let height = about[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else { fail("It's damaged, or it isn't really a photo.") }
+    // Checked before opening it, because a tiny file can hold a picture that fills the memory.
+    guard width <= most / height else { fail("It says it's \(width) by \(height) pixels, far more than any phone or camera makes, so it wasn't opened") }
+    // A TIFF with decimals comes out black when it's asked for in normal range, though it already is.
+    let plainly = CGImageSourceGetType(source) as String? == "public.tiff"
+    let options = (plainly ? [:] : [kCGImageSourceDecodeRequest: kCGImageSourceDecodeToSDR]) as CFDictionary
+    guard let image = CGImageSourceCreateImageAtIndex(source, main, options), CGImageSourceGetStatusAtIndex(source, main) == .statusComplete,
+          let canvas = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { fail("It's damaged or cut off. If the camera, card or phone still has it, copy it again.") }
+    let all = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    canvas.setFillColor(.white)
+    canvas.fill(all)
+    canvas.draw(image, in: all)
+    guard let plain = canvas.makeImage(), let file = CGImageDestinationCreateWithURL(URL(fileURLWithPath: out) as CFURL, "public.tiff" as CFString, 1, nil) else { fail("There wasn't enough memory to open it") }
+    CGImageDestinationAddImage(file, plain, nil)
+    guard CGImageDestinationFinalize(file) else { fail("The disk may be full") }
+    emit(["orientation": about[kCGImagePropertyOrientation] as? Int ?? 1])
+}
+
 // MARK: video
 
 func video(_ path: String, _ folder: String, _ count: Int) async throws {
+    giveUp(after: 120)
     let asset = AVURLAsset(url: URL(fileURLWithPath: path))
     guard let track = try await asset.loadTracks(withMediaType: .video).first else { fail("No video track") }
     let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
     let shown = size.applying(transform), seconds = try await asset.load(.duration).seconds
+    giveUp(playing: seconds)
     var out: [String: Any] = ["duration": seconds, "width": Int(abs(shown.width)), "height": Int(abs(shown.height))]
     for item in try await asset.load(.metadata) {
-        guard let id = item.identifier?.rawValue, let value = try? await item.load(.stringValue) else { continue }
+        guard let id = item.identifier?.rawValue else { continue }
+        // Android's place comes as bytes, after its length and language.
+        if id.hasSuffix("/%A9xyz"), let data = try? await item.load(.dataValue) { out["location"] = String(decoding: data.dropFirst(4), as: UTF8.self) }
+        guard let value = try? await item.load(.stringValue) else { continue }
         if id.hasSuffix("quicktime.creationdate") { out["created"] = value }
-        if id.hasSuffix("quicktime.location.ISO6709") { out["location"] = value }
-        if id.hasSuffix("quicktime.model") { out["camera"] = value }
+        if id.hasSuffix("quicktime.location.ISO6709") || id.hasSuffix("/%A9xyz") { out["location"] = value }
+        if id.hasSuffix("quicktime.model") || id.hasSuffix("com.android.model") { out["camera"] = value }
         if id.hasSuffix("quicktime.content.identifier") { out["live_id"] = value }
     }
     if out["created"] == nil, let date = try await asset.load(.creationDate)?.load(.dateValue) {
@@ -148,6 +194,19 @@ func videoShare(_ path: String, _ out: String) async throws {
     guard let session = AVAssetExportSession(asset: clean, presetName: AVAssetExportPresetPassthrough) else { fail("This video can't be prepared for sharing") }
     session.metadataItemFilter = .forSharing()
     try await session.export(to: URL(fileURLWithPath: out), as: .mov)
+    emit(["ok": true])
+}
+
+// A copy at full size that plays everywhere: H.264 with normal colors and no personal details to share, or HEVC that keeps HDR and everything else.
+func videoConvert(_ path: String, _ out: String, _ sharing: Bool) async throws {
+    let preset = sharing ? AVAssetExportPresetHighestQuality : AVAssetExportPresetHEVCHighestQuality
+    giveUp(after: 120)
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    giveUp(playing: try await asset.load(.duration).seconds)
+    guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { fail("This video can't be converted") }
+    session.shouldOptimizeForNetworkUse = true
+    if sharing { session.metadataItemFilter = .forSharing() }
+    try await session.export(to: URL(fileURLWithPath: out), as: out.hasSuffix(".mp4") ? .mp4 : .mov)
     emit(["ok": true])
 }
 
@@ -334,8 +393,10 @@ func map(_ out: String, _ width: Double, _ height: Double) async throws {
 let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
 case "vision": vision()
+case "still": still(a[2], a[3], Int(a[4])!)
 case "video": do { try await video(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "video-share": do { try await videoShare(a[2], a[3]) } catch { fail(error.localizedDescription) }
+case "video-convert": do { try await videoConvert(a[2], a[3], a[4] == "private") } catch { fail(error.localizedDescription) }
 case "moments": do { try await moments(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "moment": do { try await moment(a[2], a[3], Double(a[4])!) } catch { fail(error.localizedDescription) }
 case "places": await places()

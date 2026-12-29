@@ -22,8 +22,9 @@ from django.conf import settings
 from ..auth import UserError
 from ..files import exclusive
 from ..google import load, store
-from ..importer import Item, Lost, together
+from ..importer import Item, Lost
 from ..models import Source
+from ..pairs import together
 from .base import Kind
 
 TRIES = 5
