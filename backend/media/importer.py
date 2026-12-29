@@ -341,6 +341,11 @@ class Importer:
         if not self.source.managed:
             with open(item.path, "rb") as stream:
                 path = files.save_stream(stream, files.originals_dir(self.trip, m.kind), item.name, item.mtime, used=self.used, whole=item.whole)[0]
+        home = Path(m.path)
+        if m.managed and home.parent == Path(path).parent and not os.path.lexists(home) and not self.used.others(home, m.id) and files.same(home) not in self.used.moving:
+            # Its own name was kept for it.
+            os.rename(path, home)
+            path = home
         m.path, m.state = str(path), Media.ACTIVE
         m.save(update_fields=["path", "state"])
         self.used.add(path, m.id, self.trip.id)

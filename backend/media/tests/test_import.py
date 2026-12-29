@@ -307,6 +307,7 @@ class ImportTest(SorterTest):
         self.bring_in()
         m = Media.objects.get()
         Vote.objects.create(person=self.owner, media=m, choice="share")
+        before = Path(m.path).name
         for n, (gone, managed) in enumerate(((moved, True), (damaged, True), (linked, True), (moved, False))):
             with self.subTest(gone=gone.__name__, managed=managed):
                 m.refresh_from_db()
@@ -318,6 +319,9 @@ class ImportTest(SorterTest):
                 m.refresh_from_db()
                 self.assertTrue(files.own(m.path))
                 self.assertEqual((files.hash_file(m.path), m.state, m.votes.get().choice), (m.sha256, Media.ACTIVE, "share"))
+                # Under its own name, if nothing else is there.
+                self.assertEqual(Path(m.path).name == before, gone is moved)
+                before = Path(m.path).name
         self.assertEqual(self.bring_in(Source.FOLDER, other), {"added": 0, "duplicates": 1, "problems": []})
 
     def test_one_from_a_drive_that_isnt_there_is_never_a_duplicate(self):
