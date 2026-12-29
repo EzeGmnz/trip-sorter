@@ -19,7 +19,7 @@ from . import analysis, choices, files, formats, helper, looks, titles, video
 from . import parts as splitting
 from .auth import UserError
 from .files import same
-from .models import Action, Media, Source, Vote
+from .models import Action, Media, Source, Trip, Vote
 
 FEED, STORY = (1080, 1350), (1080, 1920)
 PARTS, DAYS = "parts", "days"
@@ -28,6 +28,18 @@ DIVISIONS = ("", PARTS, DAYS)
 MAKING = ".making"
 # Part of what every file is made from. It goes up when the app starts making the same file differently.
 RECIPE = 1
+
+
+def sharing(trip):
+    """Trips with the same folder as this one. New ones can't have it, but an earlier version of the app allowed names that only differ in capitals or accents."""
+    return [t.name for t in Trip.objects.exclude(id=trip.id).order_by("id") if files.one_folder(trip, t)]
+
+
+def on_its_own(trip):
+    """Raises UserError if another trip has the same folder. Whose file is whose can't be told there, so nothing in it is moved or removed."""
+    if names := sharing(trip):
+        raise UserError(f"This trip and {', '.join(names)} have the same folder on this Mac, so the app doesn't move or remove anything in it. "
+                        "All photos are still there. To go on, add a trip with another name and import them into that one.")
 
 
 def outcome(m, choice):
@@ -292,6 +304,7 @@ def tidy(trip):
 
 
 def finish(trip, progress, by=None):
+    on_its_own(trip)
     by = division(trip) if by is None else by
     votes = choices.decided(trip)
 
@@ -486,6 +499,7 @@ def undo_last(trip, aside=None):
 
     With `aside`, those go in a hidden folder instead and are listed there by what they're made from, so finishing again can put them back.
     """
+    on_its_own(trip)
     spare = files.photo_dir(trip) / MAKING
     # Left by an interruption. Only unedited files the app made are ever in it.
     shutil.rmtree(spare, ignore_errors=True)

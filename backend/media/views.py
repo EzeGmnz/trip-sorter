@@ -1,5 +1,6 @@
 import io
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -137,10 +138,14 @@ def trips(request):
         if request.person.role != Person.OWNER:
             raise UserError("Only the trip owner can add trips")
         name = files.safe_name(str(request.data.get("name", "")).strip())
-        # By how the disk compares names, because each trip needs a folder of its own.
-        if files.same(name) in map(files.same, Trip.objects.values_list("name", flat=True)) or files.photo_dir(Trip(name=name)).exists():
-            raise UserError("A trip with that name already exists")
-        return {"id": Trip.objects.create(name=name).id}
+        # By how the disk compares names, because each trip needs a folder of its own. Of two people adding one at the same moment, the second waits
+        # here until the first one's is there.
+        with transaction.atomic():
+            new = Trip(name=name)
+            if any(files.one_folder(new, t) for t in Trip.objects.all()) or os.path.lexists(files.photo_dir(new)):
+                raise UserError("A trip with that name already exists")
+            new.save()
+        return {"id": new.id}
     rows = Trip.objects.annotate(total=Count("media", filter=~Q(media__state=Media.TRASHED) & Q(media__still=None))).order_by("-id")
     shown = covers(request.person, rows)
     return {"trips": [{"id": t.id, "name": t.name, "total": t.total, "left": choices.left(request.person, t), "finished": bool(t.finished_at),
@@ -177,6 +182,7 @@ def trip(request, trip_id):
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
+            "shares_folder": finishing.sharing(t) if owner else [],
             "people": [person_json(p) for p in people_in(t)], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
                          "again": owner and s.kind in kinds.KINDS and kinds.get(s.kind).again(s)}

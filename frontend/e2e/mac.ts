@@ -15,6 +15,8 @@ const VOTER: Person = { id: 2, name: "Alex", role: "voter" };
 /** Stands in for the backend: same addresses, same shapes, everything in memory. */
 export class Mac {
   signedIn = true;
+  /** Other trips with the same folder. */
+  sharesFolder: string[] = [];
   offline = false;
   me = OWNER;
   code = "ABCD2345";
@@ -316,7 +318,7 @@ export class Mac {
       return { ...it, ...(body.action === "undo" && { left: 1 }) };
     }
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();

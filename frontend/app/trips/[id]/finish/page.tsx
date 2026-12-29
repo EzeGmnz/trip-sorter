@@ -114,6 +114,13 @@ export default function FinishPage() {
       <div className={styles.page}>
         <Kept className={styles.kept} items={kept} me={me.id} />
         <div className={styles.side}>
+          {trip.shares_folder.length > 0 && (
+            <Message role="status">
+              <p>
+                <strong>This trip and {trip.shares_folder.join(", ")} have the same folder on this Mac.</strong> An earlier version of the app allowed that. All photos are still there, but whose file is whose can&apos;t be told, so the app won&apos;t move or remove anything in it. To go on, add a trip with another name and import the photos into that one.
+              </p>
+            </Message>
+          )}
           <section className={styles.big}>
             <JobProgress jobs={trip.jobs} kinds={["import", "analyze"]} />
             <p className={`display ${styles.number}`}>{number(kept.length)}</p>

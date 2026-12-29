@@ -63,6 +63,16 @@ def video_dir(trip):
     return settings.VIDEO_TRIPS / safe_name(trip.name)
 
 
+def one_folder(a, b):
+    """Whether two trips have the same folder on this disk: by name, or because one leads to the other."""
+    def one(p, q):
+        try:
+            return same(p) == same(q) or os.path.samefile(p, q)
+        except OSError:
+            return False
+    return one(photo_dir(a), photo_dir(b)) or one(video_dir(a), video_dir(b))
+
+
 def originals_dir(trip, kind):
     return photo_dir(trip) / "Originals" if kind == "photo" else video_dir(trip) / "Video" / "Media"
 

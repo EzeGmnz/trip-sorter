@@ -64,6 +64,7 @@ def usage(trip):
 
 def trash_rejects(trip):
     """Move rejected imports to the Mac's Trash, where they can still be recovered. One photo at a time, so a choice made meanwhile always counts."""
+    finish.on_its_own(trip)
     problems = recover(trip)
     gone, sums = 0, companion_sums(trip)
     # Compiling it takes a while, and nobody can vote while a photo moves.
@@ -211,6 +212,7 @@ def lock(trip):
 def unlocked(trip):
     """Raises UserError while the camera is locked. Reads everything again, because someone can change a choice while files are compared."""
     trip.refresh_from_db()
+    finish.on_its_own(trip)
     if not trip.album_verified_at:
         raise UserError("Confirm the Google Photos album first")
     if reason := lock(trip):

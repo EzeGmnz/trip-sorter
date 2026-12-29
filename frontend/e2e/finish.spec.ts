@@ -134,6 +134,12 @@ test("freeing the camera says when Google only has copies with other colors", as
   await expect(page.getByText("has a look")).toBeHidden();
 });
 
+test("a trip that has its folder together with another one says so", async ({ page, mac }) => {
+  mac.sharesFolder = ["JOURNEY"];
+  await page.goto("/trips/1/finish");
+  await expect(page.getByRole("status").filter({ hasText: "This trip and JOURNEY have the same folder on this Mac." })).toBeVisible();
+});
+
 test("only the owner can finish", async ({ page, mac }) => {
   mac.me = { id: 2, name: "Alex", role: "voter" };
   await page.goto("/trips/1");

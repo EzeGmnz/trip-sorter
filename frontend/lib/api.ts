@@ -150,6 +150,7 @@ export type Trip = {
   album_url: string;
   album_verified: boolean;
   /** Photos and videos that can be sorted by now. */ ready: number;
+  /** Other trips with the same folder on the Mac, which an earlier version allowed. Nothing in it is moved or removed. */ shares_folder: string[];
   jobs: Job[];
   people: Person[];
   /** People found in the photos, not users of the app. */ who: Named[];
