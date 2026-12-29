@@ -425,7 +425,7 @@ class DrivesTest(DriveTest):
             with self.subTest(why):
                 self.assertIn(why, self.about(**changes))
         with override_settings(WORKSPACE=self.disk.at):
-            self.assertIn("keeps its trips on it", self.about())
+            self.assertIn("own files are on it", self.about())
         (self.disk.at / "Backups.backupdb").mkdir()
         self.asked_again()
         self.assertIn("Time Machine", self.about())

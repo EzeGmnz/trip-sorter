@@ -44,6 +44,12 @@ def share_a_disk(d, paths, all_):
     return any(set(d["disks"]) & set(o["disks"]) for o in all_ if device(o["path"]) in there)
 
 
+def places(trip):
+    """Everywhere the app or this trip has something. Any of these folders, or a single file, can be a link to another disk."""
+    tops = [settings.WORKSPACE, settings.DATA_DIR, settings.PHOTO_TRIPS, settings.VIDEO_TRIPS, files.photo_dir(trip), files.video_dir(trip)]
+    return [*tops, *(p for top in tops[4:] if top.is_dir() for p in top.iterdir()), *(p for path, more in trip.media.values_list("path", "companions") for p in (path, *more))]
+
+
 def came_from(trip, d, all_):
     """Whether photos of this trip were imported from this drive or card, also when it has another name now."""
     sources = trip.sources.filter(kind__in=ON_DISK)
@@ -70,8 +76,8 @@ def why_not(trip, d, all_):
         return "It's a disk image, so a file on some other disk"
     if d["inside"]:
         return "It's part of this Mac's own disk, so everything would still be in one place"
-    if share_a_disk(d, [settings.WORKSPACE, settings.DATA_DIR], all_):
-        return "Trip Sorter keeps its trips on it, so everything would still be in one place"
+    if share_a_disk(d, places(trip), all_):
+        return "Photos of this trip or Trip Sorter's own files are on it, so everything would still be in one place"
     if d["backup"]:
         return "Time Machine uses it for backups"
     if d["backup"] is None:
@@ -127,7 +133,7 @@ class Drive:
     """A connected drive, held so that nothing else is ever taken for it. While it's open, macOS doesn't eject it."""
 
     def __init__(self, d):
-        self.name, self.path, self.format = d["name"], Path(d["path"]), d["format"]
+        self.about, self.name, self.path, self.format = d, d["name"], Path(d["path"]), d["format"]
 
     def __enter__(self):
         try:
@@ -156,6 +162,10 @@ class Drive:
             same = False
         if not same:
             raise Gone(f"{self.name} was disconnected. What was copied is still on it. Connect it and start again to go on.")
+
+    def shares(self, paths):
+        """Whether any of these files is on this very disk, also on another volume of it. Asked again each time, because folders can become links."""
+        return share_a_disk(self.about, paths, found(quick=True))
 
     def holds(self, st):
         return st.st_dev == self.key[0]

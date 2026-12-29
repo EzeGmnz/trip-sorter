@@ -228,6 +228,49 @@ class AwayTest(AwayCase):
         (originals / "DSC_0001.NEF").symlink_to(self.root / "elsewhere.NEF")
         self.assertIn("file of its own", self.why(self.check(a)[0], "DSC_0001.NEF"))
 
+    def test_never_two_copies_on_one_disk(self):
+        """The trips' folder, one inside it or a single file becomes a link to the drive, before archiving or after it was checked."""
+        m, base = self.trip.media.get(filename="DSC_0001.NEF"), files.photo_dir(self.trip)
+
+        def linked(p, to):
+            shutil.move(p, to)
+            p.symlink_to(to)
+
+            def back():
+                p.unlink()
+                shutil.move(to, p)
+            return back
+        d = next(d for d in system.externals() if d["path"] == str(self.disk.at))
+        for p in (settings.PHOTO_TRIPS, base, base / "Originals", Path(m.path)):
+            with self.subTest(p=p.name):
+                back = linked(p, self.disk.at / "Moved")
+                try:
+                    self.assertIn("still be in one place", drives.why_not(self.trip, d, system.externals()))
+                finally:
+                    back()
+        self.assertEqual(drives.why_not(self.trip, d, system.externals()), "")
+        a = self.archive()
+        _, keys = self.check(a)
+        for p in (settings.PHOTO_TRIPS, Path(m.path)):
+            with self.subTest(after=p.name):
+                back = linked(p, self.disk.at / "Moved")
+                try:
+                    out = away.remove(self.trip, quiet, a, {f"photo:{m.id}": keys[f"photo:{m.id}"]})
+                    self.assertEqual((out["removed"], self.trashed), (0, []))
+                finally:
+                    back()
+        # In between reading both copies and moving the file.
+        real = away.Comparing.unchanged
+
+        def late(look, unit, found):
+            back = linked(settings.PHOTO_TRIPS, self.disk.at / "Moved")
+            try:
+                return real(look, unit, found)
+            finally:
+                back()
+        with mock.patch.object(away.Comparing, "unchanged", late):
+            self.assertEqual((away.remove(self.trip, quiet, a, keys)["removed"], self.trashed), (0, []))
+
     def test_only_on_that_very_drive(self):
         a = self.archive()
         _, keys = self.check(a)

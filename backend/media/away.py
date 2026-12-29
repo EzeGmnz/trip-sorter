@@ -175,6 +175,8 @@ class Comparing:
                         return f"The app never noted what's in {w.source.name}. Import the folder again, then check once more", []
                 elif not files.own(w.source):
                     return f"{w.source.name} isn't there as a file of its own", []
+                if self.held.shares([w.source]):
+                    return f"{w.source.name} is on the same disk as the archive, so there's no other copy", []
                 me = None if w.role == ALBUM else w.media
                 if names := self.users.who(w.source, self.trip, me):
                     return f"{names} uses {w.source.name} too", []
@@ -205,7 +207,7 @@ class Comparing:
         """{path: how it looked when it was read}, if nobody wrote to either copy since and the one on the drive still is on it. Nothing otherwise."""
         try:
             self.held.there()
-            same_still = not self.refused(unit) and all((unit.linked or files.own(w.source)) and space.look_of(os.lstat(w.source)) == here and space.look_of(os.lstat(self.work.home / row.path)) == there
+            same_still = not self.refused(unit) and not self.held.shares([w.source for w, *_ in found]) and all((unit.linked or files.own(w.source)) and space.look_of(os.lstat(w.source)) == here and space.look_of(os.lstat(self.work.home / row.path)) == there
                                                         and self.held.holds(os.lstat(self.work.home / row.path)) for w, row, here, there in found)
         except OSError:
             return None
