@@ -1,0 +1,142 @@
+// Takes a picture of every screen and state of the app, on a phone and on a Mac.
+// Start the app first: cd frontend && BACKEND_URL=http://127.0.0.1:9 npx next dev --port 3205
+import { mkdirSync, writeFileSync } from "node:fs";
+import { chromium, type Page } from "@playwright/test";
+import type { Job } from "../frontend/lib/api";
+import { idOf, LIST, Trip, type Progress } from "./trip";
+
+const out = process.argv[2] ?? "/tmp/ts-design/shots";
+const only = process.argv[3] && new RegExp(process.argv[3]);
+mkdirSync(out, { recursive: true });
+const SIZES = {
+  phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  mac: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+};
+type State = { name: string; path: string; progress?: Progress; first?: boolean; loupe?: boolean; on?: ("phone" | "mac")[]; full?: boolean; prepare?: (t: Trip) => void; then?: (p: Page, t: Trip) => Promise<unknown>; wait?: number };
+
+const running = (kind: Job["kind"], done: number, total: number): Job => ({ id: 90, kind, state: "running", done, total, message: "", error: "", result: {} });
+const finished = (t: Trip) => {
+  Object.assign(t.trip, { finished: true });
+  for (const m of t.items) m.made = [m.votes[1] === "maybe" ? "" : m.votes[1], m.o, m.frame];
+  t.jobs = [{ ...running("finish", 9, 9), state: "done", result: { album: 172, share: 38, rejected: 131, check_crop: 3, problems: [], folder: "/Users/sam/Trip Sorter/Photos/02 Trips/Azores, September" } }];
+};
+const button = (name: string | RegExp) => (p: Page) => p.getByRole("button", { name }).first().click();
+const T = "/trips/1";
+const STATES: State[] = [
+  { name: "trips", path: "/", prepare: (t) => void (t.trips = LIST) },
+  { name: "trips-empty", path: "/", prepare: (t) => void (t.trips = []) },
+  { name: "trips-add", path: "/", prepare: (t) => void (t.trips = LIST), then: button("Add a trip") },
+  { name: "trips-loading", path: "/", prepare: (t) => void (t.stuck = /trips$/), wait: 900 },
+  { name: "trips-error", path: "/", prepare: (t) => void (t.failing = /trips$/) },
+  { name: "offline", path: "/", prepare: (t) => void (t.offline = true) },
+  { name: "unpaired", path: "/", prepare: (t) => void (t.signedIn = false), wait: 1200 },
+  { name: "pair", path: "/pair" },
+  { name: "pair-wrong", path: "/pair", then: async (p) => { await p.getByRole("textbox").fill("WRNG1234"); await p.waitForTimeout(600); } },
+  { name: "people", path: "/people" },
+  { name: "people-invite", path: "/people", then: button(/Connect a device/) },
+  { name: "add", path: `${T}/add`, progress: "none", prepare: (t) => { t.items = []; t.sources = []; } },
+  { name: "add-found", path: `${T}/add`, progress: "none", prepare: (t) => { t.items = []; t.sources = []; }, then: button(/Look for/) },
+  { name: "add-running", path: `${T}/add`, prepare: (t) => { t.jobs = [running("import", 121, 318)]; } },
+  { name: "add-done", path: `${T}/add`, prepare: (t) => { t.jobs = [{ ...running("import", 1, 1), state: "done", result: { added: 104, duplicates: 12, problems: [{ file: "DSC_2210.NEF", problem: "This file couldn't be read from the card." }] } }]; } },
+  { name: "trip-empty", path: T, prepare: (t) => { t.items = []; t.sources = []; } },
+  { name: "trip-importing", path: T, prepare: (t) => { t.items = []; t.jobs = [running("import", 121, 318)]; } },
+  { name: "trip-new", path: T, progress: "none", full: true },
+  { name: "trip", path: T, prepare: (t) => { t.withParts().withPeople(); }, full: true },
+  { name: "trip-sorted", path: T, progress: "all", prepare: (t) => { t.withParts().withPeople(); }, full: true },
+  { name: "trip-finished", path: T, progress: "all", prepare: (t) => { t.withParts(); finished(t); } },
+  { name: "trip-loading", path: T, prepare: (t) => void (t.stuck = /media$/), wait: 900 },
+  { name: "trip-error", path: T, prepare: (t) => void (t.failing = /trips\/1/) },
+  { name: "sort-first", path: `${T}/sort`, progress: "none", first: true },
+  { name: "sort-wide", path: `${T}/sort?at=${idOf("d4-b03")}`, prepare: (t) => { t.withParts(); } },
+  { name: "sort-tall", path: `${T}/sort`, prepare: (t) => { t.withParts(); for (const m of t.items) if (m.id < idOf("d4-b07")) m.votes[1] ??= "album"; } },
+  { name: "sort-similar", path: `${T}/sort`, prepare: (t) => { t.withParts(); for (const m of t.items) if (m.id < idOf("d2-c03")) m.votes[1] ??= "album"; else if (m.id === idOf("d2-c03")) { m.votes = { 2: "album" }; m.soft = true; } } },
+  { name: "sort-swipe", path: `${T}/sort`, prepare: (t) => { t.withParts(); }, then: async (p) => { const b = (await p.getByTestId("card").first().boundingBox())!; const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + 90, y - 6, { steps: 8 }); } },
+  { name: "sort-filters", path: `${T}/sort`, prepare: (t) => { t.withParts().withPeople(); }, then: button("Filters") },
+  { name: "sort-end", path: `${T}/sort`, progress: "all", prepare: (t) => { t.groups[43] = false; } },
+  { name: "sort-end-filter", path: `${T}/sort?part=1&choice=todo`, progress: "all", prepare: (t) => { t.withParts(); } },
+  { name: "sort-loading", path: `${T}/sort`, prepare: (t) => void (t.stuck = /media$/), wait: 900 },
+  { name: "sort-error", path: `${T}/sort`, prepare: (t) => void (t.failing = /media$/) },
+  { name: "grid", path: `${T}/grid`, prepare: (t) => { t.withParts(); } },
+  { name: "grid-select", path: `${T}/grid`, prepare: (t) => { t.withParts(); }, then: async (p) => { await button("Select")(p); for (const i of [1, 4, 5]) await p.locator("li[data-id] button").nth(i).click(); } },
+  { name: "grid-open", path: `${T}/grid?photo=${idOf("d4-b03")}`, prepare: (t) => { t.withParts(); } },
+  { name: "grid-filters", path: `${T}/grid`, prepare: (t) => { t.withParts().withPeople(); }, then: button("Filters") },
+  { name: "grid-filtered", path: `${T}/grid?part=4&choice=share`, progress: "all", prepare: (t) => { t.withParts(); } },
+  { name: "grid-nothing", path: `${T}/grid?part=4&choice=maybe&day=2026-09-05`, prepare: (t) => { t.withParts(); } },
+  { name: "similar", path: `${T}/duplicates` },
+  { name: "similar-loupe", path: `${T}/duplicates`, loupe: true },
+  { name: "similar-result", path: `${T}/duplicates`, on: ["phone"], then: async (p) => { for (let i = 0; i < 6; i++) { const b = p.getByRole("button", { name: /^Keep (DSC|IMG)/ }).first(); if (!(await p.getByTestId("pair").count())) break; await b.click(); await p.waitForTimeout(350); } } },
+  { name: "similar-done", path: `${T}/duplicates`, progress: "all" },
+  { name: "similar-none", path: `${T}/duplicates`, prepare: (t) => { for (const m of t.items) m.group = null; t.groups = {}; } },
+  { name: "compare", path: `${T}/compare` },
+  { name: "compare-none", path: `${T}/compare`, prepare: (t) => { for (const m of t.items) if (m.votes[1] === "maybe") m.votes[1] = "album"; } },
+  { name: "who-off", path: `${T}/who` },
+  { name: "who-running", path: `${T}/who`, prepare: (t) => { t.finding = { state: "running", done: 120, total: 318, error: "" }; } },
+  { name: "who", path: `${T}/who`, prepare: (t) => { t.withPeople(); } },
+  { name: "who-suggested", path: `${T}/who`, prepare: (t) => { t.withPeople(false); } },
+  { name: "who-person", path: `${T}/who`, prepare: (t) => { t.withPeople(); }, then: (p) => p.getByRole("button", { name: /Alba/ }).click() },
+  { name: "parts-off", path: `${T}/parts` },
+  { name: "parts", path: `${T}/parts`, full: true, prepare: (t) => { t.withParts(); t.parts[3].name = ""; t.parts[4].name = ""; } },
+  { name: "parts-edit", path: `${T}/parts`, prepare: (t) => { t.withParts(); }, then: button(/Crater lake/) },
+  { name: "finish-early", path: `${T}/finish`, full: true, prepare: (t) => { t.withParts(); } },
+  { name: "finish-ready", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { t.withParts(); for (const m of t.items) if (m.votes[1] === "maybe") m.votes[1] = "reject"; } },
+  { name: "finish-running", path: `${T}/finish`, progress: "all", prepare: (t) => { t.jobs = [running("finish", 64, 341)]; } },
+  { name: "finish-google-setup", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { t.withParts(); finished(t); } },
+  { name: "finish-google-signin", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { finished(t); t.google.configured = true; } },
+  { name: "finish-google-upload", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { t.withParts(); finished(t); t.google = { configured: true, connected: true, account: "sam@example.com" }; } },
+  { name: "finish-google-running", path: `${T}/finish`, progress: "all", prepare: (t) => { finished(t); t.jobs.unshift({ ...running("upload", 58, 172), id: 91 }); t.google = { configured: true, connected: true, account: "sam@example.com" }; } },
+  { name: "finish-done", path: `${T}/finish`, progress: "all", full: true, prepare: (t) => { t.withParts(); finished(t); t.google = { configured: true, connected: true, account: "sam@example.com" }; Object.assign(t.trip, { album_verified: true, album_url: "https://photos.google.com/x" }); Object.assign(t.space, { album_verified: true, album_files: 172 }); t.jobs.unshift({ ...running("upload", 1, 1), id: 91, state: "done", result: { count: 172, uploaded: 172, already: 0, removed: 0, problems: [] } }); } },
+  { name: "finish-voter", path: `${T}/finish`, prepare: (t) => { t.me = { id: 2, name: "Alex", role: "voter" }; } },
+];
+
+/** What a finger or an eye would struggle with: small targets, and how far down the page the main action is. */
+const measure = (page: Page) =>
+  page.evaluate(() => {
+    const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const targets = [...document.querySelectorAll<HTMLElement>("button, a[href], input, select, summary, [role=slider]")].filter(seen).map((e) => {
+      const { x, y, width: w, height: h } = (e.closest("label") ?? e).getBoundingClientRect();
+      return { what: (e.getAttribute("aria-label") ?? e.textContent ?? "").trim().slice(0, 40), x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+    });
+    const primary = [...document.querySelectorAll<HTMLElement>(".button.primary")].filter(seen).map((e) => ({ what: e.textContent, y: Math.round(e.getBoundingClientRect().y + scrollY) }));
+    const sizes: Record<string, number> = {};
+    for (const e of document.querySelectorAll<HTMLElement>("body *")) if (seen(e) && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim())) { const s = getComputedStyle(e); const k = `${s.fontSize}/${s.fontWeight}`; sizes[k] = (sizes[k] ?? 0) + 1; }
+    return { height: document.documentElement.scrollHeight, small: targets.filter((t) => t.w > 0 && (t.w < 44 || t.h < 44)), count: targets.length, primary, sizes };
+  });
+
+const browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=metal"] });
+const found: Record<string, unknown> = {};
+for (const [device, options] of Object.entries(SIZES)) {
+  for (const s of STATES) {
+    if ((only && !only.test(`${s.name}.${device}`)) || (s.on && !s.on.includes(device as "phone"))) continue;
+    const context = await browser.newContext({ ...options, baseURL: "http://localhost:3205", reducedMotion: "reduce" });
+    const page = await context.newPage();
+    const trip = new Trip(s.progress);
+    s.prepare?.(trip);
+    if (!s.first) await page.addInitScript(() => localStorage.setItem("trip-sorter:learned", "1"));
+    if (!s.loupe) await page.addInitScript(() => localStorage.setItem("trip-sorter:similar", "pairs"));
+    await trip.connect(page);
+    try {
+      await page.goto(s.path, { waitUntil: s.wait ? "domcontentloaded" : "load" });
+      await page.waitForFunction(() => !document.querySelector(".loading") , undefined, { timeout: s.wait ? s.wait : 15000 }).catch(() => {});
+      if (s.then) await s.then(page, trip);
+      await page.waitForTimeout(s.wait ?? 450);
+      await page.screenshot({ path: `${out}/${s.name}.${device}.png` });
+      if (s.full) {
+        // The whole page in one, with what floats left where it would be on the first screen.
+        const height = await page.evaluate(() => document.documentElement.scrollHeight);
+        await page.evaluate((h) => document.querySelectorAll<HTMLElement>("*").forEach((e) => { const s = getComputedStyle(e); if (/dvh/.test(e.className) || e.matches("a[aria-label='See all photos']")) e.style.height = `${h}px`; void s; }), Math.round(options.viewport.height * (device === "phone" ? 0.46 : 0.56)));
+        await page.setViewportSize({ width: options.viewport.width, height });
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: `${out}/${s.name}.${device}.full.png` });
+        await page.setViewportSize(options.viewport);
+      }
+      found[`${s.name}.${device}`] = await measure(page);
+    } catch (e) {
+      console.log(`${s.name}.${device}: ${String(e).split("\n")[0]}`);
+      await page.screenshot({ path: `${out}/${s.name}.${device}.png` }).catch(() => {});
+    }
+    await context.close();
+  }
+}
+await browser.close();
+writeFileSync(`${out}/measured${only ? "-some" : ""}.json`, JSON.stringify(found, null, 1));
+console.log(`${Object.keys(found).length} pictures`);
