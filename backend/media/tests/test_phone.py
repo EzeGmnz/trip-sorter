@@ -11,6 +11,7 @@ from unittest import mock
 
 from django.conf import settings
 from django.core.management import call_command
+from django.db import OperationalError
 
 from media import files, finish, sources, space, stop, titles
 from media.management.commands import worker
@@ -241,6 +242,18 @@ class PhoneTest(SorterTest):
         self.give(from_iphone(self.root / "b.jpeg", 2))
         self.work()
         self.assertEqual(Media.objects.count(), 2)
+
+    def test_a_disk_too_full_to_put_an_import_in_line(self):
+        """Once there's space, that isn't something it tried already. The second goes in the import that's there."""
+        phone = sources.get("phone")
+        for n, there in ((1, "create"), (2, "filter")):
+            self.give(from_iphone(self.root / f"{n}.jpeg", n))
+            with mock.patch.object(Job.objects, there, side_effect=OperationalError("disk I/O error")), self.assertRaises(OperationalError):
+                # It asks for the last import in the same way, so only the import itself can't be noted.
+                with mock.patch.object(phone, "last", return_value=self.trip.jobs.filter(kind="import").last()):
+                    phone.queue()
+            self.work()
+            self.assertEqual(Media.objects.count(), n)
 
     def test_an_import_that_was_interrupted_goes_on_by_itself(self):
         self.give(from_iphone(self.root / "a.jpeg"))

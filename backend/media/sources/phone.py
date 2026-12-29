@@ -148,12 +148,14 @@ class Phone(Kind):
             now = {(w.key, w.part.stat().st_mtime_ns) for w in ready}
             if last and last.state in (Job.FAILED, Job.DONE) and now <= self.tried.get(source.id, set()):
                 continue
-            self.tried[source.id] = now
             # One transfer is one import, however many times the worker goes back to it.
             if last and last.state == Job.DONE and not source.trip.jobs.filter(id__gt=last.id).exclude(kind__in=["analyze", *Job.QUIET, Job.PARTS]).exists():
                 Job.objects.filter(id=last.id).update(state=Job.QUEUED)
-                return last
-            return Job.objects.create(trip=source.trip, kind="import", params={"source": source.id})
+            else:
+                last = Job.objects.create(trip=source.trip, kind="import", params={"source": source.id})
+            # Only now, because on a full disk it can't even be put in line, and then nothing was tried.
+            self.tried[source.id] = now
+            return last
 
     @contextmanager
     def items(self, source):
