@@ -132,7 +132,7 @@ export function FreeMac({ trip, archive: a, onCamera, reload }: { trip: Trip; ar
 /** Originals in the owner's own folders, by folder, because they may not expect those to go. */
 const Originals = ({ places }: { places: Places }) => (
   <>
-    <p>These are originals in folders this trip is linked to, not copies:</p>
+    <p>That includes originals in folders this trip is linked to, not only copies:</p>
     <ul className="stack small">
       {places.map((p) => (
         <li key={p.folder}>
