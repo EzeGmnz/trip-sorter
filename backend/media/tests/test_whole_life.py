@@ -223,10 +223,14 @@ class Life:
         """Wait until no task is left. Returns the ones that never ended."""
         until = time.monotonic() + seconds
         while time.monotonic() < until and "worker" not in self.died():
-            left = self.rows("select id, kind, state from media_job where state in ('queued', 'running', 'stopping')")
-            if not left and not self.waiting():
-                return []
+            with contextlib.suppress(sqlite3.OperationalError):
+                left = self.rows("select id, kind, state from media_job where state in ('queued', 'running', 'stopping')")
+                if not left and not self.waiting():
+                    return []
             time.sleep(.05)
+        if (self.mac / "filler").exists():
+            # It can't even be read then.
+            return []
         return self.rows("select id, kind, state from media_job where state in ('queued', 'running', 'stopping')") or ([{"kind": "from the phone"}] if self.waiting() else [])
 
     def waiting(self):
@@ -774,6 +778,11 @@ class Life:
             name, sha = f"{m['filename']} of trip {m['trip_id']}", here.get(plain(m["path"]))
             if m["state"] in ("active", "rejected") and plain(m["path"]) not in self.touched and m["id"] not in self.bad and self.mac in Path(m["path"]).parents and sha != m["sha256"] and m["sha256"] not in self.hurt:
                 other = [p for p in there.get(m["sha256"], []) if self.mac in p.parents]
+                actions = [(a["kind"], json.loads(a["details"])) for a in self.rows("select kind, details from media_action where trip_id = ? and kind in ('trash', 'notice')", m["trip_id"])]
+                if any(k == "trash" and not d["done"] and m["path"] in d["files"] for k, d in actions) and any(p["file"] == m["filename"] and "went to the Trash" in p["problem"] for k, d in actions if k == "notice" for p in d["problems"]):
+                    # It closed before the Mac said where it went, and someone chose it since. The owner heard that it has to be put back.
+                    continue
+                other.append([d for k, d in actions if k == "trash" and m["path"] in d["files"]])
                 bad.append(f"UNKNOWN: the app says {name} is {m['state']} at {m['path']}, but {'something else is' if sha else 'nothing is'} there. It's at {other}")
             if m["state"] == "away" and m["sha256"] not in drive:
                 bad.append(f"AWAY: {name} should be on the drive")
@@ -813,8 +822,14 @@ class Life:
                 if f"/{folder}/" in c["path"] and c.get("title") is None:
                     p = Path(c["path"])
                     if not p.exists():
-                        bad.append(f"{p.name} is in the log and not in {folder}")
-                    elif sha_of(p.read_bytes()) == c["sha256"]:
+                        # An edited one can have moved to another section.
+                        if not any(plain(q.name) == plain(p.name) for q in self.ours(folder)):
+                            bad.append(f"{p.name} is in the log and not in {folder}")
+                        continue
+                    if sha_of(p.read_bytes()) in self.edits:
+                        # The owner's now, so it stays whatever they choose.
+                        continue
+                    if sha_of(p.read_bytes()) == c["sha256"]:
                         try:
                             if p.suffix.lower() in (".jpg", ".jpeg"):
                                 with Picture.open(p) as im:
@@ -1031,7 +1046,7 @@ class WholeLifeTest(TestCase):
             if dice.random() < .5:
                 for before in FIRST.get(act, ()):
                     self.step(before, trip, "")
-            if dice.random() < .12:
+            if dice.random() < (.4 if act == "free" else .12):
                 life.damage()
             self.step(act, trip, fault)
         life.say("-- calm")
@@ -1052,6 +1067,72 @@ class WholeLifeTest(TestCase):
         life.back_on()
         self.assertEqual({(who, i): {c} for who, i, c in ((r["name"], r["media_id"], r["choice"]) for r in life.rows(
             "select p.name, v.media_id, v.choice from media_vote v join media_person p on p.id = v.person_id"))}, life.votes)
+
+    def uploaded(self):
+        """A trip with everything from the card and the owner's folder in Album and in Google, and one edited file."""
+        life = self.life
+        life.start()
+        life.ask("POST", "/api/trips", {"name": "Lisbon"})
+        for folder in (life.card.at / "DCIM/100", life.pictures):
+            folder.mkdir(parents=True, exist_ok=True)
+            made = life.new_shots(folder, 4)
+            while not any(p.suffix == ".NEF" for p in made):
+                made |= life.new_shots(folder, 1)
+            if folder != life.pictures:
+                life.on_card |= {plain(p): sha for p, sha in made.items()}
+        for which in life.sources(1)[:2]:
+            life.bring_in(1, which)
+        for m in life.shown(1):
+            life.vote(m["id"], "album", "Owner")
+        self.assertEqual(life.finish(1)["state"], "done")
+        self.assertEqual(life.upload(1)["state"], "done")
+        self.check()
+
+    def test_a_card_is_only_freed_of_what_is_still_good_here(self):
+        """Right after the upload one copy here goes bad, just as large and with the same date, and one is gone."""
+        life = self.life
+        self.uploaded()
+        # A RAW, because Album has an exact copy of a JPEG.
+        bad, gone, *rest = [Path(m["path"]) for m in life.rows("select path from media_media where managed = 1 and still_id is null order by path like '%.NEF' desc, id")]
+        written(bad, bad.read_bytes()[:-60] + bytes(60), bad.stat().st_mtime)
+        gone.unlink()
+        life.touched |= {plain(bad), plain(gone)}
+        life.free(1)
+        self.check()
+        self.assertGreater(life.did["freed"], 0)
+
+    def test_what_goes_wrong_is_noticed(self):
+        """Each of these done by hand, as if the app had, because a check that can't fail says nothing."""
+        life = self.life
+        self.uploaded()
+        # A RAW, because Album has an exact copy of a JPEG.
+        m = life.rows("select * from media_media where managed = 1 and path like '%.NEF'")[0]
+        here = Path(m["path"])
+        there, album = Path(m["origin"]), next(p for p in life.ours("Album") if p.suffix == ".jpg")
+        data, made = here.read_bytes(), album.read_bytes()
+
+        def says(word, about):
+            found = life.problems()
+            self.assertTrue([b for b in found if b.startswith(word) and plain(about) in plain(b)], (word, found))
+        here.unlink()
+        says("UNKNOWN", here.name)
+        # exFAT only removes a name with an accent in the form it was written in, but gives another any name.
+        there.rename(there.with_name("other")).unlink()
+        says("LOST", there.name)
+        life.on_card[plain(there)] = m["sha256"]
+        says("FREED", there.name)
+        for p in (here, there):
+            written(p, data)
+        self.check()
+        life.edits[sha_of(b"edited")] = "Album/mine.jpg"
+        says("LOST", "mine.jpg")
+        written(album.with_name("mine.jpg"), b"edited")
+        written(album, made[:-100])
+        says("BROKEN", album.name)
+        written(album, made)
+        self.check()
+        life.said["Owner", m["id"]] = [{"choice": "share", "from": 0, "until": 0, "ok": True}]
+        says("VOTE", "Owner")
 
     def calm(self):
         """In the end everything can be brought back, finished and undone, for both trips."""
