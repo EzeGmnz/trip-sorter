@@ -8,6 +8,7 @@ import { ContactStrip } from "@/components/ContactStrip";
 import { Confirm } from "@/components/Dialog";
 import { GooglePhotos } from "@/components/GooglePhotos";
 import { JobProgress } from "@/components/JobProgress";
+import { LinkedRejects } from "@/components/LinkedRejects";
 import { Kept } from "@/components/Kept";
 import { Page } from "@/components/Page";
 import { reviewLink } from "@/components/ReviewLists";
@@ -112,6 +113,16 @@ export default function FinishPage() {
       setTrashing(false);
       await Promise.all([reloadMedia(), store.load()]);
     });
+
+  const trashLinked = async (linked: number[]) => {
+    let done = false;
+    await run(async () => {
+      setTrashed(await api(`trips/${id}/trash`, { confirm: true, linked }));
+      done = true;
+      await Promise.all([reloadMedia(), store.load()]);
+    });
+    return done;
+  };
 
   return (
     <Page title="Finish" back={back} nav={{ trip: id, on: "Finish" }} wide="full" color={trip.color}>
@@ -254,6 +265,7 @@ export default function FinishPage() {
                     Move rejects to Trash
                   </Button>
                 )}
+                <LinkedRejects rejects={space.data.linked_rejects} disabled={busy || !!active} onTrash={trashLinked} />
               </>
             )}
           </section>

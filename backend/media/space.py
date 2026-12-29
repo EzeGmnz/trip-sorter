@@ -10,7 +10,7 @@ from django.core import signing
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 
-from . import choices, files, finish, google, helper, pairs
+from . import choices, files, finish, google, helper, linked, pairs
 from .auth import UserError
 from .inuse import InUse
 from .models import Action, Media, Source, Trip, Vote
@@ -41,6 +41,39 @@ def rejects(trip):
     return trip.media.filter(Q(id__in=no) | Q(still__in=no), state=Media.REJECTED, managed=True)
 
 
+def linked_rejects(trip):
+    """The same for photos that are read where they are. Nothing moved when the trip was finished, so they have to have been there then, and not been kept."""
+    made, no = finish.made_from(trip) or {}, choices.confirmed_rejects(trip)
+    there = [int(i) for i, was in made.items() if was[0] == ""]
+    return trip.media.filter(Q(id__in=no, still=None) | Q(still__in=no), managed=False, state=Media.ACTIVE, id__in=there)
+
+
+def units(rows):
+    """Photos with the clip that belongs to each, so both go or both stay. [(photo or lone clip, [all of it])]"""
+    found = {m.id: m for m in rows}
+    return [(m, [m, *(c for c in found.values() if c.still_id == m.id)]) for m in found.values() if m.still_id not in found]
+
+
+def linked_files(all_of_it):
+    """{path: what has to be in it}, with nothing when the app never read it."""
+    return {p: m.sha256 if p == m.path else m.beside.get(Path(p).suffix.lower(), {}).get("sha", "") for m in all_of_it for p in (m.path, *m.companions)}
+
+
+def linked_places(trip):
+    """Rejected originals that could go to the Trash from where they are, by folder, for the owner to read. And how many have to stay, by why."""
+    users, others, places, stay = InUse(), linked.folders_of_others(trip), {}, {}
+    for m, all_of_it in units(linked_rejects(trip)):
+        why = next((w for p in linked_files(all_of_it) if (w := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others))), "")
+        if why:
+            stay[why] = stay.get(why, 0) + 1
+            continue
+        folder = str(Path(m.path).parent)
+        at = places.setdefault(folder, {"folder": folder, "synced": linked.synced(folder), "ids": [], "size": 0})
+        at["ids"].append(m.id)
+        at["size"] += sum(os.path.getsize(p) for p in linked_files(all_of_it))
+    return {"places": list(places.values()), "stay": [{"why": w, "count": n} for w, n in stay.items()]}
+
+
 def unconfirmed(trip):
     """Photos in Rejects that can't go to the Trash until the owner looks at them and says no too."""
     against = [i for i, c in choices.decided(trip).items() if c == Vote.REJECT]
@@ -61,6 +94,7 @@ def usage(trip):
         "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0, "rejected_unconfirmed": unconfirmed(trip).count(),
         "removable": removable(trip).exclude(state=Media.TRASHED).filter(source_deleted_at=None).count(), "leftovers": leftovers(trip).count(), "locked": lock(trip) if trip.finished_at else "", "later": removable(trip).filter(source_deleted_at=None).exclude(state=Media.TRASHED).exclude(id__in=freeable(trip).values("id")).count(),
         "only_there": only_there(trip).count(), "rejects_there": rejects(trip).filter(id__in=removable(trip).values("id"), still=None).count(), "album_verified": bool(trip.album_verified_at),
+        "linked_rejects": linked_places(trip),
     }
 
 
@@ -89,6 +123,42 @@ def trash_rejects(trip):
     return {"trashed": gone, "problems": problems}
 
 
+def trash_linked(trip, ids):
+    """Move rejected originals to the Trash from where they are: those the owner was shown and said yes to, if everything about them still holds."""
+    finish.on_its_own(trip)
+    problems, gone, users = recover(trip), 0, InUse()
+    helper.build()
+    linked.in_package.cache_clear()
+    for m, all_of_it in units(linked_rejects(trip).filter(Q(id__in=ids) | Q(still__in=ids)).order_by("id")):
+        try:
+            why = trash_unit(trip, m, all_of_it, users)
+        except UserError as e:
+            if not gone:
+                raise
+            problems.append({"file": m.filename, "problem": str(e)})
+            break
+        gone += not why
+        problems += [{"file": m.filename, "problem": why}] if why else []
+    return {"trashed": gone, "problems": problems}
+
+
+def trash_unit(trip, m, all_of_it, users):
+    """A linked photo with everything that belongs to it. If one of its files can't go, all stay. Returns why, or an empty string."""
+    files_, before, others = linked_files(all_of_it), {}, linked.folders_of_others(trip)
+    for p, sha in files_.items():
+        if why := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others):
+            return f"{Path(p).name} {why}, so it stays"
+        if not sha:
+            return f"The app never noted what's in {Path(p).name}, so all of it stays. Import the folder again, then try once more"
+        before[p] = look_of(os.lstat(p))
+        if files.hash_file(p) != sha:
+            return f"{Path(p).name} was changed since the app read it, so all of it stays. To let it go anyway, import the folder again first"
+
+    def unchanged():
+        return all(not linked.refusal(p, trip, users, {x.id for x in all_of_it}, others) and look_of(os.lstat(p)) == before[p] for p in files_)
+    return to_trash(trip, all_of_it, list(files_), unchanged)
+
+
 def companion_sums(trip):
     """What was in the files next to each photo when they moved to Rejects. A finish from before this was noted says nothing."""
     last = finish.finishes(trip).filter(undone_at=None).first()
@@ -110,12 +180,19 @@ def trash_one(trip, m, sums, users):
         before[p] = look_of(os.lstat(p))
         if files.hash_file(p) != sums.get(p, m.sha256):
             return f"{Path(p).name} is another file now, so it stays in Rejects"
+
+    def unchanged():
+        return all(files.own(p) and look_of(os.lstat(p)) == before[p] for p in paths)
+    return to_trash(trip, [m], paths, unchanged)
+
+
+def to_trash(trip, all_of_it, paths, unchanged):
     # Written down before anything moves. `recover` finishes it if the app closes in between.
-    action = Action.objects.create(trip=trip, kind="trash", details={"media": m.id, "files": paths, "done": False})
+    action = Action.objects.create(trip=trip, kind="trash", details={"media": [m.id for m in all_of_it], "files": paths, "done": False})
     try:
         # Every vote and every change in how the trip is reviewed waits for this, or comes first and is seen here.
         with transaction.atomic():
-            why, moved = move_to_trash(trip, m, paths, before)
+            why, moved = move_to_trash(trip, all_of_it, paths, unchanged)
             action.details.update(done=True, to=moved)
             action.save()
     except UserError:
@@ -126,13 +203,13 @@ def trash_one(trip, m, sums, users):
 
 def still_no(trip, m):
     trip.refresh_from_db(fields=["mode"])
-    return rejects(trip).filter(id=m.id, path=m.path).exists()
+    return (rejects(trip) if m.managed else linked_rejects(trip)).filter(id=m.id, path=m.path).exists()
 
 
-def move_to_trash(trip, m, paths, before):
-    if not still_no(trip, m):
+def move_to_trash(trip, all_of_it, paths, unchanged):
+    if not all(still_no(trip, m) for m in all_of_it):
         return "It was chosen again meanwhile, so it stays", {}
-    if any(not files.own(p) or look_of(os.lstat(p)) != before[p] for p in paths):
+    if not unchanged():
         return "It changed just now, so it stays", {}
     moved, why = {}, ""
     for out in helper.stream("trash", lines=paths):
@@ -140,13 +217,16 @@ def move_to_trash(trip, m, paths, before):
             why = why or out["error"]
         else:
             moved[out["trashed"]] = out.get("to", "")
-    if m.path not in moved:
-        return why or "It couldn't be moved to the Trash", moved
-    if not still_no(trip, m):
+    if all_of_it[0].path not in moved or not all_of_it[0].managed and why:
+        # What went before it comes back, so everything that belongs together stays together.
         put_back(moved)
-        return "It was chosen again meanwhile. If it isn't in Rejects, put it back from the Trash", moved
-    Media.objects.filter(id=m.id).update(state=Media.TRASHED)
-    choices.touch(trip.id, [m.id])
+        return why or "It couldn't be moved to the Trash", moved
+    if not all(still_no(trip, m) for m in all_of_it):
+        put_back(moved)
+        return "It was chosen again meanwhile. If it isn't where it was, put it back from the Trash", moved
+    ids = [m.id for m in all_of_it if m.path in moved]
+    Media.objects.filter(id__in=ids).update(state=Media.TRASHED)
+    choices.touch(trip.id, ids)
     return why, moved
 
 
@@ -164,15 +244,25 @@ def recover(trip):
     problems = []
     for action in trip.actions.filter(kind="trash", details__done=False).order_by("id"):
         with transaction.atomic():
-            m = trip.media.filter(id=action.details["media"]).first()
-            if m and m.state == Media.REJECTED and m.path in action.details["files"] and not os.path.lexists(m.path):
+            # Only one photo in what was noted before linked ones could go too.
+            ids, unsettled = action.details["media"], False
+            whose = list(trip.media.filter(id__in=ids if isinstance(ids, list) else [ids]).exclude(state=Media.TRASHED))
+            gone_with_it = {c for m in whose if os.path.lexists(m.path) for c in m.companions if c in action.details["files"] and not os.path.lexists(c)}
+            for m in whose:
+                if m.state != (Media.REJECTED if m.managed else Media.ACTIVE) or m.path not in action.details["files"] or os.path.lexists(m.path):
+                    continue
                 if still_no(trip, m):
                     Media.objects.filter(id=m.id).update(state=Media.TRASHED)
                     choices.touch(trip.id, [m.id])
+                    problems += [{"file": Path(c).name, "problem": "Its photo went to the Trash just before the app closed, and this file is still where it was"}
+                                 for c in m.companions if not m.managed and os.path.lexists(c)]
                 else:
-                    problems.append({"file": m.filename, "problem": "It went to the Trash just before the app closed, and was chosen since. Put it back from there into Rejects"})
-                    continue
-            action.details["done"] = True
+                    place = "Rejects" if m.managed else Path(m.path).parent.name
+                    problems.append({"file": m.filename, "problem": f"It went to the Trash just before the app closed, and was chosen since. Put it back from there into {place}"})
+                    unsettled = True
+            # Some of what belongs to a photo that stayed.
+            problems += [{"file": Path(p).name, "problem": "It went to the Trash just before the app closed, but its photo is still here. Put it back from there"} for p in sorted(gone_with_it)]
+            action.details["done"] = not unsettled
             action.save()
     return problems
 

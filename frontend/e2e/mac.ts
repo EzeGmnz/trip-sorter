@@ -45,6 +45,7 @@ export class Mac {
     later: 0,
     only_there: 0,
     rejects_there: 0,
+    linked_rejects: { places: [], stay: [] },
     album_verified: false,
   };
   google: Google = { configured: false, connected: false, account: "" };
@@ -495,6 +496,10 @@ export class Mac {
       return { kept_edited: ["/Trips/Test trip/Album/P1.jpg"] };
     }
     if (action === "trash") {
+      if (body.linked) {
+        this.space = { ...this.space, linked_rejects: { places: [], stay: [] } };
+        return { trashed: (body.linked as number[]).length, problems: [] };
+      }
       this.space = { ...this.space, rejects: 0, rejected_count: 0 };
       return { trashed: 2, problems: [] };
     }

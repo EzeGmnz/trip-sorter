@@ -30,6 +30,14 @@ class HelperTest(SimpleTestCase):
                     helper.build()
                 self.assertEqual((run.call_count, old.read_text()), (1, "new"))
 
+    def test_what_looks_like_one_file_in_finder(self):
+        with tempfile.TemporaryDirectory() as d:
+            inside, plain = Path(d) / "Mine.photoslibrary/originals/A", Path(d) / "2026.05 Lisbon"
+            inside.mkdir(parents=True)
+            plain.mkdir()
+            said = {out["key"]: out["inside"] for out in helper.run("packages", lines=map(str, (inside, plain, Path(d) / "gone")))}
+        self.assertEqual(said, {str(inside): True, str(plain): False, str(Path(d) / "gone"): True})
+
     def test_a_conversation(self):
         """What `camera-free` needs: it's given a list first, and then waits for an answer to each thing it says."""
         with tempfile.TemporaryDirectory() as d:

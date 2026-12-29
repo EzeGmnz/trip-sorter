@@ -354,8 +354,11 @@ class Importer:
                 path = home
             except FileExistsError:
                 pass
+        if not m.managed:
+            # It was linked, and its original went to the Trash. This one is a copy of the app's.
+            m.managed, m.source, m.origin, m.companions, m.beside = True, self.source, item.origin, [], {}
         m.path, m.state = str(path), Media.ACTIVE
-        m.save(update_fields=["path", "state"])
+        m.save(update_fields=["path", "state", "managed", "source", "origin", "companions", "beside"])
         self.used.add(path, m.id, self.trip.id)
         choices.touch(self.trip.id, [m.id])
         self.restored += 1
@@ -373,6 +376,17 @@ class Importer:
         """What to remember of a companion, so exactly that file can be removed from where it came from."""
         return {Path(c).suffix.lower(): {"sha": sha, "size": size, "source": self.source.id, "origin": str(c)}}
 
+    def note_again(self, m, c, copy, size):
+        """Remember what's in a file next to a photo from before that was noted. A linked one is read again, because the owner may have edited it since."""
+        known = m.beside.get(c.suffix.lower())
+        if known and (m.managed or known["source"] != self.source.id) or m.managed != self.source.managed:
+            return
+        sha = files.hash_file(c)
+        if known and known["sha"] == sha or m.managed and files.hash_file(copy) != sha:
+            return
+        m.beside = {**m.beside, **self.noted(c, sha, size)}
+        m.save(update_fields=["beside"])
+
     def attach(self, m, companions):
         """Add the files next to a photo that came later than the photo itself. A different one with the same ending is left out, and said so."""
         for c in map(Path, companions):
@@ -381,6 +395,7 @@ class Importer:
             st = c.stat()
             near = [p for p in m.companions if Path(p).suffix.lower() == c.suffix.lower() and Path(p).is_file()]
             if any(like(p, st) or files.hash_file(p) == files.hash_file(c) for p in near):
+                self.note_again(m, c, near[0], st.st_size)
                 continue
             if near or m.managed != self.source.managed:
                 why = "the trip already has another version of it, and keeps that one" if near else f"the trip reads that photo where it is, in {m.source.label}" if not m.managed else "the trip has its own copy of that photo. Add this folder as copies to get this file too"
@@ -403,7 +418,9 @@ class Importer:
         found = [(c.suffix, c.stat()) for c in item.companions] or [(ending, SimpleNamespace(st_size=size, st_mtime=None)) for ending, size in item.beside]
         if not found:
             return False
-        near = self.trip.media.exclude(state=Media.TRASHED).filter(id=media).values_list("companions", flat=True).first()
+        near, known = self.trip.media.exclude(state=Media.TRASHED).filter(id=media).values_list("companions", "beside").first() or (None, {})
+        if near is not None and item.companions and (not self.source.managed or any(c.suffix.lower() not in known for c in item.companions)):
+            return True
         return near is not None and not all(any(Path(p).suffix.lower() == ending.lower() and like(p, st) for p in near) for ending, st in found)
 
     def told(self):
@@ -413,9 +430,13 @@ class Importer:
 
     def run(self, items):
         # The earliest first, because photos can be sorted while the rest are still coming in.
-        new, late = [], []
+        new, late, trashed = [], [], set(self.trip.media.filter(state=Media.TRASHED).values_list("id", flat=True))
         for i in items:
             known = self.here(i)
+            if known in trashed:
+                # It's there again, or still. The owner hears that it stays out.
+                self.rejected += 1
+                continue
             if known and i.path and self.beside(known, i):
                 late.append((known, i))
             # Files in a cloud come together, so the photo is fetched once more too.

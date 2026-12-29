@@ -9,6 +9,13 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 5. Finish to create `Album`, `Share/Feed` and `Share/Stories`.
 6. Upload the album to Google Photos, then free up the camera.
 
+What gets removed, and only after you confirm it:
+
+- **Copies of rejects** go to the Trash on your Mac.
+- **Rejected originals in a folder you linked** can go to the Trash too, if they're on your Mac's own disk. The app lists them apart from the copies. It never touches the ones you kept or haven't decided on.
+- **The camera or card** is emptied of everything your Mac has an identical copy of, picks and rejects alike, with the JPEG and sidecar of each RAW. That needs a confirmed album in
+  Google Photos and three confirmations. Do it before you move rejects to the Trash, because what's only in the Trash stays on the camera.
+
 Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
 your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that.
 

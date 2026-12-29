@@ -13,6 +13,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/video.py` - opens and converts videos with macOS, or with FFmpeg (`media/ffmpeg.py`, a program of its own) when that can't.
   - `media/pairs.py` - which files in a folder belong together.
   - `media/stop.py` - stops an import when its owner asks.
+  - `media/linked.py` - whether a rejected original may go to the Trash from the folder it's in, and which service syncs that folder.
   - `media/inuse.py` - which files belong to which photo, in every trip. Asked before any file is given, moved or removed.
   - `media/importer.py` - copies what a source offers, checks it and leaves out duplicates. Also reads folders, cards, USB cameras and Takeout.
   - `media/sources/` - where photos come from, behind one interface. `base.py` says what a source is, `cloud.py` signs in and resumes downloads,
@@ -49,12 +50,19 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 
 1. Never edit or overwrite an original. Copy to a temporary file, re-read it from disk, compare hashes, then rename.
    How much was read has to be what the source listed too, and the source must not have changed meanwhile.
-2. Linked sources (`managed=False`) are read in place. Never move, rename or delete their files.
+2. Linked sources (`managed=False`) are read in place. Never move, rename, edit or delete their files, with one exception that the owner asked for: a
+   rejected one can go to the Trash from where it is (rule 3). Finishing and undoing never touch them.
    That goes for every trip: a file that any other trip uses stays where it is, also when it gets there through a link.
 3. Only `space.py` removes a user's files. On the Mac it can only move rejected imports to the Trash, and only
    those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
    So it's one photo at a time, with the choice asked again inside the transaction that votes wait for, and only if each file is still the one the app put
    there. It's written down first, and `space.recover` settles what an interruption left.
+   A linked photo is often the only original, so for `space.trash_linked` all of this has to be true as well. Never widen it:
+   - It was there when the trip was finished and wasn't kept, it's rejected now, and the owner saw it in the list of originals and said yes to that list.
+   - It's a real file on the Mac's own startup disk (`system.on_own_disk`). Not another disk, a card, a disk image, a network, anything behind a link, a folder
+     of the app, or inside a package like a Photos library. What can't be told counts as no, and on Linux it's always no. `linked.refusal` asks all of it.
+   - No other photo uses it, and no other trip uses it or is linked to a folder it's in.
+   - Its JPEG, sidecar and Live Photo clip go along, and each has to have the contents the app read. If one doesn't, all of them stay.
 4. A camera or card file can be deleted only after all of these: Google confirms every file in the album, the Mac's
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.

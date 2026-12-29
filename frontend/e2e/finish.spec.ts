@@ -294,3 +294,30 @@ test("what an earlier version left next to deleted RAWs can still be looked for"
   await expect(page.getByText("An earlier version of the app deleted 2 RAWs from the card without their JPEGs or sidecars.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Check the camera or card" })).toBeEnabled();
 });
+
+test("rejected originals are listed on their own and only go after a yes of their own", async ({ page, mac }) => {
+  mac.trip.finished = true;
+  mac.space.linked_rejects = {
+    places: [
+      { folder: "/Users/sam/Pictures/Lisbon", synced: "", ids: [4, 5], size: 5e7 },
+      { folder: "/Users/sam/Dropbox/Lisbon", synced: "Dropbox", ids: [6], size: 2e7 },
+    ],
+    stay: [{ why: "isn't on this Mac's own disk", count: 2 }],
+  };
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("3 rejects are originals, not copies.")).toBeVisible();
+  await expect(page.getByText("2 rejected originals stay where they are, because each isn't on this Mac's own disk.")).toBeVisible();
+  await page.getByRole("button", { name: "Move originals to Trash" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading")).toHaveText("Move 3 originals to the Trash?");
+  await expect(dialog.getByText("These are the originals, not copies.")).toBeVisible();
+  await expect(dialog.getByText("This folder is in Dropbox, so it goes from there and your other devices too.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(mac.sent("trips/1/trash")).toEqual([]);
+  // One that's rejected while the question is open isn't part of the answer.
+  await page.getByRole("button", { name: "Move originals to Trash" }).click();
+  mac.space.linked_rejects.places[0].ids.push(7);
+  await dialog.getByRole("button", { name: "Move originals to Trash" }).click();
+  await expect(page.getByText("Moved 3 items to the Trash.")).toBeVisible();
+  expect(mac.sent("trips/1/trash")).toEqual([{ confirm: true, linked: [4, 5, 6] }]);
+});

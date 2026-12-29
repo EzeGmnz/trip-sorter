@@ -218,6 +218,8 @@ export type Space = {
   only_there: number;
   /** Rejects that would stay on the camera if they went to the Trash now. */
   rejects_there: number;
+  /** Rejected photos that are read where they are. `places` are folders on this Mac whose rejects may go to the Trash, with the service that syncs one, if any. */
+  linked_rejects: { places: { folder: string; synced: string; ids: number[]; size: number }[]; /** Those that can't, by why. */ stay: { why: string; count: number }[] };
   album_verified: boolean;
 };
 

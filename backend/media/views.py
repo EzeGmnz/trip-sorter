@@ -523,7 +523,12 @@ def space(request, trip_id):
 def trash(request, trip_id):
     if request.data.get("confirm") is not True:
         raise UserError("Not confirmed")
-    return alone(storage.trash_rejects, get_object_or_404(Trip, id=trip_id))
+    t = get_object_or_404(Trip, id=trip_id)
+    if "linked" in request.data:
+        # Originals that are read where they are. Only the ones that were on the page when the owner said yes.
+        ids = [int(i) for i in request.data["linked"]]
+        return alone(lambda trip: storage.trash_linked(trip, ids), t)
+    return alone(storage.trash_rejects, t)
 
 
 @api("POST", owner=True)
