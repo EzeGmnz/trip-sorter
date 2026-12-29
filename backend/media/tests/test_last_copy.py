@@ -267,5 +267,9 @@ class LastCopyTest(SorterTest):
         self.assertEqual(self.post(f"/api/trips/{self.trip.id}/undo").status_code, 200)
         said = self.client.get(f"/api/trips/{self.trip.id}").json()["notices"]
         self.assertEqual(len(said), 2)
-        self.assertEqual(self.post(f"/api/trips/{self.trip.id}/notices", {"seen": [said[0]["id"]]}).json(), {"notices": []})
-        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}").json()["notices"], [])
+        # One that comes while they read these is still to be read, and is only said once.
+        for _ in range(2):
+            tell.say(self.trip, [{"file": "later.jpg", "problem": "It stays"}])
+        later = {"id": self.trip.actions.latest("id").id, "file": "later.jpg", "problem": "It stays"}
+        self.assertEqual(self.post(f"/api/trips/{self.trip.id}/notices", {"seen": [said[0]["id"]]}).json(), {"notices": [later]})
+        self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}").json()["notices"], [later])

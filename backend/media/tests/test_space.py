@@ -991,7 +991,15 @@ class LockTest(SorterTest):
 
         def copy_lost():
             copy.rename(self.root / "copy.NEF")
-        for change in (replaced, rewritten, linked, copy_lost):
+
+        def copy_went_bad():
+            # Like on a disk that's failing: the size and the time still are what they were.
+            was = copy.stat()
+            with open(copy, "r+b") as f:
+                f.seek(-1, os.SEEK_END)
+                f.write(b"x")
+            os.utime(copy, ns=(was.st_atime_ns, was.st_mtime_ns))
+        for change in (replaced, rewritten, linked, copy_lost, copy_went_bad):
             def then(*args, change=change):
                 good = real(*args)
                 change()
@@ -1004,7 +1012,46 @@ class LockTest(SorterTest):
                 (self.root / "copy.NEF").rename(copy)
             a.unlink()
             a.write_bytes(data)
+            copy.write_bytes(data)
         self.assert_freed(3)
+
+    def test_nothing_goes_once_google_no_longer_has_a_confirmed_album(self):
+        self.finish_and_upload("album", "album", "album")
+        ids, real = space.check(self.trip, quiet)["ids"], space.on_card
+
+        def then(*args):
+            Trip.objects.filter(id=self.trip.id).update(album_verified_at=None)
+            return real(*args)
+        with mock.patch("media.space.on_card", then):
+            result = erase(self.trip, ids, quiet)
+        self.assertEqual((result["deleted"], result["problems"][-1]["problem"]), (0, "Confirm the Google Photos album first"))
+        self.assertTrue(all(p.exists() for p in self.originals))
+
+    def test_a_raw_on_a_camera_and_its_jpeg_on_a_card_go_whole_or_not_at_all(self):
+        raw, jpeg, note = self.pair()
+        self.bring_in()
+        m = Media.objects.get(filename=raw.name)
+        camera = Source.objects.create(trip=self.trip, kind=Source.CAMERA, location="usb", label="Nikon")
+        Media.objects.filter(id=m.id).update(source=camera)
+        raw.unlink()
+        self.finish_and_upload(*["album"] * 4)
+        data, real = jpeg.read_bytes(), space.on_card
+
+        def then(*args):
+            good = real(*args)
+            jpeg.write_bytes(data[:-1] + b"x")
+            return good
+        with FakeCamera([(m.origin, m.size, Path(m.path).read_bytes())]) as usb:
+            # Everything was the same, and then the JPEG changes before it's its turn.
+            with mock.patch("media.space.on_card", then):
+                result = erase(self.trip, [m.id], quiet)
+            self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]], len(usb.files)), (0, [raw.name], 1))
+            self.assertTrue(jpeg.exists() and note.exists())
+            jpeg.write_bytes(data)
+            self.assertEqual(erase(self.trip, [m.id], quiet), {"deleted": 3, "problems": []})
+            self.assertEqual(usb.files, [])
+        self.assertFalse(jpeg.exists() or note.exists())
+        self.assertIsNotNone(Media.objects.get(id=m.id).source_deleted_at)
 
     def test_what_changes_while_a_file_is_compared_for_the_last_time_stays(self):
         self.finish_and_upload("album", "album", "album")
