@@ -141,20 +141,16 @@ test("only the owner can finish", async ({ page, mac }) => {
   await expect(page.getByRole("link", { name: /Finish|Add photos/ })).toHaveCount(0);
 });
 
-test("the camera steps say plainly when rejects are only in the Trash", async ({ page, mac }) => {
-  mac.space.album_verified = true;
-  mac.trashed = 2;
+test("rejects in the Trash stay on the camera, and the page says so before and after", async ({ page, mac }) => {
+  Object.assign(mac.space, { album_verified: true, rejects_there: 2 });
+  mac.trip.finished = true;
   await page.goto("/trips/1/finish");
-  await page.getByRole("button", { name: "Check the camera or card" }).click();
-  await page.getByRole("button", { name: "Delete from camera or card" }).click();
-  const dialog = page.getByRole("dialog");
-  const warning = dialog.getByText("2 of these are rejects you moved to the Trash. After this they can only be recovered from there, and not at all once the Trash is emptied.");
-  await expect(warning).toBeVisible();
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await expect(dialog.getByText("Step 2 of 3")).toBeVisible();
-  await expect(warning).toBeVisible();
-  await expect(dialog.getByText("The other 1 original stays on this Mac.")).toBeVisible();
-  await expect(dialog.getByText("The originals stay on this Mac.")).toBeHidden();
+  await page.getByRole("button", { name: "Move rejects to Trash" }).click();
+  await expect(page.getByRole("dialog").getByText("2 of these are still on the camera or card and will stay there")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  Object.assign(mac.space, { rejects_there: 0, only_there: 2 });
+  await page.reload();
+  await expect(page.getByText("2 rejects went to the Trash, so this Mac may have no copy of them anymore. They stay on the camera.")).toBeVisible();
 });
 
 test("Google Photos: set up once, sign in, upload and confirm", async ({ page, mac }) => {

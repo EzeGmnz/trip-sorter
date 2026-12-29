@@ -7,14 +7,14 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core import signing
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 
 from . import choices, files, finish, google, helper
 from .auth import UserError
-from .models import Media, Source, Trip, Vote
+from .models import Action, Media, Source, Trip, Vote
 
 STEPS = 3
-AT_ONCE = 20
 
 
 def folder_size(path):
@@ -57,36 +57,115 @@ def usage(trip):
         "album": folder_size(photo / "Album")[0], "album_files": len(photos), "titles": len(title_pictures), "share": folder_size(photo / "Share")[0],
         "previews": sum(folder_size(settings.CACHE_DIR / str(i))[0] for i in trip.media.values_list("id", flat=True)),
         "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0, "rejected_unconfirmed": unconfirmed(trip).count(),
-        "removable": removable(trip).count(), "locked": lock(trip) if trip.finished_at else "", "later": removable(trip).exclude(id__in=freeable(trip).values("id")).count(), "album_verified": bool(trip.album_verified_at),
+        "removable": removable(trip).exclude(state=Media.TRASHED).count(), "locked": lock(trip) if trip.finished_at else "", "later": removable(trip).exclude(state=Media.TRASHED).exclude(id__in=freeable(trip).values("id")).count(),
+        "only_there": only_there(trip).count(), "rejects_there": rejects(trip).filter(id__in=removable(trip).values("id"), still=None).count(), "album_verified": bool(trip.album_verified_at),
     }
 
 
 def trash_rejects(trip):
-    """Move rejected imports to the Mac's Trash, where they can still be recovered."""
-    ids, gone, problems = list(rejects(trip).values_list("id", flat=True)), 0, []
-    # A few at a time, asking again just before, because someone may rescue one meanwhile.
-    for i in range(0, len(ids), AT_ONCE):
-        n, bad = trash_some(trip, [m for m in rejects(trip).filter(id__in=ids[i:i + AT_ONCE]) if Path(m.path).parent.name == "Rejects"])
-        gone, problems = gone + n, problems + bad
+    """Move rejected imports to the Mac's Trash, where they can still be recovered. One photo at a time, so a choice made meanwhile always counts."""
+    problems = recover(trip)
+    gone, sums = 0, companion_sums(trip)
+    # Compiling it takes a while, and nobody can vote while a photo moves.
+    helper.build()
+    for m in rejects(trip).order_by("id"):
+        if Path(m.path).parent.name != "Rejects":
+            # One that didn't move to Rejects is still used by another photo.
+            continue
+        try:
+            why = trash_one(trip, m, sums)
+        except UserError as e:
+            # It would fail for the others too.
+            if not gone:
+                raise
+            problems.append({"file": m.filename, "problem": str(e)})
+            break
+        gone += not why and not m.still_id
+        problems += [{"file": m.filename, "problem": why}] if why else []
     return {"trashed": gone, "problems": problems}
 
 
-def trash_some(trip, items):
-    gone, problems = 0, []
-    # One that didn't move to Rejects is still used by another photo.
-    owners = {p: m for m in items for p in [m.path, *m.companions] if Path(p).parent.name == "Rejects"}
-    if not owners:
-        return gone, problems
-    for out in helper.stream("trash", lines=owners):
+def companion_sums(trip):
+    """What was in the files next to each photo when they moved to Rejects. A finish from before this was noted says nothing."""
+    last = finish.finishes(trip).filter(undone_at=None).first()
+    return {p: sha for e in (last.details["moves"] if last else []) for p, sha in e.get("sums", {}).items()}
+
+
+def trash_one(trip, m, sums):
+    """Move one photo and the files next to it to the Trash. Returns why not, or an empty string."""
+    paths = [p for p in [m.path, *m.companions] if Path(p).parent.name == "Rejects" and (p == m.path or os.path.lexists(p))]
+    # Reading them takes a while, so that's done before anybody has to wait.
+    before = {}
+    for p in paths:
+        if not files.own(p):
+            return f"{Path(p).name} isn't in Rejects anymore, so nothing was moved"
+        if p != m.path and p not in sums:
+            return f"The app doesn't know if {Path(p).name} is still the file it put there. Finish again, then try once more"
+        before[p] = look_of(os.lstat(p))
+        if files.hash_file(p) != sums.get(p, m.sha256):
+            return f"{Path(p).name} is another file now, so it stays in Rejects"
+    # Written down before anything moves. `recover` finishes it if the app closes in between.
+    action = Action.objects.create(trip=trip, kind="trash", details={"media": m.id, "files": paths, "done": False})
+    try:
+        # Every vote and every change in how the trip is reviewed waits for this, or comes first and is seen here.
+        with transaction.atomic():
+            why, moved = move_to_trash(trip, m, paths, before)
+            action.details.update(done=True, to=moved)
+            action.save()
+    except UserError:
+        recover(trip)
+        raise
+    return why
+
+
+def still_no(trip, m):
+    trip.refresh_from_db(fields=["mode"])
+    return rejects(trip).filter(id=m.id, path=m.path).exists()
+
+
+def move_to_trash(trip, m, paths, before):
+    if not still_no(trip, m):
+        return "It was chosen again meanwhile, so it stays", {}
+    if any(not files.own(p) or look_of(os.lstat(p)) != before[p] for p in paths):
+        return "It changed just now, so it stays", {}
+    moved, why = {}, ""
+    for out in helper.stream("trash", lines=paths):
         if "error" in out:
-            problems.append({"file": Path(out["key"]).name, "problem": out["error"]})
-        elif out["trashed"] == owners[out["trashed"]].path:
-            m = owners[out["trashed"]]
-            m.state = Media.TRASHED
-            m.save(update_fields=["state"])
-            gone += not m.still_id
-    choices.touch(trip.id, [m.id for m in items])
-    return gone, problems
+            why = why or out["error"]
+        else:
+            moved[out["trashed"]] = out.get("to", "")
+    if m.path not in moved:
+        return why or "It couldn't be moved to the Trash", moved
+    if not still_no(trip, m):
+        put_back(moved)
+        return "It was chosen again meanwhile. If it isn't in Rejects, put it back from the Trash", moved
+    Media.objects.filter(id=m.id).update(state=Media.TRASHED)
+    choices.touch(trip.id, [m.id])
+    return why, moved
+
+
+def put_back(moved):
+    for path, to in moved.items():
+        if to and os.path.exists(to) and not os.path.lexists(path):
+            os.rename(to, path)
+
+
+def recover(trip):
+    """Settle what was on its way to the Trash when the app closed. Says what the owner has to know."""
+    problems = []
+    for action in trip.actions.filter(kind="trash", details__done=False).order_by("id"):
+        with transaction.atomic():
+            m = trip.media.filter(id=action.details["media"]).first()
+            if m and m.state == Media.REJECTED and m.path in action.details["files"] and not os.path.lexists(m.path):
+                if still_no(trip, m):
+                    Media.objects.filter(id=m.id).update(state=Media.TRASHED)
+                    choices.touch(trip.id, [m.id])
+                else:
+                    problems.append({"file": m.filename, "problem": "It went to the Trash just before the app closed, and was chosen since. Put it back from there into Rejects"})
+                    continue
+            action.details["done"] = True
+            action.save()
+    return problems
 
 
 def removable(trip):
@@ -95,8 +174,14 @@ def removable(trip):
 
 
 def freeable(trip):
-    """Without photos that were added after the last finish: nobody sorted them when Google confirmed the album. Rejects in the Trash were in an earlier one."""
-    return removable(trip).filter(Q(id__in=map(int, finish.made_from(trip) or ())) | Q(state=Media.TRASHED))
+    """Without photos that were added after the last finish, because nobody sorted them when Google confirmed the album, and without rejects that went
+    to the Trash: this Mac has no copy of those anymore."""
+    return removable(trip).filter(id__in=map(int, finish.made_from(trip) or ())).exclude(state=Media.TRASHED)
+
+
+def only_there(trip):
+    """Rejects in the Trash whose file is still on the camera or card. They stay there."""
+    return removable(trip).filter(state=Media.TRASHED)
 
 
 def without_copy(trip):
@@ -118,7 +203,7 @@ def lock(trip):
     if missing:
         rest = f" and {len(missing) - 1:,} more" if len(missing) > 1 else ""
         return f"{missing[0].filename}{rest} {'are' if rest else 'is'} chosen for the album but not in Google Photos yet. {again}"
-    if removable(trip).exists() and not freeable(trip).exists():
+    if removable(trip).exclude(state=Media.TRASHED).exists() and not freeable(trip).exists():
         return f"Everything left on the camera was added after the trip was finished. {again}"
     return ""
 
@@ -137,9 +222,7 @@ def camera_line(m):
 
 
 def on_mac(m):
-    """A kept photo must still have its exact original on this Mac, as a file of its own. Rejects already in the Trash don't."""
-    if m.state == Media.TRASHED:
-        return True
+    """Whether the exact original is on this Mac now, as a file of its own. What went to the Trash can be gone at any moment, so it doesn't count."""
     return files.own(m.path) and files.hash_file(m.path) == m.sha256
 
 
@@ -148,7 +231,7 @@ def apart(m, root):
     here, there = Path(m.path), Path(m.origin)
     try:
         return (not there.is_symlink() and there.resolve(strict=True).is_relative_to(root)
-                and (m.state == Media.TRASHED or not here.resolve().is_relative_to(root) and not os.path.samefile(here, there)))
+                and not here.resolve().is_relative_to(root) and not os.path.samefile(here, there))
     except OSError:
         return False
 
@@ -216,7 +299,7 @@ def check(trip, progress):
     tick = ticker(progress, len(items))
     good = [m for source, mine in by_source(items) for m in matches(source, mine, tick)]
     ids = [m.id for m in good]
-    return {"ids": ids, "skipped": len(items) - len(ids), "trashed": sum(m.state == Media.TRASHED for m in good), "bytes": sum(m.size for m in good), "token": sign(trip, ids, 0)}
+    return {"ids": ids, "skipped": len(items) - len(ids), "bytes": sum(m.size for m in good), "token": sign(trip, ids, 0)}
 
 
 def sign(trip, ids, step):

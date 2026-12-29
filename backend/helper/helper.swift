@@ -416,10 +416,11 @@ func cameraFree(_ id: String, _ folder: String, _ wanted: Set<String>) -> Never 
     }
 }
 
-// stdin: files to move to the Mac's Trash
+// stdin: files to move to the Mac's Trash. Says where each one is then, so it can be put back.
 func trash() {
     for path in lines() {
-        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil); emit(["trashed": path]) }
+        var there: NSURL?
+        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: &there); emit(["trashed": path, "to": there?.path ?? ""]) }
         catch { emit(["key": path, "error": error.localizedDescription]) }
     }
 }

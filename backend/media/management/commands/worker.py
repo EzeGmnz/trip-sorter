@@ -7,7 +7,7 @@ from django.db import transaction
 
 from media import analysis, faces, files, finish, google, helper, importer, parts, sources, space, stop
 from media.auth import UserError
-from media.models import Job, Media, Source
+from media.models import Job, Media, Source, Trip
 
 
 def progress_for(job):
@@ -95,6 +95,8 @@ def recover():
                 sources.get(source.kind).clear(source)
                 importer.stopped(job)
                 prepare(job)
+        for trip in Trip.objects.filter(actions__kind="trash").distinct():
+            space.recover(trip)
     # Nothing is lost when finding people is interrupted, so it just goes on.
     Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
     Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")

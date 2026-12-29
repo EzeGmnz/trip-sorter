@@ -102,7 +102,6 @@ export type JobResult = {
   bytes?: number;
   token?: string;
   deleted?: number;
-  trashed?: number;
   album_url?: string;
   uploaded?: number;
   already?: number;
@@ -206,6 +205,10 @@ export type Space = {
   locked: string;
   /** Files on the camera that were added after the trip was finished, so they wait for the next upload. */
   later: number;
+  /** Rejects in the Trash whose file is still on the camera. It stays there, because this Mac has no copy for sure. */
+  only_there: number;
+  /** Rejects that would stay on the camera if they went to the Trash now. */
+  rejects_there: number;
   album_verified: boolean;
 };
 

@@ -40,11 +40,12 @@ export class Mac {
     removable: 3,
     locked: "",
     later: 0,
+    only_there: 0,
+    rejects_there: 0,
     album_verified: false,
   };
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
-  trashed = 0;
   division: Divisions = {
     by: "",
     made: null,
@@ -497,7 +498,7 @@ export class Mac {
     if (action === "cleanup") {
       if (!this.space.album_verified) return "Confirm the Google Photos album first";
       if (this.space.locked) return this.space.locked;
-      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0", trashed: this.trashed }) };
+      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0" }) };
       const step = Number(String(body.token).slice(1)) + 1;
       if (body.answer !== (step === 3 ? this.trip.name : "yes")) return "Not confirmed";
       return step === 3 ? { step, job: this.job("erase", { deleted: 3, problems: [] }) } : { step, token: `t${step}` };

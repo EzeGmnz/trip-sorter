@@ -435,11 +435,14 @@ def finish(trip, progress, by=None):
             entry = {"media": m.id, "files": []}
             moves.append(entry)
             for p in [m.path, *m.companions]:
+                # The photo's own sum is known. Those of the files next to it are noted here, so nothing else can go to the Trash in their place.
                 # A file that another photo uses too stays. The importer once let two share one.
                 if users[same(p)] == 1 and Path(p).exists():
                     # Written down before it happens, so an interruption at any point can be undone.
                     target = str(files.free_path(folder, Path(p).name))
                     entry["files"].append([p, target])
+                    if p != m.path:
+                        entry.setdefault("sums", {})[target] = files.hash_file(p)
                     action.save()
                     os.rename(p, target)
             moved = dict(entry["files"])

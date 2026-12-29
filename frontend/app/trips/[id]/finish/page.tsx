@@ -257,6 +257,11 @@ export default function FinishPage() {
           <p>
             {count(space.data.rejected_count, "item")} ({formatSize(space.data.rejected_size)}) will move to the Trash on this Mac. You can still get them back until you empty the Trash.
           </p>
+          {space.data.rejects_there > 0 && (
+            <p>
+              <strong>{count(space.data.rejects_there, "of these is", "of these are")} still on the camera or card and will stay there</strong>, because only files with a copy on this Mac are ever deleted from it. To free that space too, free up the camera first.
+            </p>
+          )}
         </Confirm>
       )}
     </Page>
