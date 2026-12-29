@@ -241,7 +241,7 @@ class FinishTest(LooksTest):
         before = self.finish()
         originals = [m.path for m in self.trip.media.all()]
         looks.choose(self.trip, looks.add(self.cube()), 100, [self.trip.media.first().id])
-        with mock.patch("media.finish.save_jpeg", side_effect=KeyboardInterrupt), mock.patch("media.finish.shutil.rmtree"), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.finish.save_jpeg", side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=[]), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.fresh(), quiet)
         self.assertTrue(list(self.base.glob(f"{finish.MAKING}*/*")))
         looks.choose(self.trip, None, 100, [self.trip.media.first().id])

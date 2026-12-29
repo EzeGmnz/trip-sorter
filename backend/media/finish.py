@@ -5,11 +5,12 @@ Album can be divided into numbered folders, one for each part of the trip or eac
 import csv
 import hashlib
 import json
+import logging
 import os
 import secrets
-import shutil
 from bisect import bisect_left
 from collections import Counter
+from contextlib import suppress
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -23,6 +24,7 @@ from .auth import UserError
 from .files import same
 from .models import Action, Media, Source, Vote
 
+logger = logging.getLogger(__name__)
 FEED, STORY = (1080, 1350), (1080, 1920)
 CROPS = ("feed_file", "story_file")
 PARTS, DAYS = "parts", "days"
@@ -119,9 +121,44 @@ def workshop(trip):
 
 
 def clear(trip):
-    """Remove what was made for a finish and didn't get a name, also by one that was interrupted."""
+    """Remove what was made for a finish and didn't get a name, also by one that was interrupted. Returns where files went that someone had edited.
+
+    One that was set aside was in the folders before, so an editor can still have it open and save it. Each is compared with the log just before it goes.
+    """
+    back = []
     for name in set(finishes(trip).values_list("details__making", flat=True)) - {None}:
-        shutil.rmtree(files.photo_dir(trip) / name, ignore_errors=True)
+        folder, known = files.photo_dir(trip) / name, {}
+        if not folder.is_dir():
+            continue
+        # The first finish with this folder is the one the files were set aside from.
+        for created in finishes(trip).filter(details__making=name).order_by("id").values_list("details__created", flat=True):
+            for c in created:
+                known.setdefault(c.get("of"), c)
+        for p in list(folder.iterdir()):
+            try:
+                c = known.get(p.name)
+                if c and files.hash_file(p) != c["sha256"]:
+                    back.append(str(put_back(p, c["path"])))
+                else:
+                    p.unlink()
+            except OSError:
+                logger.exception("Something in %s can't be cleared now. The next finish or undo tries again.", name)
+        with suppress(OSError):
+            folder.rmdir()
+    return back
+
+
+def put_back(hidden, path):
+    """Give a file that was edited while it was set aside its name again, or the nearest one that's free. Returns where it is."""
+    path, n = Path(path), 2
+    target = path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            files.give_name(hidden, target)
+            return target
+        except FileExistsError:
+            target, n = path.with_name(f"{path.stem[:240]}-{n}{path.suffix}"), n + 1
 
 
 def recipe(m, what, *more):
@@ -396,28 +433,30 @@ def finish(trip, progress, by=None):
         if left and path.is_relative_to(album):
             carry(path, title)
         if not path.exists():
-            temp = work / f"file{path.suffix}"
-            temp.unlink(missing_ok=True)
-            old = aside.pop(known.get("of"), None)
+            temp, old = work / f"file{path.suffix}", aside.pop(known.get("of"), None)
+            taken = UserError(f"Another app saved {path.name} there while the folders were being made. That file was kept. Finish again to use it.")
             if old and files.hash_file(old["path"]) != old["sha256"]:
                 # An editor that had it open saved it meanwhile, so it's the owner's now.
-                files.give_name(old["path"], path)
+                if put_back(old["path"], path) != path:
+                    raise taken
                 return str(path)
             if old:
-                os.rename(old["path"], temp)
+                # It keeps its hidden name until then, so an edit in between is still noticed.
+                temp = Path(old["path"])
             else:
+                temp.unlink(missing_ok=True)
                 write(temp)
             path.parent.mkdir(parents=True, exist_ok=True)
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written. Saved each time, because one that's
             # forgotten in an interruption would look edited, and never be removed or updated.
-            created.append({"path": str(path), "sha256": files.hash_file(temp), **({} if title is None else {"title": title}), **known})
+            created.append({"path": str(path), "sha256": old["sha256"] if old else files.hash_file(temp), **({} if title is None else {"title": title}), **known})
             action.save()
             try:
                 files.give_name(temp, path)
             except FileExistsError:
                 created.pop()
                 action.save()
-                raise UserError(f"Another app saved {path.name} there while the folders were being made. That file was kept. Finish again to use it.") from None
+                raise taken from None
         return str(path)
 
     def put(m, name, write, of):
@@ -535,7 +574,8 @@ def finish(trip, progress, by=None):
         ahead.close()
         action.save()
         # Whatever's still aside isn't part of the folders any more.
-        clear(trip)
+        for p in clear(trip):
+            problems.append({"file": Path(p).name, "problem": f"An app saved a new version while the folders were being made. It was kept as {os.path.relpath(p, base)}"})
         looks.every_color.cache_clear()
     tidy(trip)
     trip.finished_at, trip.album_verified_at = datetime.now(), None
@@ -577,7 +617,7 @@ def set_aside(c, aside, work):
     after = hidden.stat()
     if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
         # Edited in the moment between the two. It goes straight back.
-        files.give_name(hidden, p)
+        put_back(hidden, p)
         return False
     aside[c["of"]] = {**c, "path": str(hidden)}
     return True
@@ -588,11 +628,11 @@ def undo_last(trip, aside=None, work=None):
 
     With `aside`, those go in the hidden folder `work` instead and are listed there by what they're made from, so finishing again can put them back.
     """
-    clear(trip)
+    kept = clear(trip)
     action = trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
     if not action:
         return None
-    kept, album, moves = [], files.photo_dir(trip) / "Album", None
+    album, moves = files.photo_dir(trip) / "Album", None
     if work:
         action.details["making"] = work.name
         action.save()
@@ -640,4 +680,4 @@ def undo_last(trip, aside=None, work=None):
     trip.finished_at = trip.album_verified_at = None
     trip.save(update_fields=["finished_at", "album_verified_at"])
     choices.touch(trip.id)
-    return {"kept_edited": kept}
+    return {"kept_edited": list(dict.fromkeys(kept))}

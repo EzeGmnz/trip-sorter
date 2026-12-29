@@ -197,6 +197,8 @@ Use throwaway data while developing, never the real library:
   Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
 - That hidden folder is new for each finish, `.making-` and a random name, and it's in the log (`making`) before it exists. Only folders named there are ever
   cleared. Never remove a file because of how its name starts: it could be the owner's.
+- An editor can still have a file open that was set aside in that folder, and save it. So `finish.clear` compares each with the log just before removing it,
+  also after an interruption. An edited one gets its name back, or the nearest free one (`put_back`), and is reported. One that can't be read stays.
 - An editor can save into the folders at any moment, and takes no lock. So files get their name through `files.give_name`, which never replaces one that's
   there. The other file stays and is reported, and counts as the photo's edited version from the next finish on. Compare names with `files.same`, never with
   `==` or `casefold`: an accent can be written in two ways, and to the disk they're one name.

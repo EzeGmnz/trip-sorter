@@ -317,7 +317,7 @@ class FinishTest(SorterTest):
             out.write_bytes(b"half")
             raise KeyboardInterrupt
         # Closing the window in the middle of a file. Nothing is cleaned up then.
-        with mock.patch("media.finish.save_jpeg", dies), mock.patch("media.finish.clear"), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.finish.save_jpeg", dies), mock.patch("media.finish.clear", return_value=[]), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.trip, quiet)
         self.assertEqual([p.read_bytes() for p in self.base.glob(".*/*")], [b"half"])
         finish.undo_last(self.trip)
@@ -390,6 +390,117 @@ class FinishTest(SorterTest):
         self.assertEqual(second.read_bytes(), b"saved late")
         finish.undo_last(self.trip)
         self.assertEqual(self.names("Album"), ["DSC_0000.jpg", "DSC_0001.jpg"])
+
+    def edit_hidden(self, name):
+        """What an editor does that still had a file open when it was set aside: it saves into that very file."""
+        made = {c.get("of") for a in finish.finishes(self.trip) for c in a.details["created"] if c["path"].endswith(name)}
+        hidden = next(p for p in self.base.glob(".*/*") if p.name in made)
+        hidden.write_bytes(b"saved late")
+        return hidden
+
+    def finish_while_editing(self, name):
+        real = finish.left_in_album
+        with mock.patch("media.finish.left_in_album", lambda trip: self.edit_hidden(name) and real(trip)):
+            return finish.finish(self.trip, quiet)["problems"]
+
+    def test_a_late_edit_of_a_photo_thats_out_now_is_kept(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "album"])
+        finish.finish(self.trip, quiet)
+        self.vote(["album", "maybe"])
+        problems = self.finish_while_editing("DSC_0001.jpg")
+        self.assertEqual((self.base / "Album/DSC_0001.jpg").read_bytes(), b"saved late")
+        self.assertEqual(problems, [{"file": "DSC_0001.jpg", "problem": "An app saved a new version while the folders were being made. It was kept as Album/DSC_0001.jpg"}])
+        self.assertEqual((self.names("Album"), list(self.base.glob(".*"))), (["DSC_0000.jpg", "DSC_0001.jpg"], []))
+
+    def test_a_late_edit_of_a_photo_that_was_turned_goes_next_to_the_new_one(self):
+        self.photos(1)
+        self.bring_in()
+        self.vote(["album"])
+        finish.finish(self.trip, quiet)
+        Media.objects.update(orientation=6, orientation_source="manual")
+        problems = self.finish_while_editing("DSC_0000.jpg")
+        self.assertEqual((self.base / "Album/DSC_0000-2.jpg").read_bytes(), b"saved late")
+        with Image.open(self.base / "Album/DSC_0000.jpg") as im:
+            self.assertEqual(im.size, (600, 900))
+        self.assertIn("kept as Album/DSC_0000-2.jpg", problems[0]["problem"])
+
+    def test_a_late_edit_whose_name_was_taken_is_kept_too(self):
+        """Two apps at once: one saves the file that's set aside, the other a new one at its name."""
+        self.photos(1)
+        self.bring_in()
+        self.vote(["album"])
+        finish.finish(self.trip, quiet)
+        path, real = self.base / "Album/DSC_0000.jpg", files.give_name
+
+        def give_name(temp, target):
+            if Path(target) == path and not path.exists():
+                path.write_bytes(b"the other app's")
+            real(temp, target)
+        with mock.patch("media.finish.files.give_name", give_name):
+            problems = self.finish_while_editing("DSC_0000.jpg")
+        self.assertEqual((path.read_bytes(), (self.base / "Album/DSC_0000-2.jpg").read_bytes()), (b"the other app's", b"saved late"))
+        self.assertIn("Another app saved DSC_0000.jpg", problems[0]["problem"])
+
+    def test_an_edit_whose_name_is_taken_while_its_set_aside_is_kept(self):
+        self.photos(1)
+        self.bring_in()
+        self.vote(["album"])
+        finish.finish(self.trip, quiet)
+        path, real = self.base / "Album/DSC_0000.jpg", finish.os.rename
+
+        def rename(a, b):
+            if Path(a) == path:
+                path.write_bytes(b"edited just now")
+                real(a, b)
+                path.write_bytes(b"the other app's")
+            else:
+                real(a, b)
+        with mock.patch("media.finish.os.rename", rename):
+            finish.finish(self.trip, quiet)
+        self.assertEqual((path.read_bytes(), (self.base / "Album/DSC_0000-2.jpg").read_bytes()), (b"the other app's", b"edited just now"))
+
+    def test_a_late_edit_after_an_interruption_is_kept(self):
+        """The window was closed with files set aside, and the editor saved after that. Once before the new finish was in the log, and once after."""
+        self.photos(3)
+        self.bring_in()
+        for stop in ("media.finish.output_names", "media.finish.save_jpeg"):
+            for then in ("undo", "finish"):
+                with self.subTest(stop=stop, then=then):
+                    self.vote(["album"] * 3)
+                    finish.finish(self.trip, quiet)
+                    self.vote(["album", "maybe", "album"])
+                    Media.objects.filter(filename="DSC_0002.NEF").update(iso=100 if then == "undo" else 50)
+                    with mock.patch(stop, side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=[]), self.assertRaises(KeyboardInterrupt):
+                        finish.finish(self.trip, quiet)
+                    out, changed = (self.edit_hidden(f"DSC_000{n}.jpg") for n in (1, 2))
+                    if then == "undo":
+                        finish.undo_last(self.trip)
+                    else:
+                        finish.finish(self.trip, quiet)
+                    self.assertFalse(out.exists() or changed.exists())
+                    kept = {p.name: p.read_bytes() for p in (self.base / "Album").iterdir() if p.read_bytes() == b"saved late"}
+                    self.assertEqual(kept, dict.fromkeys(("DSC_0001.jpg", "DSC_0002.jpg"), b"saved late"))
+                    self.assertEqual(self.names("Album"), ["DSC_0001.jpg", "DSC_0002.jpg"] if then == "undo" else ["DSC_0000.jpg", "DSC_0001.jpg", "DSC_0002.jpg"])
+                    self.assertEqual(list(self.base.glob(".*")), [])
+                    # Clean for the next round.
+                    finish.undo_last(self.trip)
+                    for name in kept:
+                        (self.base / "Album" / name).unlink()
+
+    def test_what_cant_be_checked_isnt_removed(self):
+        self.photos(1)
+        self.bring_in()
+        self.vote(["album"])
+        finish.finish(self.trip, quiet)
+        with mock.patch("media.finish.output_names", side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=[]), self.assertRaises(KeyboardInterrupt):
+            finish.finish(self.trip, quiet)
+        hidden = self.edit_hidden("DSC_0000.jpg")
+        with mock.patch("media.finish.files.hash_file", side_effect=OSError(5, "Input/output error")), self.assertLogs("media.finish", "ERROR"):
+            self.assertEqual(finish.clear(self.trip), [])
+        self.assertEqual(hidden.read_bytes(), b"saved late")
+        self.assertEqual(finish.clear(self.trip), [str(self.base / "Album/DSC_0000.jpg")])
 
     def test_a_disk_that_cant_rename_safely_in_one_step(self):
         """exFAT, for one. A name that's taken is still left alone."""
