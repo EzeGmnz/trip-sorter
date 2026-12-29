@@ -1,7 +1,7 @@
 import { test as base, type Page, type Route } from "@playwright/test";
 import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
-import type { Change } from "../lib/media";
+import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
 import type { Crop, Share, ShareAnswer, Story, Where } from "../lib/share";
 
@@ -9,6 +9,9 @@ const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"
 
 const picture = (id: number, name: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="${COLORS[id % COLORS.length]}"/><text x="40" y="220" font-size="90" fill="#fff">${id} ${name}</text></svg>`;
+
+/** One decision for a photo, by whom and what it's called. */
+type Step = { choice: Choice | ""; by: number; tag: string };
 
 const OWNER: Person = { id: 1, name: "Sam", role: "owner" };
 const VOTER: Person = { id: 2, name: "Alex", role: "voter" };
@@ -231,7 +234,7 @@ export class Mac {
 
   /** What someone on another phone does. */
   decide(id: number, person: number, choice: Choice, tag = `p${person}-${id}-${choice}`) {
-    this.change(id, { decided: { choice, by: person, tag }, votes: { ...this.items.find((m) => m.id === id)!.votes, [person]: choice } });
+    this.change(id, { decided: { choice, by: person, tag }, ...(person !== OWNER.id && isKept(choice) && { rescued: true }), votes: { ...this.items.find((m) => m.id === id)!.votes, [person]: choice } });
   }
 
   addLook(changes: Partial<Look> = {}) {
@@ -273,28 +276,77 @@ export class Mac {
     this.knownGroups = groups;
   }
 
-  private seen = (m: Item): Item => ({ ...m, votes: this.me.role === "owner" || m.votes[this.me.id] ? m.votes : {} });
+  /** What this person may know about a photo. */
+  private seen = (m: Item): Item => (this.me.role === "owner" ? { ...m, rescued: !!m.rescued } : { ...m, votes: m.votes[this.me.id] ? m.votes : {}, rescued: false, look: null, made: null });
 
-  /** Saves a choice by the same rules as the real one. */
-  private save(item: Item, { choice, tag, seen = [], undo }: Change): SavedVote {
-    let kept = false;
-    const now = item.decided;
-    if (now !== undefined) {
-      const mayReplace = !now || seen.includes(now.tag) || now.tag === tag;
-      if (undo ? now && now.tag !== tag && (now.by !== this.me.id || !seen.includes(now.tag)) : !mayReplace) kept = true;
-      else if (undo) item.decided = tag ? (this.replaced.get(tag) ?? null) : null;
-      else if (choice && choice !== "maybe") {
-        if (now) this.replaced.set(now.tag, now);
-        if (now?.choice !== choice) item.decided = { choice, by: this.me.id, tag: tag! };
-      } else if (choice === "maybe" || now?.by === this.me.id) item.decided = null;
-    }
-    item.votes = { ...item.votes, [this.me.id]: choice as Choice };
-    if (!choice) delete item.votes[this.me.id];
-    if (now === undefined) return { votes: this.seen(item).votes };
-    item.stuck = !item.decided && Object.values(item.votes).filter((c) => c === "maybe").length > 1;
-    return { votes: this.seen(item).votes, split: { decided: item.decided!, stuck: item.stuck, kept } };
+  /** How many choices were made in sets, so each has a name of its own. */
+  private sets = 0;
+  /** Every decision there was for a photo, the newest last. An empty choice opened it again. */
+  private steps = new Map<number, Step[]>();
+  /** What each vote that came from a page was called, and who keeps a photo from going to the Trash. */
+  private tags = new Map<string, string>();
+  private rescuer = new Map<number, number>();
+
+  /** Also what a test decided by itself. */
+  private stepsOf({ id, decided }: Item): Step[] {
+    const steps = this.steps.get(id) ?? [];
+    const now = steps.at(-1);
+    if (decided) return now?.tag === decided.tag ? steps : [...steps, decided];
+    return now?.choice ? [] : steps;
   }
-  private replaced = new Map<string, NonNullable<Item["decided"]>>();
+
+  /** The decisions after a change, or nothing if the one there stands. */
+  private resolve(steps: Step[], { choice, tag, seen = [], undo }: Change): Step[] | null {
+    const now = steps.at(-1);
+    const me = this.me.id;
+    const firm = !!choice && choice !== "maybe";
+    const mine: Step = { choice: firm ? choice : "", by: me, tag: tag ?? "" };
+    if (undo) {
+      if (now && now.tag !== tag && !seen.includes(now.tag)) return null;
+      const there = !!tag && steps.some((s) => s.tag === tag);
+      let left = steps;
+      for (let last = left.at(-1); last && last.tag !== tag && (there || seen.includes(last.tag)) && (tag || last.choice); last = left.at(-1)) {
+        if (last.by !== me) {
+          if (there || !tag) return null;
+          break;
+        }
+        left = left.slice(0, -1);
+      }
+      if (!tag || there) return left;
+      return firm ? [...left, mine] : null;
+    }
+    if (steps.some((s) => s.tag === tag)) return steps;
+    if (now?.choice && !seen.includes(now.tag)) return null;
+    if (firm) return now?.choice === choice ? steps : [...steps, mine];
+    return !now?.choice || (choice === null && now.by !== me) ? steps : [...steps, mine];
+  }
+
+  /** Saves a choice by the same rules as the real one. `tests/mac.test.ts` compares them. */
+  private save(item: Item, change: Change): SavedVote {
+    const { choice, tag, seen = [], undo } = change;
+    const me = this.me.id;
+    const split = item.decided !== undefined;
+    const before = split ? this.stepsOf(item) : [];
+    const after = split ? this.resolve(before, change) : before;
+    const vote = item.votes[me] ?? null;
+    const called = this.tags.get(`${me} ${item.id}`) ?? "";
+    const late = undo ? !(vote && (!called || seen.includes(called))) && change.from !== vote : before.slice(0, -1).some((s) => s.tag === tag) && !(vote && called === tag);
+    if (!late) {
+      item.votes = { ...item.votes, [me]: choice as Choice };
+      if (!choice) delete item.votes[me];
+      this.tags.set(`${me} ${item.id}`, undo ? "" : (tag ?? ""));
+    }
+    if (after) this.steps.set(item.id, after);
+    if (item.rescued && !this.rescuer.has(item.id)) this.rescuer.set(item.id, VOTER.id);
+    const now = after?.at(-1);
+    if (split && after) item.decided = now?.choice ? { ...now, choice: now.choice } : null;
+    if (after !== before && now && now.by !== OWNER.id && isKept(now.choice || null)) this.rescuer.set(item.id, now.by);
+    if (!late && after && choice === "reject" && !undo && (me === OWNER.id || this.rescuer.get(item.id) === me)) this.rescuer.delete(item.id);
+    item.rescued = this.rescuer.has(item.id);
+    if (!split) return { votes: this.seen(item).votes };
+    item.stuck = !item.decided && Object.values(item.votes).filter((c) => c === "maybe").length > 1;
+    return { votes: this.seen(item).votes, split: { decided: item.decided!, stuck: item.stuck, kept: !after } };
+  }
 
   sent(path: string) {
     return this.requests.filter((r) => r.path === path).map((r) => r.body);
@@ -405,6 +457,7 @@ export class Mac {
 
   private answer(path: string, method: string, body: Record<string, unknown>, query: URLSearchParams): object | string {
     const [, id, action, gid] = path.split("/");
+    const owner = this.me.role === "owner";
     if (path === "pair") {
       if (body.code !== this.code) return "That code is wrong or has expired. Ask for a new one.";
       this.signedIn = true;
@@ -417,12 +470,12 @@ export class Mac {
       if (body.action === "on" || body.action === "off") Object.assign(it, { on: body.action === "on", changes: false });
       if (body.action === "changes") it.changes = body.allowed === true;
       if (body.action === "undo") Object.assign(it.log.find((c) => c.id === body.change)!, { undone: true, can_undo: false });
-      return { ...it, ...(body.action === "undo" && { left: 1 }) };
+      return { name: "Assistant", ...it, ...(body.action === "undo" && { left: 1 }) };
     }
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished, uploaded: this.trip.album_verified }] };
     if (path === "trips/1/journey/preview") return { page: "<!DOCTYPE html><p>The journey itself</p>" };
     if (path === "trips/1/journey") return this.travel(method, body);
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, notices: this.notices, jobs: this.jobs, people: this.people, who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null, share_changed: this.shareChanged };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: owner ? this.sharesFolder : [], notices: owner ? this.notices : [], jobs: this.jobs, people: this.people, who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources.map((s) => ({ again: false, ...s, problems: owner ? s.problems : [] })), parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: owner ? this.look : null, share_changed: owner && this.shareChanged };
     if (path === "trips/1/share") return this.shareAnswer(body);
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
@@ -488,7 +541,10 @@ export class Mac {
     if (path === "choose") return { path: "/Pictures/Spring" };
     if (path === "connected") return { devices: [{ kind: "camera", id: "cam-1", name: "Test camera" }] };
     if (path === "trips/1/import") return { job: this.job("import", this.importResult) };
-    if (path === "sources") return { sources: [...(["phone", "airdrop", "card", "camera", "folder", "takeout"] as const).map((kind): Place => ({ kind, name: kind })), { kind: "dropbox", name: "Dropbox", account: this.dropbox }] };
+    if (path === "sources") {
+      const about = { choose: "", link: false, frees: false };
+      return { sources: [...(["phone", "airdrop", "card", "camera", "folder", "takeout"] as const).map((kind): Place => ({ ...about, kind, name: kind })), { ...about, kind: "dropbox", name: "Dropbox", account: this.dropbox }] };
+    }
     if (path === "sources/dropbox") {
       if (body.action === "setup") this.dropbox = { ...this.dropbox, configured: true };
       if (body.action === "disconnect") this.dropbox = { ...this.dropbox, connected: false, name: "" };
@@ -612,13 +668,13 @@ export class Mac {
         for (const [itemId, [, old]] of Object.entries(undo.votes)) {
           this.save(
             this.items.find((i) => i.id === Number(itemId))!,
-            { choice: old, tag: undo.tags[itemId], seen: [`g${gid}-${itemId}`], undo: true },
+            { choice: old, tag: undo.tags[itemId], seen: [undo.made![itemId]], undo: true },
           );
         }
         this.groups[gid] = undo.resolved;
         return { ok: true };
       }
-      const before: SetUndo = { votes: {}, tags: {}, resolved: this.groups[gid] };
+      const before = { votes: {}, tags: {}, made: {}, resolved: this.groups[gid] } as Required<SetUndo>;
       const kept: number[] = [];
       for (const m of this.items.filter((i) => i.group === Number(gid))) {
         const choice = (body.keep as number[]).includes(m.id) ? (body.choice as Choice) : "reject";
@@ -628,7 +684,8 @@ export class Mac {
         }
         before.votes[m.id] = [choice, m.votes[this.me.id] ?? null];
         before.tags[m.id] = m.decided?.tag ?? null;
-        this.save(m, { choice, tag: `g${gid}-${m.id}`, seen: m.decided ? [m.decided.tag] : [] });
+        before.made[m.id] = `g${gid}-${m.id}-${++this.sets}`;
+        this.save(m, { choice, tag: before.made[m.id], seen: m.decided ? [m.decided.tag] : [] });
       }
       this.groups[gid] = true;
       return { undo: before, kept };
@@ -645,7 +702,12 @@ export class Mac {
       this.space.titles = by ? this.division[by].length : 0;
       Object.assign(this.trip, { finished: true, album_verified: false });
       this.shareChanged = false;
-      for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame, m.look?.key ?? ""];
+      for (const m of this.items) {
+        const choice = decision(m, OWNER.id);
+        // A rejected one stays where it is when the app doesn't manage its folder.
+        const there = isKept(choice) ? !m.error : choice === "reject" && this.sources.find((s) => s.id === m.source)?.managed;
+        m.made = [there ? choice! : "", m.o, m.frame, m.look?.key ?? ""];
+      }
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
     if (action === "folder") return { ok: true };
