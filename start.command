@@ -1,5 +1,8 @@
 #!/bin/zsh
 # Starts Trip Sorter. Close this window or press Ctrl+C to stop it.
+# On Wi-Fi you share with strangers, "./start.command here" keeps it to this Mac. Phones can't open it then.
+host=0.0.0.0
+[ "$1" = here ] && host=127.0.0.1
 cd "${0:A:h}" || exit 1
 export NEXT_TELEMETRY_DISABLED=1
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
@@ -34,12 +37,12 @@ set +e
 trap 'trap - EXIT INT TERM HUP; kill 0' EXIT INT TERM HUP
 (cd backend && exec uv run --frozen waitress-serve --listen=127.0.0.1:8000 --threads=12 --max-request-body-size=5000000 config.wsgi:application) &
 (cd backend && exec uv run --frozen python manage.py worker) &
-(cd frontend && exec npx next start -H 0.0.0.0 -p 3000) &
+(cd frontend && exec npx next start -H $host -p 3000) &
 caffeinate -i -w $$ &
 
 until curl -s -o /dev/null http://localhost:3000/api/me; do sleep 0.5; done
 code=$(cd backend && uv run --frozen python manage.py owner_code)
 open "http://localhost:3000/pair?code=$code&keep=1"
 echo "Trip Sorter is running at http://localhost:3000"
-echo "On a phone, add a person in the app and scan their code."
+[ "$1" = here ] && echo "Only this Mac can open it." || echo "On a phone, add a person in the app and scan their code."
 wait

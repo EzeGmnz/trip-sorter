@@ -33,6 +33,7 @@ The app downloads three things, each once and only when you first ask for what n
 from GitHub, and a list of towns for the Journey from GeoNames. No photo, place or word you search for goes with that.
 
 Double-click `start.command` to run it. Phones must be on the same Wi-Fi.
+What goes to a phone isn't encrypted, so on Wi-Fi you share with strangers, like in a hotel, run `./start.command here` in Terminal. Then only this Mac can open it.
 
 ## AI assistants
 
