@@ -137,7 +137,8 @@ def trips(request):
         if request.person.role != Person.OWNER:
             raise UserError("Only the trip owner can add trips")
         name = files.safe_name(str(request.data.get("name", "")).strip())
-        if Trip.objects.filter(name__iexact=name).exists() or files.photo_dir(Trip(name=name)).exists():
+        # By how the disk compares names, because each trip needs a folder of its own.
+        if files.same(name) in map(files.same, Trip.objects.values_list("name", flat=True)) or files.photo_dir(Trip(name=name)).exists():
             raise UserError("A trip with that name already exists")
         return {"id": Trip.objects.create(name=name).id}
     # Someone's own favorites come first, and photos they said no to only when there's nothing else.

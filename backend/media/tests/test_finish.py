@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -8,7 +9,7 @@ from media import analysis, files, finish
 from media.auth import UserError
 from media.models import Media, Source, Vote
 
-from .base import SorterTest, quiet, write_jpeg
+from .base import SorterTest, quiet, write_jpeg, write_nef
 
 
 class FinishTest(SorterTest):
@@ -145,6 +146,31 @@ class FinishTest(SorterTest):
                 self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (4, []))
                 self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
 
+    def test_undo_never_gives_a_photo_the_file_of_another(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        finish.finish(self.trip, quiet)
+        gone = Media.objects.get(state=Media.REJECTED)
+        Path(gone.path).unlink()
+        write_nef(self.root / "later" / gone.filename, 9)
+        self.bring_in(Source.FOLDER, self.root / "later")
+        later = Media.objects.order_by("-id").first()
+        finish.undo_last(self.trip)
+        gone.refresh_from_db()
+        self.assertEqual(Path(later.path).name, gone.filename)
+        self.assertNotEqual(gone.path, later.path)
+
+    def test_a_photo_can_be_rescued_after_a_crash_while_moving_it(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            finish.finish(self.trip, quiet)
+        self.vote(["album", "album"])
+        self.assertEqual(finish.finish(self.trip, quiet)["album"], 2)
+        self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (2, []))
+
     def save_until_dead(self, n):
         """A killed process never reaches its cleanup, so nothing is saved after the interruption."""
         real, before = finish.Action.save, []
@@ -172,6 +198,30 @@ class FinishTest(SorterTest):
         self.vote(["reject", "share"], self.friend)
         result = finish.finish(self.trip, quiet)
         self.assertEqual((result["album"], result["share"], result["rejected"]), (2, 0, 0))
+
+    def test_photos_whose_names_come_out_the_same_all_get_a_file(self):
+        """Two cameras and a phone that all count from 1, and accents written in two ways."""
+        for i, name in enumerate(("a/IMG_1.JPG", "b/IMG_1.NEF", "c/IMG_1.JPG")):
+            (write_nef if name.endswith("NEF") else write_jpeg)(self.card / name, i, when=datetime(2026, 5, 1, 10 + i))
+        self.bring_in()
+        # The third is stored as IMG_1-2, which is also what the second would be called here.
+        self.assertEqual(sorted(Media.objects.values_list("id", "filename"))[1:], [(2, "IMG_1.NEF"), (3, "IMG_1-2.JPG")])
+        linked = self.root / "linked"
+        for i, name in enumerate(("a/\u00e9.jpg", "b/e\u0301.jpg")):
+            write_jpeg(linked / name, 10 + i, when=datetime(2026, 5, 2, 10 + i))
+        self.bring_in(Source.FOLDER, linked, managed=False)
+        self.vote(["share"] * 5)
+        finish.finish(self.trip, quiet)
+        self.assertEqual([len(self.names(f)) for f in ("Album", "Share/Feed", "Share/Stories")], [5, 5, 5])
+
+    def test_the_longest_names_there_are(self):
+        long = "x" * 251 + ".jpg"
+        for i in (1, 2):
+            write_jpeg(self.root / "in" / str(i) / long, i)
+        self.assertEqual(self.bring_in(Source.FOLDER, self.root / "in"), {"added": 2, "duplicates": 0, "problems": []})
+        self.vote(["share"] * 2)
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        self.assertEqual([len(self.names(f)) for f in ("Originals", "Album", "Share/Feed")], [2, 2, 2])
 
     def test_nothing_chosen(self):
         self.photos(1)

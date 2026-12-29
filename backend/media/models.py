@@ -43,6 +43,10 @@ class Trip(models.Model):
     google_album_url = models.URLField(max_length=500, blank=True)
     album_verified_at = models.DateTimeField(null=True, blank=True)
 
+    def paths(self, but=None):
+        """Every file its photos are made of, each time one uses it. Two photos must never share a file, because one of them can go to the Trash."""
+        return [p for m in self.media.exclude(id=but).only("path", "companions") for p in (m.path, *m.companions)]
+
 
 class Source(models.Model):
     FOLDER, CARD, CAMERA, TAKEOUT, GOOGLE, DROPBOX, PHONE, AIRDROP = "folder", "card", "camera", "takeout", "google", "dropbox", "phone", "airdrop"
