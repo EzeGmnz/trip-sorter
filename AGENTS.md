@@ -173,6 +173,8 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
   that's kept stays while the next comes in. It never delays input. Whatever is next takes presses at once.
 - On photos, animate only transform and opacity. Values that follow a finger live in Motion values or `LiveView`, never in
   React state of a page. Reduced motion is respected by `MotionConfig`, and by `reducedMotion()` for animations started in code.
+- What others see happen is told with `say` (`lib/say.ts`), and `photoName` is what a photo is called. When what had the keyboard goes away or gets disabled, `land` or
+  `landSoon` (`lib/focus.ts`) says where it goes on. Each page calls `useTitle`. `e2e/access.spec.ts` tests all of this.
 
 ## Develop
 
