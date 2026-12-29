@@ -770,6 +770,32 @@ class LockTest(SorterTest):
             self.assertEqual((say(), space.usage(self.trip)["card_hidden"]), (200, [a.name]))
         self.assertEqual((say(), a.exists(), space.usage(self.trip)["card_hidden"]), (200, True, []))
 
+    def test_a_card_that_was_not_formatted_after_all(self):
+        """The owner said so by mistake, and it comes back later. Its hidden file gets its name back, also when it's locked at first."""
+        self.finish_and_upload("album", "album", "album")
+        which, a, away = space.check(self.trip, quiet)["files"], self.originals[0], self.root / "drawer"
+        self.sign_in()
+
+        def pulled(*args, **more):
+            self.card.rename(away)
+            raise OSError(6, "Device not configured")
+        with mock.patch("media.space.os.remove", pulled):
+            space.erase(self.trip, which, quiet)
+        self.post(f"/api/trips/{self.trip.id}/cleanup", {"formatted": True})
+        # Another card, or none, doesn't bring it up again.
+        space.recover_card(self.trip)
+        self.assertEqual((space.usage(self.trip)["card_hidden"], tell.unseen(self.trip)), ([], []))
+        away.rename(self.card)
+        with mock.patch("media.files.give_free_name", side_effect=OSError(30, "Read-only file system")):
+            space.recover_card(self.trip)
+        self.assertEqual((space.usage(self.trip)["card_hidden"], a.exists()), ([a.name], False))
+        found = space.check(self.trip, quiet)
+        told, = tell.unseen(self.trip)
+        self.assertIn("It has its name on the card back", told["problem"])
+        self.assertEqual((len(found["ids"]), a.exists(), space.usage(self.trip)["card_hidden"]), (3, True, []))
+        self.assertEqual(space.erase(self.trip, found["files"], quiet)["deleted"], 3)
+        self.assertEqual([p for p in self.card.rglob("*") if p.is_file()], [])
+
     def test_a_pair_on_two_cards_of_one_name(self):
         """The camera saved the RAW on one card and its JPEG on the other. Which card is in doesn't say which one the missing file is on."""
         raw, jpeg, note = self.pair()

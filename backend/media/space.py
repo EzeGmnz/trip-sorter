@@ -818,7 +818,13 @@ def on_card_hidden(trip):
 
 def recover_card(trip):
     """Settle those whose card is there, and say what became of each."""
-    for action in trip.actions.filter(kind="card", details__done=False).order_by("id"):
+    for action in trip.actions.filter(Q(details__done=False) | Q(details__formatted=True), kind="card").order_by("id"):
+        if action.details.pop("formatted", False):
+            if not os.path.lexists(action.details["hidden"]):
+                continue
+            # The owner said it's formatted, and it isn't.
+            action.details["done"] = False
+            action.save(update_fields=["details"])
         with transaction.atomic():
             left, became = settle_card(action)
             if not left:
