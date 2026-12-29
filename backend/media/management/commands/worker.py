@@ -7,7 +7,7 @@ from django.db import transaction
 
 from media import analysis, faces, files, finish, google, helper, importer, parts, search, sources, space, stop
 from media.auth import UserError
-from media.models import Job, Media, Source
+from media.models import Job, Media, Source, Trip
 
 
 def progress_for(job):
@@ -47,6 +47,8 @@ def run(job):
         return space.erase(job.trip, job.params["ids"], progress)
     if job.kind == "finish":
         return finish.finish(job.trip, progress, job.params.get("by"))
+    if job.kind == "upload" and job.params.get("check"):
+        return google.confirm(job.trip, progress)
     return {"upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
 
 
@@ -63,7 +65,7 @@ def prepare(job):
 def together(before, now):
     """What a phone sent so far. Other imports run once, so for them there's nothing before."""
     lost = {k: before.get("lost", {}).get(k, 0) + now.get("lost", {}).get(k, 0) for k in {**before.get("lost", {}), **now.get("lost", {})}}
-    return {**now, **{k: before.get(k, 0) + now[k] for k in ("added", "duplicates")}, "problems": now["problems"], **({"lost": lost} if lost else {})}
+    return {**now, **{k: n for k in ("added", "duplicates", "restored", "rejected_before", "attached") if (n := before.get(k, 0) + now.get(k, 0)) or k in now}, "problems": now["problems"], **({"lost": lost} if lost else {})}
 
 
 def start(job):
@@ -96,6 +98,10 @@ def recover():
                 sources.get(source.kind).clear(source)
                 importer.stopped(job)
                 prepare(job)
+        for trip in Trip.objects.filter(actions__kind="trash").distinct():
+            space.recover(trip)
+        for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
+            finish.settle(trip)
     # Nothing is lost when finding people or things is interrupted, so it just goes on.
     Job.objects.filter(state=Job.RUNNING, kind__in=Job.QUIET).update(state=Job.QUEUED)
     Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")

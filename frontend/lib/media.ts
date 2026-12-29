@@ -74,6 +74,8 @@ export type Change = {
   /** The decisions it may replace, because whoever made it saw them. */
   seen?: string[];
   undo?: true;
+  /** The vote there was before this, or before the first of several that waited together. An undo tells the Mac if what it takes back may never have got there. */
+  from?: Choice | null;
   /** What was decided before. Only shown until the Mac answers. */
   back?: Decided | null;
 };
@@ -88,11 +90,12 @@ export function choosing(item: Item, me: number, choice: Choice | null, seen?: s
   const tag = newTag();
   return {
     step: { id: item.id, choice, previous: ownVote(item, me), tag, back: item.decided },
-    change: { choice, tag, ...(seen && { seen: [seen] }), back: item.decided },
+    change: { choice, tag, ...(seen && { seen: [seen] }), from: ownVote(item, me), back: item.decided },
   };
 }
 
-export const undoing = ({ previous, tag, back }: Step): Change => ({ choice: previous, tag: back?.tag ?? null, seen: [tag], undo: true, back });
+/** Clearing a vote leaves nothing there with a name, so then the undo says so. */
+export const undoing = ({ choice, previous, tag, back }: Step): Change => ({ choice: previous, tag: back?.tag ?? null, seen: [tag], undo: true, ...(choice === null && { from: null }), back });
 
 /** Whether nobody else changed a photo's decision since this step. */
 export function untouched(item: Item, { tag, back }: Step) {
@@ -101,12 +104,12 @@ export function untouched(item: Item, { tag, back }: Step) {
   return now === tag || now === (back?.tag ?? null);
 }
 
-/** Whether choosing this would change anything. Agreeing with someone else's decision does, because it's a vote. */
-export const differs = (item: Item, me: number, choice: Choice | null) => decision(item, me) !== choice || (!!item.decided && item.decided.by !== me && ownVote(item, me) !== choice);
+/** Whether choosing this would change anything. Agreeing with someone else's decision does, because it's a vote, and so does saying no again to what they kept. */
+export const differs = (item: Item, me: number, choice: Choice | null) => decision(item, me) !== choice || (!!item.rescued && choice === "reject") || (!!item.decided && item.decided.by !== me && ownVote(item, me) !== choice);
 
 /** What the Mac will make of a change. It follows the same rules there. */
 function decidedAfter(now: Decided | null, me: number, { choice, tag, seen = [], undo, back }: Change): Decided | null {
-  if (undo) return now && now.by !== me ? now : (back ?? null);
+  if (undo) return now && (now.by !== me || (now.tag !== tag && !seen.includes(now.tag))) ? now : (back ?? null);
   if (now && now.tag !== tag && !seen.includes(now.tag)) return now;
   if (choice && choice !== "maybe") return now?.choice === choice ? now : { choice, by: me, tag: tag ?? "" };
   return now && choice === null && now.by !== me ? now : null;
@@ -116,6 +119,7 @@ function decidedAfter(now: Decided | null, me: number, { choice, tag, seen = [],
 export function withChange(item: Item, me: number, change: Change, owner: boolean): Item {
   const { choice } = change;
   const votes = choice ? { ...item.votes, [me]: choice } : owner ? Object.fromEntries(otherVotes(item, me)) : {};
+  if (owner && item.rescued && choice === "reject" && !change.undo) item = { ...item, rescued: false };
   if (item.decided === undefined) return { ...item, votes };
   const decided = decidedAfter(item.decided, me, change);
   const unsure = Object.values(votes).filter((c) => c === "maybe").length;

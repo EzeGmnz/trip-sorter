@@ -149,12 +149,12 @@ const has: Record<Flag, (item: Item, viewer: Viewer) => boolean> = {
   people: (item) => item.faces > 0,
   disagree: (item, { me }) => disagree(item, me),
   broken: (item) => !!item.error,
-  theypicked: (item, { me }) => isPassed(ownVote(item, me)) && otherVotes(item, me).some(([, c]) => isKept(c)),
+  theypicked: (item, { me }) => isPassed(ownVote(item, me)) && (!!item.rescued || otherVotes(item, me).some(([, c]) => isKept(c))),
   ipicked: (item, { me }) => isKept(ownVote(item, me)) && otherVotes(item, me).some(([, c]) => isPassed(c)),
   // In a split deck a decision ends the doubt.
   notsure: (item) => !item.decided && (!!item.stuck || Object.values(item.votes).includes("maybe")),
   // Saying no as well is what takes it off this list.
-  theirno: (item, { me }) => item.decided?.choice === "reject" && item.decided.by !== me && ownVote(item, me) !== "reject",
+  theirno: (item, { me }) => item.decided?.choice === "reject" && (!!item.rescued || (item.decided.by !== me && ownVote(item, me) !== "reject")),
   picks: (item) => isKept(item.decided?.choice) || Object.values(item.votes).some(isKept),
 };
 const isPassed = (choice: Choice | null) => choice === "reject" || choice === "maybe";

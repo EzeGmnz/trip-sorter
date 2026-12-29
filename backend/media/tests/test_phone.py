@@ -1,6 +1,7 @@
 import errno
 import hashlib
 import os
+import shutil
 import struct
 import time
 from datetime import datetime
@@ -403,6 +404,36 @@ class PhoneTest(SorterTest):
         self.assertEqual(Path(Media.objects.get().path).parent, files.originals_dir(self.trip, "photo"))
         for key in ("../../x", "0" * 63, "Z" * 64):
             self.assertIn(self.put(p, 0, key=key).status_code, (400, 404))
+
+    def test_what_was_sent_again_is_never_thrown_away_for_a_copy_thats_gone(self):
+        """From a card, sent before, and rejected and in the Trash: each time the only good one here is what the phone just sent."""
+        card = write_jpeg(self.card / "IMG_1.jpg", 1)
+        self.bring_in(analyze=False)
+        m = Media.objects.get()
+        for state in (Media.ACTIVE, Media.ACTIVE, Media.TRASHED):
+            m.refresh_from_db()
+            Path(m.path).unlink()
+            Media.objects.filter(id=m.id).update(state=state)
+            self.assertEqual(self.about(card)["state"], "")
+            self.give(card)
+            self.work()
+            m.refresh_from_db()
+            self.assertEqual((m.state, files.hash_file(m.path), self.waiting()), (Media.ACTIVE, m.sha256, []))
+            self.assertEqual(self.about(card)["state"], "there")
+        self.assertEqual(Media.objects.count(), 1)
+
+    def test_what_a_phone_sent_waits_while_the_drive_with_the_trips_copy_is_away(self):
+        drive = self.root / "drive"
+        p = write_jpeg(drive / "IMG_1.jpg", 1)
+        self.bring_in(Source.FOLDER, drive, managed=False, analyze=False)
+        sent = self.root / "sent" / p.name
+        sent.parent.mkdir()
+        shutil.copy2(p, sent)
+        drive.rename(self.root / "unplugged")
+        self.give(sent)
+        self.work()
+        self.assertEqual((self.about(sent)["state"], len(self.waiting())), ("problem", 2))
+        self.assertIn("Connect the drive", self.about(sent)["problem"])
 
     def test_a_title_picture_isnt_a_photo(self):
         p = self.root / "00 Sintra.jpg"

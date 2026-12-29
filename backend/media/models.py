@@ -60,10 +60,6 @@ class Trip(models.Model):
     lut = models.ForeignKey(Lut, models.SET_NULL, null=True, blank=True, related_name="trips")
     lut_strength = models.IntegerField(default=100)
 
-    def paths(self, but=None):
-        """Every file its photos are made of, each time one uses it. Two photos must never share a file, because one of them can go to the Trash."""
-        return [p for m in self.media.exclude(id=but).only("path", "companions") for p in (m.path, *m.companions)]
-
 
 class Source(models.Model):
     FOLDER, CARD, CAMERA, TAKEOUT, GOOGLE, DROPBOX, PHONE, AIRDROP = "folder", "card", "camera", "takeout", "google", "dropbox", "phone", "airdrop"
@@ -169,6 +165,8 @@ class Vote(models.Model):
     person = models.ForeignKey(Person, models.CASCADE, related_name="votes")
     media = models.ForeignKey(Media, models.CASCADE, related_name="votes")
     choice = models.CharField(max_length=10)
+    # Names this exact choice, so an undo only ever takes back the one it's about. Empty after an undo, and for votes from before there were names.
+    tag = models.CharField(max_length=40, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -186,6 +184,13 @@ class Decision(models.Model):
     decided_at = models.DateTimeField()
     # The decisions this one replaced, oldest first, as [person, choice, tag, time]. Undo goes back through them.
     earlier = models.JSONField(default=list)
+
+
+class Rescue(models.Model):
+    """That someone other than the owner kept this photo in a split deck. It outlives the decision, and keeps the photo out of the Trash until the
+    owner or that person says no again. Only `choices.py` makes and ends them."""
+    media = models.OneToOneField(Media, models.CASCADE, related_name="rescue")
+    person = models.ForeignKey(Person, models.CASCADE, related_name="rescues")
 
 
 class Upload(models.Model):

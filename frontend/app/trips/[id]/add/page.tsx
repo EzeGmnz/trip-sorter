@@ -321,6 +321,9 @@ function Result({ result, live, tripId }: { result: JobResult; live: number; tri
       <div className={styles.said} role="status">
         <p>
           {result.added ? `Added ${count(result.added, "item")}.` : result.empty ? "Nothing could be seen on it. On an Android phone, tap the USB notification, choose PTP or Transfer photos, then try again." : "Nothing new to add."}
+          {!!result.restored && ` ${count(result.restored, "photo")} of this trip had gone missing on this Mac and ${result.restored === 1 ? "is" : "are"} back.`}
+          {!!result.attached && ` ${count(result.attached, "file was", "files were")} added next to the photo ${result.attached === 1 ? "it belongs" : "they belong"} to.`}
+          {!!result.rejected_before && ` ${count(result.rejected_before, "reject")} you moved to the Trash before ${result.rejected_before === 1 ? "wasn't" : "weren't"} added again.`}
           {!!result.duplicates && ` Left out ${count(result.duplicates, "exact copy", "exact copies")}.`}
           {failed > 0 && ` ${count(failed, "file")} had a problem.`}
           {left > 0 && ` ${count(left, "file was", "files were")} left out. You can see why under Already added.`}

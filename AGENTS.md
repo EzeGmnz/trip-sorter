@@ -13,6 +13,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/video.py` - opens and converts videos with macOS, or with FFmpeg (`media/ffmpeg.py`, a program of its own) when that can't.
   - `media/pairs.py` - which files in a folder belong together.
   - `media/stop.py` - stops an import when its owner asks.
+  - `media/inuse.py` - which files belong to which photo, in every trip. Asked before any file is given, moved or removed.
   - `media/importer.py` - copies what a source offers, checks it and leaves out duplicates. Also reads folders, cards, USB cameras and Takeout.
   - `media/sources/` - where photos come from, behind one interface. `base.py` says what a source is, `cloud.py` signs in and resumes downloads,
     `phone.py` receives from a phone's browser, `airdrop.py` looks where AirDrop saves, and `lost.py` finds what a phone left out.
@@ -22,6 +23,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
   - `media/cube.py` - reads looks (`.cube` files) and works out their colors, for photos and as filters for FFmpeg.
   - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
+  - `media/ahead.py` - does slow work on a few threads just before it's asked for. Finishing draws its pictures this way.
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
   - `media/search.py` - finds photos by what they show, in any words, once the owner asks. It gets the model, looks at previews and answers with an order.
   - `media/collect.py` - collections: photos the owner put together under a name, like "Portugal tiles".
@@ -48,14 +50,21 @@ Trips are written to `../Photos/02 Trips/<trip>/` and `../Videos/02 Trips/<trip>
 These protect photos that can't be taken again. Don't weaken them to make a feature or test easier.
 
 1. Never edit or overwrite an original. Copy to a temporary file, re-read it from disk, compare hashes, then rename.
+   How much was read has to be what the source listed too, and the source must not have changed meanwhile.
 2. Linked sources (`managed=False`) are read in place. Never move, rename or delete their files.
+   That goes for every trip: a file that any other trip uses stays where it is, also when it gets there through a link.
 3. Only `space.py` removes a user's files. On the Mac it can only move rejected imports to the Trash, and only
    those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
+   So it's one photo at a time, with the choice asked again inside the transaction that votes wait for, and only if each file is still the one the app put
+   there. It's written down first, and `space.recover` settles what an interruption left.
 4. A camera or card file can be deleted only after all of these: Google confirms every file in the album, the Mac's
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.
    Nothing can be deleted while a photo that's chosen for the album has no confirmed copy in Google, unless it counts as already
    there. A file whose photo was added after the last finish stays until the next finish and upload are confirmed.
+   The Mac's copy has to be there now, as a real file of its own (`files.own`) and not a link. So what went to the Trash stays on the camera.
+   Compare and delete each file in one go: on a card while the file and its folder are held open, on a USB camera in the session that handed it over.
+   A video only counts as in Google once Google says it's ready.
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
 7. Undo must keep any file that was edited after the app made it.
@@ -67,9 +76,11 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
    In both, a vote stays hidden from anyone but the owner until they've voted on that photo, and changing the way of
    reviewing never changes or deletes a vote. A photo goes to the Trash only if what was decided is No and the owner's own
    vote is No too. One the owner rejected and someone else rescued never does, until one of those two says no again.
+   An undo only takes back the exact choice it names, never a newer one, also not by the same person.
 9. Log a file move before making it, so an interruption at any point can be undone. Save the log after each file made
    too: one that's missing from it looks edited, so it would never be updated or removed. Closing the window counts.
 10. Anything that moves or removes trip files runs in the worker or inside `files.exclusive()`, never alongside a task.
+    Nothing is moved or removed in a folder that two trips share.
 11. Google and device tokens stay in private files in `data/`. Never log them or send them to the browser.
 
 ## Design
@@ -145,7 +156,7 @@ Use throwaway data while developing, never the real library:
 - An assistant may stop an import, but never carries on with a phone's that was stopped.
 - An assistant's votes are only advice. `choices.reviewers()` is everyone whose choice can count: use it, not `Person.objects`, to count or list people.
 - The MCP Python SDK is version 2 (`MCPServer`, not `FastMCP`). Read its current documentation: most examples elsewhere are for version 1.
-- Two photos must never share a file, because one of them can go to the Trash. `Trip.paths()` lists every file in use: check it before giving a photo a
+- Two photos must never share a file, because one of them can go to the Trash. `InUse` in `inuse.py` knows every file of every trip, by name and by the file itself: ask it before giving a photo a
   file that's already there. Compare paths and names with `files.same`, because the disk ignores capitals and how accents are written.
 - A card or USB camera can use a name again after it's formatted, and many cameras make every RAW the same size. So `importer.py` only passes over a file
   when its time is the same too, and otherwise compares its contents. On a USB camera this hasn't been tried with a real one.
@@ -194,8 +205,20 @@ Use throwaway data while developing, never the real library:
 - Google only takes a position for new items, and adds existing ones at the end. So a new title goes in between without moving photos, and
   `Filling.arrange` moves only what comes after the first one out of place: a photo that leaves a shared album loses its comments. It counts on
   Google listing an album in its order, which its documentation doesn't promise. Albums that were never divided are never put in order.
-- In `finish`, a file is written under a hidden name and logged with its hash before it gets its own, so one that can be seen is always known.
+- In `finish`, a file is made in a hidden folder and logged with its hash before it gets its place and name, so one that can be seen is always known.
   Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
+- That hidden folder is new for each finish, `.making-` and a random name, and it's in the log (`making`) before it exists. Only folders named there are ever
+  cleared. Never remove a file because of how its name starts: it could be the owner's.
+- An editor can save into the folders at any moment, and takes no lock. So files get their name through `files.give_name`, which never replaces one that's
+  there. The other file stays and is reported, and counts as the photo's edited version from the next finish on. Compare names with `files.same`, never with
+  `==` or `casefold`: an accent can be written in two ways, and to the disk they're one name.
+- `ahead.py` draws the next few photos on 4 threads while one thread does everything else, in order: the log, names, moves and problems. What threads run
+  (`finish.draw`) must not ask the database or write outside that hidden folder. The result is the same byte for byte as drawing one by one.
+  On an M1 Pro, 200 photos of 24 megapixels went from 48 s to 14 s, and memory from 0.6 to 1.1 GB. With a look on all it takes up to about 2 GB.
+- `ahead.MOST` limits how many pixels are drawn at once, and `formats.room` how many are being opened. Always take them in that order, or they could wait
+  for each other forever.
+- The sRGB profile in JPEGs has a fixed date (`files.srgb_profile`). With today's, the same photo was a new file every time the app had been restarted,
+  and Google got it twice.
 - A look is a `.cube` file: a table of colors, which only works on the kind of picture it was made for. `cube.says` reads that from the notes, title or
   name in the file, and leaves it empty when they aren't clear, so the owner has to say. Never fill it in by guessing: the wrong answer gives wrong colors
   that look like a choice. The app keeps a copy in `data/looks`, named by its sum. In the code it's `Lut`, because `Look` was already about faces.
@@ -212,7 +235,7 @@ Use throwaway data while developing, never the real library:
 - A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the
   original, like the JPEG of a RAW. `looks.key` names what a look does to a photo, and is in `used` like the
   rotation. Assistants hear nothing about looks and can't choose them, but a finish they start still follows them.
-- Every file in the log has `of`, which names all it's made from (`finish.recipe`). Finishing again sets files aside in a hidden `.making` folder and puts
+- Every file in the log has `of`, which names all it's made from (`finish.recipe`). Finishing again sets files aside in the hidden folder and puts
   back those with the same `of`, so only what changed is made. Raise `RECIPE` when the app starts making the same file differently.
 - `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the
   clip through `analysis.open_full`. Nothing is written to `Originals`. Only the owner picks, because it decides what's made.
@@ -223,7 +246,8 @@ Use throwaway data while developing, never the real library:
 - `Vote` is each person's own record and `Decision` is what a split deck decided. `Decision.tag` names one exact decision, so
   a late vote, a repeated request or an undo can't hit a newer one. The rules are in `choices.resolve`, and
   `decidedAfter` in `frontend/lib/media.ts` follows them to show the result before the Mac answers.
-- `space.rejects` counts on `choices.confirmed_rejects`. `Decision` rows outlive a split deck to keep protecting rescued photos.
+- `space.rejects` counts on `choices.confirmed_rejects`. A `Rescue` says that someone other than the owner kept a photo in a split deck. It outlives the decision and the
+  way of reviewing, and only a new No of one of those two ends it.
 - Sorting pins the photo on screen (`Deck.from`). Photos can arrive or change at any moment, and one that slipped in
   front would get the swipe meant for another.
 - Save only the fields you changed (`update_fields`). A task can move a file while someone turns or votes on it.

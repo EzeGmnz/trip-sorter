@@ -187,6 +187,17 @@ class DropboxTest(SorterTest):
         self.assertEqual({Path(c).name for c in m.companions}, {"A.xmp"})
         self.assertEqual(next(Path(c).read_text() for c in m.companions if c.endswith("xmp")), '<x tiff:Orientation="8"/>')
 
+    def test_a_sidecar_that_comes_later_joins_its_raw(self):
+        self.connect()
+        self.dropbox.add("/Trips/Lisbon/A.NEF", write_nef(self.root / "A.NEF", 1).read_bytes())
+        self.bring()
+        self.dropbox.add("/Trips/Lisbon/A.xmp", b"<x/>")
+        self.assertEqual(self.bring().result, {"added": 0, "duplicates": 0, "problems": [], "attached": 1})
+        self.assertEqual(Path(Media.objects.get().companions[0]).read_bytes(), b"<x/>")
+        self.dropbox.calls.clear()
+        self.assertEqual(self.bring().result, {"added": 0, "duplicates": 0, "problems": []})
+        self.assertNotIn("files/download", self.dropbox.calls)
+
     def test_folders_the_app_makes_and_other_files_are_left_out(self):
         self.connect()
         for path in ("Rejects/a.jpg", "Photos.photoslibrary/b.jpg", ".cache/c.jpg", "notes.txt", "Day 1/._d.jpg", "Day 1/rejects/e.jpg"):

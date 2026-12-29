@@ -47,6 +47,8 @@ export type Item = {
   decided?: Decided | null;
   /** In a split deck only: two people weren't sure, so it waits for the owner. */
   stuck?: boolean;
+  /** Someone else kept it in a split deck, so it can't go to the Trash until the owner says no again. Only the owner knows. */
+  rescued?: boolean;
   /** The rotation, as cameras number it. */
   o: number;
   /** A Live Photo, so one of its frames can stand for it. */
@@ -78,7 +80,7 @@ export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "faces" 
 export type Frames = { at: number[]; size: [number, number]; main: [number, number]; frame: number | null };
 
 /** What it takes to undo settling a set of similar shots. Only the Mac reads it. */
-export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; tags: Record<string, string | null>; resolved: boolean };
+export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; tags: Record<string, string | null>; made?: Record<string, string>; resolved: boolean };
 
 export type MediaList = { media: Item[]; groups: Record<string, boolean>; me: number; mode: Mode; revision: number };
 /** What changed since a revision. `full` means the whole list has to be loaded again. `others` are photos someone else is on. */
@@ -89,6 +91,9 @@ export type Problem = { file: string; problem: string; left?: boolean; more?: nu
 export type JobResult = {
   added?: number;
   duplicates?: number;
+  /** Photos whose copy was gone from the Mac and is back. */ restored?: number;
+  /** Files that came later than the photo they belong to, like a RAW's JPEG. */ attached?: number;
+  /** Rejects that went to the Trash before, so they weren't added again. */ rejected_before?: number;
   problems?: Problem[];
   analyzed?: number;
   unreadable?: number;
@@ -104,12 +109,12 @@ export type JobResult = {
   bytes?: number;
   token?: string;
   deleted?: number;
-  trashed?: number;
   album_url?: string;
   uploaded?: number;
   already?: number;
   removed?: number;
   count?: number;
+  /** Videos that Google received but can't play yet, so the album isn't confirmed. */ processing?: number;
   /** Title pictures that went with the photos. They're never part of the other numbers. */
   titles?: number;
   /** What a phone left out of the photos it handed over. */ lost?: Lost;
@@ -153,6 +158,7 @@ export type Trip = {
   album_url: string;
   album_verified: boolean;
   /** Photos and videos that can be sorted by now. */ ready: number;
+  /** Other trips with the same folder on the Mac, which an earlier version allowed. Nothing in it is moved or removed. */ shares_folder: string[];
   jobs: Job[];
   people: Person[];
   /** People found in the photos, not users of the app. */ who: Named[];
@@ -216,6 +222,10 @@ export type Space = {
   locked: string;
   /** Files on the camera that were added after the trip was finished, so they wait for the next upload. */
   later: number;
+  /** Rejects in the Trash whose file is still on the camera. It stays there, because this Mac has no copy for sure. */
+  only_there: number;
+  /** Rejects that would stay on the camera if they went to the Trash now. */
+  rejects_there: number;
   album_verified: boolean;
 };
 
