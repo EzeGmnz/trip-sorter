@@ -175,7 +175,6 @@ Instead, the app lists what's safe to clear and what isn't, and the person clear
 What I found in the code that is fine at home but not online:
 
 - `get_media()` finds any photo by number, without asking whose it is. So do trips, votes, turning and files. The numbers go up by one.
-- Inviting someone with a name that exists gives a code for that person, even the owner.
 - Codes can be guessed without a limit on tries.
 - A sign-in lasts 180 days and there's no list of devices to check.
 - The owner sees server folders in errors.

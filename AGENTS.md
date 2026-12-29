@@ -436,7 +436,7 @@ Use throwaway data while developing, never the real library:
 - `formats.py`, `color.py` and `ffmpeg.py` don't use Django, because `ffmpeg.py` runs on its own. It has to write something every second or so, or
   `video.py` stops it. Damaged videos have made it wait forever.
 - A movie can say that its picture is in another file, and macOS then opens that one, wherever it is. In `helper.swift`, open videos only with `opened`, which
-  refuses those. The option for it that AVFoundation has doesn't stop exports. FFmpeg never follows them unless `enable_drefs` is on.
+  refuses those. The option for it that AVFoundation has doesn't stop exports. FFmpeg never follows them unless `enable_drefs` is on, and `ALONE` in `ffmpeg.py` keeps out lists that name other files.
 - `play.mp4` goes to everyone who sorts, so it never says where a video was made. `analysis.forget_places` cleans ones from before that when the worker starts.
 - Never show or share HDR or log pictures as they are. PyAV and OpenCV both contain FFmpeg, so only `ffmpeg.py` and tests import `av`.
 - While an import brings files in, `analysis.alongside` already gets full batches of photos ready, so sorting starts after the first 25
