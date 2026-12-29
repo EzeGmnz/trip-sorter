@@ -123,7 +123,8 @@ export type Trip = {
 };
 export type Named = { id: number; name: string };
 /** Someone found in the photos. Without a name it's only a suggestion. `faces` are a few to show. */
-export type Found = Named & { media: number; faces: number[] };
+/** `maybe` is who a suggestion could be as well. Only the owner says whether it is. */
+export type Found = Named & { media: number; faces: number[]; maybe: number | null };
 export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<Job, "state" | "done" | "total" | "error"> | null };
 /** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
 export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; photos: { id: number; v: number }[] };

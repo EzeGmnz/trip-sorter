@@ -31,6 +31,21 @@ test("people are found on request, named, corrected and used as a filter", async
   expect(mac.requests.map((r) => r.body)).toEqual([{ action: "find" }, { action: "name", who: 7, name: "Ana" }, { action: "remove", faces: [3] }, { action: "merge", who: 7, into: 8 }]);
 });
 
+test("two groups that may be one person are joined only when the owner says so", async ({ page, mac }) => {
+  mac.finding = { state: "done", done: 6, total: 6, error: "" };
+  mac.found = [
+    { id: 7, name: "Ana", of: [1, 2, 3] },
+    { id: 8, name: "", of: [4, 5], maybe: 7 },
+  ];
+  await page.goto("/trips/1/who");
+  await expect(page.getByText("Is this also Ana?")).toBeVisible();
+  expect(mac.requests).toEqual([]);
+  await page.getByRole("button", { name: "Same person" }).click();
+  await expect(page.getByRole("button", { name: "Ana 5 photos" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Who is this?" })).toBeHidden();
+  expect(mac.requests.map((r) => r.body)).toEqual([{ action: "merge", who: 8, into: 7 }]);
+});
+
 test("the filter by person works in Sort and in the grid, for everyone", async ({ page, mac }) => {
   mac.me = { id: 2, name: "Alex", role: "voter" };
   mac.found = [{ id: 7, name: "Ana", of: [2, 5] }];

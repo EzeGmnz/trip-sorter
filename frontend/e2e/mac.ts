@@ -41,7 +41,7 @@ export class Mac {
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
   trashed = 0;
   /** People found in the photos: which faces are whose. A face has the id of its photo. */
-  found: { id: number; name: string; of: number[] }[] = [];
+  found: { id: number; name: string; of: number[]; maybe?: number }[] = [];
   finding: WhoAnswer["job"] | "off" = "off";
   /** Places and activities. Without a name they're suggestions. */
   parts: Named[] = [];
@@ -251,7 +251,7 @@ export class Mac {
     }
     if (path === "trips/1/who") {
       if (body.action) this.correct(body as Parameters<Mac["correct"]>[0]);
-      const people = this.found.map(({ of, ...p }) => ({ ...p, media: of.length, faces: of.slice(0, 4) }));
+      const people = this.found.map(({ of, maybe = null, ...p }) => ({ ...p, media: of.length, faces: of.slice(0, 4), maybe }));
       return { on: this.finding !== "off", people, left: 0, job: this.finding === "off" ? null : this.finding } satisfies WhoAnswer;
     }
     if (path.startsWith("trips/1/who/")) return { faces: this.found.find((p) => p.id === Number(gid))!.of.map((id) => ({ id, media: id })) };

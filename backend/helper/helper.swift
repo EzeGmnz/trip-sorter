@@ -57,6 +57,53 @@ func vision() {
     }
 }
 
+// MARK: faces: a path on stdin, one JSON line each with every face as [x, y, width, height, how far it's turned, quality].
+
+let tileCount = 3, tileOverlap = 0.2
+
+func faces() {
+    var paths: [String] = []
+    while let line = readLine() { paths.append(line) }
+    let queue = OperationQueue()
+    // Leaves the Mac to whoever is sorting.
+    queue.maxConcurrentOperationCount = 2
+    for path in paths {
+        queue.addOperation {
+            autoreleasepool {
+                guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                    return emit(["path": path, "faces": []])
+                }
+                var found = look(image)
+                // Vision shrinks what it's given, so small faces only show in a part of the picture.
+                let side = 1 / (Double(tileCount) - Double(tileCount - 1) * tileOverlap), step = side * (1 - tileOverlap)
+                for i in 0..<tileCount * tileCount {
+                    let x = Double(i % tileCount) * step, y = Double(i / tileCount) * step
+                    let w = Double(image.width), h = Double(image.height)
+                    guard let tile = image.cropping(to: CGRect(x: x * w, y: y * h, width: side * w, height: side * h)) else { continue }
+                    // One at the edge of a tile is cut off, and whole in another.
+                    for f in look(tile) where min(f[0], f[1]) > 0.005 && max(f[0] + f[2], f[1] + f[3]) < 0.995 {
+                        found.append([x + f[0] * side, y + f[1] * side, f[2] * side, f[3] * side, f[4], f[5]])
+                    }
+                }
+                emit(["path": path, "faces": found])
+            }
+        }
+    }
+    queue.waitUntilAllOperationsAreFinished()
+}
+func look(_ image: CGImage) -> [[Double]] {
+    let handler = VNImageRequestHandler(cgImage: image), face = VNDetectFaceRectanglesRequest(), quality = VNDetectFaceCaptureQualityRequest()
+    try? handler.perform([face])
+    let found = face.results ?? []
+    if found.isEmpty { return [] }
+    quality.inputFaceObservations = found
+    try? handler.perform([quality])
+    let good = quality.results ?? []
+    return found.enumerated().map { i, f in
+        box(f.boundingBox) + [f.roll?.doubleValue ?? 0, good.count == found.count ? Double(good[i].faceCaptureQuality ?? 0) : 0]
+    }
+}
+
 // MARK: video
 
 func video(_ path: String, _ folder: String, _ count: Int) async throws {
@@ -270,6 +317,7 @@ func places() async {
 let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
 case "vision": vision()
+case "faces": faces()
 case "video": do { try await video(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "video-share": do { try await videoShare(a[2], a[3]) } catch { fail(error.localizedDescription) }
 case "moments": do { try await moments(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
