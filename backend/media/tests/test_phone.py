@@ -9,7 +9,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import files, sources, space
+from media import files, sources, space, stop
 from media.models import Job, Media, Source
 from media.sources.phone import PIECE, clean, fingerprint
 
@@ -210,6 +210,99 @@ class PhoneTest(SorterTest):
         sources.get("phone").tried.clear()
         self.work()
         self.assertEqual((Media.objects.count(), self.waiting()), (1, []))
+
+    # Stopping
+
+    def make(self):
+        self.sent = [from_iphone(self.root / f"IMG_{i}.jpeg", i) for i in range(4)]
+
+    def as_owner(self, url, data=None):
+        kept = dict(self.client.cookies)
+        self.sign_in()
+        try:
+            return self.post(url, data).json()
+        finally:
+            self.client.cookies.clear()
+            self.client.cookies.update(kept)
+
+    def stopped_after_one(self):
+        """Two photos arrived, and Stop was pressed when the first one was in the trip."""
+        self.make()
+        self.give(*self.sent[:2])
+        real, calls = files.save_stream, []
+
+        def save(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                self.as_owner(f"/api/jobs/{Job.objects.get(kind='import').id}/stop")
+                stop.asked.set()
+            return real(*args)
+        with mock.patch("media.files.save_stream", save):
+            self.work()
+        job = Job.objects.get(kind="import")
+        self.assertEqual((job.state, job.result["added"], job.result["phone"], job.result["waiting"], Media.objects.count()), ("stopped", 1, "iPhone", 1, 1))
+        return job
+
+    def test_it_waits_until_the_owner_carries_on(self):
+        self.stopped_after_one()
+        self.work()
+        self.assertEqual((Job.objects.filter(kind="import").count(), Media.objects.count()), (1, 1))
+        new = self.ask(self.sent[2]).json()
+        self.assertEqual((new["stopped"], new["files"]), (True, {}))
+        self.assertEqual(self.ask(self.sent[0]).json()["files"].popitem()[1]["state"], "added")
+        source = Source.objects.get()
+        self.as_owner(f"{self.url}/import", {"again": source.id})
+        self.assertFalse(self.ask(self.sent[2]).json()["stopped"])
+        self.give(*self.sent[2:])
+        self.work()
+        self.assertEqual((Media.objects.count(), self.waiting()), (4, []))
+
+    def test_in_the_middle_of_sending_a_long_video(self):
+        long = self.long()
+        self.about(long)
+        self.put(long, 0)
+        self.stopped_after_one()
+        self.assertEqual(self.put(long, PIECE).status_code, 409)
+        self.as_owner(f"{self.url}/import", {"again": Source.objects.get().id})
+        self.assertEqual(self.about(long)["have"], PIECE)
+
+    def test_a_new_code_carries_on_but_an_old_one_doesnt(self):
+        self.stopped_after_one()
+        # Only looking at a code changes nothing.
+        code = self.as_owner(f"{self.url}/invite")["address"].split("#")[1]
+        self.assertTrue(self.ask(self.sent[2]).json()["stopped"])
+        self.assertFalse(self.ask(self.sent[2], invite=code).json()["stopped"])
+        self.give(self.sent[2])
+        self.work()
+        self.assertEqual(Media.objects.count(), 3)
+
+    def test_carrying_on_with_nothing_waiting(self):
+        self.make()
+        self.give(self.sent[0])
+        self.work()
+        job = Job.objects.get(kind="import")
+        Job.objects.filter(id=job.id).update(state="queued")
+        self.as_owner(f"/api/jobs/{job.id}/stop")
+        job.refresh_from_db()
+        self.assertEqual((job.state, job.result["added"], job.result["waiting"]), ("stopped", 1, 0))
+        self.sign_in()
+        self.assertTrue(self.client.get(self.url).json()["sources"][0]["again"])
+        self.assertEqual(self.post(f"{self.url}/import", {"again": Source.objects.get().id}).status_code, 200)
+        self.work()
+        self.client.cookies.clear()
+        self.assertFalse(self.ask(self.sent[1]).json()["stopped"])
+
+    def test_closed_between_adding_a_photo_and_noting_it(self):
+        self.make()
+        self.give(self.sent[0])
+        with mock.patch("media.sources.phone.Waiting.drop", side_effect=KeyboardInterrupt), mock.patch("media.sources.phone.Waiting.note"), self.assertRaises(KeyboardInterrupt):
+            self.work()
+        sources.get("phone").tried.clear()
+        self.work()
+        self.assertEqual((Media.objects.count(), self.waiting()), (1, []))
+        jobs = Job.objects.count()
+        self.work()
+        self.assertEqual(Job.objects.count(), jobs)
 
     # What was lost
 

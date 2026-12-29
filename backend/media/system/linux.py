@@ -140,6 +140,12 @@ def vision(lines):
         yield from pool.map(look, lines)
 
 
+def faces(lines):
+    """Nothing here knows more about faces than the detector `faces.py` has itself, so it goes by that alone and is stricter."""
+    for path in lines:
+        yield {"path": path, "faces": []}
+
+
 def tool(*command):
     try:
         r = subprocess.run([str(c) for c in command], capture_output=True, stdin=subprocess.DEVNULL)
@@ -275,6 +281,6 @@ def no_trash(lines):
     raise UserError("This server has no Trash, so rejected photos stay in the trip's Rejects folder.")
 
 
-COMMANDS = {"vision": vision, "video": video, "moments": moments, "moment": moment, "video-share": video_share, "places": places, "trash": no_trash,
+COMMANDS = {"vision": vision, "faces": faces, "video": video, "moments": moments, "moment": moment, "video-share": video_share, "places": places, "trash": no_trash,
             "still": no_still, "video-convert": no_convert,
             "camera-list": camera_list, "camera-fetch": no_camera, "camera-check": no_camera, "camera-delete": no_camera}

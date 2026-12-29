@@ -96,6 +96,8 @@ export type JobResult = {
   /** What a phone left out of the photos it handed over. */ lost?: Lost;
   /** The phone keeps some originals only in iCloud. */ icloud?: boolean;
   /** Nothing could be seen on it at all. */ empty?: boolean;
+  /** The phone whose import was stopped, and how many files it sent that aren't in the trip. */ phone?: string;
+  waiting?: number;
 };
 /** How many photos may be converted copies, are Live Photos without their video, and don't say where they were taken. */
 export type Lost = { format?: number; clip?: number; place?: number };
@@ -103,7 +105,8 @@ export type Lost = { format?: number; clip?: number; place?: number };
 export type Job = {
   id: number;
   kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "parts";
-  state: "queued" | "running" | "done" | "failed";
+  /** Stopping lasts until the Mac notices. Stopped is how it ended, because the owner asked. */
+  state: "queued" | "running" | "done" | "failed" | "stopping" | "stopped";
   done: number;
   total: number;
   message: string;
@@ -139,7 +142,8 @@ export type Trip = {
 };
 export type Named = { id: number; name: string };
 /** Someone found in the photos. Without a name it's only a suggestion. `faces` are a few to show. */
-export type Found = Named & { media: number; faces: number[] };
+/** `maybe` is who a suggestion could be as well. Only the owner says whether it is. */
+export type Found = Named & { media: number; faces: number[]; maybe: number | null };
 export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<Job, "state" | "done" | "total" | "error"> | null };
 /** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
 export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; /** What Apple calls where it was. */ near: string; /** Why these are together, by the way they were found. */ why: "" | "place" | "days" | "break" | "base" | "time"; photos: { id: number; v: number }[] };

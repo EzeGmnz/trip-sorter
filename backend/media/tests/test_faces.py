@@ -3,8 +3,10 @@ import io
 import logging
 from unittest import mock
 
+import cv2
 import numpy as np
 from django.core.management import call_command
+from django.test import TestCase
 from PIL import Image
 
 from media import analysis, faces, files
@@ -13,12 +15,12 @@ from media.models import Face, Job, Look, Lookalike, Media, Trip
 from .base import SorterTest, quiet
 
 
-def face(person, seed=0, alike=.8, at=0):
+def face(person, seed=0, alike=.8, at=0, quality=.6):
     """A face of a pretend person. Two of the same one are `alike`, and of different ones not at all."""
     vector = np.zeros(128)
     vector[person] = np.sqrt(alike)
     vector[20 + (person * 37 + seed) % 100] = np.sqrt(1 - alike)
-    return [.1 + .3 * at, .2, .1, .15], vector
+    return [.1 + .3 * at, .2, .1, .15], vector, quality
 
 
 class FacesTest(SorterTest):
@@ -37,8 +39,9 @@ class FacesTest(SorterTest):
         p.start()
         self.addCleanup(p.stop)
 
-    def look(self, path):
-        return self.shown.get(int(path.parent.name), [])
+    def look(self, photos):
+        for m in photos:
+            yield m, self.shown.get(m.id, [])
 
     def show(self, *people):
         """Who is in each photo, in order."""
@@ -76,7 +79,7 @@ class FacesTest(SorterTest):
         self.photos(7)
         self.bring_in()
         new = self.trip.media.order_by("-taken_at").first().id
-        self.shown[new] = [([.1, .1, .1, .1], between)]
+        self.shown[new] = [([.1, .1, .1, .1], between, .6)]
         self.find()
         self.assertIsNone(Face.objects.get(media=new).who)
 
@@ -84,6 +87,78 @@ class FacesTest(SorterTest):
         self.show([1, 1], [1], [1], [1])
         self.find()
         self.assertEqual(len(set(Face.objects.filter(media=self.ids[0]).values_list("who", flat=True)) - {None}), 1)
+
+    def test_two_new_faces_in_one_photo_are_never_given_to_one_person(self):
+        self.show([1], [1], [1])
+        self.find()
+        self.photos(7)
+        self.bring_in()
+        new = self.trip.media.order_by("-taken_at").first().id
+        # Both clearly look like the same person, so only the surer one can be.
+        sure, less = np.mean([face(1, seed=i)[1] for i in self.ids[:3]], axis=0), face(1, 60)[1]
+        self.shown[new] = [([.1, .1, .1, .1], less, .6), ([.5, .1, .1, .1], sure / np.linalg.norm(sure), .6)]
+        self.find()
+        self.assertEqual([f.box[0] for f in Face.objects.filter(media=new).exclude(who=None)], [.5])
+
+    def test_a_face_that_shows_badly_has_to_be_more_alike(self):
+        def shown(quality):
+            return {i: [face(1, seed=i, alike=.55, quality=quality)] for i in self.ids[:3]}
+        self.shown = shown(.1)
+        self.find()
+        self.assertEqual(self.groups(), [])
+        self.shown = shown(.5)
+        Look.objects.all().delete()
+        self.find()
+        self.assertEqual(self.groups(), [self.ids[:3]])
+
+    def test_a_group_that_may_be_someone_else_too_is_only_pointed_out(self):
+        a, b, c, d, e, f = self.ids
+        apart = np.zeros(128)
+        apart[1], apart[2] = .72, np.sqrt(1 - .72 ** 2)
+
+        def turned(i):
+            vector = apart * np.sqrt(.9)
+            vector[60 + i] = np.sqrt(.1)
+            return [[.1, .2, .1, .15], vector, .6]
+        self.shown = {i: [face(1, seed=n, alike=.9)] for n, i in enumerate((a, b, c))} | {i: [turned(n)] for n, i in enumerate((d, e, f))}
+        # Alike as a whole, but no face alone is alike enough.
+        with mock.patch("media.faces.SAME", .7), mock.patch("media.faces.JOIN", .8):
+            self.find()
+        self.assertEqual(self.groups(), [[a, b, c], [d, e, f]])
+        self.correct("name", who=self.who(a).id, name="Ana")
+        answer = {p["name"]: p["maybe"] for p in self.client.get(self.url).json()["people"]}
+        self.assertEqual(answer, {"Ana": None, "": self.who(a).id})
+        self.assertEqual({tuple(m["who"]) for m in self.listed()[3:]}, {()})
+        # Two people in one photo are two people.
+        moved = Face.objects.get(media=d)
+        Face.objects.create(media_id=a, box=[.6, .2, .1, .1], vector=moved.vector, who=moved.who)
+        self.assertEqual([p["maybe"] for p in self.client.get(self.url).json()["people"]], [None, None])
+
+    def test_a_better_method_starts_over_but_keeps_every_correction(self):
+        a, b, c, d, e, f = self.ids
+        self.show([1, 2, 4], [1, 2, 4], [1, 2, 4], [3], [3], [3])
+        with mock.patch("media.faces.METHOD", "0"):
+            self.find()
+        groups = {k: [Face.objects.get(media=i, box__0=face(0, at=k)[0][0]) for i in (a, b, c)] for k in range(3)}
+        self.correct("name", who=groups[0][0].who_id, name="Ana")
+        wrong = groups[1][2]
+        self.correct("remove", faces=[wrong.id])
+        ana, corrected, untouched, thirds = groups[0][0].who_id, wrong.who_id, groups[2][0].who_id, self.who(d).id
+        # The better method sees that the last two weren't one person each.
+        self.shown |= {i: [*self.shown[i][:2], face(5 + n, at=2)] for n, i in enumerate((a, b, c))}
+        # Stopped halfway, it goes on where it was.
+        order = iter([False, True])
+        self.assertIsNone(faces.find(self.trip, quiet, lambda: next(order)))
+        self.assertEqual(self.find(), {"looked": 4})
+        self.assertEqual(sorted(Lookalike.objects.get(id=ana).faces.values_list("media", flat=True)), [a, b, c])
+        self.assertEqual(sorted(Lookalike.objects.get(id=corrected).faces.values_list("media", flat=True)), [a, b])
+        self.assertIsNone(Face.objects.get(id=wrong.id).who)
+        self.assertFalse(Lookalike.objects.filter(id__in=[untouched, thirds]).exists())
+        self.assertEqual(self.groups(), [[a, b], [a, b, c], [d, e, f]])
+        # Nothing changes once it's done.
+        before = set(Lookalike.objects.values_list("id", flat=True))
+        self.find()
+        self.assertEqual(set(Lookalike.objects.values_list("id", flat=True)), before)
 
     def test_corrections_survive_later_imports(self):
         a, b, c, d, e, f = self.ids
@@ -143,7 +218,7 @@ class FacesTest(SorterTest):
         analysis.rotate([Media.objects.get(id=a)], 1)
         self.assertEqual([m.id for m in faces.waiting(self.trip)], [a])
         # The same face, where it is once the photo is turned.
-        self.shown[a] = [(analysis.turn_box(analysis.unturn_box(before.box, 1), 6), face(1, 50)[1])]
+        self.shown[a] = [(analysis.turn_box(analysis.unturn_box(before.box, 1), 6), face(1, 50)[1], .6)]
         self.find()
         after = Face.objects.get(media=a)
         self.assertEqual((after.id, after.who_id), (before.id, before.who_id))
@@ -181,7 +256,7 @@ class FacesTest(SorterTest):
             self.find()
             answers = [self.client.get(self.url), self.client.get(f"{self.url}/{self.who(self.ids[0]).id}"), self.client.get(f"/api/trips/{self.trip.id}/media")]
         self.assertEqual(len(logged.output), 1)
-        self.assertEqual(set(answers[0].json()["people"][0]), {"id", "name", "media", "faces"})
+        self.assertEqual(set(answers[0].json()["people"][0]), {"id", "name", "media", "faces", "maybe"})
         self.assertEqual(set(answers[1].json()["faces"][0]), {"id", "media"})
         for r in answers:
             self.assertNotIn("vector", r.content.decode())
@@ -217,14 +292,15 @@ class FacesTest(SorterTest):
             return {}
         real = self.look
 
-        def look(path):
-            order.append("look")
-            if order.count("look") == 2:
-                Job.objects.create(trip=self.trip, kind="analyze")
-            # Finishing or undoing a trip never waits for it.
-            with files.exclusive() as free:
-                self.assertTrue(free)
-            return real(path)
+        def look(photos):
+            for each in real(photos):
+                order.append("look")
+                if order.count("look") == 2:
+                    Job.objects.create(trip=self.trip, kind="analyze")
+                # Finishing or undoing a trip never waits for it.
+                with files.exclusive() as free:
+                    self.assertTrue(free)
+                yield each
         Job.objects.create(trip=self.trip, kind="analyze")
         with mock.patch("media.analysis.analyze", analyze), mock.patch.object(self, "look", look):
             call_command("worker", once=True)
@@ -249,3 +325,72 @@ class FacesTest(SorterTest):
         self.assertFalse([p for p in (self.root / "data/models").iterdir()])
         with mock.patch("media.faces.urllib.request.urlopen", side_effect=OSError), self.assertRaisesMessage(faces.UserError, "couldn't be downloaded"):
             faces.model("sface")
+
+
+class FinderTest(TestCase):
+    """Which faces count. The models are replaced, because no real face is ever part of a test."""
+
+    def setUp(self):
+        self.finder = faces.Finder.__new__(faces.Finder)
+        self.faces, self.path = [], io.BytesIO()
+        Image.new("RGB", (2048, 1366), "gray").save(self.path, "JPEG")
+        for name, fake in (("search", lambda *a: [np.array(b) for b in self.searched]), ("closer", self.closer), ("describe", lambda *a: np.ones(128))):
+            p = mock.patch.object(self.finder, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+        self.searched, self.sure = [], .95
+
+    def closer(self, picture, box, turn):
+        return [float(v) for v in box], np.array([0.] * 14 + [self.sure]), np.eye(2, 3)
+
+    def found(self, *seen):
+        return [[round(b[0] * 2048), quality] for b, _, quality in self.finder.faces(self.path, [[x / 2048, y / 1366, w / 2048, h / 1366, 0, q] for x, y, w, h, q in seen])]
+
+    def test_a_small_face_counts_when_both_find_it(self):
+        self.assertEqual(self.found((100, 100, 30, 30, .5)), [[100, .5]])
+        self.assertEqual(self.found((100, 100, 15, 15, .5)), [])
+        self.sure = .6
+        self.assertEqual(self.found((100, 100, 30, 30, .5)), [])
+
+    def test_one_that_vision_misses_has_to_be_large_and_sure(self):
+        self.searched = [[100, 100, 30, 30], [500, 100, 80, 80]]
+        self.assertEqual(self.found(), [[500, 0]])
+        self.sure = .85
+        self.assertEqual(self.found(), [])
+
+    def test_a_face_found_several_times_is_one_face(self):
+        self.searched = [[102, 100, 80, 80]]
+        self.assertEqual(self.found((100, 100, 80, 80, .3), (98, 100, 84, 84, .7), (400, 100, 80, 80, .2)), [[98, .7], [400, .2]])
+
+
+class TurnedTest(TestCase):
+    def test_a_turned_face_keeps_its_place(self):
+        """A square is cut upright around a face lying on its side, and what's found in it goes back to where it was."""
+        finder = faces.Finder.__new__(faces.Finder)
+        picture = np.zeros((900, 1200, 3), np.uint8)
+        # Wider than tall, as a face on its side is.
+        box = (600, 300, 120, 80)
+        seen = []
+
+        def detect(cut):
+            seen.append(cut.shape)
+            s = faces.CLOSE * faces.FILL / 120
+            w, h = 80 * s, 120 * s
+            face = np.zeros(15)
+            face[:4] = (faces.CLOSE - w) / 2, (faces.CLOSE - h) / 2, w, h
+            face[4:8], face[14] = (100, 120, 150, 120), .9
+            return [face]
+        with mock.patch.object(finder, "detect", detect):
+            place, face, cut = finder.closer(picture, box, 90)
+        np.testing.assert_allclose(place, box, atol=.01)
+        self.assertEqual(set(seen), {(faces.CLOSE, faces.CLOSE, 3)})
+        # The top of the head is on the left or right of the photo, not above.
+        top = cv2.invertAffineTransform(cut) @ (faces.CLOSE / 2, 0, 1)
+        self.assertAlmostEqual(top[1], 340, delta=.01)
+
+    def test_a_neighbor_isnt_taken_for_the_face_in_the_middle(self):
+        finder = faces.Finder.__new__(faces.Finder)
+        near = np.zeros(15)
+        near[:4], near[14] = (180, 60, 70, 90), .99
+        with mock.patch.object(finder, "detect", lambda cut: [near]):
+            self.assertIsNone(finder.closer(np.zeros((400, 400, 3), np.uint8), (100, 100, 80, 80), 0))

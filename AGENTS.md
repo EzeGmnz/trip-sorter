@@ -12,6 +12,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/still.py`, `media/raw.py` and `media/color.py` - open any photo, find the picture in a RAW, and give HDR and log normal colors.
   - `media/video.py` - opens and converts videos with macOS, or with FFmpeg (`media/ffmpeg.py`, a program of its own) when that can't.
   - `media/pairs.py` - which files in a folder belong together.
+  - `media/stop.py` - stops an import when its owner asks.
   - `media/importer.py` - copies what a source offers, checks it and leaves out duplicates. Also reads folders, cards, USB cameras and Takeout.
   - `media/sources/` - where photos come from, behind one interface. `base.py` says what a source is, `cloud.py` signs in and resumes downloads,
     `phone.py` receives from a phone's browser, `airdrop.py` looks where AirDrop saves, and `lost.py` finds what a phone left out.
@@ -120,6 +121,11 @@ Use throwaway data while developing, never the real library:
   `SOURCES.md` says what each service allows and which to build next.
 - Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real
   HTTP and refuses anything else. Files are compared by their contents before downloading, and with the service's own sum after.
+- The owner can stop an import. `media/stop.py` ends it only at safe points: `check` between chunks, and `Cut` around waiting for a cloud or a camera. Put
+  one of them in anything slow that an import does, and never where a file has its real name but isn't recorded yet. `Stopped` isn't an `Exception`, so
+  handling errors never swallows it. The task goes from `stopping` to `stopped`, also when the app is closed in between: `recover` in `worker.py` finishes it.
+- Stopping removes a half made copy and a half finished download, so importing again starts that one file over. After only an interruption, downloads go on.
+- A phone whose import was stopped waits, and what it sent is kept. Only the owner's "Import again", or a phone that scans a code made later, carries on.
 - `importer.Lost` means the whole source stopped answering. The import fails, what arrived is prepared, and importing again goes on from there.
 - A phone sends from `/send` without being paired. The code it scanned lets it add to one trip for 12 hours and nothing else. The `X-Invite` header holds
   it, and it's after the # in the address, so it's in no log. Pieces are `PUT` as `application/octet-stream`, the only requests besides JSON that are taken.
@@ -197,7 +203,17 @@ Use throwaway data while developing, never the real library:
 - The loupe cuts the same square (`SPOT`, in `analysis.py` and `lib/loupe.ts`) out of every similar shot at full size, so comparing
   five of them doesn't load five whole photos. The next set's squares are asked for early, because each takes a full-size photo to make.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
-  other task is waiting. The limits at the top of `faces.py` are strict on purpose. They still have to be checked on real photos.
+  other task is waiting. It only reads previews: cutting small faces from the originals instead barely helped (86% of pairs against 84%).
+- Apple Vision looks for faces in the whole preview and in 9 overlapping parts of it, and YuNet looks as well. A face counts once YuNet sees it
+  in a closer, upright look. SFace then describes it together with its mirror image. On Linux there's only YuNet, with stricter limits.
+- The limits at the top of `faces.py` are strict on purpose. On 1,101 real photos from one trip, with no corrections to check against yet, it finds
+  613 faces instead of 459 and puts about 350 in groups instead of 337: most of the new ones are strangers. A second recognizer (AuraFace, only
+  used to measure) called 1 of 7,819 pairs within groups different. The 3 most alike pairs of different people sharing a photo, all above `SAME`,
+  were unclear faces, which is what `CAUTION` is for. Without it 20 more were grouped, and the second recognizer doubted 6 instead of 2.
+  With `JOIN` at .5 it called 26 pairs different. Averaging several cuts of a face made strangers more alike too.
+  Bump `METHOD` when results change. It lets go of groups nobody named or corrected and keeps the rest.
+- One person often ends up in a few groups, with sunglasses or from the side. `people_in` says who a group may be as well (`maybe`), and the owner
+  joins them. It never does that on its own.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data. Some other RAWs only hold a
   small one, like Sony's and Android's. macOS develops those, which takes about a second of work each.
 - What's inside a file decides what it is, never its name. `files.kind_of` only knows the name, so use `formats.accept` or `formats.what`.

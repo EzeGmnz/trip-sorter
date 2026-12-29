@@ -131,6 +131,30 @@ describe("sending", () => {
     await vi.waitFor(() => expect(sender.state()).toMatchObject({ finished: true, gone: 0, files: 1, added: 1 }));
   });
 
+  it("waits while the owner has stopped the import, then goes on where it was", async () => {
+    const mac = new Mac();
+    const f = file("a.mov", 5300);
+    const offer = mac.offer;
+    const put = mac.put;
+    let stopped = false;
+    let asked = 0;
+    mac.put = async (...args) => {
+      if (mac.puts.length === 2 && !asked) stopped = true;
+      if (stopped) throw new ApiError(409, "The import was stopped");
+      return put(...args);
+    };
+    mac.offer = async (files) => {
+      if (stopped && ++asked === 3) stopped = false;
+      return { ...(await offer(files)), stopped };
+    };
+    const seen: boolean[] = [];
+    const sender = new Sender(mac, PIECE, async () => void seen.push(sender.state().paused));
+    sender.add([f]);
+    await vi.waitFor(() => expect(sender.state()).toMatchObject({ finished: true, added: 1, paused: false, stuck: false, problems: [] }));
+    expect(seen.filter(Boolean).length).toBe(3);
+    expect(mac.puts).toEqual([0, 1000, 2000, 3000, 4000, 5000]);
+  });
+
   it("stops when the link expired, but not for one bad file", async () => {
     const mac = new Mac();
     mac.trouble = [new ApiError(400, "That file can't be read")];

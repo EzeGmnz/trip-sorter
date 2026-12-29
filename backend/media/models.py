@@ -191,6 +191,8 @@ class Face(models.Model):
     box = models.JSONField()
     # What the face looks like, as 128 numbers. Never logged or sent anywhere.
     vector = models.BinaryField()
+    # How well the face shows, from 0 to 1, as Apple Vision judges it.
+    quality = models.FloatField(default=0)
     who = models.ForeignKey(Lookalike, models.SET_NULL, null=True, related_name="faces")
     # The owner said who this is, or who it isn't.
     fixed = models.BooleanField(default=False)
@@ -209,7 +211,8 @@ class Job(models.Model):
     # Finding people only runs when nothing else is waiting, and nothing waits for it.
     FACES = "faces"
     PARTS = "parts"
-    QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
+    # Stopping is running until the worker notices. Stopped is how it ended, because its owner asked.
+    QUEUED, RUNNING, DONE, FAILED, STOPPING, STOPPED = "queued", "running", "done", "failed", "stopping", "stopped"
     trip = models.ForeignKey(Trip, models.CASCADE, null=True, related_name="jobs")
     kind = models.CharField(max_length=20)
     params = models.JSONField(default=dict)
