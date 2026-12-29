@@ -57,11 +57,12 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
   }
 
   return (
-    <Stop title="Free up the camera" state={!space.album_verified ? "later" : erase?.state === "done" || !space.removable ? "done" : "now"}>
+    <Stop title="Free up the camera" state={!space.album_verified || space.locked ? "later" : erase?.state === "done" || !space.removable ? "done" : "now"}>
       <JobProgress jobs={trip.jobs} kinds={["check", "erase"]} />
       {!space.album_verified ? (
         <>
           <p>Available after the album is confirmed in Google Photos. Google keeps JPEGs only, so your original RAW files must stay on this Mac.</p>
+          {space.locked && <p role="status">{space.locked}</p>}
           <Button disabled>Check the camera or card</Button>
         </>
       ) : (
@@ -74,7 +75,13 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
               {!!erase.result.problems?.length && <Problems problems={erase.result.problems} />}
             </div>
           )}
-          {check?.state === "done" && (
+          {space.locked && (
+            <p role="status">
+              <strong>Locked for now.</strong> {space.locked}
+            </p>
+          )}
+          {!space.locked && space.later > 0 && <p>{count(space.later, "file was", "files were")} added after the trip was finished. {space.later === 1 ? "It stays" : "They stay"} on the camera until you finish again and upload the album.</p>}
+          {!space.locked && check?.state === "done" && (
             <div role="status" className="stack">
               <p>
                 {ids.length ? `${files} (${formatSize(bytes)}) match this Mac's copy exactly and can be deleted.` : "No files are safe to delete."}
@@ -88,7 +95,7 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
             </div>
           )}
           {space.removable > 0 ? (
-            <Button disabled={busy || active} onClick={() => void startCheck()}>
+            <Button disabled={busy || active || !!space.locked} onClick={() => void startCheck()}>
               {check ? "Check again" : "Check the camera or card"}
             </Button>
           ) : (

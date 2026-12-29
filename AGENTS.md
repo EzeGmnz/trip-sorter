@@ -52,6 +52,8 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 4. A camera or card file can be deleted only after all of these: Google confirms every file in the album, the Mac's
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.
+   Nothing can be deleted while a photo that's chosen for the album has no confirmed copy in Google, unless it counts as already
+   there. A file whose photo was added after the last finish stays until the next finish and upload are confirmed.
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
 7. Undo must keep any file that was edited after the app made it.
