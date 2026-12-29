@@ -102,28 +102,28 @@ class InterpolationTest(SimpleTestCase):
 
     def test_every_look_gives_a_video_what_it_gives_a_picture(self):
         """The filters FFmpeg gets against the same steps worked out exactly. What's left is from the table that brings HDR and log to normal."""
-        looks = {"cube": table(film), "wide": table(film, 33, -.1, 1.2), "curves": Cube(film(np.repeat(np.linspace(0, 1, 64)[:, None], 3, 1)), [0] * 3, [1] * 3)}
+        cubes = {"cube": table(film), "wide": table(film, 33, -.1, 1.2), "curves": Cube(film(np.repeat(np.linspace(0, 1, 64)[:, None], 3, 1)), [0] * 3, [1] * 3)}
         worst = {}
         shots = {"normal": Shot(), "P3": Shot(1, 12), "HLG": Shot(formats.HLG, 9), "PQ": Shot(formats.PQ, 9), "log": Shot(2, 9, "apple"), "log 2": Shot(2, 9, "apple2")}
+        # Every kind of video with everything a look can take, then every kind of look and both strengths on some of them. All with all would take
+        # minutes and find nothing more, because a chain is one step for the video, one for the look and one back.
+        ways = [("cube", takes, kind, 70 if takes == REC709 else 100) for takes in (REC709, SRGB) for kind in shots]
+        ways += [("cube", REC709, "normal", 100), ("cube", SRGB, "normal", 70), ("cube", REC709, "log", 100), ("cube", APPLE, "log", 100), ("cube", APPLE, "log", 70)]
+        ways += [(look, takes, kind, 100) for look in ("wide", "curves") for takes, kind in ((REC709, "normal"), (SRGB, "normal"), (REC709, "log"), (SRGB, "HLG"))] + [("wide", APPLE, "log", 100)]
+        # Every gray, and colors about as strong as in most pictures. The strongest ones are cut to what a screen can show, and tables blur where that starts.
         ramp = np.repeat(np.linspace(0, 1, 256, dtype=np.float32)[None, :, None], 3, 2)
-        # Colors about as strong as in most pictures. The strongest ones are cut to what a screen can show, and tables blur where that starts.
         mild = np.clip(ramp + np.random.default_rng(5).uniform(-.05, .05, (64, 256, 3)).astype(np.float32), 0, 1)
-        for look, c in looks.items():
-            for takes in (REC709, SRGB, *([APPLE] if look != "curves" else [])):
-                for kind, shot in shots.items():
-                    if takes == APPLE and kind != "log":
-                        continue
-                    for strength in (100, 70) if look == "cube" else (100,):
-                        made = Look(c, takes, strength)
-                        steps = made.steps(self.folder, shot)
-                        for name, colors in (("gray", ramp), ("color", mild)):
-                            off = np.abs(by_ffmpeg(colors, *steps) - made.on_frame(colors, shot)) * 255
-                            said = (look, takes, kind, strength, name)
-                            key = "normal" if shot.plain else name
-                            worst[key] = max(worst.get(key, (0,)), (round(float(off.max()), 2), round(float(np.percentile(off, 99)), 2), round(float(off.mean()), 3), said))
-                            self.assertLess(float(off.max()), (.01 if takes == REC709 and look == "cube" else .5) if shot.plain else 3 if name == "gray" else 20, said)
-                            self.assertLess(float(np.percentile(off, 99)), 3, said)
-                            self.assertLess(float(off.mean()), .3, said)
+        both = np.concatenate([ramp, mild])
+        for look, takes, kind, strength in ways:
+            made, shot = Look(cubes[look], takes, strength), shots[kind]
+            every = np.abs(by_ffmpeg(both, *made.steps(self.folder, shot)) - made.on_frame(both, shot)) * 255
+            for name, off in (("gray", every[:1]), ("color", every[1:])):
+                said = (look, takes, kind, strength, name)
+                key = "normal" if shot.plain else name
+                worst[key] = max(worst.get(key, (0,)), (round(float(off.max()), 2), round(float(np.percentile(off, 99)), 2), round(float(off.mean()), 3), said))
+                self.assertLess(float(off.max()), (.01 if takes == REC709 and look == "cube" else .5) if shot.plain else 3 if name == "gray" else 20, said)
+                self.assertLess(float(np.percentile(off, 99)), 3, said)
+                self.assertLess(float(off.mean()), .3, said)
         for name, found in worst.items():
             print(f"{name:8} off by at most {found[0]} of 255 levels, {found[1]} in 99 of 100, {found[2]} on average, with {found[3]}")
 

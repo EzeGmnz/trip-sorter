@@ -17,11 +17,13 @@ from PIL import Image
 
 from . import analysis, choices, files, formats, helper, looks, titles, video
 from . import parts as splitting
+from .ahead import Ahead
 from .auth import UserError
 from .files import same
 from .models import Action, Media, Source, Vote
 
 FEED, STORY = (1080, 1350), (1080, 1920)
+CROPS = ("feed_file", "story_file")
 PARTS, DAYS = "parts", "days"
 DIVISIONS = ("", PARTS, DAYS)
 # A file on its way into a folder. It only gets its own name once it's in the log.
@@ -65,14 +67,9 @@ def capture_exif(m, place):
 
 def save_jpeg(im, m, out, place, quality=93):
     out.parent.mkdir(parents=True, exist_ok=True)
-    part = out.with_name(f".{out.name}.part")
-    im.save(part, "JPEG", quality=quality, subsampling=0, icc_profile=files.srgb_profile(), exif=capture_exif(m, place))
+    im.save(out, "JPEG", quality=quality, subsampling=0, icc_profile=files.srgb_profile(), exif=capture_exif(m, place))
     if m.taken_at and m.taken_at.year > 1970:
-        os.utime(part, (m.taken_at.timestamp(),) * 2)
-    if out.exists():
-        part.unlink()
-        raise FileExistsError(out)
-    os.rename(part, out)
+        os.utime(out, (m.taken_at.timestamp(),) * 2)
 
 
 def share_video(m, out, album=None):
@@ -135,6 +132,38 @@ def crop_box(width, height, target, boxes):
     left, top = min(max(cx - w / 2, 0), width - w), min(max(cy - h / 2, 0), height - h)
     cut = bool(boxes) and (x0 < left - 1 or y0 < top - 1 or x1 > left + w + 1 or y1 > top + h + 1)
     return (round(left), round(top), round(left + w), round(top + h)), cut
+
+
+def crop_size(what):
+    return FEED if what == "feed_file" else STORY
+
+
+def subject(m):
+    return m.faces or ([m.focus] if m.focus else [])
+
+
+def draw(m, folder, wanted):
+    """Make the pictures of one photo that are wanted, under hidden names. Each of them, and the photo's "size", is a path or what went wrong.
+
+    Several of these run at the same time, so it doesn't ask the database or write anywhere else.
+    """
+    try:
+        image = looks.on_photo(upright(m), m)
+    except Exception as e:
+        return dict.fromkeys((*wanted, "size"), e)
+    out = {"size": image.size}
+    for what in wanted:
+        path = folder / f"{m.id}-{what}.jpg"
+        try:
+            if what == "album":
+                save_jpeg(image, m, path, place=True)
+            else:
+                box = crop_box(*image.size, crop_size(what), subject(m))[0]
+                save_jpeg(image.resize(crop_size(what), Image.Resampling.LANCZOS, box=box), m, path, place=False)
+            out[what] = path
+        except Exception as e:
+            out[what] = e
+    return out
 
 
 def output_names(trip, chosen):
@@ -291,7 +320,7 @@ def finish(trip, progress, by=None):
     votes = choices.decided(trip)
 
     def load():
-        live = list(trip.media.select_related("source", "lut").exclude(state=Media.TRASHED))
+        live = list(trip.media.select_related("source", "lut", "clip").exclude(state=Media.TRASHED))
         return live, [m for m in live if not m.still_id and votes.get(m.id) in (Vote.SHARE, Vote.ALBUM) and not m.error]
 
     live, chosen = load()
@@ -377,20 +406,56 @@ def finish(trip, progress, by=None):
                 problems.append({"file": f"Title picture for {s['title']}", "problem": str(e) or type(e).__name__})
         return out
 
+    @cache
+    def way(m):
+        """The ending an exact copy would have, its look, and whether it can be one."""
+        ext, look = formats.travels(m.path, m.kind), looks.used(m)
+        return ext, look, bool(ext) and not look and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
+
+    def crop_recipe(m, what):
+        return recipe(m, what, subject(m))
+
+    def pictures():
+        """What to draw a little ahead. It only guesses: an edited file is found later, and a problem shows when its turn comes."""
+        for m in chosen:
+            try:
+                wanted = [] if m.kind == Media.VIDEO else [
+                    *(["album"] if copied(m, votes[m.id]) and not way(m)[2] and recipe(m, "album") not in aside else []),
+                    *([what for what in CROPS if crop_recipe(m, what) not in aside] if votes[m.id] == Vote.SHARE else [])]
+            except Exception:
+                continue
+            if wanted:
+                yield m.id, m.width * m.height, (m, base / MAKING, wanted)
+
     # A Live Photo's clip goes wherever its photo goes.
     rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed]
     total, users = len(chosen) + len(rejected), Counter(map(same, trip.paths()))
+    ahead = Ahead(draw, pictures())
     try:
         for n, m in enumerate(chosen):
             progress(n, total, m.filename)
+            begun = ahead.take(m.id)
             share, name = votes[m.id] == Vote.SHARE, names[m.id]
             row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation, "part": parts.get(m.part_id, ""),
                    "share": share, "look": looks.in_words(m), "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
-                ext, look = formats.travels(m.path, m.kind), looks.used(m)
-                as_is = bool(ext) and not look and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
-                # Only opened if a file has to be made from it.
-                image = cache(lambda: looks.on_photo(upright(m), m))
+                ext, look, as_is = way(m)
+
+                def drawn(what, begun=begun, m=m):
+                    found = begun.result() if begun else {}
+                    if what not in found:
+                        found = draw(m, base / MAKING, [what] if what != "size" else [])
+                    if isinstance(found[what], Exception):
+                        raise found[what]
+                    return found[what]
+
+                def ready(what):
+                    """Gives a picture that was drawn the name it's asked for."""
+                    def write(p):
+                        done = drawn(what)
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        os.rename(done, p)
+                    return write
                 if not copied(m, votes[m.id]):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
@@ -400,7 +465,7 @@ def finish(trip, progress, by=None):
                     # In a MOV the place it was taken stays readable.
                     row["album_file"] = put(m, name + (".mov" if look else ".mp4"), lambda p: album_video(m, p), "album")
                 else:
-                    row["album_file"] = put(m, f"{name}.jpg", lambda p: save_jpeg(image(), m, p, place=True), "album")
+                    row["album_file"] = put(m, f"{name}.jpg", ready("album"), "album")
                 if share and m.kind == Media.VIDEO:
                     folder = stories if m.height > m.width else feed
                     # Only if it was made just now. One the owner edited isn't in the log.
@@ -408,14 +473,13 @@ def finish(trip, progress, by=None):
                     row["story_file" if folder == stories else "feed_file"] = make(folder / f"{name}.mov", lambda p: share_video(m, p, fresh), of=recipe(m, "share"))
                     row["note"] = "Not cropped"
                 elif share:
-                    notes, boxes = [], m.faces or ([m.focus] if m.focus else [])
-                    for key, folder, size in (("feed_file", feed, FEED), ("story_file", stories, STORY)):
-                        of = recipe(m, key, boxes)
-                        cut = aside[of]["cut"] if of in aside else crop_box(*image().size, size, boxes)[1]
+                    notes = []
+                    for key, folder in (("feed_file", feed), ("story_file", stories)):
+                        of = crop_recipe(m, key)
+                        cut = aside[of]["cut"] if of in aside else crop_box(*drawn("size"), crop_size(key), subject(m))[1]
                         if cut:
                             notes.append(f"check {'feed' if key == 'feed_file' else 'story'} crop")
-                        row[key] = make(folder / f"{name}.jpg", lambda p, size=size: save_jpeg(
-                            image().resize(size, Image.Resampling.LANCZOS, box=crop_box(*image().size, size, boxes)[0]), m, p, place=False), of=of, cut=cut)
+                        row[key] = make(folder / f"{name}.jpg", ready(key), of=of, cut=cut)
                     row["note"] = ", ".join(notes)
             except Exception as e:
                 problems.append({"file": m.filename, "problem": str(e) or type(e).__name__})
@@ -440,6 +504,7 @@ def finish(trip, progress, by=None):
             m.save(update_fields=["path", "companions", "state"])
         write_lists(trip, review, rows, in_google, created, record)
     finally:
+        ahead.close()
         action.save()
         # Whatever's still aside isn't part of the folders any more.
         shutil.rmtree(base / MAKING, ignore_errors=True)

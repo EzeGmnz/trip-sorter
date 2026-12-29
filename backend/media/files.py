@@ -253,7 +253,9 @@ def srgb_profile():
     global SRGB
     if SRGB is None:
         from PIL import ImageCms
-        SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        made = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        # It says when it was made. With that left in, the same photo would be another file each time, and go to Google Photos again.
+        SRGB = made[:24] + bytes.fromhex("07ea00010001000000000000") + made[36:]
     return SRGB
 
 
