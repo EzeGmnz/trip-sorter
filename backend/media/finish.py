@@ -521,7 +521,8 @@ def whereabouts(m, entry, old, new, users):
         # From before that was noted, or something happened to it.
         wanted = m.sha256 if main else known
         return not wanted or files.hash_file(p) == wanted
-    return next((p for p in (new, back, old) if p and (p == new or not users.others(p, m.id)) and ours(p)), None)
+    # Another photo of this trip can have the name by now. A trip that reads the file where it is doesn't make it any less this photo's.
+    return next((p for p in (new, back, old) if p and (p == new or m.trip_id not in users.others(p, m.id).values()) and ours(p)), None)
 
 
 def settle(trip):

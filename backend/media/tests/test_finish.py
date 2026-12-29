@@ -258,6 +258,20 @@ class FinishTest(SorterTest):
                 self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
                 Trip.objects.exclude(id=self.trip.id).delete()
 
+    def test_a_photo_that_another_trip_links_to_after_a_crash_keeps_its_file(self):
+        """Undoing was interrupted after the file moved back, and then another trip started reading it there."""
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        for again in (finish.undo_last, finish.settle, lambda trip: finish.finish(trip, quiet)):
+            finish.finish(self.trip, quiet)
+            with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                finish.undo_last(self.trip)
+            self.assertEqual(len(self.link(self.base / "Originals")), 2)
+            again(self.trip)
+            self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
+            Trip.objects.exclude(id=self.trip.id).delete()
+
     def test_what_another_trip_uses_in_the_folders_that_were_made_stays(self):
         self.photos(3)
         self.bring_in()
