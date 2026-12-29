@@ -179,7 +179,7 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
 Needs macOS, Xcode command line tools, `uv` and Node 20.9 or later.
 
     ./start.command                                      # run everything
-    cd backend && uv run python manage.py test           # backend tests
+    cd backend && uv run python manage.py test --parallel 2   # backend tests
     cd mcp-server && uv run python -m unittest          # a real MCP client, backend and worker with made-up photos
     cd frontend && npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run build
 
