@@ -78,6 +78,15 @@ test("compare: winners, an odd one out and undo", async ({ page, mac }) => {
   await expect.poll(() => [1, 2, 3].map((id) => mac.vote(id))).toEqual(["album", "album", "maybe"]);
 });
 
+test("compare: the next pairs load before anyone gets to them", async ({ page, mac }) => {
+  for (const id of [1, 2, 3, 4]) mac.change(id, { votes: { 1: "maybe" } });
+  const early = Promise.all([3, 4].map((id) => page.waitForRequest((r) => new RegExp(`/files/${id}/(view|phone)`).test(r.url()))));
+  await page.goto("/trips/1/compare");
+  await early;
+  await expect(page.getByText("1 of 2")).toBeVisible();
+  expect(mac.requests).toEqual([]);
+});
+
 test("duplicates: a set can be undone, from the keyboard or at the end", async ({ page, mac, isMobile }) => {
   test.skip(isMobile, "The pair view has its own");
   for (const id of [1, 2]) mac.change(id, { group: 5 });

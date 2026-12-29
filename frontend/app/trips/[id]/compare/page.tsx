@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { SaveStatus, useSession } from "@/components/App";
 import { pressed } from "@/components/ChoiceBar";
 import { BackIcon, NextIcon, UndoIcon, ZoomIcon } from "@/components/Icons";
@@ -8,15 +8,19 @@ import { PairView } from "@/components/PairView";
 import { toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink, IconButton, IconLink } from "@/components/ui";
-import type { Item } from "@/lib/api";
+import { fileUrl, type Item } from "@/lib/api";
 import { makePairs, settle, type Outcome } from "@/lib/compare";
 import { number } from "@/lib/format";
 import { hasModifier, isUndo, useKeys, useMedia, useTripId, useTurn } from "@/lib/hooks";
 import { ownVote, undoing, untouched, type Step } from "@/lib/media";
+import { pictureOf } from "@/lib/picture";
+import { Preloader, type Want } from "@/lib/preload";
 import { useLiveView, useZoomed } from "@/lib/view";
 import { WHOLE } from "@/lib/zoom";
 import styles from "./compare.module.css";
 
+/** Pairs to have ready after the one on screen. */
+const AHEAD = 2;
 const KEYS: Record<string, Outcome> = { ArrowLeft: "first", ArrowRight: "second", ArrowUp: "both", ArrowDown: "neither" };
 
 export default function ComparePage() {
@@ -42,6 +46,12 @@ export default function ComparePage() {
   const pair = pairs?.[at]?.flatMap((mediaId) => byId.get(mediaId) ?? []);
 
   const alone = pair?.length === 1;
+
+  const [preloader] = useState(() => new Preloader());
+  const soon = useMemo(() => pairs?.slice(at, at + 1 + AHEAD).flatMap((ids) => ids.flatMap((mediaId) => byId.get(mediaId) ?? [])) ?? [], [pairs, at, byId]);
+  useEffect(() => {
+    preloader.want(soon.flatMap((m): Want[] => [{ source: { src: fileUrl(m, "thumb") } }, { source: pictureOf(m), large: true }]));
+  }, [preloader, soon]);
 
   function go(to: number) {
     setAt(to);
