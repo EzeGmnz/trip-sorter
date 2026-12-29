@@ -501,6 +501,15 @@ class FinishTest(SorterTest):
         with self.assertRaises(UserError):
             video.ffmpeg("video", sent, self.root, 1)
 
+    def test_a_list_of_other_videos_isnt_a_video(self):
+        """FFmpeg can open a text file that names videos, and then shows those instead."""
+        samples.clip(self.root / "private.mov")
+        sent = self.root / "sent.mov"
+        sent.write_text("ffconcat version 1.0\nfile private.mov\n")
+        for command, last in (("video", 1), ("about", "-")):
+            with self.assertRaises(UserError):
+                video.ffmpeg(command, sent, self.root, last)
+
     def test_a_video_that_cant_be_converted_is_reported(self):
         (self.root / "in").mkdir()
         samples.clip(self.root / "in/a.webm", "libvpx-vp9")

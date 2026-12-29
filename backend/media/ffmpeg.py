@@ -34,6 +34,8 @@ FRAME = 1440
 SMOOTH = 60
 CLOCK = Fraction(1, 90000)
 RATE = 48000
+# What FFmpeg may take a file for, by its own names. It also knows lists that name other files, and would open and show those.
+ALONE = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,asf,asf_o,flv,ogg,mjpeg,dv"
 
 
 LAST = 0
@@ -49,7 +51,7 @@ def alive():
 
 class Video:
     def __init__(self, path):
-        self.path, self.file = path, av.open(str(path))
+        self.path, self.file = path, av.open(str(path), options={"format_whitelist": ALONE})
         if not self.file.streams.video:
             raise formats.Unreadable("This file has no picture, only sound")
         self.stream, self.log = self.file.streams.video[0], formats.video_look(path).log
