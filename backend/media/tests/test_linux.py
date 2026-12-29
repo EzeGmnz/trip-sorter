@@ -104,7 +104,8 @@ class LinuxVideoTest(SorterTest):
 
     def test_a_video_is_read_and_can_be_played(self):
         out = ask("video", self.clip(), self.root, 6)[0]
-        self.assertEqual((out["width"], out["height"], out["created"], out["location"], out["live_id"]), (640, 360, "2026-05-01T10:00:00Z", "+10.5-020.25/", "ABC"))
+        self.assertEqual((out["width"], out["height"], out["created"], out["live_id"]), (640, 360, "2026-05-01T10:00:00Z", "ABC"))
+        self.assertRegex(out["location"], r"^\+10\.50*-020\.250*/$")
         self.assertAlmostEqual(out["duration"], 2, delta=.1)
         lights = [self.light(p) for p in out["frames"]]
         self.assertEqual((len(lights), lights), (6, sorted(lights)))

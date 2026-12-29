@@ -149,7 +149,9 @@ def cards():
 
 
 def check_space(needed):
-    free = shutil.disk_usage(settings.PHOTO_TRIPS.parent).free
+    # The very first import has no folder yet.
+    settings.PHOTO_TRIPS.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(settings.PHOTO_TRIPS).free
     if needed > free - 5e9:
         raise UserError(f"This needs {needed / 1e9:.1f} GB and only {free / 1e9:.1f} GB is free. The app keeps 5 GB spare.")
 
