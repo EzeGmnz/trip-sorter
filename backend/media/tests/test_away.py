@@ -343,7 +343,7 @@ class AwayTest(AwayCase):
         worker.recover()
         self.nothing_lost(before)
         # Only one of its files went, so that one is back, and the owner hears so until they've seen it.
-        self.assertEqual((self.trip.media.get(filename="DSC_0000.NEF").state, self.trip.away.filter(media__filename="DSC_0000.NEF").count()), (Media.ACTIVE, 0))
+        self.assertEqual((self.trip.media.get(filename="DSC_0000.NEF").state, self.trip.away.filter(media__filename="DSC_0000.NEF").exclude(copy__role="album").count()), (Media.ACTIVE, 0))
         self.assertIn("all of it is back", tell.unseen(self.trip)[0]["problem"])
         self.meanwhile = lambda path: None
         for what in ("returned", "states"):

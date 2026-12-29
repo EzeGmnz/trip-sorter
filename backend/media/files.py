@@ -191,6 +191,24 @@ def clone(src, dst):
         raise FileExistsError(dst)
     if not system.clone(src, dst):
         shutil.copy2(src, dst)
+    # "Locked" in Finder is copied too, and then not even its name could change.
+    if flags := locks(dst):
+        os.chflags(dst, os.lstat(dst).st_flags & ~flags)
+
+
+def locks(path):
+    """What keeps a file from being moved or changed because its owner said so in Finder. Nothing on Linux, which doesn't know this."""
+    try:
+        return getattr(os.lstat(path), "st_flags", 0) & (stat.UF_IMMUTABLE | stat.UF_APPEND)
+    except OSError:
+        return 0
+
+
+def not_moved(path, error, so):
+    """What to tell the owner about a file that couldn't be moved or removed. `so` says what that means."""
+    if locks(path):
+        return f"It's locked in Finder, so {so}. Unlock it there (File, Get Info) and try again"
+    return f"{error.strerror or error}, so {so}"
 
 
 def jpeg_size(b, i):

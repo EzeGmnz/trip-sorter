@@ -519,13 +519,13 @@ class FinishTest(SorterTest):
         self.bring_in()
         self.vote(["album", "album"])
         finish.finish(self.trip, quiet)
-        first, real = self.base / "Album/DSC_0000.jpg", finish.os.rename
+        first, real = self.base / "Album/DSC_0000.jpg", files.give_name
 
         def rename(a, b):
             if Path(a) == first:
                 first.write_bytes(b"edited just now")
             real(a, b)
-        with mock.patch("media.finish.os.rename", rename):
+        with mock.patch("media.files.give_name", rename):
             self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
         self.assertEqual(first.read_bytes(), b"edited just now")
         # And by an app that still had it open while it was hidden.
@@ -597,7 +597,7 @@ class FinishTest(SorterTest):
         self.bring_in()
         self.vote(["album"])
         finish.finish(self.trip, quiet)
-        path, real = self.base / "Album/DSC_0000.jpg", finish.os.rename
+        path, real = self.base / "Album/DSC_0000.jpg", files.give_name
 
         def rename(a, b):
             if Path(a) == path:
@@ -606,7 +606,7 @@ class FinishTest(SorterTest):
                 path.write_bytes(b"the other app's")
             else:
                 real(a, b)
-        with mock.patch("media.finish.os.rename", rename):
+        with mock.patch("media.files.give_name", rename):
             finish.finish(self.trip, quiet)
         self.assertEqual((path.read_bytes(), (self.base / "Album/DSC_0000-2.jpg").read_bytes()), (b"the other app's", b"edited just now"))
 
