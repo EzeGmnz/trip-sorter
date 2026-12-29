@@ -16,12 +16,12 @@ from django.conf import settings
 from PIL import Image
 from pillow_heif import register_heif_opener
 
-register_heif_opener()
-Image.MAX_IMAGE_PIXELS = 300_000_000
+from . import formats, raw
+from .formats import PHOTO, RAW, VIDEO, kind_of  # noqa: F401
 
-RAW = {".nef", ".nrw", ".arw", ".cr2", ".cr3", ".dng", ".raf", ".orf", ".rw2"}
-PHOTO = RAW | {".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff", ".webp"}
-VIDEO = {".mov", ".mp4", ".m4v"}
+register_heif_opener()
+Image.MAX_IMAGE_PIXELS = formats.MOST_PIXELS
+
 CHUNK = 4 << 20
 # How to show a photo upright, by the way its camera was held. 2, 4, 5 and 7 are also mirrored, as some front cameras do.
 ROTATE = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM, 5: Image.Transpose.TRANSPOSE,
@@ -38,11 +38,6 @@ def exclusive(wait=False):
             yield False
         else:
             yield True
-
-
-def kind_of(name):
-    ext = Path(name).suffix.lower()
-    return "photo" if ext in PHOTO else "video" if ext in VIDEO else None
 
 
 def safe_name(name):
@@ -165,19 +160,12 @@ def embedded_jpeg(path, min_width=0):
     return b[start:later[0] if later else len(b)]
 
 
+@contextmanager
 def open_photo(path, min_width=0):
-    """Open any supported photo unrotated, using a RAW file's own JPEG."""
-    if Path(path).suffix.lower() in RAW:
-        data = embedded_jpeg(path, min_width)
-        if data:
-            return Image.open(io.BytesIO(data))
-        out = settings.CACHE_DIR / f"sips-{os.getpid()}-{threading.get_ident()}.jpg"
-        if subprocess.run(["sips", "-s", "format", "jpeg", str(path), "--out", str(out)], capture_output=True).returncode:
-            raise ValueError("This RAW file has no preview this Mac can read")
-        im = Image.open(io.BytesIO(out.read_bytes()))
-        out.unlink()
-        return im
-    return Image.open(path)
+    """Open any supported photo unrotated, using a RAW file's own JPEG. It takes its share of the memory until it's closed."""
+    from . import still
+    with still.opened(path, min_width) as im:
+        yield im
 
 
 def rotated(im, orientation):
@@ -224,23 +212,17 @@ def srgb_profile():
 
 def read_exif(path):
     """Capture details from any photo. Missing values are left out."""
-    exif = Image.Exif()
-    if Path(path).suffix.lower() in RAW - {".cr3", ".raf"}:
-        with open(path, "rb") as f:
-            exif.load_from_fp(f)
-            detail, gps = exif.get_ifd(34665), exif.get_ifd(34853)
-    else:
-        try:
-            im = Image.open(path)
-        except OSError:
-            return {}
-        exif = im.getexif()
-        detail, gps = exif.get_ifd(34665), exif.get_ifd(34853)
-    tag = exif.get(274)
-    # HEIC files are already turned upright when opened.
-    upright = Path(path).suffix.lower() in (".heic", ".heif")
-    out = {"orientation": tag if tag in ROTATE and not upright else 1, "live_id": live_id(detail.get(37500)), "camera": str(exif.get(272, "")).strip("\x00 ")}
-    stamp = detail.get(36867) or exif.get(36867) or exif.get(306)
+    kind = formats.what(path)
+    try:
+        main, detail, gps = raw.tags(path) if formats.is_raw(path) else still_tags(path, kind)
+    except (OSError, SyntaxError, ValueError, TypeError, KeyError, struct.error):
+        # Damaged details don't make a photo unreadable.
+        main, detail, gps = {}, {}, {}
+    tag = main.get(274)
+    # These are already turned upright when opened.
+    upright = kind in ("heif", "tiff", "jxl")
+    out = {"orientation": tag if tag in ROTATE and not upright else 1, "live_id": live_id(detail.get(37500)), "camera": str(main.get(272, "")).strip("\x00 ")}
+    stamp = detail.get(36867) or main.get(36867) or main.get(306)
     try:
         out["taken_at"] = datetime.strptime(str(stamp)[:19], "%Y:%m:%d %H:%M:%S")
         sub = str(detail.get(37521) or "").strip("\x00 ")
@@ -249,15 +231,31 @@ def read_exif(path):
     except ValueError:
         pass
     iso = detail.get(34855)
-    if iso:
-        out["iso"] = int(iso[0] if isinstance(iso, tuple) else iso)
+    iso = iso[0] if isinstance(iso, tuple) and iso else iso
+    if isinstance(iso, (int, float)) and 0 < iso < 1 << 31:
+        out["iso"] = int(iso)
     try:
         for key, ref, val, neg in (("latitude", 1, 2, "S"), ("longitude", 3, 4, "W")):
             d, m, s = map(float, gps[val])
             out[key] = (d + m / 60 + s / 3600) * (-1 if gps.get(ref) == neg else 1)
+        # Phones without a position yet write zeros divided by zero.
+        if not (abs(out["latitude"]) <= 90 and abs(out["longitude"]) <= 180):
+            raise ValueError
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         out.pop("latitude", None)
+        out.pop("longitude", None)
     return out
+
+
+def still_tags(path, kind):
+    """The same three lists of details as raw.tags, for a photo that isn't RAW."""
+    if kind == "jxl":
+        with open(path, "rb") as f:
+            found = formats.inside(f, (0, formats.size_of(f)), b"Exif")
+            data = formats.read(f, found[0]) if found else b""
+        return raw.of_exif(raw.of_block(data[4 + int.from_bytes(data[:4], "big"):])) if data else ({}, {}, {})
+    with Image.open(path, formats=formats.PILLOW) as im:
+        return raw.of_exif(im.getexif())
 
 
 def live_id(note):

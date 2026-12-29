@@ -4,52 +4,91 @@ import os
 import re
 import shutil
 import zipfile
-from collections import defaultdict
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 
-from . import files, helper
+from . import files, formats, helper, pairs
 from .auth import UserError
 from .models import Media, Source
 
-SKIP_DIRS = {"Rejects", "Album", "Share", "Review", "My Picks", "@eaDir", "THMBNL"}
+OURS = {"Rejects", "Album", "Share", "Review", "My Picks"}
+# Google's notes about a photo are about 1 KB each. A huge one is something else, or a trap.
+DETAILS = 1 << 20
+SKIP_DIRS = OURS | {"@eaDir", "THMBNL"}
+LIBRARIES = (".photoslibrary", ".lrlibrary", ".lrdata")
+# What macOS and Windows leave in every folder for themselves. Everything else that's left out is listed.
+SYSTEM = {".DS_Store", ".localized", ".nomedia", ".apdisk", "Thumbs.db", "desktop.ini", "Icon\r", ".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems",
+          ".DocumentRevisions-V100", ".VolumeIcon.icns", ".com.apple.timemachine.donotpresent", ".metadata_never_index"}
+# How many files to list for one reason, before only counting them.
+LISTED = 100
 
 
 class Item:
     """One photo or video waiting to be imported."""
-    def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None):
+    def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None, left=""):
         self.name, self.origin, self.opener, self.mtime = name, origin, opener, mtime
         self.companions, self.extra, self.path, self.size = list(companions), extra or {}, path, size
+        # Why it's left out, and what it is once somebody looked inside.
+        self.left, self.kind = left, None
+
+    def head(self):
+        """Its first bytes, or None when it can't be read yet."""
+        try:
+            with self.opener() as f:
+                return f.read(formats.HEAD)
+        except Exception:
+            return None
 
 
-def visible_files(root):
-    for folder, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS and not d.endswith((".photoslibrary", ".lrlibrary", ".lrdata")))
+def visible_files(root, left=None):
+    """Every file in a folder and the ones inside it. What's passed over goes in `left` as (path, why)."""
+    left = [] if left is None else left
+
+    def enter(folder, d):
+        if d in SYSTEM:
+            return False
+        reason = ("It has the name of a folder this app makes, so it may hold copies. Rename the folder to add what's in it" if d in OURS else
+                  "It holds small previews a camera or a drive made" if d in SKIP_DIRS else
+                  "It's the library of another app. Export the photos from that app into a folder, then add that" if d.endswith(LIBRARIES) else
+                  "It's a hidden folder" if d.startswith(".") else "")
+        if reason:
+            left.append((Path(folder) / d, reason))
+        return not reason
+
+    for folder, dirs, names in os.walk(root, onerror=lambda e: left.append((Path(e.filename), "This folder couldn't be read"))):
+        dirs[:] = sorted(d for d in dirs if enter(folder, d))
         for name in sorted(names):
             if not name.startswith("."):
-                yield Path(folder) / name
+                if name not in SYSTEM:
+                    yield Path(folder) / name
+            elif name not in SYSTEM and not name.startswith("._"):
+                left.append((Path(folder) / name, "It was in the phone's trash" if name.startswith(".trashed-") else
+                             "It wasn't finished saving when it was copied" if name.startswith(".pending-") else "It's a hidden file"))
+
+
+def left_items(root, left):
+    """Files and folders to show as left out, by where they are in what was added."""
+    for p, reason in left:
+        yield Item(str(p.relative_to(root)) if p != root else p.name, str(p), None, left=reason)
 
 
 def folder_items(root):
-    """Photos and videos in a folder. A RAW and its JPEG or XMP count as one photo."""
-    root = Path(root)
+    """Everything in a folder, with what belongs together as one, and what's left out with the reason."""
+    root, left = Path(root), []
     if not root.is_dir():
         raise UserError("That folder isn't available. If it's on a card or drive, connect it again.")
-    sets = defaultdict(list)
-    for p in visible_files(root):
-        sets[p.parent, p.stem.lower()].append(p)
-    for paths in sets.values():
-        raws = [p for p in paths if p.suffix.lower() in files.RAW]
-        xmp = [p for p in paths if p.suffix.lower() == ".xmp"]
-        jpegs = [p for p in paths if p.suffix.lower() in (".jpg", ".jpeg")]
-        extras = xmp + jpegs if raws else []
-        for p in paths:
-            if files.kind_of(p.name) and p not in extras:
-                st = p.stat()
-                yield Item(p.name, str(p), lambda p=p: open(p, "rb"), st.st_mtime, extras if p in raws else xmp, path=p, size=st.st_size)
+    for p, companions in pairs.together(visible_files(root, left)):
+        try:
+            st = p.stat()
+        except OSError:
+            left.append((p, "It's a link to a file that isn't there"))
+            continue
+        yield Item(p.name, str(p), lambda p=p: open(p, "rb"), st.st_mtime, companions, path=p, size=st.st_size)
+    yield from left_items(root, left)
 
 
 # Google Takeout: details live in a JSON file next to each photo
@@ -108,7 +147,7 @@ def match(index, path):
 def takeout_items(location):
     location = Path(location)
     zips = [location] if location.suffix.lower() == ".zip" else sorted(location.glob("*.zip")) if location.is_dir() else []
-    opened = []
+    opened, left = [], []
     try:
         entries, media = [], []
         for z in zips:
@@ -120,18 +159,20 @@ def takeout_items(location):
             for info in archive.infolist():
                 if info.is_dir():
                     continue
-                if info.filename.endswith(".json"):
+                if info.filename.endswith(".json") and info.file_size < DETAILS:
                     entries.append((info.filename, lambda a=archive, i=info: a.read(i)))
-                elif files.kind_of(info.filename):
+                else:
                     media.append((info.filename, f"{z}::{info.filename}", lambda a=archive, i=info: a.open(i), info.file_size))
         if location.is_dir():
-            for p in visible_files(location):
-                if p.suffix.lower() == ".json":
+            for p in visible_files(location, left):
+                if p in zips:
+                    continue
+                if p.suffix.lower() == ".json" and p.stat().st_size < DETAILS:
                     entries.append((p.as_posix(), p.read_bytes))
-                elif files.kind_of(p.name):
+                else:
                     media.append((p.as_posix(), str(p), lambda p=p: open(p, "rb"), p.stat().st_size))
         index = takeout_index(entries)
-        yield [Item(PurePosixPath(path).name, origin, opener, extra=match(index, path), size=size) for path, origin, opener, size in media]
+        yield [Item(PurePosixPath(path).name, origin, opener, extra=match(index, path), size=size) for path, origin, opener, size in media] + list(left_items(location, left))
     finally:
         for a in opened:
             a.close()
@@ -163,7 +204,7 @@ class Importer:
         self.added, self.duplicates, self.problems = 0, 0, []
 
     def save(self, item):
-        kind = files.kind_of(item.name)
+        kind = item.kind or formats.accept(item.name, item.head())[0] or files.kind_of(item.name)
         if self.source.managed:
             folder = files.originals_dir(self.trip, kind)
             with item.opener() as stream:
@@ -189,13 +230,25 @@ class Importer:
         self.added += 1
 
     def run(self, items):
-        items = [i for i in items if (i.origin, i.size) not in self.origins]
+        items = [i for i in items if (i.origin, i.size) not in self.origins and self.wanted(i)]
         if self.source.managed:
             check_space(sum(i.size or 0 for i in items))
         for n, item in enumerate(items):
             self.progress(n, len(items), item.name)
             self.attempt(item)
         self.progress(len(items), len(items), "")
+
+    def wanted(self, item):
+        """Whether a file is a photo or a video, by what's inside it. The person gets to see each one that isn't, and why."""
+        first = None if item.left else item.head()
+        item.kind, reason = (None, item.left) if item.left else formats.accept(item.name, first)
+        if not item.kind:
+            self.problems.append({"file": item.name, "problem": reason, "left": True})
+        elif first is None:
+            # Looked at again once it's here.
+            item.kind = None
+            return True
+        return bool(item.kind)
 
     def attempt(self, item):
         try:
@@ -223,11 +276,24 @@ class Importer:
                 path = Path(out["path"])
                 if path.stat().st_size != out["size"]:
                     self.problems.append({"file": out["name"], "problem": "The download was incomplete"})
-                elif files.kind_of(out["name"]):
-                    self.attempt(Item(out["name"], out["key"], lambda: open(path, "rb"), out.get("created")))
+                else:
+                    item = Item(out["name"], out["key"], lambda: open(path, "rb"), out.get("created"))
+                    if self.wanted(item):
+                        self.attempt(item)
                 path.unlink(missing_ok=True)
         finally:
             shutil.rmtree(temp, ignore_errors=True)
+
+
+def shorten(problems):
+    """The whole list, except when hundreds were left out for the same reason, like a camera's own files. Then the rest are only counted."""
+    out, count = [], Counter()
+    for p in problems:
+        count[p["problem"]] += 1
+        if not p.get("left") or count[p["problem"]] <= LISTED:
+            out.append(p)
+    return out + [{"file": f"{n - LISTED:,} more", "problem": reason, "left": True} for reason, n in count.items()
+                  if n > LISTED and any(p.get("left") and p["problem"] == reason for p in out)]
 
 
 def run(source, progress):
@@ -239,6 +305,7 @@ def run(source, progress):
             imp.run(items)
     else:
         imp.run(list(folder_items(source.location)))
+    imp.problems = shorten(imp.problems)
     source.skipped = imp.problems
     source.save()
     return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems}

@@ -14,9 +14,9 @@ import cv2
 import numpy as np
 from django.conf import settings
 from django.db import transaction
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
-from . import choices, files, helper
+from . import choices, files, formats, helper, video
 from .auth import UserError
 from .models import Group, Media
 
@@ -143,9 +143,9 @@ def prepare(m):
     """Read details and make the base image. Returns True when the orientation still needs detecting."""
     d = folder(m.id)
     d.mkdir(parents=True, exist_ok=True)
-    raw = Path(m.path).suffix.lower() in files.RAW
+    raw = formats.is_raw(m.path)
     exif = files.read_exif(m.path)
-    m.taken_at = exif.get("taken_at") or m.taken_at or datetime.fromtimestamp(Path(m.path).stat().st_mtime)
+    m.taken_at = exif.get("taken_at") or m.taken_at or formats.file_time(m.path)
     m.camera, m.iso = exif.get("camera", ""), exif.get("iso")
     if exif.get("latitude") is not None:
         m.latitude, m.longitude = exif["latitude"], exif["longitude"]
@@ -170,16 +170,15 @@ def prepare(m):
 def prepare_video(m):
     d = folder(m.id)
     d.mkdir(parents=True, exist_ok=True)
-    info = helper.run("video", m.path, d, 6)[-1]
+    info = video.read(m.path, d, 6)
     m.duration, m.width, m.height, m.camera = info["duration"], info["width"], info["height"], info.get("camera", "")
     m.live_id = info.get("live_id", "")
     created = re.match(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(Z|[+-]\d\d:?\d\d)?", info.get("created", ""))
-    if created:
+    # Some phones write a zero for the time, which is in 1904.
+    if created and created[1] >= "1990":
         when = datetime.fromisoformat(f"{created[1]}T{created[2]}")
-        if created[3] == "Z":
-            when = datetime.fromisoformat(f"{created[1]}T{created[2]}+00:00").astimezone().replace(tzinfo=None)
-        m.taken_at = when
-    m.taken_at = m.taken_at or datetime.fromtimestamp(Path(m.path).stat().st_mtime)
+        m.taken_at = formats.video_time(when, m.filename, m.duration) if created[3] == "Z" else when
+    m.taken_at = m.taken_at or formats.file_time(m.path)
     place = re.match(r"([+-]\d+\.?\d*)([+-]\d+\.?\d*)", info.get("location", ""))
     if place:
         m.latitude, m.longitude = float(place[1]), float(place[2])
@@ -307,9 +306,7 @@ def problem(e):
     """Why a file couldn't be opened, in words that help."""
     if isinstance(e, FileNotFoundError):
         return "It isn't where it was. If it's on a card or drive, connect that and add the same folder again."
-    if isinstance(e, UnidentifiedImageError):
-        return "It's damaged, or it isn't really a photo."
-    return str(e) or type(e).__name__
+    return formats.why(e) or str(e) or type(e).__name__
 
 
 def describe(m, out):
@@ -339,7 +336,7 @@ def first_look(m):
         except Exception:
             pass  # It gets its proper error when it's opened.
     try:
-        m.taken_at = m.taken_at or datetime.fromtimestamp(Path(m.path).stat().st_mtime)
+        m.taken_at = m.taken_at or formats.file_time(m.path)
     except OSError:
         m.taken_at = datetime.fromtimestamp(0)
     return m
