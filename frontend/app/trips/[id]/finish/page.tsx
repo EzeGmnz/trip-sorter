@@ -37,6 +37,8 @@ export default function FinishPage() {
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState(false);
   const [keptEdited, setKeptEdited] = useState<string[]>([]);
+  /** Files that undoing left where they were, and why. */
+  const [stayed, setStayed] = useState<Problem[]>([]);
   const [trashed, setTrashed] = useState<{ trashed: number; problems: Problem[] }>();
   const [trashing, setTrashing] = useState(false);
   const store = spaceStore(id);
@@ -89,6 +91,7 @@ export default function FinishPage() {
     run(async () => {
       if (!(await queue.flush())) return notify("Some choices aren't saved yet. Try again in a moment.");
       setKeptEdited([]);
+      setStayed([]);
       setTrashed(undefined);
       await api(`trips/${id}/finish`, { by });
       await reload();
@@ -96,9 +99,10 @@ export default function FinishPage() {
 
   const undo = () =>
     run(async () => {
-      const { kept_edited } = await api<{ kept_edited: string[] }>(`trips/${id}/undo`, {});
+      const { kept_edited, problems = [] } = await api<{ kept_edited: string[]; problems?: Problem[] }>(`trips/${id}/undo`, {});
       setUndoing(false);
       setKeptEdited(kept_edited);
+      setStayed(problems);
       await Promise.all([reload(), reloadMedia(), store.load(), divisions.load()]);
     });
 
@@ -132,6 +136,7 @@ export default function FinishPage() {
             <Stop title="The trip is finished" state={again && !finishing ? "now" : "done"}>
               <JobProgress jobs={trip.jobs} kinds={["finish"]} />
               {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
+              {stayed.length > 0 && <Problems problems={stayed} />}
               {result && <Result result={result} />}
               {changed > 0 ? (
                 <Message role="status">
@@ -166,6 +171,7 @@ export default function FinishPage() {
           ) : (
             <Stop title="Make the folders" state="now">
               {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
+              {stayed.length > 0 && <Problems problems={stayed} />}
               <JobProgress jobs={trip.jobs} kinds={["finish"]} />
               {!finishing && (
                 <>

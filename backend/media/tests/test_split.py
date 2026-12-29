@@ -445,10 +445,10 @@ class SplitTest(SorterTest):
 
         real = space.trash_one
 
-        def rescued_meanwhile(trip, m, sums):
+        def rescued_meanwhile(trip, m, *more):
             last = Decision.objects.get(media=d)
             choices.save(self.friend, {d: choices.read_change({"choice": "album", "seen": [last.tag]})})
-            return real(trip, m, sums)
+            return real(trip, m, *more)
         with mock.patch("media.space.trash_one", rescued_meanwhile), mock.patch("media.helper.stream", fake_trash):
             result = space.trash_rejects(self.trip)
         self.assertEqual((result["trashed"], [p["problem"] for p in result["problems"]]), (2, ["It was chosen again meanwhile, so it stays"]))

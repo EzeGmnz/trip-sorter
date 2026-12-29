@@ -12,6 +12,7 @@ from django.db.models import Count, Q, Sum
 
 from . import choices, files, finish, google, helper
 from .auth import UserError
+from .inuse import InUse
 from .models import Action, Media, Source, Trip, Vote
 
 STEPS = 3
@@ -66,7 +67,8 @@ def trash_rejects(trip):
     """Move rejected imports to the Mac's Trash, where they can still be recovered. One photo at a time, so a choice made meanwhile always counts."""
     finish.on_its_own(trip)
     problems = recover(trip)
-    gone, sums = 0, companion_sums(trip)
+    # Nothing is imported while this runs, so what other trips use stays the same.
+    gone, sums, users = 0, companion_sums(trip), InUse()
     # Compiling it takes a while, and nobody can vote while a photo moves.
     helper.build()
     for m in rejects(trip).order_by("id"):
@@ -74,7 +76,7 @@ def trash_rejects(trip):
             # One that didn't move to Rejects is still used by another photo.
             continue
         try:
-            why = trash_one(trip, m, sums)
+            why = trash_one(trip, m, sums, users)
         except UserError as e:
             # It would fail for the others too.
             if not gone:
@@ -92,12 +94,14 @@ def companion_sums(trip):
     return {p: sha for e in (last.details["moves"] if last else []) for p, sha in e.get("sums", {}).items()}
 
 
-def trash_one(trip, m, sums):
+def trash_one(trip, m, sums, users):
     """Move one photo and the files next to it to the Trash. Returns why not, or an empty string."""
     paths = [p for p in [m.path, *m.companions] if Path(p).parent.name == "Rejects" and (p == m.path or os.path.lexists(p))]
     # Reading them takes a while, so that's done before anybody has to wait.
     before = {}
     for p in paths:
+        if names := users.elsewhere(p, trip, m.id):
+            return f"{names} uses {Path(p).name} where it is, so it stays in Rejects"
         if not files.own(p):
             return f"{Path(p).name} isn't in Rejects anymore, so nothing was moved"
         if p != m.path and p not in sums:
@@ -395,7 +399,7 @@ def erase_from(source, items, progress, allowed, mark, left):
         root = Path(source.location).resolve()
         disk = os.stat(root).st_dev if root.exists() else None
         # Everything first, so a card that's going bad or was changed shows before anything is gone.
-        good = matches(source, items, ticker(progress, 2 * len(items)))
+        good, users = matches(source, items, ticker(progress, 2 * len(items))), InUse()
         for n, m in enumerate(items):
             progress(len(items) + n, 2 * len(items), m.filename)
             if m not in good:
@@ -403,7 +407,8 @@ def erase_from(source, items, progress, allowed, mark, left):
                 continue
             allowed()
             try:
-                why = remove_from_card(m, root, disk)
+                names = users.elsewhere(m.origin, m.trip, m.id)
+                why = f"{names} uses this file on the card, so it was left alone" if names else remove_from_card(m, root, disk)
             except OSError as e:
                 why = e.strerror or str(e)
             left(m, why) if why else mark(m)

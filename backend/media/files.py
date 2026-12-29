@@ -82,20 +82,20 @@ def rejects_dir(trip, kind):
 
 
 def own(path):
-    """Whether this is a real file in a trip's folders. A link, or a file behind a linked folder, can be somewhere else, even on the card it came from."""
+    """Whether this is a real file in a trip's folders, or among the app's own. A link, or a file behind a linked folder, can be somewhere else, even on the card it came from."""
     p = Path(path)
-    top = next((t for t in (settings.PHOTO_TRIPS, settings.VIDEO_TRIPS) if p.is_relative_to(t)), None)
+    top = next((t for t in (settings.PHOTO_TRIPS, settings.VIDEO_TRIPS, settings.DATA_DIR) if p.is_relative_to(t)), None)
     try:
         return bool(top) and stat.S_ISREG(p.lstat().st_mode) and p.resolve(strict=True) == top.resolve() / p.relative_to(top)
     except OSError:
         return False
 
 
-def free_path(folder, name):
-    """A path in folder that doesn't exist yet, keeping the name when possible. A link that leads nowhere is there too."""
+def free_path(folder, name, taken=os.path.lexists):
+    """A path in folder that doesn't exist yet, keeping the name when possible. A link that leads nowhere is there too. `taken` knows more names, as `InUse.taken`."""
     stem, ext = os.path.splitext(name)
     out, n = folder / name, 2
-    while os.path.lexists(out):
+    while taken(out):
         # Names have at most 255 letters, so a very long one makes room for the number.
         out, n = folder / f"{stem[:240]}-{n}{ext}", n + 1
     return out
@@ -114,8 +114,8 @@ def hash_open(f):
     return h.hexdigest()
 
 
-def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=()):
-    """Copy a stream to folder and re-read it from disk to verify. `used` are the files that belong to a photo, by `same`. Returns (path or None if known, sha, size)."""
+def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=None):
+    """Copy a stream to folder and re-read it from disk to verify. `used` knows which files belong to a photo, as an `InUse`. Returns (path or None if known, sha, size)."""
     folder.mkdir(parents=True, exist_ok=True)
     part = folder / f".{name[:240]}.part"
     h, size = hashlib.sha256(), 0
@@ -137,10 +137,10 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=
         if mtime:
             os.utime(part, (mtime, mtime))
         final = folder / name
-        if same(final) not in used and own(final) and final.stat().st_size == size and hash_file(final) == sha:
+        if not (used and (used.claimed(final) or used.others(final))) and own(final) and final.stat().st_size == size and hash_file(final) == sha:
             # Left by an import that was interrupted before it was recorded.
             return final, sha, size
-        final = free_path(folder, name)
+        final = free_path(folder, name, used.taken if used else os.path.lexists)
         os.rename(part, final)
         sync_folder(folder)
         return final, sha, size

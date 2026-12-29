@@ -4,9 +4,9 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from media import choices, files, finish, google, space
+from media import choices, files, finish, google, importer, space
 from media.auth import UserError
-from media.models import Job, Media, Source, Vote
+from media.models import Job, Media, Source, Trip, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 from .test_google import FakeGoogle
@@ -543,6 +543,19 @@ class LockTest(SorterTest):
             result = space.erase(self.trip, ids, quiet)
         self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]]), (2, [a.name]))
         self.assertTrue(a.exists())
+
+    def test_what_another_trip_reads_from_the_card_stays_on_it(self):
+        other = Trip.objects.create(name="Porto")
+        self.originals[0].parent.rename(self.root / "apart")
+        self.originals[0].parent.mkdir()
+        (self.root / "apart" / self.originals[0].name).rename(self.originals[0])
+        importer.run(Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location=str(self.card)), quiet)
+        for p in (self.root / "apart").iterdir():
+            p.rename(self.originals[0].parent / p.name)
+        self.finish_and_upload("album", "album", "album")
+        result = space.erase(self.trip, space.check(self.trip, quiet)["ids"], quiet)
+        self.assertEqual((result["deleted"], result["problems"]), (2, [{"file": self.originals[0].name, "problem": "Porto uses this file on the card, so it was left alone"}]))
+        self.assertTrue(self.originals[0].exists())
 
     def test_another_card_in_its_place_is_left_alone(self):
         self.finish_and_upload("album", "album", "album")

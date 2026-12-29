@@ -6,9 +6,9 @@ from unittest import mock
 from django.core.management import call_command
 from PIL import Image
 
-from media import analysis, files, finish
+from media import analysis, files, finish, importer, space
 from media.auth import UserError
-from media.models import Job, Media, Source, Vote
+from media.models import Job, Media, Source, Trip, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 
@@ -147,6 +147,13 @@ class FinishTest(SorterTest):
                 self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (4, []))
                 self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
 
+    def renamed_to(self, m, name):
+        """What an earlier version did: a newer photo has the name that one in Rejects had."""
+        path = Path(m.path).with_name(name)
+        Path(m.path).rename(path)
+        Media.objects.filter(id=m.id).update(path=str(path), filename=name)
+        m.refresh_from_db()
+
     def test_undo_never_gives_a_photo_the_file_of_another(self):
         self.photos(2)
         self.bring_in()
@@ -157,31 +164,25 @@ class FinishTest(SorterTest):
         write_nef(self.root / "later" / gone.filename, 9)
         self.bring_in(Source.FOLDER, self.root / "later")
         later = Media.objects.order_by("-id").first()
+        # The name stays taken while the photo that had it may come back.
+        self.assertEqual(later.filename, "DSC_0001-2.NEF")
+        self.renamed_to(later, gone.filename)
         finish.undo_last(self.trip)
         gone.refresh_from_db()
-        self.assertEqual(Path(later.path).name, gone.filename)
         self.assertNotEqual(gone.path, later.path)
-
-    def test_a_photo_can_be_rescued_after_a_crash_while_moving_it(self):
-        self.photos(2)
-        self.bring_in()
-        self.vote(["album", "reject"])
-        with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-            finish.finish(self.trip, quiet)
-        self.vote(["album", "album"])
-        self.assertEqual(finish.finish(self.trip, quiet)["album"], 2)
-        self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (2, []))
+        self.assertFalse(Path(gone.path).exists())
 
     def test_an_undo_interrupted_while_giving_a_file_another_name(self):
         """A newer photo took its old name while it was in Rejects."""
         self.photos(2)
         self.bring_in()
         self.vote(["album", "reject"])
-        for again in (finish.undo_last, lambda trip: finish.finish(trip, quiet)):
+        for again in (finish.undo_last, finish.settle, lambda trip: finish.finish(trip, quiet)):
             finish.finish(self.trip, quiet)
             old = Media.objects.get(state=Media.REJECTED)
-            write_nef(self.root / "later" / Path(old.path).name, old.id + 90)
+            write_nef(self.root / "later" / Path(old.path).name, old.id + 90 + Media.objects.count())
             self.bring_in(Source.FOLDER, self.root / "later")
+            self.renamed_to(Media.objects.order_by("-id").first(), Path(old.path).name)
             with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
                 finish.undo_last(self.trip)
             # The owner changes their mind too, so finishing needs it.
@@ -189,7 +190,90 @@ class FinishTest(SorterTest):
             again(self.trip)
             old.refresh_from_db()
             self.assertEqual((files.hash_file(old.path), Path(old.path).parent.name), (old.sha256, "Originals"))
+            finish.undo_last(self.trip)
             Vote.objects.filter(media=old).update(choice="reject")
+
+    def test_an_import_after_a_crash_never_takes_the_place_of_a_photo(self):
+        """The app closed right after a pair moved to Rejects and before that was in the database. Then others with the same names arrive."""
+        write_nef(self.root / "a/PAIR.NEF", 1)
+        write_jpeg(self.root / "a/PAIR.JPG", 1)
+        write_nef(self.root / "a/KEEP.NEF", 2, when=datetime(2026, 5, 2))
+        self.bring_in(Source.FOLDER, self.root / "a")
+        self.vote(["reject", "album"])
+        for n, settled in enumerate((False, True)):
+            with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                finish.finish(self.trip, quiet)
+            pair = Media.objects.get(filename="PAIR.NEF")
+            self.assertFalse(Path(pair.path).exists() or Path(pair.companions[0]).exists())
+            if settled:
+                finish.settle(self.trip)
+                pair.refresh_from_db()
+                self.assertEqual((pair.state, Path(pair.path).parent.name, Path(pair.path).exists()), (Media.REJECTED, "Rejects", True))
+            write_nef(self.root / f"b{n}/PAIR.NEF", 10 + n, when=datetime(2026, 5, 3 + n))
+            write_jpeg(self.root / f"b{n}/PAIR.JPG", 10 + n, when=datetime(2026, 5, 3 + n))
+            self.bring_in(Source.FOLDER, self.root / f"b{n}")
+            finish.undo_last(self.trip)
+            for m in Media.objects.all():
+                self.assertEqual(files.hash_file(m.path), m.sha256)
+            pair.refresh_from_db()
+            self.assertEqual(Path(pair.companions[0]).read_bytes(), (self.root / "a/PAIR.JPG").read_bytes())
+            everything = [p for m in Media.objects.all() for p in (m.path, *m.companions)]
+            self.assertEqual(len(everything), len(set(map(files.same, everything))))
+
+    def test_another_file_in_rejects_is_never_taken_for_the_photo(self):
+        self.photos(2)
+        self.bring_in()
+        self.vote(["album", "reject"])
+        finish.finish(self.trip, quiet)
+        m = Media.objects.get(state=Media.REJECTED)
+        Path(m.path).rename(self.root / "taken out.NEF")
+        other = write_nef(Path(m.path), 77).read_bytes()
+        self.assertEqual([p["file"] for p in finish.undo_last(self.trip)["problems"]], ["DSC_0001.NEF"])
+        self.assertEqual((self.base / "Rejects/DSC_0001.NEF").read_bytes(), other)
+        m.refresh_from_db()
+        self.assertFalse(Path(m.path).exists())
+
+    # Photos that another trip uses where they are
+
+    def link(self, folder):
+        """Another trip that reads its photos from there. Returns them."""
+        other = Trip.objects.create(name=f"Other {Trip.objects.count()}")
+        importer.run(Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location=str(folder)), quiet)
+        return list(other.media.all())
+
+    def test_what_another_trip_uses_is_never_moved_or_removed(self):
+        self.photos(3)
+        self.bring_in()
+        way_there = self.root / "way there"
+        way_there.symlink_to(self.base / "Originals")
+        for folder in (self.base / "Originals", way_there):
+            with self.subTest(folder=folder.name):
+                linked = self.link(folder)
+                self.assertEqual(len(linked), 3)
+                self.vote(["album", "reject", "reject"])
+                result = finish.finish(self.trip, quiet)
+                self.assertEqual([p["problem"] for p in result["problems"]], [f"{linked[0].trip.name} uses this file where it is, so it wasn't moved to Rejects"] * 2)
+                self.assertEqual(space.trash_rejects(self.trip)["trashed"], 0)
+                finish.undo_last(self.trip)
+                self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
+                Trip.objects.exclude(id=self.trip.id).delete()
+
+    def test_what_another_trip_uses_in_the_folders_that_were_made_stays(self):
+        self.photos(3)
+        self.bring_in()
+        self.vote(["album", "reject", "album"])
+        finish.finish(self.trip, quiet)
+        linked = self.link(self.base / "Rejects") + self.link(self.base / "Album")
+        self.assertEqual(len(linked), 3)
+        with mock.patch("media.helper.stream", side_effect=AssertionError):
+            self.assertIn("Other 1 uses DSC_0001.NEF", space.trash_rejects(self.trip)["problems"][0]["problem"])
+        self.assertEqual(len(finish.undo_last(self.trip)["problems"]), 3)
+        self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
+        # It's still this trip's photo as well, and can be kept or rejected as before.
+        for choice, count in (("reject", 2), ("album", 3)):
+            self.vote([None, choice])
+            self.assertEqual(finish.finish(self.trip, quiet)["album"], count)
+            self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
 
     def save_until_dead(self, n):
         """A killed process never reaches its cleanup, so nothing is saved after the interruption."""

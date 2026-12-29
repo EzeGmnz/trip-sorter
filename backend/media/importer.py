@@ -14,6 +14,7 @@ from django.conf import settings
 
 from . import files, formats, helper, pairs, stop, system, titles
 from .auth import UserError
+from .inuse import InUse
 from .models import Job, Media, Source
 
 # Linked files are only read. Reading several at once takes under half the time.
@@ -231,7 +232,7 @@ class Importer:
     def __init__(self, source, progress):
         self.source, self.trip, self.progress = source, source.trip, progress
         self.known = set(self.trip.media.values_list("sha256", flat=True))
-        self.used = set(map(files.same, self.trip.paths()))
+        self.used = InUse()
         # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken)]}.
         self.origins = {}
         for origin, size, *known in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at"):
@@ -266,10 +267,11 @@ class Importer:
             else:
                 companions.append(str(c))
         extra = {k: v for k, v in item.extra.items() if k != "title"}
-        Media.objects.create(trip=self.trip, source=self.source, kind=kind, managed=self.source.managed, filename=path.name, path=str(path),
+        m = Media.objects.create(trip=self.trip, source=self.source, kind=kind, managed=self.source.managed, filename=path.name, path=str(path),
                              origin=item.origin, companions=companions, size=size, sha256=sha, **extra)
         self.known.add(sha)
-        self.used.update(map(files.same, (path, *companions)))
+        for p in (path, *companions):
+            self.used.add(p, m.id, self.trip.id)
         self.added += 1
 
     def run(self, items):

@@ -58,10 +58,6 @@ class Trip(models.Model):
     lut = models.ForeignKey(Lut, models.SET_NULL, null=True, blank=True, related_name="trips")
     lut_strength = models.IntegerField(default=100)
 
-    def paths(self, but=None):
-        """Every file its photos are made of, each time one uses it. Two photos must never share a file, because one of them can go to the Trash."""
-        return [p for m in self.media.exclude(id=but).only("path", "companions") for p in (m.path, *m.companions)]
-
 
 class Source(models.Model):
     FOLDER, CARD, CAMERA, TAKEOUT, GOOGLE, DROPBOX, PHONE, AIRDROP = "folder", "card", "camera", "takeout", "google", "dropbox", "phone", "airdrop"

@@ -99,6 +99,8 @@ def recover():
                 prepare(job)
         for trip in Trip.objects.filter(actions__kind="trash").distinct():
             space.recover(trip)
+        for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
+            finish.settle(trip)
     # Nothing is lost when finding people is interrupted, so it just goes on.
     Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
     Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")
