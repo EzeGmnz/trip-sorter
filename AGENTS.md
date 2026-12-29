@@ -139,10 +139,17 @@ Use throwaway data while developing, never the real library:
   trip's album counts for `album_verified_at`: a problem with a part never unlocks or blocks freeing a camera. An app can't
   delete an album, so one from a removed part stays in Google Photos.
 - The loupe cuts the same square (`SPOT`, in `analysis.py` and `lib/loupe.ts`) out of every similar shot at full size, so comparing
-  five of them doesn't load five whole photos.
+  five of them doesn't load five whole photos. The next set's squares are asked for early, because each takes a full-size photo to make.
 - Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
   other task is waiting. The limits at the top of `faces.py` are strict on purpose. They still have to be checked on real photos.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data.
+- While an import brings files in, `analysis.alongside` already gets full batches of photos ready, so sorting starts after the first 25
+  files and not after a whole card. The analysis after the import does the rest: videos, because a Live Photo's clip can't be told from
+  an ordinary video until its photo is there, and files that couldn't be opened. A problem there is logged and never stops an import.
+- `files.shrunk` makes every preview smaller with Apple's Accelerate, which is 4 times as fast as Pillow and looks the same.
+  `analysis.tile_means` gives the same numbers as OpenCV's area resize, which the blur limits were tuned on.
+- Vision gets each preview as a file. Decoding it once and passing the image saves half the CPU but no time, and moves fingerprints by
+  up to 0.48, which the limits for similar shots weren't tuned for.
 - Previews are made in batches, in time order, and each batch shows as soon as it's done. Speed matters here: someone is
   waiting. Read RAW files whole and open JPEGs at a reduced size (`draft`). On 1,107 real files the first photos took
   3 s and all of them 62 s. Measure on files that aren't cached, because reading them is easily the slowest part.
