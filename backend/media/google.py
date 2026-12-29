@@ -8,19 +8,19 @@ import json
 import mimetypes
 import os
 import secrets
-import subprocess
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 from django.conf import settings
 
-from . import files, finish
+from . import files, finish, system
 from .auth import UserError
-from .models import Trip, Upload
+from .models import Part, Trip, Upload
 
 API = "https://photoslibrary.googleapis.com/v1/"
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -83,7 +83,7 @@ def start_login():
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     query = {"client_id": app["client_id"], "redirect_uri": REDIRECT, "response_type": "code", "scope": " ".join(SCOPES), "state": state,
              "code_challenge": challenge, "code_challenge_method": "S256", "access_type": "offline", "prompt": "consent"}
-    subprocess.run(["open", f"{AUTH}?{urllib.parse.urlencode(query)}"], check=True)
+    system.open_page(f"{AUTH}?{urllib.parse.urlencode(query)}")
 
 
 def finish_login(params):
@@ -197,8 +197,25 @@ class Client:
 # The album
 
 def album_files(trip):
-    folder = files.photo_dir(trip) / "Album"
-    return sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".") and files.kind_of(p.name)) if folder.exists() else []
+    """What to upload, in the order of the album: {name to remember it by: photo}, and [(how many photos come before it, name, title picture)]."""
+    album, (photos, cards) = files.photo_dir(trip) / "Album", finish.album_files(trip)
+    seen = Counter(p.name for p in photos)
+    # Photos go by their own name, so they aren't sent again when the album is divided in another way.
+    named = {p.name if seen[p.name] == 1 else os.path.relpath(p, album): p for p in photos}
+    return named, [(at, os.path.relpath(p, album), p) for at, p in cards]
+
+
+def new_album(client, title):
+    """Make an album, or take the empty one that was made just before an interruption."""
+    taken, page = {*Trip.objects.values_list("google_album_id", flat=True), *Part.objects.values_list("google_album_id", flat=True)}, ""
+    while True:
+        got = client.json("GET", f"albums?pageSize=50{f'&pageToken={urllib.parse.quote(page, safe="")}' if page else ''}")
+        for album in got.get("albums", []):
+            if album.get("title") == title and album["id"] not in taken and not int(album.get("mediaItemsCount") or 0):
+                return album
+        page = got.get("nextPageToken", "")
+        if not page:
+            return client.json("POST", "albums", {"album": {"title": title}})
 
 
 def find_album(trip, client):
@@ -210,23 +227,23 @@ def find_album(trip, client):
                 raise
             # Deleted in Google Photos, so start over.
             trip.uploads.all().delete()
-    album = client.json("POST", "albums", {"album": {"title": trip.name}})
+    album = new_album(client, trip.name)
     trip.google_album_id, trip.google_album_url = album["id"], album.get("productUrl", "")
     trip.save(update_fields=["google_album_id", "google_album_url"])
     return album
 
 
 def contents(album_id, client):
-    """Ids of everything in an album that Google has finished receiving."""
-    ids, page = set(), ""
+    """{id: file name} of everything in an album that Google has finished receiving, in the order of the album."""
+    found, page = {}, ""
     while True:
         got = client.json("POST", "mediaItems:search", {"albumId": album_id, "pageSize": 100, **({"pageToken": page} if page else {})})
         for item in got.get("mediaItems", []):
             if item.get("mediaMetadata", {}).get("video", {}).get("status") != "FAILED":
-                ids.add(item["id"])
+                found[item["id"]] = item.get("filename", "")
         page = got.get("nextPageToken", "")
         if not page:
-            return ids
+            return found
 
 
 def forget(trip):
@@ -235,76 +252,170 @@ def forget(trip):
         trip.save(update_fields=["album_verified_at"])
 
 
+class Filling:
+    """Puts uploaded files in the trip's album, and keeps track of the order it has."""
+
+    def __init__(self, trip, client, ordered):
+        self.trip, self.client, self.ordered = trip, client, ordered
+        self.path = f"albums/{urllib.parse.quote(trip.google_album_id, safe='')}"
+        self.there = contents(trip.google_album_id, client)
+        # What comes next goes after `last`.
+        self.order, self.last, self.waiting = list(self.there), None, []
+
+    def back(self, ids):
+        """Put files that Google has but that left the album in it again, without sending them. One it no longer knows is sent like a new one."""
+        for i in range(0, len(ids), 50):
+            try:
+                self.client.json("POST", f"{self.path}:batchAddMediaItems", {"mediaItemIds": ids[i:i + 50]})
+            except GoogleError as e:
+                if e.status not in (400, 404):
+                    raise
+        if ids:
+            self.there = contents(self.trip.google_album_id, self.client)
+            self.order = list(self.there)
+
+    def create(self):
+        """Turn what's waiting into photos in the album. Google takes several at once and answers for each, with an id or a problem."""
+        body = {"albumId": self.trip.google_album_id, "newMediaItems": [{"simpleMediaItem": {"fileName": p.name, "uploadToken": t}} for _, p, t in self.waiting]}
+        at = len(self.order)
+        if self.ordered and self.order and self.last != self.order[-1]:
+            at = self.order.index(self.last) + 1 if self.last else 0
+            place = {"position": "AFTER_MEDIA_ITEM", "relativeMediaItemId": self.last} if self.last else {"position": "FIRST_IN_ALBUM"}
+            try:
+                got = self.client.json("POST", "mediaItems:batchCreate", {**body, "albumPosition": place})
+            except GoogleError as e:
+                if e.status != 400:
+                    raise
+                # At the end for now. arrange() puts it right.
+                at, got = len(self.order), self.client.json("POST", "mediaItems:batchCreate", body)
+        else:
+            got = self.client.json("POST", "mediaItems:batchCreate", body)
+        results, out = got.get("newMediaItemResults", []), []
+        for i, (name, p, _) in enumerate(self.waiting):
+            r = results[i] if i < len(results) else {}
+            out.append((name, p, r.get("mediaItem", {}).get("id", ""), r.get("status", {}).get("message") or "Google didn't accept this file"))
+        new = [i for i in dict.fromkeys(i for _, _, i, _ in out) if i and i not in self.order]
+        self.order[at:at] = new
+        self.last = new[-1] if new else self.last
+        self.waiting = []
+        return out
+
+    def arrange(self, wanted):
+        """Make the album follow this order. Google only adds existing photos at the end, so everything after the first one out of place moves there.
+
+        A photo that moves loses its comments in a shared album, so as few as possible do. They go a few at a time, so an interruption leaves few out.
+        """
+        fine = 0
+        for i in self.order:
+            fine += fine < len(wanted) and i == wanted[fine]
+        for i in range(fine, len(wanted), 50):
+            some = {"mediaItemIds": wanted[i:i + 50]}
+            self.client.json("POST", f"{self.path}:batchRemoveMediaItems", some)
+            self.client.json("POST", f"{self.path}:batchAddMediaItems", some)
+
+    def uncover(self, cards, photo):
+        """A title picture that comes first would also become the album's cover."""
+        if self.client.json("GET", self.path).get("coverPhotoMediaItemId") in cards:
+            self.client.json("PATCH", f"{self.path}?updateMask=coverPhotoMediaItemId", {"coverPhotoMediaItemId": photo})
+
+
 def upload(trip, progress, client=None):
     client = client or Client()
     if not trip.finished_at:
         raise UserError("Finish the trip first")
-    paths = album_files(trip)
-    if not paths:
+    photos, cards = album_files(trip)
+    if not photos:
         raise UserError("The Album folder is empty")
     forget(trip)
     find_album(trip, client)
-    present, saved = contents(trip.google_album_id, client), {u.name: u for u in trip.uploads.all()}
-    hashes, waiting, problems, uploaded, already, size = {}, [], [], 0, 0, 0
+    # Title pictures are counted apart in everything, because they aren't the owner's photos and say nothing about what's safe.
+    paths, titles = list(photos.items()), {name for _, name, _ in cards}
+    for at, name, p in reversed(cards):
+        paths.insert(at, (name, p))
+    names, saved, once = {name for name, _ in paths}, {u.name: u for u in trip.uploads.all()}, finish.title_names(trip)
+    album = Filling(trip, client, bool(cards))
+    # One that was never divided stays in whatever order it has in Google Photos.
+    album.ordered |= any(name in once and u.google_id in album.there for name, u in saved.items())
+    hashes = {name: files.hash_file(p) for name, p in paths if name in saved and saved[name].google_id not in album.there}
+    album.back([saved[name].google_id for name, h in hashes.items() if saved[name].sha256 == h])
+    known, problems, refused, uploaded, already, size = {u.sha256: u.google_id for u in saved.values()}, [], [], 0, 0, 0
+
+    def failed(name, problem):
+        (refused if name in titles else problems).append({"file": Path(name).name, "problem": problem})
 
     def add():
-        """Put uploaded files in the album. Google takes several at once and answers for each."""
         nonlocal uploaded, size
-        if not waiting:
-            return
-        body = {"albumId": trip.google_album_id, "newMediaItems": [{"simpleMediaItem": {"fileName": p.name, "uploadToken": t}} for p, t in waiting]}
-        results = client.json("POST", "mediaItems:batchCreate", body).get("newMediaItemResults", [])
-        for i, (p, _) in enumerate(waiting):
-            r = results[i] if i < len(results) else {}
-            if r.get("mediaItem", {}).get("id"):
-                Upload.objects.update_or_create(trip=trip, name=p.name, defaults={"sha256": hashes[p.name], "google_id": r["mediaItem"]["id"]})
-                uploaded += 1
-                size += p.stat().st_size
+        for name, p, google_id, problem in album.create() if album.waiting else []:
+            if google_id:
+                Upload.objects.update_or_create(trip=trip, name=name, defaults={"sha256": hashes[name], "google_id": google_id})
+                uploaded += name not in titles
+                size += p.stat().st_size if name not in titles else 0
             else:
-                problems.append({"file": p.name, "problem": r.get("status", {}).get("message") or "Google didn't accept this file"})
-        waiting.clear()
+                failed(name, problem)
 
-    stale = {u.google_id for name, u in saved.items() if name not in {p.name for p in paths}}
-    for n, p in enumerate(paths):
+    for n, (name, p) in enumerate(paths):
         progress(n, len(paths), p.name)
-        hashes[p.name] = files.hash_file(p)
-        old = saved.get(p.name)
-        if old and old.sha256 == hashes[p.name] and old.google_id in present:
-            already += 1
+        hashes[name] = hashes.get(name) or files.hash_file(p)
+        google_id = known.get(hashes[name])
+        if google_id in album.there:
+            if album.ordered:
+                # What's waiting goes in front of this one.
+                add()
+            Upload.objects.update_or_create(trip=trip, name=name, defaults={"sha256": hashes[name], "google_id": google_id})
+            album.last = google_id
+            already += name not in titles
             continue
-        if old and old.sha256 != hashes[p.name]:
-            stale.add(old.google_id)
         try:
-            waiting.append((p, client.upload(p)))
+            album.waiting.append((name, p, client.upload(p)))
         except (GoogleError, OSError) as e:
             if getattr(e, "status", None) in (401, 403):
                 raise
-            problems.append({"file": p.name, "problem": str(e)})
-        if len(waiting) >= BATCH:
+            failed(name, str(e))
+        if len(album.waiting) >= BATCH:
             add()
     add()
-    removed = remove(trip.google_album_id, client, (stale & present) - set(trip.uploads.values_list("google_id", flat=True)))
-    trip.uploads.exclude(name__in=[p.name for p in paths]).delete()
+
+    now, inside = dict(trip.uploads.filter(name__in=names).values_list("name", "google_id")), set(album.order)
+    wanted = [i for i in dict.fromkeys(now.get(name) for name, _ in paths) if i in inside]
+    # A version that was replaced just before an interruption, or whose answer got lost, isn't in any list but has the name of a file here.
+    listed, called = set(Upload.objects.values_list("google_id", flat=True)), {p.name for _, p in paths}
+    ours = {u.google_id for u in saved.values()} | {i for i, name in album.there.items() if name in called and i not in listed}
+    old_titles = {u.google_id for name, u in saved.items() if name in once} - set(wanted)
+    removed = remove(trip.google_album_id, client, (ours & inside) - set(wanted) - old_titles)
+    trip.uploads.exclude(name__in=names | once).delete()
+    if album.ordered:
+        try:
+            album.arrange(wanted)
+            # Last, because while there are any the album is known to need its order checked.
+            remove(trip.google_album_id, client, old_titles & inside)
+            first = next((now[name] for name, _ in photos.items() if now.get(name) in inside), None)
+            if titles and first:
+                album.uncover({now.get(name) for name in titles}, first)
+        except GoogleError as e:
+            refused.append({"file": "Order of the album", "problem": str(e)})
     if not problems:
         try:
             verify(trip, client)
         except UserError as e:
             problems.append({"file": "Album", "problem": str(e)})
     # Only once the trip's own album is settled. That's the one that says what's safe, so nothing here can change it.
-    problems += part_albums(trip, client)
+    problems += refused + part_albums(trip, client, photos)
+    if refused:
+        Trip.objects.filter(id=trip.id).update(parts_changed=True)
     progress(len(paths), len(paths), "")
-    return {"album_url": trip.google_album_url, "uploaded": uploaded, "already": already, "removed": removed, "count": len(paths), "bytes": size, "problems": problems}
+    return {"album_url": trip.google_album_url, "uploaded": uploaded, "already": already, "removed": removed, "count": len(photos), "titles": len(cards), "bytes": size, "problems": problems}
 
 
-def part_albums(trip, client):
+def part_albums(trip, client, photos):
     """Bring the album of every part up to date. The photos are the ones already uploaded, so nothing is sent or stored twice."""
     # Before reading the parts, so a change made meanwhile still counts as one.
     Trip.objects.filter(id=trip.id).update(parts_changed=False)
     named, problems, names, sent = list(trip.parts.exclude(name="")), [], finish.album_names(trip), {}
-    for name, google_id in trip.uploads.values_list("name", "google_id"):
-        sent[names.get(Path(name).stem)] = google_id
+    uploads = dict(trip.uploads.values_list("name", "google_id"))
+    for name, p in photos.items():
+        sent[names.get(p.stem)] = uploads.get(name)
     try:
-        present = contents(trip.google_album_id, client) if named else set()
+        present = contents(trip.google_album_id, client) if named else {}
     except GoogleError as e:
         named, problems = [], [{"file": "Albums for the parts", "problem": str(e)}]
     for part in named:
@@ -320,7 +431,7 @@ def part_albums(trip, client):
 
 def fill_album(part, wanted, client, title):
     """Make one part's album hold exactly these photos, in this order. Without any, there's no album to make."""
-    path, there = f"albums/{urllib.parse.quote(part.google_album_id, safe='')}", set()
+    path, there = f"albums/{urllib.parse.quote(part.google_album_id, safe='')}", {}
     if part.google_album_id:
         try:
             if client.json("GET", path).get("title") != title:
@@ -334,14 +445,14 @@ def fill_album(part, wanted, client, title):
     if not part.google_album_id:
         if not wanted:
             return
-        album = client.json("POST", "albums", {"album": {"title": title}})
+        album = new_album(client, title)
         part.google_album_id, part.google_album_url = album["id"], album.get("productUrl", "")
         part.save(update_fields=["google_album_id", "google_album_url"])
         path = f"albums/{urllib.parse.quote(part.google_album_id, safe='')}"
     new = [i for i in dict.fromkeys(wanted) if i not in there]
     for i in range(0, len(new), 50):
         client.json("POST", f"{path}:batchAddMediaItems", {"mediaItemIds": new[i:i + 50]})
-    remove(part.google_album_id, client, there - set(wanted))
+    remove(part.google_album_id, client, set(there) - set(wanted))
 
 
 def remove(album_id, client, ids):
@@ -355,14 +466,14 @@ def remove(album_id, client, ids):
 def verify(trip, client=None):
     """Ask Google whether every file now in the Album folder is in the album. Raises UserError if not."""
     client = client or Client()
-    paths, saved = album_files(trip), {u.name: u for u in trip.uploads.all()}
+    (photos, _), saved = album_files(trip), {u.name: u for u in trip.uploads.all()}
     try:
-        if not trip.finished_at or not trip.google_album_id or not paths:
+        if not trip.finished_at or not trip.google_album_id or not photos:
             raise UserError("Upload the album to Google Photos first")
-        changed = [p.name for p in paths if p.name not in saved or saved[p.name].sha256 != files.hash_file(p)]
+        changed = [name for name, p in photos.items() if name not in saved or saved[name].sha256 != files.hash_file(p)]
         if changed:
             raise UserError(f"{len(changed)} files in Album changed since the upload. Upload the album again.")
-        missing = {saved[p.name].google_id for p in paths} - contents(trip.google_album_id, client)
+        missing = {saved[name].google_id for name in photos} - contents(trip.google_album_id, client).keys()
         if missing:
             raise UserError(f"{len(missing)} files are missing from the Google Photos album. Upload the album again.")
     except UserError:

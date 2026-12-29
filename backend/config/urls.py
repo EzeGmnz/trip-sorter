@@ -1,6 +1,7 @@
 from django.urls import path
 
 from media import views as v
+from media.sources import views as s
 
 urlpatterns = [
     path("api/me", v.me),
@@ -10,6 +11,14 @@ urlpatterns = [
     path("api/connected", v.connected),
     path("api/choose", v.choose),
     path("api/google", v.google_account),
+    path("api/sources", s.sources),
+    path("api/trips/<int:trip_id>/airdrop", s.airdrop),
+    path("api/trips/<int:trip_id>/invite", s.invite),
+    path("api/trips/<int:trip_id>/send", s.send),
+    path("api/trips/<int:trip_id>/send/<slug:key>", s.piece),
+    path("api/sources/<slug:kind>", s.account),
+    path("api/sources/<slug:kind>/folder", s.folder),
+    path("api/sources/<slug:kind>/callback", s.callback),
     path("google/callback", v.google_callback),
     path("api/trips", v.trips),
     path("api/trips/<int:trip_id>", v.trip),
@@ -19,6 +28,8 @@ urlpatterns = [
     path("api/trips/<int:trip_id>/who", v.who),
     path("api/trips/<int:trip_id>/who/<int:who_id>", v.who_faces),
     path("api/trips/<int:trip_id>/parts", v.parts),
+    path("api/trips/<int:trip_id>/map", v.trip_map),
+    path("api/trips/<int:trip_id>/map/<slug:key>", v.map_picture),
     path("api/faces", v.all_faces),
     path("api/faces/<int:face_id>", v.face_picture),
     path("api/trips/<int:trip_id>/mode", v.mode),

@@ -3,6 +3,7 @@ from unittest import mock
 
 from media import finish, parts
 from media.auth import UserError
+from media.management.commands import worker
 from media.models import Job, Media, Part, Source, Trip
 
 from .base import SorterTest, quiet
@@ -17,7 +18,8 @@ def by_name(*args, lines=()):
     """Stands in for asking Apple."""
     for n, line in enumerate(lines):
         at = tuple(map(float, line.split("\t")))
-        yield {"key": n, "name": next((name for spot, name in NAMES.items() if parts.apart(at, spot) < 2), "")}
+        name = next((name for spot, name in NAMES.items() if parts.apart(at, spot) < 4), "")
+        yield {"key": n, "name": name, "area": name and f"{name}, {'north' if at[0] > 10.01 else 'center'}", "sight": ""}
 
 
 class PartsTest(SorterTest):
@@ -81,7 +83,8 @@ class PartsTest(SorterTest):
     def test_only_rounded_places_are_sent(self):
         self.shoot(0, (10.123456, 20.654321))
         self.find()
-        self.assertEqual(self.apple.call_args.kwargs["lines"], ["10.125\t20.654"])
+        # Where the photo in the middle was taken.
+        self.assertEqual(self.apple.call_args.kwargs["lines"], ["10.124\t20.654"])
 
     def test_apple_out_of_reach_leaves_places_to_name(self):
         self.shoot(0, CITY)
@@ -158,6 +161,13 @@ class PartsTest(SorterTest):
         parts.later(self.trip)
         parts.later(self.trip)
         self.assertEqual([j.kind for j in Job.objects.all()], ["parts"])
+        # Only what the owner asks for by hand starts parts over.
+        with mock.patch("media.parts.find", return_value={}) as find:
+            worker.run(Job.objects.get())
+            Job.objects.all().delete()
+            self.post(f"/api/trips/{self.trip.id}/parts", {"action": "find"})
+            worker.run(Job.objects.get())
+        self.assertEqual([c.kwargs["again"] for c in find.call_args_list], [False, True])
 
     def test_what_each_person_hears(self):
         photos = self.shoot(0, CITY)
@@ -176,6 +186,87 @@ class PartsTest(SorterTest):
         self.assertEqual([m["id"] for m in news if m["part"]], photos)
         for r in (self.client.get(f"{url}/parts"), self.post(f"{url}/parts", {"action": "take", "media": photos})):
             self.assertEqual(r.status_code, 403)
+
+    def test_several_activities_in_one_town_are_named_after_their_area(self):
+        center, north = self.shoot(0, CITY), self.shoot(2, (10.02, 20.0))
+        self.find()
+        self.assertEqual(self.where(), {"Old town, center": center, "Old town, north": north})
+
+    def test_two_things_in_one_spot_are_for_the_owner_to_name(self):
+        lesson, concert = self.shoot(0, CITY), self.shoot(8, CITY)
+        self.assertEqual(self.find(), {"parts": 0, "unnamed": 2})
+        self.assertEqual([(p["count"], p["near"], p["why"]) for p in parts.parts_in(self.trip)], [(4, "Old town, center", "break")] * 2)
+        self.correct("name", part=Media.objects.get(id=lesson[0]).part_id, name="Surf lesson")
+        parts.find(self.trip, quiet, again=True)
+        self.assertEqual(self.where(), {"Surf lesson": lesson, "": concert})
+
+    def test_a_hotel_is_told_from_the_walks_that_start_there(self):
+        home, walks = [], []
+        for day in range(3):
+            home += self.shoot(day * 24 - 1, HILLS, n=2)
+            walks.append(self.shoot(day * 24 + 1.5, (10.2 + (day - 1) * .02, 20.12 + day * .02)))
+            home += self.shoot(day * 24 + 12, HILLS, n=2)
+        self.find()
+        found = {tuple(sorted(Media.objects.filter(part=p).values_list("id", flat=True))): p.about["why"] for p in Part.objects.all()}
+        self.assertEqual(found, {tuple(home): "base", **{tuple(w): "place" for w in walks}})
+
+    def test_a_camera_with_its_clock_off_still_follows_the_phone(self):
+        city, hills, coast = self.shoot(0, CITY, n=20, camera="Phone"), self.shoot(5, HILLS, n=20, camera="Phone"), self.shoot(26, COAST, n=20, camera="Phone")
+        off = [self.shoot(hour - 2, n=20, camera="Camera") for hour in (0, 5, 26)]
+        self.assertEqual(self.find()["clocks"], [{"camera": "Camera", "minutes": 120}])
+        self.assertEqual({k: sorted(v) for k, v in self.where().items()}, {"Old town": city + off[0], "Hills": hills + off[1], "Coast": coast + off[2]})
+        # What the camera recorded stays as it was.
+        self.assertEqual(Media.objects.get(id=off[0][0]).taken_at, DAY - timedelta(hours=2))
+
+    def test_clocks_are_left_alone_without_good_reason(self):
+        for hour, spot in ((0, CITY), (5, HILLS), (26, COAST)):
+            self.shoot(hour, spot, n=20, camera="Phone")
+        # In line already, on one day only, too few, and at times that never fit.
+        self.shoot(0, n=20, camera="Right") + self.shoot(26, n=20, camera="Right")
+        self.shoot(3, n=20, camera="One day")
+        self.shoot(2, n=2, camera="Few") + self.shoot(28, n=2, camera="Few")
+        for hour in (2.2, 8.9, 21.3, 33.7):
+            self.shoot(hour, n=6, camera="Whenever")
+        self.assertNotIn("clocks", self.find())
+
+    def test_what_moves_fast_was_on_the_way(self):
+        there = self.shoot(0, CITY)
+        window = [i for k in range(12) for i in self.shoot(3 + k / 20, (12 + k * .3, 24 + k * .3), n=1)]
+        # A camera without a place, used in the same plane.
+        window += [i for k in range(6) for i in self.shoot(3.02 + k / 10, n=1)]
+        self.find()
+        self.assertEqual(self.where(), {"Old town": there})
+        self.assertFalse(Media.objects.filter(id__in=window).exclude(part=None).exists())
+
+    def test_looking_again_never_moves_what_the_owner_fixed(self):
+        city, north, hills, coast = self.shoot(0, CITY), self.shoot(2, (10.02, 20.0)), self.shoot(5, HILLS), self.shoot(8, COAST)
+        # As the first version left it: a whole town in one part.
+        old = Part.objects.create(trip=self.trip, name="Old town")
+        Media.objects.filter(id__in=city + north).update(part=old)
+        kept = Part.objects.create(trip=self.trip, name="Hills", google_album_id="A1")
+        Media.objects.filter(id__in=hills).update(part=kept)
+        self.correct("put", media=[coast[0]], name="Swim")
+        self.correct("take", media=[coast[1]])
+        # After an import nothing with a name changes.
+        self.find()
+        self.assertEqual(self.where(), {"Old town": city + north, "Hills": hills, "Swim": [coast[0], *coast[2:]]})
+        parts.find(self.trip, quiet, again=True)
+        self.assertEqual(self.where(), {"Old town, center": city, "Old town, north": north, "Hills": hills, "Swim": [coast[0], *coast[2:]]})
+        self.assertTrue(Part.objects.filter(id=kept.id, google_album_id="A1").exists())
+        self.assertIsNone(Media.objects.get(id=coast[1]).part)
+
+    def test_a_change_made_while_looking_again_wins(self):
+        city = self.shoot(0, CITY)
+        self.find()
+        part = Part.objects.get()
+
+        def rename(*args, lines=()):
+            self.correct("name", part=part.id, name="Our street")
+            return by_name(*args, lines=lines)
+
+        self.apple.side_effect = rename
+        parts.find(self.trip, quiet, again=True)
+        self.assertEqual(self.where(), {"Our street": city})
 
     def test_albums_are_behind_only_when_a_named_part_changes(self):
         self.shoot(0)

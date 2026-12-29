@@ -415,7 +415,8 @@ button {
   gap: 12px;
 }
 
-.stack > :empty {
+/* A progress bar never has anything inside, but it is there to be seen. */
+.stack > :empty:not(progress) {
   display: none;
 }
 

@@ -1,6 +1,7 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Choice, Google, Item, Job, Mode, Named, PartsAnswer, Person, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Item, Job, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
 import type { Change } from "../lib/media";
+import type { Known } from "../lib/send";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -26,6 +27,7 @@ export class Mac {
     rejects: 1.5e9,
     album: 2e8,
     album_files: 143,
+    titles: 0,
     share: 1e7,
     previews: 5e7,
     linked: 0,
@@ -40,6 +42,30 @@ export class Mac {
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
   trashed = 0;
+  division: Divisions = {
+    by: "",
+    made: null,
+    changed: 0,
+    parts: [],
+    days: [
+      { folder: "01 Friday 1 May", count: 1 },
+      { folder: "02 Saturday 2 May", count: 1 },
+    ],
+  };
+  dropbox: Account = { configured: true, connected: false, name: "", callback: "http://localhost:3000/api/sources/dropbox/callback" };
+  /** Folders in Dropbox by their ID. Nothing is the top. */
+  cloud: Record<string, Folder> = {
+    "": { folders: [{ id: "id:1", name: "Camera Uploads" }, { id: "id:2", name: "Trips" }], photos: 0 },
+    "id:1": { folders: [], photos: 38 },
+    "id:2": { folders: [{ id: "id:3", name: "Lisbon" }], photos: 0 },
+    "id:3": { folders: [], photos: 1 },
+  };
+  airdrop: AirDrop = { folder: "", deliveries: [] };
+  importResult: Job["result"] = { added: 4, duplicates: 1, problems: [] };
+  /** What phones sent, by its ID, and what to say about it. */
+  received = new Map<string, { name: string; size: number; have: number }>();
+  outcome: Partial<Known> = {};
+  inviteWorks = true;
   /** People found in the photos: which faces are whose. A face has the id of its photo. */
   found: { id: number; name: string; of: number[] }[] = [];
   finding: WhoAnswer["job"] | "off" = "off";
@@ -203,14 +229,26 @@ export class Mac {
   }
   /** Photos of a suggestion. The list of photos doesn't mention a part before it has a name. */
   guesses = new Map<number, number>();
+  /** What else is known about a part. */
+  about = new Map<number, Partial<PartsAnswer["parts"][number]>>();
+  clocks: PartsAnswer["clocks"] = [];
+  places = true;
+  /** Answers for each thing a map was asked for, by its address without the width. A message is a problem. */
+  maps: Record<string, Partial<MapAnswer> | string> = {};
+  private map(query: URLSearchParams): MapAnswer | string {
+    const { wide, ...ask } = Object.fromEntries(query);
+    if (!Number(wide)) throw new Error("A map needs a width");
+    const found = this.maps[new URLSearchParams(ask).toString()] ?? { map: null };
+    return typeof found === "string" ? found : { map: { key: "m1", w: 400, h: 300 }, pins: [], ...found };
+  }
   private placed = (m: Item) => m.part ?? this.guesses.get(m.id) ?? null;
 
   private partsAnswer(): PartsAnswer {
     const parts = this.parts.map((p) => {
       const own = this.items.filter((m) => this.placed(m) === p.id);
-      return { ...p, count: own.length, days: [...new Set(own.map((m) => m.taken!.slice(0, 10)))], from: own[0].taken, to: own.at(-1)!.taken, album: "", photos: own.slice(0, 4).map(({ id, v }) => ({ id, v })) };
+      return { ...p, count: own.length, days: [...new Set(own.map((m) => m.taken!.slice(0, 10)))], from: own[0].taken, to: own.at(-1)!.taken, album: "", near: "", why: "place" as const, ...this.about.get(p.id), photos: own.slice(0, 4).map(({ id, v }) => ({ id, v })) };
     });
-    return { on: this.splitting !== "off", parts, left: this.items.filter((m) => this.placed(m) === null).length, places: true, job: this.splitting === "off" ? null : this.splitting };
+    return { on: this.splitting !== "off", parts, left: this.items.filter((m) => this.placed(m) === null).length, places: this.places, clocks: this.clocks, job: this.splitting === "off" ? null : this.splitting };
   }
 
   private turned = ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame }: Item): Turned => ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame });
@@ -236,6 +274,7 @@ export class Mac {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();
     }
+    if (path === "trips/1/map") return this.map(query);
     if (path === "trips/1/media") {
       this.notice();
       return { media: this.items.map(this.seen), groups: this.groups, me: this.me.id, mode: this.mode, revision: this.revision };
@@ -274,7 +313,31 @@ export class Mac {
     }
     if (path === "choose") return { path: "/Pictures/Spring" };
     if (path === "connected") return { devices: [{ kind: "camera", id: "cam-1", name: "Test camera" }] };
-    if (path === "trips/1/import") return { job: this.job("import", { added: 4, duplicates: 1, problems: [] }) };
+    if (path === "trips/1/import") return { job: this.job("import", this.importResult) };
+    if (path === "sources") return { sources: [...(["phone", "airdrop", "card", "camera", "folder", "takeout"] as const).map((kind): Place => ({ kind, name: kind })), { kind: "dropbox", name: "Dropbox", account: this.dropbox }] };
+    if (path === "sources/dropbox") {
+      if (body.action === "setup") this.dropbox = { ...this.dropbox, configured: true };
+      if (body.action === "disconnect") this.dropbox = { ...this.dropbox, connected: false, name: "" };
+      if (body.action !== "connect") return this.dropbox;
+      this.dropbox = { ...this.dropbox, connected: true, name: "sam@example.com" };
+      // Dropbox's own page is skipped: it goes straight back to where it would send someone.
+      return { page: "/trips/1/add?connected=dropbox" };
+    }
+    if (path === "sources/dropbox/folder") return this.cloud[query.get("at") ?? ""];
+    if (path === "trips/1/airdrop") {
+      if (method === "POST") this.airdrop = { ...this.airdrop, folder: (body.folder as string) || "/Users/sam/Downloads" };
+      return this.airdrop.folder ? this.airdrop : { folder: "", deliveries: [] };
+    }
+    if (path === "trips/1/invite") return { address: "http://192.168.1.5:3000/send?trip=1#pass" };
+    if (path === "trips/1/send") {
+      if (!this.inviteWorks) return "This link has expired. Scan the code on the Mac again.";
+      const files = (body.files as { id: string; name: string; size: number }[]).map(({ id, name, size }): [string, Known] => {
+        const file = this.received.get(id) ?? { name, size, have: 0 };
+        this.received.set(id, file);
+        return [id, { have: file.have, state: file.have === size ? "added" : "", ...(file.have === size && this.outcome) }];
+      });
+      return { trip: this.trip.name, piece: 1000, files: Object.fromEntries(files) };
+    }
     if (path === "trips/1/space") return this.space;
     if (path === "google") {
       if (body.action === "setup") this.google = { ...this.google, configured: true };
@@ -350,13 +413,19 @@ export class Mac {
       this.groups[gid] = true;
       return { undo: before, kept };
     }
+    if (action === "finish" && method === "GET") return this.division;
     if (action === "finish") {
+      const by = (body.by as Division) ?? this.division.by;
+      this.division = { ...this.division, by, made: by, changed: 0 };
+      this.space.titles = by ? this.division[by].length : 0;
       Object.assign(this.trip, { finished: true, album_verified: false });
       for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame];
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }
     if (action === "undo") {
       this.trip.finished = false;
+      this.division.made = null;
+      this.space.titles = 0;
       for (const m of this.items) m.made = null;
       return { kept_edited: ["/Trips/Test trip/Album/P1.jpg"] };
     }
@@ -386,7 +455,13 @@ export class Mac {
     }
     const path = url.pathname.replace("/api/", "");
     if (/^faces\/\d+$/.test(path)) return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(path.split("/")[1]), "face") });
-    if (!this.signedIn && path !== "pair") return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
+    if (path === "trips/1/map/m1") return route.fulfill({ contentType: "image/svg+xml", body: picture(1, "map") });
+    if (!this.signedIn && path !== "pair" && !path.startsWith("trips/1/send")) return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
+    if (request.method() === "PUT") {
+      const file = this.received.get(path.split("/")[3])!;
+      if (Number(url.searchParams.get("at")) === file.have) file.have += request.postDataBuffer()?.length ?? 0;
+      return route.fulfill({ json: { have: file.have } });
+    }
     if (request.method() !== "GET") {
       if (request.headers()["content-type"] !== "application/json") return route.fulfill({ status: 415, json: { error: "JSON only" } });
       this.requests.push({ path, body: request.postDataJSON() });

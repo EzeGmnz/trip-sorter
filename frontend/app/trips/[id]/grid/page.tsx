@@ -11,6 +11,7 @@ import { ChoiceTabs, FilterParts } from "@/components/FilterBar";
 import { FilterPanel } from "@/components/FilterPanel";
 import { FramePicker } from "@/components/FramePicker";
 import { PartPicker } from "@/components/PartPicker";
+import { PhotoMap } from "@/components/PhotoMap";
 import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SmallerIcon, UndoIcon, WholeIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
 import { ItemPicture, Shot, toggleZoom } from "@/components/Photo";
@@ -514,6 +515,7 @@ export default function GridPage() {
 
       {shown && (
         <Detail
+          mappable={owner && !!items?.some((m) => m.place)}
           trip={id}
           owner={owner}
           item={shown}
@@ -536,6 +538,8 @@ export default function GridPage() {
 }
 
 type DetailProps = {
+  /** Something in the trip says where it was taken, so a map can help the owner. */
+  mappable: boolean;
   trip: number;
   owner: boolean;
   item: Item;
@@ -555,9 +559,10 @@ type DetailProps = {
 
 const sideways = (x: number, y: number) => Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y);
 
-function Detail({ trip, owner, item, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
+function Detail({ trip, owner, mappable, item, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
   const view = useLiveView();
   const [framing, setFraming] = useState(false);
+  const [mapping, setMapping] = useState(false);
   const start = useRef<{ x: number; y: number }>(undefined);
   useLayoutEffect(() => view.set(WHOLE), [item.id, view]);
   const turnIt = (turns: 1 | 3) => {
@@ -567,7 +572,7 @@ function Detail({ trip, owner, item, choice, others, place, onTurn, first, last,
   const turnable = item.kind === "photo" && !item.error;
 
   useKeys((e) => {
-    if (framing) return;
+    if (framing || mapping) return;
     if (isUndo(e)) {
       if (canUndo) onUndo();
     } else if (hasModifier(e)) return;
@@ -587,6 +592,7 @@ function Detail({ trip, owner, item, choice, others, place, onTurn, first, last,
   }
 
   if (framing) return <FramePicker trip={trip} item={item} onClose={() => setFraming(false)} />;
+  if (mapping) return <PhotoMap trip={trip} item={item} onClose={() => setMapping(false)} />;
   return (
     <Dialog title={item.file} onClose={onClose} full>
       <div className={styles.detail}>
@@ -624,6 +630,11 @@ function Detail({ trip, owner, item, choice, others, place, onTurn, first, last,
           {owner && item.live && (
             <Button kind="text" onClick={() => setFraming(true)}>
               Choose frame
+            </Button>
+          )}{" "}
+          {mappable && !item.error && (
+            <Button kind="text" onClick={() => setMapping(true)}>
+              {item.place ? "Where it was" : "Where it may have been"}
             </Button>
           )}{" "}
           {item.unsure && (

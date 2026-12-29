@@ -1,4 +1,4 @@
-"""Runs the small Swift helper, compiling it when its source changes."""
+"""Runs the small Swift helper, compiling it when its source changes. Anywhere but on a Mac, `system.linux` answers instead."""
 import json
 import os
 import subprocess
@@ -6,6 +6,7 @@ import threading
 
 from django.conf import settings
 
+from . import system
 from .auth import UserError
 
 SOURCE = settings.BASE_DIR / "helper" / "helper.swift"
@@ -13,6 +14,8 @@ BINARY = settings.DATA_DIR / "helper"
 
 
 def build():
+    if not system.MAC:
+        return system.ready()
     if not BINARY.exists() or BINARY.stat().st_mtime < SOURCE.stat().st_mtime:
         # Built aside and swapped in, because the server and the worker may both need it.
         temp = BINARY.with_name(f"helper-{os.getpid()}-{threading.get_ident()}")
@@ -24,6 +27,9 @@ def build():
 
 def stream(*args, lines=()):
     """Yield one dict per JSON line. Raises UserError if the helper reports a problem."""
+    if not system.MAC:
+        yield from system.stream(*args, lines=lines)
+        return
     build()
     p = subprocess.Popen([str(BINARY), *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     try:

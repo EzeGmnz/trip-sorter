@@ -29,6 +29,15 @@ test("moving the loupe moves it in every shot, and the ones pressed stay", async
   await expect.poll(() => [2, 3, 4].map((id) => mac.vote(id))).toEqual(["reject", "album", "reject"]);
 });
 
+test("the next set is made ready while this one is looked at", async ({ page, mac }) => {
+  for (const id of [5, 6]) mac.change(id, { group: 2 });
+  mac.groups = { 1: false, 2: false };
+  const asked = Promise.all([5, 6].map((id) => page.waitForRequest((r) => r.url().includes(`/files/${id}/spot-450-450?`))));
+  await page.goto("/trips/1/duplicates");
+  await asked;
+  await expect(page.getByText("1 of 2")).toBeVisible();
+});
+
 test("the loupe moves with the keyboard, and stops at the edge", async ({ page }) => {
   await page.goto("/trips/1/duplicates");
   const lens = page.getByTestId("lens");

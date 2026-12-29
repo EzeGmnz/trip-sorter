@@ -1,8 +1,10 @@
 import io
 import shutil
 import tempfile
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from django.conf import settings
@@ -50,6 +52,13 @@ def write_nef(path, seed=0, size=(900, 600), **exif):
 
 def quiet(*args):
     pass
+
+
+def without_early_previews(test):
+    """For tests that run the worker: its second thread can't use the database in memory that tests have. The app's is a file, where it waits."""
+    p = mock.patch("media.analysis.alongside", lambda trip: nullcontext())
+    p.start()
+    test.addCleanup(p.stop)
 
 
 class SorterTest(TestCase):

@@ -174,6 +174,11 @@ function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: 
           {count(space.album_files, "file")}, {formatSize(space.album)}. They upload in full quality, which counts toward your Google storage.
         </p>
       )}
+      {space.titles > 0 && (
+        <p className="muted">
+          The album has the same order as the folder, with a title picture before {space.titles === 1 ? "its section" : `each of the ${number(space.titles)} sections`}. If you divide it another way later, the old title pictures leave the album but stay in your library, because an app can&apos;t delete them.
+        </p>
+      )}
       {trip.parts.length > 0 ? (
         <p className="muted">
           Each part of the trip gets its own album too: {trip.parts.map((p) => p.name).join(", ")}. The photos are only stored once. <Link href={`/trips/${trip.id}/parts`}>Edit parts</Link>

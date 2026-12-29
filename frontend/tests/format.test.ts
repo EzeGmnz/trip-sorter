@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cleanCode, count, daysInShort, duration, formatSize, showCode } from "@/lib/format";
+import { arrival, behind, cleanCode, count, daysInShort, duration, formatSize, showCode } from "@/lib/format";
 
 it("cleans up typed and pasted codes", () => {
   expect(cleanCode("abcd-efgh")).toBe("ABCDEFGH");
@@ -37,3 +37,14 @@ it.each([
   [["2026-05-01", "2026-05-03", "2026-05-05", "2026-05-07"], "4 days, 1 to 7 May"],
   [[], "No date"],
 ])("says %j as %s", (days, said) => expect(daysInShort(days)).toBe(said));
+
+it("how far off a clock is", () => {
+  expect([120, -60, 90, -30].map(behind)).toEqual(["2 h behind", "1 h ahead", "1 h 30 min behind", "30 min ahead"]);
+});
+
+it("says when something arrived", () => {
+  const now = new Date("2026-05-03T09:00:00");
+  expect(arrival("2026-05-03T00:05:00", now)).toBe("today at 00:05");
+  expect(arrival("2026-05-02T23:50:00", now)).toBe("yesterday at 23:50");
+  expect(arrival("2026-04-28T14:32:00", now)).toBe("28 Apr at 14:32");
+});

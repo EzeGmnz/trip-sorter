@@ -1,0 +1,45 @@
+.send {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  max-width: 480px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: calc(32px + var(--safe-top)) calc(20px + var(--safe-right)) calc(32px + var(--safe-bottom)) calc(20px + var(--safe-left));
+}
+
+.send > h1 + p {
+  margin-top: -12px;
+}
+
+.progress {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.numbers {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.numbers > .muted {
+  font-weight: 400;
+}
+
+.before {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.before ol {
+  display: grid;
+  gap: 4px;
+  padding-left: 20px;
+  list-style: decimal;
+}

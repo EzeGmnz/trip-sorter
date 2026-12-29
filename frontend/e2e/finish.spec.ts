@@ -174,3 +174,50 @@ test("says when the folders no longer match the choices", async ({ page, mac }) 
   await page.getByRole("button", { name: "Finish again" }).click();
   await expect(page.getByText("The folders are out of date.")).toBeHidden();
 });
+
+test("the album can be divided by part or by day", async ({ page, mac }) => {
+  await page.goto("/trips/1/finish");
+  const ways = page.getByRole("group", { name: "Divide the album" });
+  const folders = page.getByRole("list", { name: "Folders in Album" });
+  await expect(ways.getByRole("button", { name: "Not divided" })).toHaveAttribute("aria-pressed", "true");
+  await expect(folders).toBeHidden();
+  await ways.getByRole("button", { name: "By part" }).click();
+  await expect(page.getByRole("link", { name: "Name the parts" })).toHaveAttribute("href", "/trips/1/parts");
+  await ways.getByRole("button", { name: "By day" }).click();
+  await expect(folders.getByRole("listitem")).toHaveText(["01 Friday 1 May1", "02 Saturday 2 May1"]);
+  await page.getByRole("button", { name: "Finish trip" }).click();
+  await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
+  expect(mac.sent("trips/1/finish")).toEqual([{ by: "days" }]);
+
+  // It's remembered, and changing it takes another finish.
+  await page.reload();
+  await expect(ways.getByRole("button", { name: "By day" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Finish again to divide the album this way")).toBeHidden();
+  await ways.getByRole("button", { name: "Not divided" }).click();
+  await expect(page.getByText("Finish again to divide the album this way.")).toBeVisible();
+  await page.getByRole("button", { name: "Finish again" }).click();
+  await expect(page.getByText("Finish again to divide the album this way.")).toBeHidden();
+  expect(mac.sent("trips/1/finish").at(-1)).toEqual({ by: "" });
+});
+
+test("says when photos changed part since the folders were made", async ({ page, mac }) => {
+  mac.trip.finished = true;
+  mac.google = { configured: true, connected: true, account: "" };
+  mac.space.titles = 8;
+  const parts = Array.from({ length: 8 }, (_, i) => ({ folder: `0${i + 1} Part ${i + 1}`, count: 2 }));
+  mac.division = { ...mac.division, by: "parts", made: "parts", changed: 3, parts };
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("The parts changed. Finish again to put 3 items in the right folder.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Folders in Album" }).getByRole("listitem").last()).toHaveText("2 more folders4");
+  await expect(page.getByText("a title picture before each of the 8 sections")).toBeVisible();
+  await page.getByRole("button", { name: "Finish again" }).click();
+  await expect(page.getByText("The parts changed.")).toBeHidden();
+});
+
+test("a task that's running shows how far it is", async ({ page, mac }) => {
+  mac.jobs = [{ id: 1, kind: "finish", state: "running", done: 3, total: 6, message: "", error: "", result: {} }];
+  await page.goto("/trips/1/finish");
+  const bar = page.getByRole("progressbar").first();
+  await expect(bar).toBeVisible();
+  expect((await bar.boundingBox())!.width).toBeGreaterThan(100);
+});

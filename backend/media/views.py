@@ -1,19 +1,20 @@
 import io
 import logging
 import re
-import subprocess
 from pathlib import Path
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, choices, deal, faces, files, google, helper, importer
+from . import analysis, auth, choices, deal, faces, files, google, maps, system
 from . import finish as finishing
 from . import parts as splitting
 from . import space as storage
+from . import sources as kinds
 from .auth import UserError, api
 from .models import Face, Job, Media, Person, Source, Trip, Vote
 
@@ -53,7 +54,7 @@ def pair(request):
         raise UserError("That code is wrong or has expired. Ask for a new one.")
     person, token = found
     response = JsonResponse(person_json(person))
-    response.set_cookie(auth.COOKIE, token, max_age=int(auth.MAX_AGE.total_seconds()), httponly=True, samesite="Strict")
+    response.set_cookie(auth.COOKIE, token, max_age=int(auth.MAX_AGE.total_seconds()), httponly=True, samesite="Strict", secure=settings.ADDRESS.startswith("https:"))
     return response
 
 
@@ -64,8 +65,8 @@ def people(request):
         if not name:
             raise UserError("Enter a name")
         p, _ = Person.objects.get_or_create(name=name, defaults={"role": Person.VOTER})
-        return {"person": person_json(p), "code": auth.new_code(p), "address": f"http://{lan_address()}:3000"}
-    return {"people": [{**person_json(p), "devices": p.devices.count()} for p in Person.objects.all()], "address": f"http://{lan_address()}:3000"}
+        return {"person": person_json(p), "code": auth.new_code(p), "address": system.address()}
+    return {"people": [{**person_json(p), "devices": p.devices.count()} for p in Person.objects.all()], "address": system.address()}
 
 
 @api("DELETE", owner=True)
@@ -75,29 +76,14 @@ def person(request, person_id):
     return {"ok": True}
 
 
-def lan_address():
-    for card in ("en0", "en1"):
-        out = subprocess.run(["ipconfig", "getifaddr", card], capture_output=True, text=True).stdout.strip()
-        if out:
-            return out
-    return "localhost"
-
-
 @api("GET", owner=True)
 def connected(request):
-    cameras = [{"kind": Source.CAMERA, **c} for c in helper.run("camera-list")[-1]["cameras"]]
-    return {"devices": importer.cards() + cameras}
+    return {"devices": kinds.attached()}
 
 
 @api("POST", owner=True)
 def choose(request):
-    return {"path": pick('file of type {"zip"} with prompt "Choose a Google Takeout zip"' if request.data.get("zip") else 'folder with prompt "Choose a folder of photos"')}
-
-
-def pick(what):
-    """Open the Mac's own file picker. Returns an empty string if it's cancelled."""
-    r = subprocess.run(["osascript", "-e", "activate", "-e", f"POSIX path of (choose {what})"], capture_output=True, text=True)
-    return r.stdout.strip().rstrip("/")
+    return {"path": system.choose("zip" if request.data.get("zip") else "folder")}
 
 
 @api("GET", "POST", owner=True)
@@ -105,7 +91,7 @@ def google_account(request):
     if request.method == "POST":
         action = request.data.get("action")
         if action == "setup":
-            path = pick('file of type {"json"} with prompt "Choose the file you downloaded from Google"')
+            path = system.choose("google")
             if path:
                 google.configure(path)
         elif action == "connect":
@@ -171,22 +157,25 @@ def trip(request, trip_id):
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
             "people": [person_json(p) for p in Person.objects.all()], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
-            "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else []}
+            "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
+                         "again": owner and s.kind in kinds.KINDS and kinds.get(s.kind).again(s)}
                         for s in t.sources.annotate(count=Count("media", filter=Q(media__still=None))).order_by("id")]}
 
 
 @api("POST", owner=True)
 def start_import(request, trip_id):
     t = get_object_or_404(Trip, id=trip_id)
-    kind, location = request.data.get("kind"), str(request.data.get("location", ""))
-    if kind not in (Source.FOLDER, Source.CARD, Source.CAMERA, Source.TAKEOUT):
-        raise UserError("Unknown source")
-    if kind != Source.CAMERA and not Path(location).exists():
-        raise UserError("That location isn't available")
-    managed = kind != Source.FOLDER or bool(request.data.get("managed", True))
-    label = str(request.data.get("label") or Path(location).name)[:200]
-    s, _ = Source.objects.get_or_create(trip=t, kind=kind, location=location, managed=managed, defaults={"label": label})
-    return {"job": Job.objects.create(trip=t, kind="import", params={"source": s.id}).id}
+    if "again" in request.data:
+        s = get_object_or_404(t.sources, id=request.data["again"])
+        kinds.get(s.kind).check(s.location)
+    else:
+        kind, location = kinds.get(request.data.get("kind")), str(request.data.get("location", ""))
+        kind.check(location)
+        managed = not kind.link or bool(request.data.get("managed", True))
+        label = str(request.data.get("label") or Path(location).name)[:200]
+        s, _ = Source.objects.get_or_create(trip=t, kind=kind.id, location=location, managed=managed, defaults={"label": label})
+    only = {"only": [float(n) for n in request.data["only"]][:2]} if "only" in request.data else {}
+    return {"job": Job.objects.create(trip=t, kind="import", params={"source": s.id, **only}).id}
 
 
 def view_json(m):
@@ -285,14 +274,35 @@ def parts(request, trip_id):
     if request.method == "POST":
         action = request.data.get("action")
         if action == "find":
-            queue(t, Job.PARTS)
+            # Asked for by hand, so parts nobody changed start over too.
+            queue(t, Job.PARTS, again=True)
             Trip.objects.filter(id=t.id).update(find_parts=True)
         else:
             splitting.correct(t, action, request.data)
         t.refresh_from_db()
     job = t.jobs.filter(kind=Job.PARTS).order_by("-id").first()
     return {"on": t.find_parts, "parts": splitting.parts_in(t), "left": splitting.usable(t).filter(part=None).count(),
-            "places": splitting.usable(t).exclude(latitude=None).exists(), "job": job and {"state": job.state, "error": job.error}}
+            "places": splitting.usable(t).exclude(latitude=None).exists(), "clocks": job.result.get("clocks", []) if job else [],
+            "job": job and {"state": job.state, "error": job.error}}
+
+
+@api("GET", owner=True)
+def trip_map(request, trip_id):
+    """A map of the parts, of the photos in one, or of a single photo. Coordinates stay here."""
+    t, width = get_object_or_404(Trip, id=trip_id), int(request.GET.get("wide", 600))
+    if "photo" in request.GET:
+        return maps.of_photo(t, int(request.GET["photo"]), width)
+    if "part" in request.GET:
+        return maps.of_part(t, int(request.GET["part"]), width)
+    return maps.of_parts(t, width, [int(i) for i in request.GET.get("only", "").split(",") if i])
+
+
+@api("GET", owner=True)
+def map_picture(request, trip_id, key):
+    picture = maps.path(get_object_or_404(Trip, id=trip_id), key)
+    if not picture.exists():
+        return HttpResponse(status=404)
+    return HttpResponse(picture.read_bytes(), content_type="image/jpeg")
 
 
 @api("DELETE", owner=True)
@@ -443,9 +453,16 @@ def unsettle(person, trip, group, undo):
     return {"ok": True}
 
 
-@api("POST", owner=True)
+@api("GET", "POST", owner=True)
 def finish(request, trip_id):
-    return queue(get_object_or_404(Trip, id=trip_id), "finish")
+    """Make the folders. Asking says how the album could be divided."""
+    t = get_object_or_404(Trip, id=trip_id)
+    if request.method == "GET":
+        return finishing.divisions(t)
+    by = request.data.get("by")
+    if by not in (None, *finishing.DIVISIONS):
+        raise UserError("Unknown way to divide the album")
+    return queue(t, "finish", by=by)
 
 
 @api("POST", owner=True)

@@ -45,8 +45,8 @@ class DeviceMiddleware:
         token = request.COOKIES.get(COOKIE)
         device = token and Device.objects.filter(token_hash=digest(token), created_at__gt=datetime.now() - MAX_AGE).select_related("person").first()
         request.person = device.person if device else None
-        # Other sites can't send this content type without a CORS check, which we never pass.
-        if request.method not in ("GET", "HEAD") and request.content_type != "application/json":
+        # Other sites can't send these content types without a CORS check, which we never pass. PUT is for pieces of a file from a phone.
+        if request.method not in ("GET", "HEAD") and request.content_type != ("application/octet-stream" if request.method == "PUT" else "application/json"):
             return JsonResponse({"error": "JSON only"}, status=415)
         response = self.get_response(request)
         # Next.js doesn't add its own headers to responses it passes along.

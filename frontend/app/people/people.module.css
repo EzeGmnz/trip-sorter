@@ -10,11 +10,6 @@
   text-align: center;
 }
 
-.qr {
-  width: min(220px, 60vw);
-  border-radius: 4px;
-}
-
 .code {
   font: 600 32px/40px ui-monospace, "SF Mono", Menlo, monospace;
   letter-spacing: 0.06em;

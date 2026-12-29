@@ -5,24 +5,40 @@ import re
 import shutil
 import zipfile
 from collections import defaultdict
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 
-from . import files, helper
+from . import files, helper, system, titles
 from .auth import UserError
 from .models import Media, Source
 
+# Linked files are only read. Reading several at once takes under half the time.
+READERS = 4
 SKIP_DIRS = {"Rejects", "Album", "Share", "Review", "My Picks", "@eaDir", "THMBNL"}
+
+
+class Lost(UserError):
+    """The whole source stopped answering, so there's no use in trying its other files. Importing again carries on from there."""
 
 
 class Item:
     """One photo or video waiting to be imported."""
-    def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None):
+    def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None, fetch=nullcontext, same=None):
         self.name, self.origin, self.opener, self.mtime = name, origin, opener, mtime
         self.companions, self.extra, self.path, self.size = list(companions), extra or {}, path, size
+        # Being worked out ahead of time, for linked files.
+        self.sha = None
+        # For a source that isn't here: brings the file and its companions over while they're copied, and tells if a file here is the same one.
+        self.fetch, self.same = fetch, same
+
+    def when(self):
+        """About when it was taken, without opening it. Cameras set it on the file."""
+        taken = self.extra.get("taken_at")
+        return taken.timestamp() if taken else self.mtime if self.mtime is not None else float("inf")
 
 
 def visible_files(root):
@@ -33,13 +49,10 @@ def visible_files(root):
                 yield Path(folder) / name
 
 
-def folder_items(root):
-    """Photos and videos in a folder. A RAW and its JPEG or XMP count as one photo."""
-    root = Path(root)
-    if not root.is_dir():
-        raise UserError("That folder isn't available. If it's on a card or drive, connect it again.")
+def together(paths):
+    """Each photo and video with the files that belong to it. A RAW and its JPEG or XMP count as one photo."""
     sets = defaultdict(list)
-    for p in visible_files(root):
+    for p in paths:
         sets[p.parent, p.stem.lower()].append(p)
     for paths in sets.values():
         raws = [p for p in paths if p.suffix.lower() in files.RAW]
@@ -48,8 +61,17 @@ def folder_items(root):
         extras = xmp + jpegs if raws else []
         for p in paths:
             if files.kind_of(p.name) and p not in extras:
-                st = p.stat()
-                yield Item(p.name, str(p), lambda p=p: open(p, "rb"), st.st_mtime, extras if p in raws else xmp, path=p, size=st.st_size)
+                yield p, extras if p in raws else xmp
+
+
+def folder_items(root):
+    """Photos and videos in a folder."""
+    root = Path(root)
+    if not root.is_dir():
+        raise UserError("That folder isn't available. If it's on a card or drive, connect it again.")
+    for p, companions in together(visible_files(root)):
+        st = p.stat()
+        yield Item(p.name, str(p), lambda p=p: open(p, "rb"), st.st_mtime, companions, path=p, size=st.st_size)
 
 
 # Google Takeout: details live in a JSON file next to each photo
@@ -139,7 +161,7 @@ def takeout_items(location):
 
 def cards():
     out = []
-    for v in Path("/Volumes").iterdir():
+    for v in system.drives():
         try:
             if (v / "DCIM").is_dir() and not v.is_symlink():
                 out.append({"kind": Source.CARD, "id": str(v), "name": v.name})
@@ -149,7 +171,9 @@ def cards():
 
 
 def check_space(needed):
-    free = shutil.disk_usage(settings.PHOTO_TRIPS.parent).free
+    # The very first import has no folder yet.
+    settings.PHOTO_TRIPS.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(settings.PHOTO_TRIPS).free
     if needed > free - 5e9:
         raise UserError(f"This needs {needed / 1e9:.1f} GB and only {free / 1e9:.1f} GB is free. The app keeps 5 GB spare.")
 
@@ -161,16 +185,23 @@ class Importer:
         # Cameras can reuse a name after a card is formatted, so the size has to match too.
         self.origins = set(self.trip.media.filter(source__location=source.location).values_list("origin", "size"))
         self.added, self.duplicates, self.problems = 0, 0, []
+        # Anything else worth telling about where the files came from.
+        self.notes = {}
 
     def save(self, item):
         kind = files.kind_of(item.name)
+        if self.source.kind in (Source.FOLDER, Source.TAKEOUT) and item.name.lower().endswith((".jpg", ".jpeg")):
+            with item.opener() as stream:
+                if titles.marked(stream.read(titles.HEAD)):
+                    # The app made it for an album, so it isn't anybody's photo.
+                    return
         if self.source.managed:
             folder = files.originals_dir(self.trip, kind)
             with item.opener() as stream:
                 path, sha, size = files.save_stream(stream, folder, item.name, item.mtime, lambda s: s in self.known)
         else:
             path, size = item.path, item.size
-            sha = files.hash_file(path)
+            sha = item.sha.result() if item.sha else files.hash_file(path)
         if sha in self.known:
             self.duplicates += 1
             return
@@ -189,17 +220,36 @@ class Importer:
         self.added += 1
 
     def run(self, items):
-        items = [i for i in items if (i.origin, i.size) not in self.origins]
+        # The earliest first, because photos can be sorted while the rest are still coming in.
+        items = sorted((i for i in items if (i.origin, i.size) not in self.origins), key=Item.when)
         if self.source.managed:
             check_space(sum(i.size or 0 for i in items))
-        for n, item in enumerate(items):
-            self.progress(n, len(items), item.name)
-            self.attempt(item)
+        with ThreadPoolExecutor(READERS) as pool:
+            try:
+                if not self.source.managed:
+                    for item in items:
+                        item.sha = pool.submit(files.hash_file, item.path)
+                for n, item in enumerate(items):
+                    self.progress(n, len(items), item.name)
+                    self.attempt(item)
+            finally:
+                pool.shutdown(cancel_futures=True)
         self.progress(len(items), len(items), "")
+
+    def have(self, item):
+        """Whether the trip already has this exact file, for a source that can tell without sending it."""
+        paths = self.trip.media.filter(size=item.size).values_list("path", flat=True)
+        return bool(item.same) and any(Path(p).exists() and item.same(p) for p in paths)
 
     def attempt(self, item):
         try:
-            self.save(item)
+            if self.have(item):
+                self.duplicates += 1
+                return
+            with item.fetch():
+                self.save(item)
+        except Lost:
+            raise
         except Exception as e:
             self.problems.append({"file": item.name, "problem": str(e) or type(e).__name__})
 
@@ -212,7 +262,7 @@ class Importer:
         try:
             for out in helper.stream("camera-fetch", self.source.location, temp, lines=[f"{size}\t{key}" for key, size in self.origins]):
                 if "total" in out:
-                    total = out["total"]
+                    total, self.notes = out["total"], {k: True for k in ("icloud", "empty") if out.get(k)}
                 if "key" not in out:
                     continue
                 self.progress(n, total, out["name"])
@@ -230,15 +280,18 @@ class Importer:
             shutil.rmtree(temp, ignore_errors=True)
 
 
-def run(source, progress):
-    imp = Importer(source, progress)
-    if source.kind == Source.CAMERA:
-        imp.from_camera()
-    elif source.kind == Source.TAKEOUT:
-        with takeout_items(source.location) as items:
-            imp.run(items)
-    else:
-        imp.run(list(folder_items(source.location)))
+def run(source, progress, only=None):
+    # They describe their files with what's in here.
+    from . import sources
+    kind, imp, lost = sources.get(source.kind), Importer(source, progress), None
+    source.only, before = only, source.media.order_by("-id").values_list("id", flat=True).first() or 0
+    try:
+        kind.bring(imp)
+    except Lost as e:
+        lost = e
     source.skipped = imp.problems
     source.save()
-    return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems}
+    if lost:
+        raise Lost(f"{lost} {f'{imp.added:,} added so far.' if imp.added else 'Nothing was added.'} Import again to carry on.")
+    left_out = kind.phone and sources.lost.summary(source.trip, source.media.filter(id__gt=before), source.kind == Source.PHONE)
+    return {"added": imp.added, "duplicates": imp.duplicates, "problems": imp.problems, **imp.notes, **({"lost": left_out} if left_out else {})}
