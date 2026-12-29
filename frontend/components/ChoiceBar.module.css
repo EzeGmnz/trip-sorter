@@ -145,6 +145,10 @@
   .pad .choice:is([data-choice="maybe"], [data-choice="share"]) {
     gap: 4px;
   }
+
+  .pad .key {
+    display: none;
+  }
 }
 
 /* On a Mac they stand beside the photo, dark until one is chosen, so no bright color sits next to what's being judged. */
