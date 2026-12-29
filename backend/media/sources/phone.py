@@ -141,7 +141,7 @@ class Phone(Kind):
         """Called by the worker when it has nothing else to do. Returns an import if a phone sent something."""
         for source in Source.objects.filter(kind=self.id):
             ready = [w for w in self.ready(source) if not w.info["state"]]
-            if not ready or self.paused(source) or len(ready) < MANY and time.time() - max(w.part.stat().st_mtime for w in ready) < QUIET:
+            if not ready or self.paused(source) or len(ready) < MANY and 0 <= time.time() - max(w.part.stat().st_mtime for w in ready) < QUIET:
                 continue
             last = self.last(source)
             # Trying the same thing right after it failed won't help. Another file or the owner starts it again.

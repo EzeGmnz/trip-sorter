@@ -225,6 +225,12 @@ class PhoneTest(SorterTest):
                 self.work()
         self.assertEqual(Media.objects.count(), 1)
 
+    def test_a_clock_that_was_set_back_doesnt_keep_photos_waiting(self):
+        self.give(from_iphone(self.root / "a.jpeg"))
+        with mock.patch("media.sources.phone.time.time", return_value=time.time() - 3600), mock.patch("media.sources.phone.QUIET", 60):
+            self.work()
+        self.assertEqual(Media.objects.count(), 1)
+
     def test_a_failed_import_isnt_tried_over_and_over(self):
         self.give(from_iphone(self.root / "a.jpeg", 1))
         with mock.patch("media.importer.check_space", side_effect=OSError("full")):
