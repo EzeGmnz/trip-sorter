@@ -23,7 +23,7 @@
   display: grid;
   gap: 12px;
   padding: 20px;
-  border-radius: var(--card);
+  border-radius: var(--round);
   background: var(--band);
 }
 

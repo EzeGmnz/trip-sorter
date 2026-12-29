@@ -26,7 +26,7 @@
 .lesson > p strong {
   color: #ffffff;
   font-size: 17px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .lesson > p svg {
@@ -57,7 +57,7 @@
   justify-items: center;
   gap: 16px;
   font-size: 19px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .middle button {

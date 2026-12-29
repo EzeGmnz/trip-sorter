@@ -66,7 +66,7 @@ export function PairView({ items, view, onPick, onTurn, keepLabel = "Keep", note
                 </div>
                 {!bare && (
                   <figcaption>
-                    <Button className={styles.keep} aria-label={`${keepLabel} ${item.file}`} onClick={pressed(pick)}>
+                    <Button className={styles.keep} data-choice="album" aria-label={`${keepLabel} ${item.file}`} onClick={pressed(pick)}>
                       <CheckIcon />
                       {keepLabel}
                     </Button>

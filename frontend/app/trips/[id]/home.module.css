@@ -102,7 +102,7 @@
 
 .about [data-left] {
   color: var(--text);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .words > :last-child {
@@ -168,9 +168,10 @@
   gap: 16px;
   min-height: 76px;
   padding: 12px 20px;
-  border-radius: var(--card);
-  background: var(--band);
+  border-radius: var(--round);
+  background: var(--control);
   text-decoration: none;
+  transition: background-color var(--quick) var(--ease);
 }
 
 .find > span {
@@ -183,9 +184,8 @@
 }
 
 @media (hover: hover) {
-  .row:hover,
   .find:hover {
-    background: var(--hover);
+    background: var(--control-over);
   }
 
   .bands a:hover strong {
@@ -193,6 +193,11 @@
     text-decoration-thickness: 2px;
     text-underline-offset: 4px;
   }
+}
+
+.find:active {
+  background: var(--control-down);
+  transition: none;
 }
 
 /* On a Mac the whole trip is one screen: a column for each place, with the name and what's next below them. */

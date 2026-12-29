@@ -4,8 +4,12 @@
 
     python -m media.ffmpeg video <path> <folder> <how many frames>
     python -m media.ffmpeg convert <path> <out> <options as JSON: what to say "about" it, and a "look" with its path, what it takes and its strength>
+    python -m media.ffmpeg about <path> - -
+    python -m media.ffmpeg share <path> <out> <what clips.job says, as JSON>
+    python -m media.ffmpeg smaller <path> <out> <how many bytes it may have>
     python -m media.ffmpeg frame <path> <out> <where, as a share of its length>
 """
+import contextlib
 import json
 import os
 import re
@@ -20,7 +24,7 @@ import av
 import numpy as np
 from av.filter import Graph
 
-from . import color, cube, formats
+from . import clips, color, cube, formats, platforms
 
 # Larger than 8K, and than what 360 degree cameras make.
 MOST_PIXELS = 100_000_000
@@ -62,6 +66,20 @@ class Video:
         self.seconds = float(self.file.duration / av.time_base if self.file.duration else (self.stream.duration or 0) * self.stream.time_base) or self.count()
         self.file.seek(0)
 
+    def about(self):
+        """What `clips.py` has to know to decide how to share it."""
+        said = {k.lower(): str(v) for source in (self.file.metadata, self.stream.metadata) for k, v in source.items()}
+        # iPhones write 0 when they mean a fast video as slow motion. Android writes how fast it was recorded, which only matters if it isn't slowed down in the file.
+        meant = said.get("com.apple.quicktime.full-frame-rate-playback-intent") == "0" or float(said.get("com.android.capture.fps") or 0) >= clips.FAST
+        layout = self.stream.codec_context.format
+        return {"size": list(self.size), "seconds": self.seconds, "rate": float(self.stream.average_rate or 0), "hdr": self.transfer in (formats.PQ, formats.HLG) and not self.log, "log": self.log,
+                "bits": max(c.bits for c in layout.components) if layout else 8, "sound": self.sound() is not None, "slow": meant}
+
+    def sound(self):
+        """The track to use: stereo if there is one. iPhones add a second one that only some players know, for sound from all around."""
+        known = [s for s in self.file.streams.audio if s.codec_context]
+        return min(known, key=lambda s: (abs(s.codec_context.channels - 2), s.index), default=None)
+
     def count(self):
         """How long it is, when it doesn't say, like a recording that was interrupted."""
         self.file.seek(0)
@@ -76,16 +94,25 @@ class Video:
         scale = min(1, most / max(self.size)) if most else 1
         return [max(2, round(n * scale / 2) * 2) for n in self.size]
 
-    def shown(self, size, temp, pixels, look=None):
-        """A chain of filters that turns, shrinks and gives normal colors to each frame, or as they're stored in 16 bits. A look goes on in the same step."""
-        graph = Graph()
+    def shown(self, size, temp, pixels, look=None, crop=None, hdr=False):
+        """A chain of filters that turns, shrinks and gives normal colors to each frame, or as they're stored in 16 bits. A look goes on in the same step.
+
+        `crop` is a part of the picture as it's shown, and with `hdr` its colors stay as they are.
+        """
+        keep, graph = hdr, Graph()
         steps = [graph.add_buffer(template=self.stream)]
         # FFmpeg counts turns the other way around.
         steps += [graph.add("transpose", how) for how in {90: ["cclock"], 270: ["clock"], 180: ["clock", "clock"]}.get(self.turn, [])]
         hdr = self.log or (self.transfer if self.transfer in (formats.PQ, formats.HLG) else None)
+        if crop:
+            # On even pixels, because color has half of them.
+            left, top = (round(v / 2) * 2 for v in crop[:2])
+            steps.append(graph.add("crop", f"{round((crop[2] - crop[0]) / 2) * 2}:{round((crop[3] - crop[1]) / 2) * 2}:{left}:{top}"))
         # Without a word on its colors, players take HD for BT.709 and older sizes for BT.601.
         guess = "" if self.matrix not in (0, 2) else ":in_color_matrix=" + ("bt2020" if hdr else "bt709" if min(self.size) >= 720 else "bt601")
-        steps.append(graph.add("scale", f"{size[0]}:{size[1]}:flags=bicubic{guess}"))
+        steps.append(graph.add("scale", f"{size[0]}:{size[1]}:flags={'lanczos+accurate_rnd+full_chroma_int' if crop else 'bicubic'}{guess}"))
+        if keep:
+            hdr = None
         if look:
             # In 16 bits, because there's more than one step and each would round.
             steps += [graph.add("format", "gbrp16le"), *(graph.add(*step) for step in look.steps(temp, self.shot()))]
@@ -95,7 +122,7 @@ class Video:
                 primaries = color.LOGS.get(hdr, self.primaries if self.primaries in color.PRIMARIES else 9)
                 color.write_cube(normal, primaries, hdr)
             steps += [graph.add("format", "gbrp10le"), graph.add("lut3d", f"file={normal}:interp=tetrahedral")]
-        if look or (hdr and pixels != "gbrp16le") or pixels == "yuv420p":
+        if look or (hdr and pixels != "gbrp16le") or (pixels.startswith("yuv420p") and not keep):
             steps.append(graph.add("setparams", "color_primaries=bt709:color_trc=bt709") if hdr or look else graph.add("null"))
             steps.append(graph.add("scale", "out_color_matrix=bt709:out_range=" + ("full" if pixels == "rgb24" else "limited")))
         steps += [graph.add("format", pixels), graph.add("buffersink")]
@@ -136,7 +163,7 @@ class Video:
         self.file.seek(0)
         return out
 
-    def write(self, out, most, quality, temp, smooth=None, about=None, look=None):
+    def write(self, out, most, quality, temp, smooth=None, about=None, look=None, bits=None):
         """An H.264 copy with normal colors that plays everywhere."""
         size = self.fit(most)
         graph = self.shown(size, temp, "yuv420p", look)
@@ -147,7 +174,7 @@ class Video:
             rate = min(self.stream.average_rate or 30, smooth or 1000)
             picture = made.add_stream("libx264", rate=Fraction(rate).limit_denominator(1001))
             c = picture.codec_context
-            c.width, c.height, c.pix_fmt, c.time_base, c.options = *size, "yuv420p", CLOCK, {"crf": str(quality), "preset": "veryfast" if most else "fast"}
+            c.width, c.height, c.pix_fmt, c.time_base, c.options = *size, "yuv420p", CLOCK, {"crf": str(quality), "preset": "veryfast" if most else "fast", **({"maxrate": str(bits), "bufsize": str(2 * bits)} if bits else {})}
             c.color_primaries = c.color_trc = c.colorspace = c.color_range = 1
             voice = made.add_stream("aac", rate=RATE) if len(streams) > 1 else None
             if voice:
@@ -222,6 +249,183 @@ def convert(path, out, options):
     return {"ok": True}
 
 
+def encoder(made, job, transfer):
+    """HEVC, by the Mac's own hardware if there is any. x265 keeps a little more (FORMATS.md) but takes 9 to 24 times as long."""
+    fast = "hevc_videotoolbox" in av.codec.codecs_available
+    codec, rate = "hevc_videotoolbox" if fast else "libx265", Fraction(job["rate"])
+    picture = made.add_stream(codec, rate=rate)
+    c = picture.codec_context
+    c.width, c.height, c.time_base, c.gop_size = *job["size"], 1 / rate, round(rate * 2)
+    c.pix_fmt = ("p010le" if fast else "yuv420p10le") if job["deep"] or job["hdr"] else "yuv420p"
+    c.codec_tag, c.bit_rate = "hvc1", job["bits"]
+    c.flags |= av.codec.context.Flags.closed_gop
+    if fast:
+        c.options = {"profile": "main10" if c.pix_fmt == "p010le" else "main", "maxrate": str(platforms.VIDEO_RATE), "bufsize": str(platforms.VIDEO_RATE)}
+    else:
+        c.options = {"preset": "medium", "maxrate": str(job["bits"]), "bufsize": str(job["bits"]), "crf": "15", "x265-params": "log-level=none:open-gop=0"}
+        c.bit_rate = 0
+    c.color_primaries, c.color_trc, c.colorspace, c.color_range = (9, transfer, 9, 1) if job["hdr"] else (1, 1, 1, 1)
+    return picture
+
+
+def heard(track, *steps):
+    """A chain of filters for sound."""
+    graph = Graph()
+    chain = [graph.add_abuffer(template=track), *(graph.add(*s) for s in steps), graph.add("abuffersink")]
+    for a, b in zip(chain, chain[1:]):
+        a.link_to(b)
+    graph.configure()
+    return graph
+
+
+def level(power):
+    return -.691 + 10 * np.log10(max(float(power), 1e-12))
+
+
+def loudness(path):
+    """How loud a video is over all of it (LUFS, as in ITU-R BS.1770-4) and its highest peak between samples (dB). None without any sound."""
+    v = Video(path)
+    track = v.sound()
+    if track is None:
+        return None
+    stereo = ("aformat", "sample_fmts=fltp:channel_layouts=stereo:sample_rates=48000")
+    weighted = heard(track, stereo, ("biquad", "b0=1.53512485958697:b1=-2.69169618940638:b2=1.19839281085285:a0=1:a1=-1.69065929318241:a2=0.73248077421585"),
+                     ("biquad", "b0=1:b1=-2:b2=1:a0=1:a1=-1.99004745483398:a2=0.99007225036621"))
+    peaks = heard(track, stereo, ("aformat", "sample_rates=192000"))
+    parts, top = [], 0
+
+    def take(frame):
+        nonlocal top
+        for g in (weighted, peaks):
+            g.push(frame)
+            while True:
+                try:
+                    a = g.pull().to_ndarray()
+                except (av.error.BlockingIOError, av.error.EOFError):
+                    break
+                if g is weighted:
+                    parts.append((a.astype(np.float64) ** 2).sum(0))
+                else:
+                    top = max(top, float(np.abs(a).max()))
+    for packet in v.file.demux(track):
+        alive()
+        with contextlib.suppress(av.FFmpegError):
+            for f in packet.decode():
+                f.pts = None
+                take(f)
+    take(None)
+    power = np.concatenate(parts) if parts else np.zeros(0)
+    # Blocks of .4 seconds, each starting .1 after the one before. Silence and what's far quieter than the rest don't count.
+    steps = power[:len(power) // 4800 * 4800].reshape(-1, 4800).mean(1)
+    blocks = np.convolve(steps, np.full(4, .25), "valid") if len(steps) >= 4 else steps
+    loud = blocks[blocks > 10 ** ((-70 + .691) / 10)]
+    if not len(loud):
+        return None
+    loud = loud[loud > loud.mean() / 10]
+    return level(loud.mean()), 20 * np.log10(max(top, 1e-9))
+
+
+# As loud as phones and most apps play things, and the highest a peak may get so that it doesn't clip after Instagram's own encoding.
+LOUD, PEAK, MOST_GAIN = -14, -1, 12
+
+
+def gain(path):
+    """How much louder or quieter to make a video, all of it by the same amount, so wind and voices keep their distance."""
+    found = loudness(path)
+    if not found:
+        return 0
+    loud, peak = found
+    # What's nearly silent was meant to be, or is only noise.
+    return min(LOUD - loud, PEAK - peak, MOST_GAIN) if loud > -50 else 0
+
+
+def share(path, out, job):
+    """One file for Instagram, as `clips.job` says. It keeps every limit in `platforms.py`."""
+    v, rate, times = Video(path), Fraction(job["rate"]), job["times"]
+    look = job["look"] and cube.Look(cube.read(Path(job["look"]["path"]).read_bytes()), job["look"]["takes"], job["look"]["strength"])
+    track, louder = v.sound() if job["sound"] else None, gain(path) if job["sound"] else 0
+    start = float((v.stream.start_time or 0) * v.stream.time_base)
+    first, last = round(job["start"] * rate), max(round(job["start"] * rate) + 1, round(job["end"] * rate))
+    # Without the list of edits, players would show the encoder's first samples of silence. The sound starts that much later instead, so it stays in time.
+    lead = 1024 / RATE
+    with tempfile.TemporaryDirectory() as temp, av.open(str(out), "w", format="mov", options={"movflags": "+faststart+negative_cts_offsets", "use_editlist": "0"}) as made:
+        picture = encoder(made, job, v.transfer)
+        graph = v.shown(job["size"], temp, "yuv420p10le" if job["deep"] or job["hdr"] else "yuv420p", look, job["crop"], job["hdr"])
+        voice = sound = None
+        if track:
+            voice = made.add_stream("aac", rate=RATE)
+            voice.codec_context.layout, voice.codec_context.format, voice.codec_context.bit_rate = "stereo", "fltp", platforms.SOUND_RATE
+            sound = heard(track, ("aresample", f"{RATE}:async=1:first_pts=0"), ("atrim", f"start={job['start'] + lead}:end={job['end']}"), ("asetpts", "PTS-STARTPTS"),
+                          ("volume", f"{louder}dB"), ("aformat", f"sample_fmts=fltp:channel_layouts=stereo:sample_rates={RATE}"), ("asetnsamples", "n=1024:p=0"))
+        said, shown, held = numbers(0, 1024), first, None
+
+        def show(frame, until):
+            """Repeat a frame until the next one's turn. One whose turn is over before it comes is left out."""
+            nonlocal shown
+            while frame is not None and shown < min(until, last):
+                frame.pts, frame.time_base, frame.pict_type = shown - first, 1 / rate, 0
+                made.mux(picture.encode(frame))
+                shown += 1
+
+        def say():
+            while True:
+                try:
+                    a = sound.pull()
+                except (av.error.BlockingIOError, av.error.EOFError):
+                    return
+                a.pts, a.time_base = next(said), Fraction(1, RATE)
+                made.mux(voice.encode(a))
+        if job["start"] > 3:
+            v.file.seek(int((start + job["start"] / times - 2) * av.time_base))
+        done = False
+        for packet in v.file.demux([v.stream, *([track] if track else [])]):
+            alive()
+            try:
+                got = packet.decode()
+            except av.FFmpegError:
+                # Skip what's damaged and carry on, like players do.
+                continue
+            for frame in got:
+                if packet.stream is not v.stream:
+                    frame.pts = round(frame.pts - start / track.time_base) if frame.pts is not None else None
+                    # Past the end it takes no more.
+                    with contextlib.suppress(av.error.EOFError):
+                        sound.push(frame)
+                        say()
+                    continue
+                at = round((float(frame.time) - start) * times * rate) if frame.time is not None else shown
+                show(held, at)
+                if at >= last:
+                    done = True
+                    break
+                # Only what will be shown is worked on.
+                held = None
+                if at + rate * times > first:
+                    graph.push(frame)
+                    held = graph.pull()
+            if done and (not track or packet.stream is track and packet.pts is not None and float(packet.pts * packet.time_base) - start > job["end"]):
+                break
+        show(held, last)
+        if track:
+            with contextlib.suppress(av.error.EOFError):
+                sound.push(None)
+            say()
+            made.mux(voice.encode())
+        made.mux(picture.encode())
+    if shown == first:
+        raise formats.Unreadable("No frames could be read")
+    return {"ok": True, "frames": shown - first, "gain": round(float(louder), 1)}
+
+
+def smaller(path, out, most_bytes):
+    """A copy for a page that somebody sends, which stays under this size however long it is. A long one gets fewer pixels, so they don't fall apart."""
+    v = Video(path)
+    bits = int(most_bytes * 8 * .9 / max(1, v.seconds))
+    with tempfile.TemporaryDirectory() as temp:
+        v.write(out, 1280 if bits > 900_000 else 854, 24, temp, bits=bits)
+    return {"ok": True}
+
+
 def frame(path, out, share):
     """One frame with its values as they're stored, in 16 bits, and how it holds its colors. Looks are tried on it."""
     v = Video(path)
@@ -241,7 +445,9 @@ if __name__ == "__main__":
         # Its decoders report damage from threads of their own. Through Python, they and the main thread can wait for each other forever.
         av.logging.restore_default_callback()
         av.logging.set_libav_level(av.logging.PANIC)
-        answer = {"video": lambda: video(path, target, int(last)), "convert": lambda: convert(path, target, json.loads(last)), "frame": lambda: frame(path, target, float(last))}[command]()
+        answer = {"video": lambda: video(path, target, int(last)), "about": lambda: Video(path).about(), "share": lambda: share(path, target, json.loads(last)),
+                  "smaller": lambda: smaller(path, target, int(last)),
+                  "convert": lambda: convert(path, target, json.loads(last)), "frame": lambda: frame(path, target, float(last))}[command]()
     except Exception as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         answer = {"error": str(e) if isinstance(e, formats.Unreadable) else "It's damaged, or it's a kind of video this app can't open"}

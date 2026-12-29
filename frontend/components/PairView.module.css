@@ -63,7 +63,3 @@
   min-width: 0;
   min-height: 48px;
 }
-
-.keep svg {
-  color: var(--album);
-}

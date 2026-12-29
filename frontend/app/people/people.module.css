@@ -5,9 +5,9 @@
 
 .who ul {
   display: grid;
-  gap: 3px;
+  gap: 1px;
   overflow: hidden;
-  border-radius: var(--card);
+  border-radius: var(--round);
 }
 
 .person {
@@ -63,9 +63,10 @@
   gap: 16px;
   margin-top: 40px;
   padding: 18px 20px;
-  border-radius: var(--card);
-  background: var(--band);
+  border-radius: var(--round);
+  background: var(--control);
   text-decoration: none;
+  transition: background-color var(--quick) var(--ease);
 }
 
 .assistants > span {
@@ -88,6 +89,11 @@
 
 @media (hover: hover) {
   .assistants:hover {
-    background: var(--hover);
+    background: var(--control-over);
   }
+}
+
+.assistants:active {
+  background: var(--control-down);
+  transition: none;
 }

@@ -4,11 +4,13 @@ import { useCallback, useState } from "react";
 import { AlbumDivision, divisionStore } from "@/components/AlbumDivision";
 import { useSession } from "@/components/App";
 import { ArchiveDrive } from "@/components/ArchiveDrive";
+import { ForInstagram, instagramStore } from "@/components/ForInstagram";
 import { CameraCleanup } from "@/components/CameraCleanup";
 import { ContactStrip } from "@/components/ContactStrip";
 import { Confirm } from "@/components/Dialog";
 import { GooglePhotos } from "@/components/GooglePhotos";
 import { JobProgress } from "@/components/JobProgress";
+import { LinkedRejects } from "@/components/LinkedRejects";
 import { Kept } from "@/components/Kept";
 import { Page } from "@/components/Page";
 import { reviewLink } from "@/components/ReviewLists";
@@ -47,9 +49,13 @@ export default function FinishPage() {
   const divisions = divisionStore(id);
   const { data: division } = useStore(divisions);
   const [picked, setPicked] = useState<Division>();
+  const instagram = instagramStore(id);
+  const { data: share } = useStore(instagram);
+  const [colors, setColors] = useState<boolean>();
+  const hdr = colors ?? share?.hdr;
   const loadSpace = useCallback(() => {
-    if (owner) void Promise.all([store.load(), divisions.load()]);
-  }, [owner, store, divisions]);
+    if (owner) void Promise.all([store.load(), divisions.load(), instagram.load()]);
+  }, [owner, store, divisions, instagram]);
   useLoadWhenVisible(loadSpace);
   useReloadAfterJobs(trip, () => {
     void reloadMedia();
@@ -82,8 +88,9 @@ export default function FinishPage() {
   const by = picked ?? division?.by;
   const divide = trip.finished && !!division && (by !== division.made || division.changed > 0);
   /** The folders don't match what was chosen, so making them again comes before anything else. */
-  const again = changed > 0 || divide;
+  const again = changed > 0 || divide || (trip.finished && !!share && (share.changed > 0 || hdr !== share.hdr));
   const nothing = plan.album + plan.inGoogle === 0;
+  const own = trip.parts.length + trip.collections.length;
   const readable = items.filter((m) => !m.error);
   const kept = readable.filter((m) => isKept(decision(m, me.id)));
   const finishing = active?.kind === "finish";
@@ -94,7 +101,7 @@ export default function FinishPage() {
       setKeptEdited([]);
       setStayed([]);
       setTrashed(undefined);
-      await api(`trips/${id}/finish`, { by });
+      await api(`trips/${id}/finish`, { by, hdr: colors });
       await reload();
     });
 
@@ -104,7 +111,7 @@ export default function FinishPage() {
       setUndoing(false);
       setKeptEdited(kept_edited);
       setStayed(problems);
-      await Promise.all([reload(), reloadMedia(), store.load(), divisions.load()]);
+      await Promise.all([reload(), reloadMedia(), store.load(), divisions.load(), instagram.load()]);
     });
 
   const trash = () =>
@@ -113,6 +120,16 @@ export default function FinishPage() {
       setTrashing(false);
       await Promise.all([reloadMedia(), store.load()]);
     });
+
+  const trashLinked = async (linked: number[]) => {
+    let done = false;
+    await run(async () => {
+      setTrashed(await api(`trips/${id}/trash`, { confirm: true, linked }));
+      done = true;
+      await Promise.all([reloadMedia(), store.load()]);
+    });
+    return done;
+  };
 
   return (
     <Page title="Finish" back={back} nav={{ trip: id, on: "Finish" }} wide="full" color={trip.color}>
@@ -154,9 +171,10 @@ export default function FinishPage() {
                   <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />
                 </details>
               )}
+              {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
               {divide && !active && (
                 <p role="status">
-                  {by !== division.made ? "Finish again to divide the album this way" : `The parts changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
+                  {by !== division.made ? "Finish again to divide the album this way" : `The parts${trip.collections.length ? " or collections" : ""} changed. Finish again to put ${count(division.changed, "item")} in the right folder`}
                   {space.data?.album_verified ? ", then upload the album again." : "."}
                 </p>
               )}
@@ -186,12 +204,12 @@ export default function FinishPage() {
                     <summary>What goes where</summary>
                     <ul className="stack">
                       <li>
-                        <strong>Album</strong> has copies for Google Photos.{trip.parts.length > 0 && ` There, ${trip.parts.length === 1 ? "one part" : `each of the ${number(trip.parts.length)} parts`} of the trip also gets its own album.`}
+                        <strong>Album</strong> has copies for Google Photos.{own > 0 && ` There, ${own === 1 ? (trip.parts.length ? "one part of the trip" : "one collection") : `each of the ${number(own)} parts and collections`} also gets its own album.`}
                         {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
                       </li>
                       <li>
                         <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16.
-                        {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} also ${plan.shareVideos === 1 ? "goes" : "go"} to Feed or Stories by shape, not cropped.`}
+                        {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} ${plan.shareVideos === 1 ? "goes" : "go"} to Reels and Stories, cropped to 9:16.`}
                       </li>
                       <li>
                         <strong>Rejects</strong> {plan.rejectsMoved ? "is where rejected imports move." : "stays empty."}
@@ -201,7 +219,7 @@ export default function FinishPage() {
                   <p>
                     Nothing is deleted.
                     {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already in Google Photos, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied.`}
-                    {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place, because linked files never move.`}
+                    {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place. After finishing, you can choose to move the ones on this Mac to the Trash.`}
                   </p>
                   {(counts.todo > 0 || counts.maybe > 0) && (
                     <Message>
@@ -216,6 +234,7 @@ export default function FinishPage() {
                   )}
                   {unseen > 0 && <Unseen trip={id} n={unseen} split />}
                   {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
+                  {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
                 </>
               )}
               <p className="muted small">{nothing ? "Mark at least one photo as Album or Share first." : split ? "What was decided for each photo counts, whoever decided it. You can undo this." : "Only your choices count. You can undo this."}</p>
@@ -257,6 +276,7 @@ export default function FinishPage() {
                     Move rejects to Trash
                   </Button>
                 )}
+                <LinkedRejects rejects={space.data.linked_rejects} disabled={busy || !!active} onTrash={trashLinked} />
               </>
             )}
           </section>

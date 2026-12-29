@@ -172,7 +172,7 @@ class DrawTest(SorterTest):
                 return real(*a, **k)
             return run
         patches = [mock.patch("media.finish.os.rename", once(finish.os.rename)), mock.patch("media.finish.files.give_name", once(files.give_name)), mock.patch.object(Action, "save", once(Action.save)), mock.patch.object(Media, "save", once(Media.save)),
-                   mock.patch("media.finish.shutil.rmtree")]
+                   mock.patch("media.finish.clear", return_value=[])]
         for p in patches:
             p.start()
         try:

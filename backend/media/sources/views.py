@@ -82,23 +82,24 @@ def invite(request, trip_id):
 
 @api("POST", owner=True)
 def stop_import(request, job_id):
-    return {"state": stop_job(id=job_id)}
+    """Also stops making the map, page or video of a journey, which leaves nothing behind, and what's done with an archive."""
+    return {"state": stop_job(kind__in=("import", Job.LAND, Job.JOURNEY, *Job.ARCHIVING), id=job_id)}
 
 
 def stop_job(**which):
-    """Stop an import or an archive, or take it out of the line. Asking again changes nothing. Says how it is then."""
+    """Stop a task, or take it out of the line. Asking again changes nothing. Says how it is then."""
     with transaction.atomic():
-        job = get_object_or_404(Job, kind__in=("import", *Job.ARCHIVING), **which)
+        job = get_object_or_404(Job, **which)
         waiting = job.state == Job.QUEUED
         if waiting or job.state == Job.RUNNING:
             job.state, job.params = Job.STOPPING, {**job.params, "stopped": time.time()}
             job.save(update_fields=["state", "params"])
-        if waiting:
+        if waiting and job.kind != "import":
+            job.state = Job.STOPPED
+            job.save(update_fields=["state"])
+        elif waiting:
             # The worker hasn't seen it, so nobody else would end it.
-            if job.kind == "import":
-                importer.stopped(job)
-            else:
-                Job.objects.filter(id=job.id).update(state=Job.STOPPED)
+            importer.stopped(job)
             job.refresh_from_db()
     return job.state
 

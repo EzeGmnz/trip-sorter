@@ -120,6 +120,64 @@ test.describe("on a phone", () => {
     await expect(card(page)).toHaveAttribute("data-id", "1");
   });
 
+  test("the choices are one quiet panel, and only what's chosen or swiped to is filled", async ({ page, mac }) => {
+    mac.change(1, { color: [0.5, 0.12, 250], votes: { 1: "album" } });
+    mac.change(2, { color: [0.5, 0.12, 250] });
+    await page.goto("/trips/1/sort?choice=all&at=1");
+    await expect(card(page)).toHaveAttribute("data-id", "1");
+    const names = ["No", "Not sure", "Share", "Album"];
+    const choice = (name: string) => page.getByRole("button", { name, exact: true });
+    const look = (name: string) => choice(name).evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color, getComputedStyle(e.querySelector("svg")!).color]);
+    // Asked each time, because the color of the photo comes in after the photo.
+    const quiet = () => page.getByRole("link", { name: "Back to trip" }).evaluate((e) => getComputedStyle(e).backgroundColor);
+    const filled = async () => {
+      const [ground, ...looks] = await Promise.all([quiet(), ...names.map(look)]);
+      return names.filter((_, i) => looks[i][0] !== ground);
+    };
+    await expect.poll(filled).toEqual(["Album"]);
+    await expect(choice("Album")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(async () => (await look("No"))[1]).toBe("rgb(255, 255, 255)");
+    const [, words, icon] = await look("No");
+    expect(icon).not.toBe(words);
+    const [, dark, mark] = await look("Album");
+    expect([dark, mark]).toEqual(["rgb(20, 20, 20)", "rgb(20, 20, 20)"]);
+
+    const box = (await card(page).boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 150, y, { steps: 5 });
+    await expect.poll(filled).toEqual(["No"]);
+    await page.mouse.move(x, y, { steps: 5 });
+    await expect.poll(filled).toEqual(["Album"]);
+    await page.mouse.up();
+
+    // A press fills it before anything is chosen.
+    const share = (await choice("Share").boundingBox())!;
+    await page.mouse.move(share.x + 10, share.y + 10);
+    await page.mouse.down();
+    expect(await filled()).toEqual(["Share", "Album"]);
+    await page.mouse.up();
+    await expect.poll(() => mac.vote(1)).toBe("share");
+    await expect(card(page)).toHaveAttribute("data-id", "2");
+    await page.mouse.move(0, 0);
+    await expect.poll(filled).toEqual([]);
+  });
+
+  test("a finger never has less room on the choices than 120 px of panel, also just below it", async ({ page, mac }) => {
+    for (const [width, height] of [[390, 844], [320, 568], [430, 932]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto("/trips/1/sort");
+      await expect(card(page)).toBeVisible();
+      const panel = (await page.getByRole("group", { name: "Your choice" }).boundingBox())!;
+      expect(panel.height).toBe(120);
+      for (const [name, tall] of [["No", 120], ["Share", 59], ["Not sure", 59], ["Album", 120]] as const) expect((await page.getByRole("button", { name, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(tall);
+      const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.dataset.choice, [panel.x + 20, panel.y + panel.height + 6]);
+      expect(under).toBe("reject");
+    }
+    expect(mac.requests).toEqual([]);
+  });
+
   test("every control fits on the smallest phone, with everything a photo can say", async ({ page, mac }) => {
     await page.setViewportSize({ width: 320, height: 568 });
     mac.change(1, { w: 4000, h: 6000, soft: true, live: true, unsure: true, guessed: true, group: 5, votes: { 2: "album" } });
@@ -159,6 +217,44 @@ test("on a Mac the choices stand at the side and a wide photo gets the rest", as
   // A low window still shows all of it.
   await page.setViewportSize({ width: 1000, height: 600 });
   for (const name of ["No", "Not sure", "Share", "Album", "Undo", "Turn photo left", "Download photo"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+test("a button gets a step lighter under a pointer and another when pressed, without moving, and what's on is raised", async ({ page, mac, isMobile }) => {
+  test.skip(isMobile, "Only a mouse hovers");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  mac.change(1, { color: [0.5, 0.12, 250] });
+  await page.goto("/trips/1/sort");
+  const filters = page.getByRole("button", { name: "Filters", exact: true });
+  const look = () => filters.evaluate((e) => ({ light: getComputedStyle(e).backgroundColor.match(/\d+/g)!.reduce((sum, v) => sum + Number(v), 0), words: getComputedStyle(e).color, moved: getComputedStyle(e).transform, box: JSON.stringify(e.getBoundingClientRect()) }));
+  await expect(card(page)).toBeVisible();
+  const rest = await look();
+  await filters.hover();
+  await expect.poll(async () => (await look()).light).toBeGreaterThan(rest.light);
+  const over = await look();
+  await page.mouse.down();
+  const pressed = await look();
+  expect(pressed.light).toBeGreaterThan(over.light);
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  await expect(filters).toHaveAttribute("aria-expanded", "true");
+  const on = await look();
+  expect(on.light).toBeGreaterThan(over.light);
+  for (const { words, moved } of [rest, over, pressed, on]) expect([words, moved]).toEqual(["rgb(255, 255, 255)", "none"]);
+  expect([over.box, pressed.box]).toEqual([rest.box, rest.box]);
+});
+
+test("buttons that belong together are one panel that never runs off a small phone", async ({ page, mac }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  mac.trip.finished = true;
+  for (const path of ["/people", "/trips/1/finish", "/trips/1/sort", "/trips/1/grid", "/trips/1/duplicates", "/trips/1/compare"]) {
+    await page.goto(path);
+    await expect(page.locator(".loading")).toHaveCount(0);
+    for (const box of await page.locator(".panel > *, .actions > *").filter({ visible: true }).evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON()))) {
+      expect(box.left, path).toBeGreaterThanOrEqual(0);
+      expect(box.right, path).toBeLessThanOrEqual(320);
+      expect(Math.min(box.width, box.height), path).toBeGreaterThanOrEqual(44);
+    }
+  }
 });
 
 test("the trip's one large button is always the next step", async ({ page, mac }) => {

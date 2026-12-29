@@ -20,7 +20,7 @@ from django.conf import settings
 
 from . import away, files, finish, system
 from .auth import UserError
-from .models import Part, Trip, Upload
+from .models import Collection, Part, Trip, Upload
 
 API = "https://photoslibrary.googleapis.com/v1/"
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -207,7 +207,7 @@ def album_files(trip):
 
 def new_album(client, title):
     """Make an album, or take the empty one that was made just before an interruption."""
-    taken, page = {*Trip.objects.values_list("google_album_id", flat=True), *Part.objects.values_list("google_album_id", flat=True)}, ""
+    taken, page = {*Trip.objects.values_list("google_album_id", flat=True), *Part.objects.values_list("google_album_id", flat=True), *Collection.objects.values_list("google_album_id", flat=True)}, ""
     while True:
         got = client.json("GET", f"albums?pageSize=50{f'&pageToken={urllib.parse.quote(page, safe="")}' if page else ''}")
         for album in got.get("albums", []):
@@ -432,10 +432,10 @@ def confirm(trip, progress, client=None):
 
 
 def part_albums(trip, client, photos):
-    """Bring the album of every part up to date. The photos are the ones already uploaded, so nothing is sent or stored twice."""
+    """Bring the album of every part and collection up to date. The photos are the ones already uploaded, so nothing is sent or stored twice."""
     # Before reading the parts, so a change made meanwhile still counts as one.
     Trip.objects.filter(id=trip.id).update(parts_changed=False)
-    named, problems, sent = list(trip.parts.exclude(name="")), [], {}
+    named, problems, sent = [*trip.parts.exclude(name=""), *trip.collections.order_by("id")], [], {}
     names = {files.same(name): i for name, i in finish.album_names(trip).items()}
     uploads = dict(trip.uploads.values_list("name", "google_id"))
     for name, p in photos.items():
@@ -443,7 +443,7 @@ def part_albums(trip, client, photos):
     try:
         present = contents(trip.google_album_id, client) if named else {}
     except GoogleError as e:
-        named, problems = [], [{"file": "Albums for the parts", "problem": str(e)}]
+        named, problems = [], [{"file": "Albums for the parts and collections", "problem": str(e)}]
     for part in named:
         photos = part.media.order_by("taken_at", "filename", "id").values_list("id", flat=True)
         try:
@@ -456,7 +456,7 @@ def part_albums(trip, client, photos):
 
 
 def fill_album(part, wanted, client, title):
-    """Make one part's album hold exactly these photos, in this order. Without any, there's no album to make."""
+    """Make the album of one part or collection hold exactly these photos, in this order. Without any, there's no album to make."""
     path, there = f"albums/{urllib.parse.quote(part.google_album_id, safe='')}", {}
     if part.google_album_id:
         try:

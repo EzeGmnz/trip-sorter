@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Archives, Choice, Division, Divisions, Folder, Google, Item, Job, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -40,10 +40,12 @@ export class Mac {
     rejected_size: 1.5e9,
     rejected_unconfirmed: 0,
     removable: 3,
+    leftovers: 0,
     locked: "",
     later: 0,
     only_there: 0,
     rejects_there: 0,
+    linked_rejects: { places: [], stay: [] },
     album_verified: false,
   };
   /** Drives that are connected, and where the trip was archived. */
@@ -67,6 +69,7 @@ export class Mac {
       { folder: "02 Saturday 2 May", count: 1 },
     ],
   };
+  instagram: InstagramPlan = { hdr: true, photos: 0, feed: [1440, 1800], story: [1440, 2560], clips: [], changed: 0 };
   dropbox: Account = { configured: true, connected: false, name: "", callback: "http://localhost:3000/api/sources/dropbox/callback" };
   /** Folders in Dropbox by their ID. Nothing is the top. */
   cloud: Record<string, Folder> = {
@@ -89,6 +92,12 @@ export class Mac {
   /** Places and activities. Without a name they're suggestions. */
   parts: Named[] = [];
   partsChanged = false;
+  collections: { id: number; name: string; section: boolean }[] = [];
+  /** What a search finds, best first, by its words. */
+  shows: Record<string, number[]> = {};
+  search: SearchStatus = { on: true, left: 0, size: 0, job: null };
+  /** The moving map. Its page is made for real by the backend, so here it only says that it's there. */
+  journey: Journey = { land: false, missing: 21, near: "near", places: [], left: { photos: 0, loose: 0, lost: 0, nowhere: [] }, seconds: 30, video: true, made: [], job: null };
   looks: Look[] = [];
   nearby: Looks["nearby"] = [];
   look: Trip["look"] = { id: null, strength: 100 };
@@ -138,6 +147,7 @@ export class Mac {
       place: false,
       source: 1,
       who: [],
+      in: [],
       part: null,
       votes: {},
       o: 1,
@@ -302,12 +312,44 @@ export class Mac {
     return { on: this.splitting !== "off", parts, left: this.items.filter((m) => this.placed(m) === null).length, places: this.places, clocks: this.clocks, job: this.splitting === "off" ? null : this.splitting };
   }
 
+  private collect({ action, collection, name = "", media = [], on }: { action?: string; collection?: number; name?: string; media?: number[]; on?: boolean }): CollectionsAnswer {
+    let it = this.collections.find((c) => (collection ? c.id === collection : c.name === name.trim()));
+    if (action === "put" && !it) this.collections.push((it = { id: 70 + this.collections.length, name: name.trim(), section: true }));
+    for (const m of this.items.filter((m) => media.includes(m.id))) m.in = action === "put" ? [...new Set([...m.in, it!.id])] : m.in.filter((c) => c !== it!.id);
+    if (action === "name") it!.name = name.trim();
+    if (action === "section") it!.section = on!;
+    if (action === "remove") {
+      this.collections = this.collections.filter((c) => c !== it);
+      for (const m of this.items) m.in = m.in.filter((c) => c !== it!.id);
+    }
+    return { collections: this.collections.map((c) => ({ ...c, count: this.items.filter((m) => m.in.includes(c.id)).length, album: "" })), made: it?.id ?? null };
+  }
+
   private turned = ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame, color }: Item): Turned => ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame, color });
 
   private turn(items: Item[], turns: number) {
     const right = [1, 6, 3, 8];
     for (const { id, w, h, v, o } of items) this.change(id, { guessed: false, unsure: false, v: v + Number(turns > 0), o: right[(right.indexOf(o) + turns) % 4], ...(turns % 2 && { w: h, h: w }) });
     return { media: items.map(this.turned) };
+  }
+
+  private travel(method: string, body: Record<string, unknown>): object {
+    const j = this.journey;
+    if (method === "GET") return j;
+    if (body.action === "search") return { towns: body.name === "Sintra" ? [{ name: "Sintra", country: "PT", at: [0.474, 0.383] }] : [] };
+    if (body.action === "land") Object.assign(j, { land: true, job: { id: 9, kind: "land", what: null, state: "running", done: 1, total: 4, message: "Getting the map", error: "" } });
+    if (body.action === "make") j.job = { id: 9, kind: "journey", what: body.what as "page", state: "running", done: 1, total: 4, message: "", error: "" };
+    if (body.action === "remove") j.made = j.made.filter((m) => m.what !== body.what);
+    if (body.action === "change") {
+      if (body.near) j.near = body.near as Journey["near"];
+      for (const p of j.places) {
+        if ((body.parts as number[] | undefined)?.includes(p.id)) p.out = body.out as boolean;
+        if (body.part === p.id && "how" in body) p.how = body.how as "car";
+        if (body.part === p.id && "spot" in body) Object.assign(p, { placed: !!body.spot, by_hand: !!body.spot });
+        for (const m of p.photos) if ((body.media as number[] | undefined)?.includes(m.id)) m.out = body.out as boolean;
+      }
+    }
+    return j;
   }
 
   private answer(path: string, method: string, body: Record<string, unknown>, query: URLSearchParams): object | string {
@@ -327,11 +369,23 @@ export class Mac {
       return { ...it, ...(body.action === "undo" && { left: 1 }) };
     }
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
+    if (path === "trips/1/journey/preview") return { page: "<!DOCTYPE html><p>The journey itself</p>" };
+    if (path === "trips/1/journey") return this.travel(method, body);
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: this.sharesFolder, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: this.me.role === "owner" ? this.look : null };
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();
     }
+    if (path === "trips/1/search") {
+      if (body.words !== undefined) {
+        const likely = this.shows[body.words as string] ?? [];
+        return { on: this.search.on, ids: this.search.on ? [...likely, ...this.items.map((m) => m.id).filter((m) => !likely.includes(m))] : [], likely: this.search.on ? likely.length : 0, left: this.search.left } satisfies SearchAnswer;
+      }
+      if (body.action === "on") this.search = { on: true, left: 6, size: 659, job: { state: "running", done: 120, total: 659, message: "download", error: "" } };
+      if (body.action === "off") this.search = { on: false, left: 0, size: 659, job: null };
+      return this.search;
+    }
+    if (path === "trips/1/collections") return this.collect(body as Parameters<Mac["collect"]>[0]);
     if (path === "looks") return this.lookAnswer(body);
     if (path === "trips/1/look") {
       const picked = { id: (body.look as number | null) ?? null, strength: (body.strength as number) ?? 100 };
@@ -421,7 +475,7 @@ export class Mac {
         Object.assign(archives[0], { checked_at: new Date().toISOString().slice(0, 19), damage: [{ file: "Originals/P1.NEF", problem: "It isn't there anymore" }] });
         return { job: this.job("archive-check", { problems: archives[0].damage }) };
       }
-      if (body.action === "remove") return { job: this.job("remove-check", { files: 400, bytes: 8e9, token: "t0", problems: [{ file: "P9.NEF", problem: "It's a reject, so it isn't on the drive", left: true }] }) };
+      if (body.action === "remove") return { job: this.job("remove-check", { files: 400, bytes: 8e9, token: "t0", places: body.linked ? [{ folder: "/Users/test/Pictures/Trip", synced: "iCloud Drive", files: 12, size: 3e8 }] : [], problems: [{ file: "P9.NEF", problem: "It's a reject, so it isn't on the drive", left: true }] }) };
       if (body.action === "confirm") {
         const step = Number(String(body.token).slice(1)) + 1;
         if (step === 3 && body.answer !== "Test trip") throw new Error("Type the trip name exactly");
@@ -514,6 +568,10 @@ export class Mac {
       this.groups[gid] = true;
       return { undo: before, kept };
     }
+    if (action === "instagram") {
+      if (method === "POST") Object.assign(this.instagram.clips.find((c) => c.id === body.id)!, { slow: body.slow });
+      return structuredClone(this.instagram);
+    }
     if (action === "finish" && method === "GET") return this.division;
     if (action === "finish") {
       const by = (body.by as Division) ?? this.division.by;
@@ -531,16 +589,20 @@ export class Mac {
       return { kept_edited: ["/Trips/Test trip/Album/P1.jpg"] };
     }
     if (action === "trash") {
+      if (body.linked) {
+        this.space = { ...this.space, linked_rejects: { places: [], stay: [] } };
+        return { trashed: (body.linked as number[]).length, problems: [] };
+      }
       this.space = { ...this.space, rejects: 0, rejected_count: 0 };
       return { trashed: 2, problems: [] };
     }
     if (action === "cleanup") {
       if (!this.space.album_verified) return "Confirm the Google Photos album first";
       if (this.space.locked) return this.space.locked;
-      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], skipped: 1, bytes: 2.5e9, token: "t0" }) };
+      if (body.start) return { job: this.job("check", { ids: [1, 2, 3], count: 5, skipped: 1, bytes: 2.5e9, token: "t0" }) };
       const step = Number(String(body.token).slice(1)) + 1;
       if (body.answer !== (step === 3 ? this.trip.name : "yes")) return "Not confirmed";
-      return step === 3 ? { step, job: this.job("erase", { deleted: 3, problems: [] }) } : { step, token: `t${step}` };
+      return step === 3 ? { step, job: this.job("erase", { deleted: 5, problems: [] }) } : { step, token: `t${step}` };
     }
     return "Not found";
   }
@@ -557,6 +619,11 @@ export class Mac {
     }
     const path = url.pathname.replace("/api/", "");
     if (/^faces\/\d+$/.test(path)) return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(path.split("/")[1]), "face") });
+    if (path.startsWith("trips/1/journey/square/")) return route.fulfill({ contentType: "image/svg+xml", body: picture(1, "square") });
+    if (/^jobs\/9\/stop$/.test(path)) {
+      this.journey.job!.state = "stopped";
+      return route.fulfill({ json: { state: "stopping" } });
+    }
     if (path === "trips/1/map/m1") return route.fulfill({ contentType: "image/svg+xml", body: picture(1, "map") });
     if (!this.signedIn && path !== "pair" && !path.startsWith("trips/1/send")) return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
     if (request.method() === "PUT") {

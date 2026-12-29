@@ -6,7 +6,7 @@
 .trips a {
   display: grid;
   overflow: hidden;
-  border-radius: var(--card);
+  border-radius: var(--round);
   background: var(--band);
   text-decoration: none;
 }

@@ -149,7 +149,7 @@ class Phone(Kind):
                 continue
             self.tried[source.id] = len(ready)
             # One transfer is one import, however many times the worker goes back to it.
-            if last and last.state == Job.DONE and not source.trip.jobs.filter(id__gt=last.id).exclude(kind__in=["analyze", Job.FACES, Job.PARTS]).exists():
+            if last and last.state == Job.DONE and not source.trip.jobs.filter(id__gt=last.id).exclude(kind__in=["analyze", *Job.QUIET, Job.PARTS]).exists():
                 Job.objects.filter(id=last.id).update(state=Job.QUEUED)
                 return last
             return Job.objects.create(trip=source.trip, kind="import", params={"source": source.id})

@@ -110,6 +110,35 @@ test("what's on the drive goes to the Trash after a check and three confirmation
   expect(mac.sent("trips/1/archive").map((b) => (b as { action: string }).action)).toEqual(["remove", "confirm", "confirm", "confirm", "back"]);
 });
 
+test("originals in linked folders only go when they're included, and their folders are named", async ({ page, mac }) => {
+  mac.archives.drives = [drive({ left: { album: 0, originals: 0 } })];
+  mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0 } }];
+  await page.goto("/trips/1/finish");
+  await page.getByText("Free up this Mac").click();
+  const include = page.getByRole("checkbox", { name: "Include originals in linked folders" });
+  await expect(page.getByRole("button", { name: "Check what can go" })).toBeVisible();
+  // A trip that isn't linked to a folder has nothing to choose.
+  await expect(include).toHaveCount(0);
+  mac.sources.push({ id: 2, kind: "folder", label: "Trip", managed: false, count: 12, problems: [] });
+  await page.reload();
+  await page.getByText("Free up this Mac").click();
+  await expect(include).not.toBeChecked();
+  await page.getByRole("button", { name: "Check what can go" }).click();
+  await expect(page.getByRole("button", { name: "Move to the Trash" })).toBeVisible();
+  await expect(page.getByText("/Users/test/Pictures/Trip")).toHaveCount(0);
+  // What was checked says nothing about them.
+  await include.check();
+  await expect(page.getByRole("button", { name: "Move to the Trash" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Check what can go" }).click();
+  await expect(page.getByText("12 files (300 MB) in /Users/test/Pictures/Trip")).toBeVisible();
+  await page.getByRole("button", { name: "Move to the Trash" }).click();
+  await expect(page.getByRole("dialog").getByText("This folder is in iCloud Drive, so they go from there and your other devices too.")).toBeVisible();
+  expect(mac.sent("trips/1/archive")).toEqual([
+    { action: "remove", archive: 1, linked: false },
+    { action: "remove", archive: 1, linked: true },
+  ]);
+});
+
 test("a check from before never leads to the Trash, and an archive of only the album doesn't either", async ({ page, mac }) => {
   mac.archives.drives = [drive()];
   const kept = { id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 143, originals: false, archived_at: "2026-05-04T10:20:00", checked_at: null, problems: [], damage: [], away: { files: 0, bytes: 0 } };

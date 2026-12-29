@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { SaveStatus, useSession } from "@/components/App";
 import { pressed } from "@/components/ChoiceBar";
-import { BackIcon, NextIcon, UndoIcon, ZoomIcon } from "@/components/Icons";
+import { BackIcon, CheckIcon, CloseIcon, NextIcon, UndoIcon, ZoomIcon } from "@/components/Icons";
 import { PairView } from "@/components/PairView";
 import { toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
@@ -143,21 +143,31 @@ export default function ComparePage() {
       </div>
       {!!pair?.length && (
         <footer className={styles.bottom}>
-          <div>
-            {!alone && <Button onClick={pressed(() => decide("both"))}>Keep both</Button>}
-            <Button onClick={pressed(() => decide("neither"))}>{alone ? "No" : "Reject both"}</Button>
+          <div className="panel">
+            {!alone && (
+              <Button data-choice="album" onClick={pressed(() => decide("both"))}>
+                <CheckIcon />
+                Keep both
+              </Button>
+            )}
+            <Button data-choice="reject" onClick={pressed(() => decide("neither"))}>
+              <CloseIcon />
+              {alone ? "No" : "Reject both"}
+            </Button>
           </div>
           <div>
             <IconButton className="over" onClick={pressed(undo)} disabled={at === 0} aria-label="Undo" aria-keyshortcuts="z">
               <UndoIcon />
             </IconButton>
             <p className="muted small">{alone ? "One left on its own. Does it go in the album?" : "Pick one. The other is a No."}</p>
-            <IconButton className="over" onClick={pressed(zoom)} aria-pressed={zoomed} aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}>
-              <ZoomIcon />
-            </IconButton>
-            <IconButton className="over" onClick={pressed(() => go(at + 1))} aria-label="Skip">
-              <NextIcon />
-            </IconButton>
+            <div className="panel">
+              <IconButton className="over" onClick={pressed(zoom)} aria-pressed={zoomed} aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}>
+                <ZoomIcon />
+              </IconButton>
+              <IconButton className="over" onClick={pressed(() => go(at + 1))} aria-label="Skip">
+                <NextIcon />
+              </IconButton>
+            </div>
           </div>
         </footer>
       )}

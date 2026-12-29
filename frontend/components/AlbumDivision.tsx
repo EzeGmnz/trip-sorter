@@ -52,7 +52,7 @@ export function AlbumDivision({ trip, divisions, value, onChange }: { trip: numb
           "Each folder starts with a picture of its name and dates. The album in Google Photos gets the same order."
         ) : value === "parts" ? (
           <>
-            No part with photos for the album has a name yet. <Link href={`/trips/${trip}/parts`}>Name the parts</Link>
+            No part with photos for the album has a name yet, and no collection has any. <Link href={`/trips/${trip}/parts`}>Name the parts</Link>
           </>
         ) : (
           "Nothing is marked for the album yet."

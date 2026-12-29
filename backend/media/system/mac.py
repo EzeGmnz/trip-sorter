@@ -7,6 +7,7 @@ import re
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
@@ -47,6 +48,31 @@ def may_import(path):
 
 def drives():
     return list(Path("/Volumes").iterdir())
+
+
+# The one volume of the startup disk that people's files are on. Others in the Mac can be a card in its slot, which also says it's internal.
+OWN = "/System/Volumes/Data"
+
+
+@lru_cache(1)
+def own_disk():
+    """The number of that volume, or None if the Mac started from another disk or doesn't say."""
+    r = subprocess.run(["diskutil", "info", "-plist", OWN], capture_output=True)
+    try:
+        about = plistlib.loads(r.stdout)
+        if about["Internal"] is True and about["RemovableMediaOrExternalDevice"] is False and about["MountPoint"] == OWN and about["BusProtocol"] != "Disk Image":
+            return os.stat(OWN).st_dev
+    except (plistlib.InvalidFileException, KeyError, ValueError, OSError):
+        pass
+    return None
+
+
+def on_own_disk(path):
+    disk = own_disk()
+    try:
+        return disk is not None and os.lstat(path).st_dev == disk
+    except OSError:
+        return False
 
 
 def address():

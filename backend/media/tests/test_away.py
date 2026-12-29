@@ -7,14 +7,16 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.core.management import call_command
 
 from media import archive, away, choices, drives, files, finish, google, importer, looks, space, stop, system
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Archived, Away, Job, Media, Source, Trip, Vote
+from media.system import linux
 
-from .base import quiet, write_jpeg
+from .base import quiet, write_jpeg, write_nef
 from .images import DriveTest
 
 HOME = "Trip archive/Lisbon"
@@ -72,6 +74,34 @@ class AwayCase(DriveTest):
     def why(self, out, name):
         return " ".join(p["problem"] for p in out["problems"] if p["file"] == name)
 
+    def link(self, *votes):
+        """Photos in a folder of the owner that the trip reads where they are, each with a sidecar, and the first with a JPEG too."""
+        self.folder = self.root.resolve() / "pictures"
+        for what, value in (("media.system.on_own_disk", lambda p: "drive" not in Path(p).parts), ("media.linked.in_package", mock.Mock(return_value=False))):
+            p = mock.patch(what, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for i in range(len(votes)):
+            write_nef(self.folder / f"L{i}.NEF", 20 + i, when=datetime(2026, 6, 1, 10 + i))
+            (self.folder / f"L{i}.xmp").write_text(f"sidecar {i}")
+        write_jpeg(self.folder / "L0.JPG", 20, when=datetime(2026, 6, 1, 10))
+        self.bring_in(Source.FOLDER, self.folder, managed=False)
+        rows = list(self.trip.media.filter(managed=False).order_by("path"))
+        choices.save(self.owner, {m.id: choices.read_change({"choice": c}) for m, c in zip(rows, votes) if c})
+        self.trip.refresh_from_db()
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        self.trip.refresh_from_db()
+        return rows
+
+    def agreed(self, a, m):
+        """What the owner says yes to for one photo."""
+        key = f"photo:{m.id}"
+        return {key: away.check(self.trip, quiet, a, True)[1][key]}
+
+    def there(self):
+        """{name: contents} of the owner's own folder."""
+        return {p.name: p.read_bytes() for p in self.folder.iterdir()}
+
     def nothing_lost(self, before):
         """Everything there was is still in its place, or in the Trash with a copy on the drive that's the same."""
         now, base = self.here(), files.photo_dir(self.trip)
@@ -124,7 +154,7 @@ class AwayTest(AwayCase):
         with self.assertRaisesRegex(UserError, "originals first"):
             away.check(self.trip, quiet, a)
         with self.assertRaisesRegex(UserError, "originals first"):
-            away.remove(self.trip, quiet, a, {"photo:1"})
+            away.remove(self.trip, quiet, a, {"photo:1": {}})
         self.assertEqual(self.trashed, [])
 
     def test_each_file_is_read_again_just_before(self):
@@ -166,19 +196,20 @@ class AwayTest(AwayCase):
     def test_a_file_something_else_uses_stays(self):
         a, originals = self.archive(), files.photo_dir(self.trip) / "Originals"
         other = Trip.objects.create(name="Porto")
-        source = Source.objects.create(trip=other, kind=Source.FOLDER, label="Linked", location=str(originals), managed=False)
+        source = Source.objects.create(trip=other, kind=Source.FOLDER, label="Linked", location=str(self.root / "elsewhere"), managed=False)
         Media.objects.create(trip=other, source=source, managed=False, filename="DSC_0001.NEF", path=str(originals / "DSC_0001.NEF"), sha256="x")
         out = self.remove(a)
         self.assertNotIn(str(originals / "DSC_0001.NEF"), self.trashed)
         self.assertEqual(out["removed"], 4)
         self.assertIn("Porto uses DSC_0001.NEF", self.why(self.check(a)[0], "DSC_0001.NEF"))
 
-    def test_linked_files_stay_until_there_is_a_rule_for_them(self):
+    def test_linked_files_stay_unless_they_are_included(self):
         Media.objects.filter(filename="DSC_0001.NEF").update(managed=False)
         a = self.archive()
         out, keys = self.check(a)
-        self.assertIn("read where it is", self.why(out, "DSC_0001.NEF"))
-        self.remove(a, [*keys, f"photo:{Media.objects.get(filename='DSC_0001.NEF').id}"])
+        self.assertIn("weren't included", self.why(out, "DSC_0001.NEF"))
+        m = Media.objects.get(filename="DSC_0001.NEF")
+        self.remove(a, {**keys, f"photo:{m.id}": {m.path: m.sha256}})
         self.assertTrue((files.photo_dir(self.trip) / "Originals/DSC_0001.NEF").exists())
 
     def test_a_link_is_never_the_copy(self):
@@ -482,6 +513,314 @@ class AwayTest(AwayCase):
         self.assertEqual((away.bring_back(self.trip, quiet, a)["back"], self.here()), (4, before))
 
 
+class LinkedTest(AwayCase):
+    """Originals in a folder the trip is linked to. They're the owner's own files, so everything here is about what must stay."""
+
+    def test_only_when_the_owner_includes_them(self):
+        kept, no, open_ = self.link("album", "reject", None)
+        before, a = self.there(), self.archive()
+        out, keys = self.check(a)
+        self.assertIn("weren't included", self.why(out, "L0.NEF"))
+        self.assertEqual((out["places"], f"photo:{kept.id}" in keys), ([], False))
+        away.remove(self.trip, quiet, a, keys)
+        self.assertEqual(self.there(), before)
+        out, keys = away.check(self.trip, quiet, a, True)
+        size = sum(len(before[n]) for n in ("L0.NEF", "L0.JPG", "L0.xmp"))
+        self.assertEqual((list(keys), out["files"], out["places"]), ([f"photo:{kept.id}"], 3, [{"folder": str(self.folder), "synced": "", "files": 3, "size": size}]))
+        self.assertEqual((self.why(out, "L1.NEF") != "", self.why(out, "L2.NEF") != ""), (True, True))
+        self.assertEqual(self.there(), before)
+        out = away.remove(self.trip, quiet, a, keys)
+        self.assertEqual((out["removed"], out["problems"]), (3, []))
+        # Only what the owner kept, with what belongs to it. A reject has a rule of its own.
+        self.assertEqual(before.keys() - self.there().keys(), {"L0.NEF", "L0.JPG", "L0.xmp"})
+        kept.refresh_from_db()
+        self.assertEqual(kept.state, Media.AWAY)
+        times = {r.path: r.changed for r in self.trip.away.filter(media=kept)}
+        out = away.bring_back(self.trip, quiet, a)
+        kept.refresh_from_db()
+        self.assertEqual((out["problems"], self.there(), kept.state, self.trip.away.count()), ([], before, Media.ACTIVE, 0))
+        self.assertEqual({p: os.stat(p).st_mtime_ns for p in times}, times)
+        self.assertFalse((settings.DATA_DIR / "back").exists())
+
+    def test_a_live_photo_goes_whole(self):
+        kept, clip = self.link("album", None)
+        Media.objects.filter(id=clip.id).update(still=kept)
+        finish.finish(self.trip, quiet)
+        self.trip.refresh_from_db()
+        a, before = self.archive(), self.there()
+        out, keys = away.check(self.trip, quiet, a, True)
+        key = f"photo:{kept.id}"
+        self.assertEqual((len(keys[key]), out["files"] >= 5), (5, True))
+        # Its clip changed, so the photo stays too.
+        (self.folder / "L1.NEF").write_bytes(b"other")
+        self.assertIn("L1.NEF was changed", self.why(away.remove(self.trip, quiet, a, keys), "L0.NEF"))
+        self.assertNotIn(kept.path, self.trashed)
+        self.assertEqual(self.there().keys(), before.keys())
+        (self.folder / "L1.NEF").write_bytes(before["L1.NEF"])
+        self.assertEqual(away.remove(self.trip, quiet, a, {key: keys[key]})["problems"], [])
+        self.assertEqual(self.there(), {})
+
+    def test_what_has_to_stay_where_it_is(self):
+        kept, = self.link("album")
+        a, key = self.archive(), f"photo:{kept.id}"
+        yes = self.agreed(a, kept)
+        other = Trip.objects.create(name="Porto")
+        sidecar, at, beside = self.folder / "L0.xmp", Path(kept.path), kept.beside
+
+        def on_another_disk():
+            p = mock.patch("media.system.on_own_disk", lambda p: False)
+            p.start()
+            return p.stop
+
+        def in_a_library():
+            p = mock.patch("media.linked.in_package", mock.Mock(return_value=True, cache_clear=lambda: None))
+            p.start()
+            return p.stop
+
+        def behind_a_link():
+            self.folder.rename(self.root / "moved")
+            self.folder.symlink_to(self.root / "moved")
+            return lambda: (self.folder.unlink(), (self.root / "moved").rename(self.folder))
+
+        def a_link_itself():
+            at.rename(self.root / "x.NEF")
+            at.symlink_to(self.root / "x.NEF")
+            return lambda: (at.unlink(), (self.root / "x.NEF").rename(at))
+
+        def another_trip_reads_the_folder():
+            s = Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location=str(self.folder.parent), label="all")
+            return s.delete
+
+        def another_trip_uses_it():
+            s = Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location=str(self.root / "else"), label="all")
+            Media.objects.create(trip=other, source=s, managed=False, filename="b", path=str(at), sha256="b")
+            return s.delete
+
+        def another_photo_has_its_sidecar():
+            m = Media.objects.create(trip=self.trip, source=kept.source, managed=False, filename="b", path=str(sidecar), sha256="b")
+            return m.delete
+
+        def its_sidecar_changed():
+            was = sidecar.read_bytes()
+            sidecar.write_bytes(b"edited")
+            return lambda: sidecar.write_bytes(was)
+
+        def its_sidecar_is_gone():
+            was = sidecar.read_bytes()
+            sidecar.unlink()
+            return lambda: sidecar.write_bytes(was)
+
+        def nobody_noted_its_sidecar():
+            Media.objects.filter(id=kept.id).update(beside={k: v for k, v in beside.items() if k != ".xmp"})
+            return lambda: Media.objects.filter(id=kept.id).update(beside=beside)
+        for case in (on_another_disk, in_a_library, behind_a_link, a_link_itself, another_trip_reads_the_folder, another_trip_uses_it, another_photo_has_its_sidecar, its_sidecar_changed, its_sidecar_is_gone, nobody_noted_its_sidecar):
+            with self.subTest(case=case.__name__):
+                back, before = case(), None
+                before = self.there()
+                out, keys = away.check(self.trip, quiet, a, True)
+                self.assertNotIn(key, keys)
+                self.assertNotEqual(self.why(out, "L0.NEF"), "")
+                # Also if it was fine when the owner said yes.
+                out = away.remove(self.trip, quiet, a, yes)
+                self.assertEqual((out["removed"], self.there(), self.trashed, self.trip.away.count()), (0, before, [], 0))
+                back()
+        self.assertEqual(away.remove(self.trip, quiet, a, yes)["removed"], 3)
+
+    def test_asked_again_right_before_it_moves(self):
+        kept, = self.link("album")
+        a, before, real, other = self.archive(), self.there(), choices.decided, Trip.objects.create(name="Porto")
+
+        def meanwhile(trip):
+            # Comes after both copies were read.
+            if not other.sources.exists() and trip.away.exists():
+                Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location=str(self.folder), label="all")
+            return real(trip)
+        with mock.patch.object(choices, "decided", meanwhile):
+            out = away.remove(self.trip, quiet, a, self.agreed(a, kept))
+        self.assertEqual((other.sources.count(), out["removed"], self.there(), self.trashed, self.trip.away.count()), (1, 0, before, [], 0))
+        self.assertIn("changed just now", self.why(out, "L0.NEF"))
+
+    def test_all_of_a_photo_comes_back_if_one_file_cannot_go(self):
+        kept, = self.link("album")
+        a, before = self.archive(), self.there()
+
+        def stuck(command, *args, lines=()):
+            yield from self.trash(command, lines=lines[:1])
+            yield {"key": lines[1], "error": "It's locked"}
+        with mock.patch("media.helper.stream", stuck):
+            out = away.remove(self.trip, quiet, a, self.agreed(a, kept))
+        self.assertEqual((out["removed"], self.why(out, "L0.NEF"), self.there(), self.trip.away.count()), (0, "It's locked", before, 0))
+
+    def test_back_into_the_folder_of_the_owner(self):
+        kept, = self.link("album")
+        a, before = self.archive(), self.there()
+        away.remove(self.trip, quiet, a, self.agreed(a, kept))
+        # Something else has a name by now, also a hidden one that looks like the app's.
+        (self.folder / "L0.NEF").write_bytes(b"new")
+        (self.folder / ".L0.NEF.part").write_bytes(b"theirs")
+        self.assertEqual(away.bring_back(self.trip, quiet, a)["problems"], [])
+        self.assertEqual(self.there(), {**before, "L0.NEF": b"new", ".L0.NEF.part": b"theirs", "L0-2.NEF": before["L0.NEF"]})
+        kept.refresh_from_db()
+        self.assertEqual((Path(kept.path).name, kept.state), ("L0-2.NEF", Media.ACTIVE))
+
+    def test_the_folder_is_a_link_or_gone(self):
+        kept, = self.link("album")
+        a, before, moved = self.archive(), self.there(), self.root.resolve() / "moved"
+        away.remove(self.trip, quiet, a, self.agreed(a, kept))
+        self.folder.rename(moved)
+        self.folder.symlink_to(moved)
+        out = away.bring_back(self.trip, quiet, a)
+        self.assertIn("is a link or on another disk", self.why(out, "L0.NEF"))
+        self.assertEqual((list(moved.iterdir()), self.trip.away.count()), ([], 3))
+        self.folder.unlink()
+        self.assertEqual(away.bring_back(self.trip, quiet, a)["problems"], [])
+        self.assertEqual(self.there(), before)
+
+    def test_put_back_by_hand_or_just_before_the_app_closed(self):
+        kept, = self.link("album")
+        a, before = self.archive(), self.there()
+        away.remove(self.trip, quiet, a, self.agreed(a, kept))
+        with mock.patch.object(away, "returned", mock.Mock(side_effect=Closed)), self.assertRaises(Closed):
+            away.bring_back(self.trip, quiet, a)
+        self.assertEqual(self.trip.away.count(), 3)
+        for n, path in enumerate(self.trashed):
+            if not Path(path).exists():
+                os.rename(self.bin / f"{n}-{Path(path).name}", path)
+        worker.recover()
+        kept.refresh_from_db()
+        self.assertEqual((self.there(), kept.state, self.trip.away.count()), (before, Media.ACTIVE, 0))
+
+    def test_never_on_linux(self):
+        kept, = self.link("album")
+        a, before = self.archive(), self.there()
+        with mock.patch("media.system.on_own_disk", linux.on_own_disk):
+            self.assertEqual(away.check(self.trip, quiet, a, True)[1], away.check(self.trip, quiet, a)[1])
+        self.assertEqual(self.there(), before)
+
+
+class LastMomentTest(AwayCase):
+    """What the owner said yes to is exact, also when files change right while they move."""
+
+    def raw(self, name="DSC_0001.NEF"):
+        return files.photo_dir(self.trip) / "Originals" / name
+
+    def swapping(self, path, new):
+        """Someone puts another file at its name after the last look, when the helper already has the list."""
+        def meanwhile(p):
+            if new.exists():
+                os.rename(path, self.root / "aside")
+                os.rename(new, path)
+        self.meanwhile = meanwhile
+
+    def test_another_file_at_its_name(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                self.trip.away.all().delete()
+                m = self.link("album")[0] if linked else self.trip.media.get(filename="DSC_0001.NEF")
+                a, path = self.archive(), Path(m.path)
+                yes, new = self.agreed(a, m), write_nef(self.root / "new.NEF", 77)
+                was, theirs, moves = path.read_bytes(), new.read_bytes(), len(self.trashed)
+                self.swapping(path, new)
+                out = away.remove(self.trip, quiet, a, yes)
+                self.assertEqual((out["removed"], path.read_bytes(), (self.root / "aside").read_bytes()), (0, theirs, was))
+                self.assertGreater(len(self.trashed), moves)
+                self.assertIn("Another file was in its place", self.why(out, m.filename))
+                self.assertEqual((self.trip.away.count(), list(self.bin.iterdir())), (0, []))
+                m.refresh_from_db()
+                self.assertEqual((m.state, all(Path(c).exists() for c in m.companions)), (Media.ACTIVE, True))
+                os.replace(self.root / "aside", path)
+
+    def test_the_second_file_changes_while_the_first_moves(self):
+        m = self.link("album")[0]
+        a, before = self.archive(), self.there()
+        yes, sidecar = self.agreed(a, m), self.folder / "L0.xmp"
+
+        def edit(path):
+            if path == m.path:
+                sidecar.write_bytes(b"edited just now")
+        self.meanwhile = edit
+        out = away.remove(self.trip, quiet, a, yes)
+        self.assertEqual((out["removed"], self.there(), self.trip.away.count()), (0, {**before, "L0.xmp": b"edited just now"}, 0))
+
+    def test_its_name_is_taken_before_it_can_come_back(self):
+        m, a = self.trip.media.get(filename="DSC_0001.NEF"), self.archive()
+        yes, path = self.agreed(a, m), Path(m.path)
+        was = path.read_bytes()
+
+        def failing(command, *args, lines=()):
+            yield from self.trash(command, lines=lines)
+            path.write_bytes(b"newer")
+            yield {"key": str(path), "error": "It broke"}
+        with mock.patch("media.helper.stream", failing):
+            out = away.remove(self.trip, quiet, a, yes)
+        self.assertIn("next to it as DSC_0001-2.NEF", self.why(out, m.filename))
+        self.assertEqual((path.read_bytes(), self.raw("DSC_0001-2.NEF").read_bytes(), list(self.bin.iterdir())), (b"newer", was, []))
+
+    def test_stops_when_the_trash_cannot_be_read(self):
+        a = self.archive()
+        _, keys = self.check(a)
+
+        def hidden(command, *args, lines=()):
+            for out in self.trash(command, lines=lines):
+                yield {**out, "to": ""}
+        with mock.patch("media.helper.stream", hidden), self.assertRaisesRegex(UserError, "put it back from there"):
+            away.remove(self.trip, quiet, a, keys)
+        # Only one was tried.
+        self.assertEqual(len(self.trashed), 1)
+
+    def test_a_yes_never_covers_what_came_later(self):
+        m = self.link("album")[0]
+        a, extra = self.archive(), self.folder / "L0.JPG"
+        extra.rename(self.root / "L0.JPG")
+        Media.objects.filter(id=m.id).update(companions=[c for c in m.companions if not c.endswith("JPG")])
+        yes = self.agreed(a, m)
+        self.assertEqual(len(yes[f"photo:{m.id}"]), 2)
+        # Its JPEG comes in, and is archived too. Everything about it is fine, but the owner never saw it.
+        (self.root / "L0.JPG").rename(extra)
+        self.bring_in(Source.FOLDER, self.folder, managed=False)
+        self.archive()
+        before = self.there()
+        out = away.remove(self.trip, quiet, a, yes)
+        self.assertEqual((out["removed"], self.there(), self.trashed), (0, before, []))
+        self.assertIn("Check again", self.why(out, "L0.NEF"))
+        self.assertEqual(away.remove(self.trip, quiet, a, self.agreed(a, m))["removed"], 3)
+
+    def test_a_yes_never_covers_other_contents(self):
+        a, p = self.archive(), files.photo_dir(self.trip) / "Album/DSC_0001.jpg"
+        _, keys = self.check(a)
+        p.write_bytes(b"edited")
+        self.archive()
+        out = away.remove(self.trip, quiet, a, keys)
+        self.assertEqual((p.read_bytes(), "Check again" in self.why(out, p.name)), (b"edited", True))
+
+    def test_every_folder_is_listed(self):
+        """What belongs to a photo can be in another folder than the photo itself."""
+        m, other = self.link("album")[0], self.root.resolve() / "other"
+        (self.folder / "L0.JPG").unlink()
+        Media.objects.filter(id=m.id).update(companions=[c for c in m.companions if not c.endswith("JPG")])
+        other.mkdir()
+        shutil.copy2(m.path, other)
+        jpeg = write_jpeg(other / "L0.JPG", 20, when=datetime(2026, 6, 1, 10))
+        self.bring_in(Source.FOLDER, other, managed=False)
+        m.refresh_from_db()
+        self.assertIn(str(jpeg), m.companions)
+        out, _ = away.check(self.trip, quiet, self.archive(), True)
+        self.assertEqual([(p["folder"], p["files"]) for p in out["places"]], [(str(self.folder), 2), (str(other), 1)])
+
+    def test_a_folder_that_any_trip_reads_stays(self):
+        """Also this trip's own, and also when what's in it was left out as a duplicate, so no photo says that it's used."""
+        a = self.archive()
+        _, keys = self.check(a)
+        for trip in (self.trip, Trip.objects.create(name="Porto")):
+            with self.subTest(trip=trip.name):
+                s = Source.objects.create(trip=trip, kind=Source.FOLDER, managed=False, location=str(files.photo_dir(self.trip) / "Album"), label="Album")
+                before = self.here()
+                out = away.remove(self.trip, quiet, a, {k: v for k, v in keys.items() if k.startswith("album:")})
+                self.assertEqual((out["removed"], self.here()), (0, before))
+                self.assertIn(f"in a folder that {trip.name} is linked to", self.why(out, "DSC_0001.jpg"))
+                s.delete()
+
+
 class ConfirmTest(AwayCase):
     """Three confirmations in the browser, with the worker doing the rest."""
 
@@ -521,6 +860,13 @@ class ConfirmTest(AwayCase):
         self.assertIn("changed since", self.ask(action="confirm", token=token, answer="yes").json()["error"])
         self.assertEqual(self.ask(action="remove", archive=999).status_code, 404)
 
+    def test_linked_originals_need_a_yes_of_their_own(self):
+        self.link("album")
+        a = self.archive()
+        for said, there in (({}, 0), ({"linked": "yes"}, 0), ({"linked": True}, 1)):
+            self.ask(action="remove", archive=a, **said)
+            self.assertEqual(len(self.work().result["places"]), there)
+
 
 
 class RandomTest(AwayCase):
@@ -547,6 +893,7 @@ class RandomTest(AwayCase):
     def test_in_any_order(self):
         seed = int(os.environ.get("SORTER_SEED") or time.time())
         dice, until, done = random.Random(seed), time.monotonic() + float(os.environ.get("SORTER_RANDOM") or 4), {}
+        self.link("album", "share", "reject")
         originals = {files.hash_file(p) for m in self.trip.media.all() for p in (m.path, *m.companions)}
         there = {}
         self.archive()
@@ -557,7 +904,7 @@ class RandomTest(AwayCase):
                 name = self.act(dice, act, how)
                 done[name] = done.get(name, 0) + 1
                 # No original is ever only in the Trash, and nothing on the drive changes.
-                here = {files.hashlib.sha256(b).hexdigest() for b in self.here().values()}
+                here = self.sums()
                 if self.disk.device:
                     now = self.disk.files()
                     self.assertEqual({p: files.hashlib.sha256(now.get(p, b"")).hexdigest() for p in there}, there)
@@ -570,9 +917,12 @@ class RandomTest(AwayCase):
         if not self.disk.device:
             self.disk.plug_in()
         self.assertEqual(away.bring_back(self.trip, quiet, self.trip.archives.get().id)["problems"], [])
-        self.assertEqual(originals - {files.hashlib.sha256(b).hexdigest() for b in self.here().values()}, set())
+        self.assertEqual(originals - self.sums(), set())
         self.assertFalse(self.trip.media.filter(state=Media.AWAY).exists())
         print(f"\n{sum(done.values())} random steps with seed {seed}: {dict(sorted(done.items()))}")
+
+    def sums(self):
+        return {files.hashlib.sha256(b).hexdigest() for b in [*self.here().values(), *self.there().values()]}
 
     def act(self, dice, act, how):
         """Do one thing, and say what came of it."""
@@ -604,8 +954,8 @@ class RandomTest(AwayCase):
             # Nothing says so until the app looks.
             worker.recover()
         else:
-            run = {"archive": lambda: archive.archive(self.trip, quiet, self.trip.archives.get().drive, "Trip archive", True), "check": lambda: away.check(self.trip, quiet, a), "finish": lambda: finish.finish(self.trip, quiet),
-                   "remove": lambda: away.remove(self.trip, quiet, a, away.check(self.trip, quiet, a)[1]), "back": lambda: away.bring_back(self.trip, quiet, a)}[act]
+            run = {"archive": lambda: archive.archive(self.trip, quiet, self.trip.archives.get().drive, "Trip archive", True), "check": lambda: away.check(self.trip, quiet, a, dice.random() < .5), "finish": lambda: finish.finish(self.trip, quiet),
+                   "remove": lambda: away.remove(self.trip, quiet, a, away.check(self.trip, quiet, a, dice.random() < .7)[1]), "back": lambda: away.bring_back(self.trip, quiet, a)}[act]
             patches = self.closing(dice) if how == "close" else []
             if how == "pull" and self.disk.device:
                 left, real = [dice.randint(1, 12)], drives.Drive.there

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, messageOf, type Archive, type Trip } from "@/lib/api";
+import { api, messageOf, type Archive, type JobResult, type Trip } from "@/lib/api";
 import { count, formatSize } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
 import { Dialog } from "./Dialog";
@@ -10,6 +10,7 @@ import { Button } from "./ui";
 import styles from "./ArchiveDrive.module.css";
 
 type Step = { step: 1 | 2 | 3; token: string };
+type Places = NonNullable<JobResult["places"]>;
 
 /** Long enough that a double click on one step can't also press the next. */
 const PAUSE = 900;
@@ -39,6 +40,7 @@ export function FreeMac({ trip, archive: a, onCamera, reload }: { trip: Trip; ar
   // Only a check started here can lead to moving anything, so an old one is never reused.
   const [checkId, setCheckId] = useState<number>();
   const [removeId, setRemoveId] = useState<number>();
+  const [linked, setLinked] = useState(false);
   const [confirming, setConfirming] = useState<Step>();
   const check = trip.jobs.find((j) => j.id === checkId && j.state === "done")?.result;
   const removed = trip.jobs.find((j) => j.id === removeId && j.state === "done")?.result;
@@ -49,7 +51,7 @@ export function FreeMac({ trip, archive: a, onCamera, reload }: { trip: Trip; ar
   const start = () =>
     run(async () => {
       setRemoveId(undefined);
-      setCheckId((await api<{ job: number }>(url, { action: "remove", archive: a.id })).job);
+      setCheckId((await api<{ job: number }>(url, { action: "remove", archive: a.id, linked })).job);
       await reload();
     });
 
@@ -89,6 +91,7 @@ export function FreeMac({ trip, archive: a, onCamera, reload }: { trip: Trip; ar
               {check.files ? `${files} (${formatSize(check.bytes ?? 0)}) ${check.files === 1 ? "is" : "are"} the same on ${a.name}, and can go to the Trash.` : "Nothing can go to the Trash."}
               {!!check.problems?.length && ` ${count(howMany(check.problems), "file stays", "files stay")} here.`}
             </p>
+            {!!check.places?.length && <Originals places={check.places} />}
             {!!check.problems?.length && <Problems problems={check.problems} />}
             {!!check.files && (
               <Button kind="danger" disabled={active} onClick={() => setConfirming({ step: 1, token: check.token! })}>
@@ -97,20 +100,57 @@ export function FreeMac({ trip, archive: a, onCamera, reload }: { trip: Trip; ar
             )}
           </div>
         )}
+        {trip.sources.some((s) => !s.managed) && (
+          <label className={styles.linked}>
+            <input
+              type="checkbox"
+              checked={linked}
+              disabled={busy || active}
+              onChange={(e) => {
+                setLinked(e.target.checked);
+                // What was checked before says nothing about this.
+                setCheckId(undefined);
+              }}
+            />
+            <span>
+              Include originals in linked folders
+              <small>Those are your own files, not copies the app made. Only ones on this Mac&apos;s own disk can go.</small>
+            </span>
+          </label>
+        )}
         <Button disabled={busy || active} onClick={() => void start()}>
           {check ? "Check again" : "Check what can go"}
         </Button>
       </div>
       {confirming && (
-        <TrashStep key={confirming.step} step={confirming.step} trip={trip.name} drive={a.name} files={files} size={formatSize(check?.bytes ?? 0)} onAnswer={(text) => answer(confirming, text)} onClose={() => setConfirming(undefined)} />
+        <TrashStep key={confirming.step} step={confirming.step} trip={trip.name} drive={a.name} files={files} size={formatSize(check?.bytes ?? 0)} places={check?.places ?? []} onAnswer={(text) => answer(confirming, text)} onClose={() => setConfirming(undefined)} />
       )}
     </details>
   );
 }
 
-type StepProps = { step: 1 | 2 | 3; trip: string; drive: string; files: string; size: string; onAnswer: (text: string) => Promise<void>; onClose: () => void };
+/** Originals in the owner's own folders, by folder, because they may not expect those to go. */
+const Originals = ({ places }: { places: Places }) => (
+  <>
+    <p>These are originals in folders this trip is linked to, not copies:</p>
+    <ul className="stack small">
+      {places.map((p) => (
+        <li key={p.folder}>
+          {count(p.files, "file")} ({formatSize(p.size)}) in <span style={{ overflowWrap: "anywhere" }}>{p.folder}</span>
+          {p.synced && (
+            <>
+              . <strong>This folder is in {p.synced}, so {p.files === 1 ? "it goes" : "they go"} from there and your other devices too.</strong>
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  </>
+);
 
-function TrashStep({ step, trip, drive, files, size, onAnswer, onClose }: StepProps) {
+type StepProps = { step: 1 | 2 | 3; trip: string; drive: string; files: string; size: string; places: Places; onAnswer: (text: string) => Promise<void>; onClose: () => void };
+
+function TrashStep({ step, trip, drive, files, size, places, onAnswer, onClose }: StepProps) {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
@@ -135,6 +175,7 @@ function TrashStep({ step, trip, drive, files, size, onAnswer, onClose }: StepPr
     <Dialog title={{ 1: `Move ${files} (${size}) to the Trash?`, 2: `${drive} will have the only originals`, 3: "Type the trip name to move them" }[step]} onClose={onClose}>
       <p className="muted small">Step {step} of 3</p>
       {step === 1 && <p>They go from this Mac to its Trash. Each one is compared with the drive again right before.</p>}
+      {step === 1 && places.length > 0 && <Originals places={places} />}
       {step === 2 && <p>If that drive breaks or gets lost, these photos are gone. Make a second backup first, for example on another drive.</p>}
       {step === 3 && (
         <label className="field">

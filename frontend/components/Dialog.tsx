@@ -6,10 +6,10 @@ import { toneStyle, type Color } from "@/lib/color";
 import { GLIDE } from "@/lib/motion";
 import { Button } from "./ui";
 
-type Props = { title: string; onClose: () => void; children: ReactNode; full?: boolean; /** Of the photo it shows. */ color?: Color | null };
+type Props = { title: string; onClose: () => void; children: ReactNode; full?: boolean; /** Near the top of the screen, so a phone's keyboard leaves room for what's in it. The title is only read out. */ top?: boolean; /** Of the photo it shows. */ color?: Color | null };
 
 /** The browser's own modal: it keeps focus inside and gives it back when it closes. */
-export function Dialog({ title, onClose, children, full, color }: Props) {
+export function Dialog({ title, onClose, children, full, top, color }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useLayoutEffect(() => {
@@ -26,10 +26,10 @@ export function Dialog({ title, onClose, children, full, color }: Props) {
   return (
     <motion.dialog
       ref={ref}
-      initial={full ? { opacity: 0 } : { opacity: 0, y: 24 }}
+      initial={full ? { opacity: 0 } : { opacity: 0, y: top ? -24 : 24 }}
       animate={full ? { opacity: 1 } : { opacity: 1, y: 0 }}
       transition={full ? { duration: 0.12 } : GLIDE}
-      className={full ? "full" : undefined}
+      className={full ? "full" : top ? "top" : undefined}
       data-tone={color ? "" : undefined}
       style={toneStyle(color)}
       aria-labelledby={titleId}
@@ -40,7 +40,7 @@ export function Dialog({ title, onClose, children, full, color }: Props) {
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div className="dialog-body">
-        <h2 id={titleId} className={full ? "visually-hidden" : undefined}>
+        <h2 id={titleId} className={full || top ? "visually-hidden" : undefined}>
           {title}
         </h2>
         {children}

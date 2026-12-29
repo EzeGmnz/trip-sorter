@@ -28,7 +28,8 @@
   width: 100%;
 }
 
-.drives label {
+.drives label,
+.linked {
   display: flex;
   flex: 1;
   align-items: center;
@@ -37,7 +38,8 @@
   cursor: pointer;
 }
 
-.drives input {
+.drives input,
+.linked input {
   flex: none;
   width: 20px;
   height: 20px;
@@ -45,12 +47,14 @@
   accent-color: var(--accent);
 }
 
-.drives span {
+.drives span,
+.linked span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.drives small {
+.drives small,
+.linked small {
   display: block;
   color: var(--soft);
   font-size: 14px;

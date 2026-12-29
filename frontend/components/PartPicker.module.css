@@ -2,6 +2,8 @@
   max-height: 40dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
+  --control: var(--hover);
+  --control-over: var(--band);
   background: var(--raised);
 }
 
@@ -35,4 +37,24 @@
 .add input {
   flex: 1;
   min-width: 0;
+}
+
+.section {
+  display: flex;
+  gap: 12px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.section > span {
+  display: grid;
+  gap: 4px;
+}
+
+.section input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
 }

@@ -58,7 +58,11 @@
   padding: 4px 12px 12px;
 }
 
-.bottom > div {
+.bottom > div:first-child {
+  width: 100%;
+}
+
+.bottom > div:last-child {
   display: flex;
   align-items: center;
   gap: 8px;

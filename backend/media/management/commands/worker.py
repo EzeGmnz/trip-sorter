@@ -5,8 +5,9 @@ import traceback
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from media import analysis, archive, away, faces, files, finish, google, helper, importer, parts, sources, space, stop
+from media import analysis, archive, away, faces, files, finish, google, helper, importer, parts, search, sources, space, stop
 from media.auth import UserError
+from media.journey import make as journey
 from media.models import Job, Media, Source, Trip
 
 
@@ -39,6 +40,7 @@ def run(job):
         result = analysis.analyze(job.trip, progress)
         parts.later(job.trip)
         faces.later(job.trip)
+        search.later(job.trip)
         return result
     if job.kind == Job.PARTS:
         return parts.find(job.trip, progress, again=job.params.get("again", False))
@@ -51,10 +53,17 @@ def run(job):
             if job.kind == "remove":
                 return away.remove(job.trip, progress, job.params["archive"], job.trip.jobs.get(id=job.params["check"], kind="remove-check").params["units"])
             return {"archive-check": archive.check, "bring-back": away.bring_back}[job.kind](job.trip, progress, job.params["archive"])
+    if job.kind in (Job.LAND, Job.JOURNEY):
+        try:
+            with stop.watching(lambda: asked(job)):
+                return journey.run(job, progress)
+        except stop.Stopped:
+            # What was half made is gone already.
+            return {}
     if job.kind == "erase":
-        return space.erase(job.trip, job.params["ids"], progress)
+        return space.erase(job.trip, job.params["files"], progress)
     if job.kind == "finish":
-        return finish.finish(job.trip, progress, job.params.get("by"))
+        return finish.finish(job.trip, progress, job.params.get("by"), job.params.get("hdr"))
     if job.kind == "upload" and job.params.get("check"):
         return google.confirm(job.trip, progress)
     return {"upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
@@ -62,7 +71,7 @@ def run(job):
 
 def may_go(job, progress):
     """Check what can go to the Trash. The list stays with the task, and the browser only gets a token that names it."""
-    out, units = away.check(job.trip, progress, job.params["archive"])
+    out, units = away.check(job.trip, progress, job.params["archive"], job.params.get("linked", False))
     job.params = {**job.params, "units": units}
     job.save(update_fields=["params"])
     return {**out, "token": "" if out["stopped"] else away.sign(job.trip, job, 0)}
@@ -93,11 +102,14 @@ def start(job):
 
 
 def end(job, **how):
-    """Note how a task ended. One that was asked to stop ends as stopped. An import that was asked to stop ends as stopped, also when it was done or failed just before it noticed."""
+    """Note how a task ended. One that was asked to stop ends as stopped. For an import that's so even if it was done or failed just before it noticed."""
     with transaction.atomic():
         job.refresh_from_db()
         if job.state == Job.STOPPING and job.kind in Job.ARCHIVING:
             Job.objects.filter(id=job.id).update(**{**how, "state": Job.STOPPED})
+        elif job.state == Job.STOPPING and job.kind != "import":
+            # One that was over before it noticed is simply done.
+            Job.objects.filter(id=job.id).update(**(how if how.get("result") else {"state": Job.STOPPED, "message": ""}))
         elif job.state == Job.STOPPING:
             importer.stopped(job, how.get("result"))
             if "result" not in how and not job.trip.jobs.filter(kind="analyze", state=Job.QUEUED).exists():
@@ -116,26 +128,29 @@ def recover():
                 sources.get(source.kind).clear(source)
                 importer.stopped(job)
                 prepare(job)
+        for job in Job.objects.filter(kind=Job.JOURNEY, state__in=[Job.RUNNING, Job.STOPPING]):
+            journey.clear(job.trip)
         for trip in Trip.objects.filter(actions__kind="trash").distinct():
             space.recover(trip)
         for trip in Trip.objects.filter(away__isnull=False).distinct():
             away.recover(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
             finish.settle(trip)
-    Job.objects.filter(state=Job.STOPPING, kind__in=Job.ARCHIVING).update(state=Job.STOPPED)
-    # Nothing is lost when finding people is interrupted, so it just goes on.
-    Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
+    Job.objects.filter(kind__in=(Job.LAND, Job.JOURNEY, *Job.ARCHIVING), state=Job.STOPPING).update(state=Job.STOPPED, message="")
+    # Nothing is lost when finding people or things is interrupted, so it just goes on.
+    Job.objects.filter(state=Job.RUNNING, kind__in=Job.QUIET).update(state=Job.QUEUED)
     Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")
 
 
 def next_job():
     waiting = Job.objects.filter(state=Job.QUEUED).order_by("id")
-    return waiting.exclude(kind=Job.FACES).first() or waiting.first()
+    return waiting.exclude(kind__in=Job.QUIET).first() or waiting.first()
 
 
-def find_people(job):
-    """Runs beside everything else: it only reads previews, and it goes back in line when another task shows up."""
-    done = faces.find(job.trip, progress_for(job), lambda: Job.objects.filter(state=Job.QUEUED).exclude(kind=Job.FACES).exists())
+def look_quietly(job):
+    """Finds people or things beside everything else: it only reads previews, and it goes back in line when another task shows up."""
+    look = {Job.FACES: faces.find, Job.THINGS: search.learn}[job.kind]
+    done = look(job.trip, progress_for(job), lambda: Job.objects.filter(state=Job.QUEUED).exclude(kind__in=Job.QUIET).exists())
     return (Job.DONE, done) if done else (Job.QUEUED, {})
 
 
@@ -165,8 +180,8 @@ class Command(BaseCommand):
             if not start(job):
                 continue
             try:
-                if job.kind == Job.FACES:
-                    state, result = find_people(job)
+                if job.kind in Job.QUIET:
+                    state, result = look_quietly(job)
                 else:
                     with files.exclusive(wait=True):
                         state, result = Job.DONE, run(job)

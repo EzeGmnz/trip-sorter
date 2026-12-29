@@ -49,6 +49,8 @@ class Trip(models.Model):
     find_faces = models.BooleanField(default=False)
     # The owner asked to split the trip into parts, so new photos are put in one too.
     find_parts = models.BooleanField(default=False)
+    # The owner asked to find photos by what's in them. Off until then.
+    find_things = models.BooleanField(default=False)
     # The parts changed since their albums in Google Photos were last updated.
     parts_changed = models.BooleanField(default=False)
     google_album_id = models.CharField(max_length=200, blank=True)
@@ -57,6 +59,8 @@ class Trip(models.Model):
     # The look its copies get, and how strongly, from 0 to 100. None until the owner picks one.
     lut = models.ForeignKey(Lut, models.SET_NULL, null=True, blank=True, related_name="trips")
     lut_strength = models.IntegerField(default=100)
+    # What the owner wants in its moving map, as `journey.story.wishes` reads it. Empty until they ask for one.
+    journey = models.JSONField(default=dict, blank=True)
 
 
 class Source(models.Model):
@@ -65,7 +69,7 @@ class Source(models.Model):
     kind = models.CharField(max_length=10)
     label = models.CharField(max_length=200)
     location = models.TextField()
-    # Linked sources are read in place and their files are never moved.
+    # Linked sources are read in place. Finishing never moves their files.
     managed = models.BooleanField(default=True)
     skipped = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -82,6 +86,8 @@ class Part(models.Model):
     name = models.CharField(max_length=80, blank=True)
     # What Apple calls where it is, and why these photos are together. Only to help the owner name it.
     about = models.JSONField(default=dict)
+    # Where the owner said it was, as [latitude, longitude]. Only its moving map uses it.
+    spot = models.JSONField(null=True, blank=True)
     google_album_id = models.CharField(max_length=200, blank=True)
     google_album_url = models.URLField(max_length=500, blank=True)
 
@@ -104,6 +110,9 @@ class Media(models.Model):
     # Where it came from: a card path, a camera file, a Takeout member, a file in a cloud with its version, or a phone's file by its contents.
     origin = models.TextField(blank=True)
     companions = models.JSONField(default=list)
+    # What's known of each companion, by its ending in small letters: {".jpg": {"sha", "size", "source", "origin"}}, with "gone" once it was deleted from the
+    # card. The photo's own file has "gone" under "" while something of it is still there. Companions from before this was noted aren't in it.
+    beside = models.JSONField(default=dict, blank=True)
     # A Live Photo is a photo and a clip that share an ID. The clip follows its photo and is never chosen on its own.
     live_id = models.CharField(max_length=64, blank=True)
     still = models.OneToOneField("self", models.SET_NULL, null=True, blank=True, related_name="clip")
@@ -139,12 +148,26 @@ class Media(models.Model):
     lut_strength = models.IntegerField(default=100)
     # The kind of log a video is in, as `formats.video_look` says. Nothing when nobody looked yet.
     log = models.CharField(max_length=10, null=True, blank=True)
+    # What `video.about` says of a video, once someone needed it. And whether the owner wants a fast one as slow motion, or nothing to go by the phone.
+    facts = models.JSONField(null=True, blank=True)
+    slow = models.BooleanField(null=True, blank=True)
     # The trip's revision when anything about this last changed.
     changed = models.IntegerField(default=0)
 
     class Meta:
         ordering = ["taken_at", "filename", "id"]
         constraints = [models.UniqueConstraint(fields=["trip", "sha256"], name="one_copy_per_trip")]
+
+
+class Collection(models.Model):
+    """Photos the owner put together under a name, like "Portugal tiles". A photo can be in several, whatever part of the trip it's from."""
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="collections")
+    name = models.CharField(max_length=80)
+    media = models.ManyToManyField(Media, related_name="collections")
+    # When the album is divided, these get a section of their own instead of staying in the ones of their part or day.
+    section = models.BooleanField(default=True)
+    google_album_id = models.CharField(max_length=200, blank=True)
+    google_album_url = models.URLField(max_length=500, blank=True)
 
 
 class Vote(models.Model):
@@ -220,12 +243,24 @@ class Look(models.Model):
     key = models.CharField(max_length=60)
 
 
+class Gist(models.Model):
+    """What a photo or video shows, as numbers that can be compared with words. Never logged or sent anywhere."""
+    media = models.OneToOneField(Media, models.CASCADE, related_name="gist")
+    # What it was like when it was looked at.
+    key = models.CharField(max_length=60)
+    vectors = models.BinaryField()
+
+
 class Job(models.Model):
-    # Finding people only runs when nothing else is waiting, and nothing waits for it.
     FACES = "faces"
+    THINGS = "things"
+    # Finding people and things only runs when nothing else is waiting, and nothing waits for it.
+    QUIET = (FACES, THINGS)
     PARTS = "parts"
     # Copying a trip to a drive and reading it again there. Like an import, these can be stopped.
     ARCHIVING = ("archive", "archive-check", "remove-check", "remove", "bring-back")
+    # Fetching the map of a trip's journey, and making its page or video.
+    LAND, JOURNEY = "land", "journey"
     # Stopping is running until the worker notices. Stopped is how it ended, because its owner asked.
     QUEUED, RUNNING, DONE, FAILED, STOPPING, STOPPED = "queued", "running", "done", "failed", "stopping", "stopped"
     trip = models.ForeignKey(Trip, models.CASCADE, null=True, related_name="jobs")

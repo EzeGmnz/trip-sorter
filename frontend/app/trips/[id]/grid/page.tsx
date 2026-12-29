@@ -7,27 +7,30 @@ import { useSession } from "@/components/App";
 import { ChoiceBar, numberChoice, pressed, release } from "@/components/ChoiceBar";
 import { Dialog } from "@/components/Dialog";
 import { Download } from "@/components/Download";
+import { CollectionEdit } from "@/components/CollectionEdit";
+import { CollectionPicker } from "@/components/CollectionPicker";
 import { ChoiceTabs, FilterParts } from "@/components/FilterBar";
 import { Facet, FilterPanel } from "@/components/FilterPanel";
 import { FramePicker } from "@/components/FramePicker";
 import { LookPicker } from "@/components/LookPicker";
 import { PartPicker } from "@/components/PartPicker";
 import { PhotoMap } from "@/components/PhotoMap";
-import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SelectIcon, SmallerIcon, UndoIcon } from "@/components/Icons";
+import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SearchIcon, SelectIcon, SmallerIcon, UndoIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
+import { Search } from "@/components/Search";
 import { ItemPicture, Shot, toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { TurnButtons } from "@/components/TurnButtons";
 import { ContactStrip } from "@/components/ContactStrip";
 import { Button, IconButton, Segmented } from "@/components/ui";
 import { fileUrl, type Choice, type Item, type PickedLook } from "@/lib/api";
-import { applyFilter, describeFilter, EVERYTHING, filterQuery, reviewFlags, similarGroups, TO_SORT, type ReviewFlag } from "@/lib/filter";
+import { applyFilter, describeFilter, EVERYTHING, filterQuery, hasMore, reviewFlags, similarGroups, TO_SORT, type ReviewFlag } from "@/lib/filter";
 import { toneStyle } from "@/lib/color";
 import { clock, count, dayName, duration, number, shortDay } from "@/lib/format";
 import { ARROWS, neighbor, shapeOf, SIZES, useTiles } from "@/lib/grid";
 import { GLIDE } from "@/lib/motion";
 import { poster } from "@/lib/picture";
-import { hasModifier, isUndo, nameOf, useFilter, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
+import { hasModifier, isUndo, nameOf, useFilter, useFound, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
 import { byDay, CHOICES, coverOf, decision, differs, isKept, opinions, ORDERS, ownVote, undoing, untouched, type Step } from "@/lib/media";
 import { useLiveView } from "@/lib/view";
 import { WHOLE } from "@/lib/zoom";
@@ -76,6 +79,7 @@ const Tile = memo(function Tile({ item, choice, note, selected, focusable }: Til
 });
 
 type DayProps = {
+  /** Nothing when they aren't from one day. */ day: string;
   /** The parts of the trip these are from, or the day itself. */ title: string;
   about: string;
   items: Item[];
@@ -88,6 +92,7 @@ type DayProps = {
 };
 
 const sameDay = (a: DayProps, b: DayProps) =>
+  a.day === b.day &&
   a.title === b.title &&
   a.about === b.about &&
   a.me === b.me &&
@@ -100,7 +105,7 @@ const sameDay = (a: DayProps, b: DayProps) =>
   a.items.every((m, i) => m === b.items[i]);
 
 /** Draws again only when something in it changed, which keeps thousands of photos quick to sort. */
-const Day = memo(function Day({ title, about, items, me, review, selecting, selected, focusId, moving }: DayProps) {
+const Day = memo(function Day({ day, title, about, items, me, review, selecting, selected, focusId, moving }: DayProps) {
   const chosen = new Set(selected.split(",").map(Number));
   const usable = items.filter((m) => !m.error);
   return (
@@ -112,7 +117,7 @@ const Day = memo(function Day({ title, about, items, me, review, selecting, sele
             {about}
             {selecting && usable.length > 0 && (
               <Button kind="text" data-day={usable.map((m) => m.id).join()}>
-                {usable.every((m) => chosen.has(m.id)) ? "Deselect" : "Select"} {title === ORDERS.soft ? "all" : "day"}
+                {usable.every((m) => chosen.has(m.id)) ? "Deselect" : "Select"} {day ? "day" : "all"}
               </Button>
             )}
           </p>
@@ -161,25 +166,31 @@ type Change = {
 export default function GridPage() {
   const id = useTripId();
   const { me, owner, notify } = useSession();
-  const { trip } = useTrip(id);
+  const { trip, reload: reloadTrip } = useTrip(id);
   const { items, byId, split, error, reload, changeAll, chooseAll } = useMedia(id);
   useReloadAfterJobs(trip, reload);
   const { filter, change, query, write } = useFilter(`/trips/${id}/grid`, EVERYTHING);
   const key = filterQuery(filter, EVERYTHING);
   const { turn, held } = useTurn(id, filter.unsure ? key : null);
-  const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING), held }), [me.id, items, held]);
+  const { found, on: searchable, left: unseen, looking, again } = useFound(id, filter.find, trip?.ready);
+  const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING), held, found }), [me.id, items, held, found]);
   const visible = useMemo(() => applyFilter(items ?? NOTHING, filter, viewer), [items, filter, viewer]);
   // Thousands of tiles can take a moment to appear. The filters stay quick meanwhile.
   const drawn = useDeferredValue(visible);
-  // By sharpness, neighbors come from different days.
-  const days = useMemo(() => (filter.order === "soft" ? (drawn.length ? [{ day: "", title: ORDERS.soft, items: drawn }] : []) : byDay(drawn).map(({ day, items: shots }) => ({ day, title: "", items: shots }))), [drawn, filter.order]);
+  // By sharpness or by how well they match, neighbors come from different days.
+  const mixed = filter.order === "best" ? filter.find : filter.order === "soft" ? ORDERS.soft : "";
+  const days = useMemo(() => (mixed ? (drawn.length ? [{ day: "", title: mixed, items: drawn }] : []) : byDay(drawn).map(({ day, items: shots }) => ({ day, title: "", items: shots }))), [drawn, mixed]);
   const tiles = useTiles();
 
   const [filtering, setFiltering] = useState(false);
   const [selecting, setSelecting] = useState(false);
   /** Choosing a part of the trip for the selected ones. */
   const [placing, setPlacing] = useState(false);
-  const [looking, setLooking] = useState(false);
+  const [dressing, setDressing] = useState(false);
+  const [searching, setSearching] = useState(false);
+  /** Putting the selected ones together under a name. */
+  const [collecting, setCollecting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [lastPicked, setLastPicked] = useState<number>();
   const [history, setHistory] = useState<Change[]>([]);
@@ -325,7 +336,8 @@ export default function GridPage() {
       const next = drawn[onTile ? neighbor(boxes(), at, e.key) : at];
       setFocused(next.id);
       focusTile(next.id);
-    } else if (e.key === "f") setFiltering(!filtering);
+    } else if (e.key === "/") setSearching(true);
+    else if (e.key === "f") setFiltering(!filtering);
     else if (e.key === "Escape" && filtering) setFiltering(false);
     else if (e.key === "Escape" && selecting) stopSelecting();
     else return;
@@ -340,7 +352,10 @@ export default function GridPage() {
       .join(", ");
   };
   const review = reviewFlags(split).find((flag) => filter[flag]);
-  const summary = describeFilter(filter, trip?.sources, trip?.who, trip?.parts);
+  const summary = describeFilter(filter, trip?.sources, trip?.who, trip?.parts, trip?.collections);
+  const collection = filter.set.length === 1 ? trip?.collections.find((c) => c.id === filter.set[0]) : undefined;
+  const more = hasMore(filter, found);
+  const showMore = () => change((now) => ({ more: now.more + 1 }));
   const clear = () => change((now) => ({ ...EVERYTHING, order: now.order }));
 
   return (
@@ -374,15 +389,58 @@ export default function GridPage() {
         {items && (
           <div className={styles.toolbar} data-filtered={!!summary || undefined}>
             <p>{count(visible.length, "item")}</p>
-            <FilterParts filter={filter} sources={trip?.sources ?? []} people={trip?.who ?? []} parts={trip?.parts ?? []} change={change} onClear={clear} />
-            {usable.length > 0 && !selecting && (
-              <Link className="chip" href={`/trips/${id}/sort${key === "choice=todo" ? "" : `?${filterQuery(filter, TO_SORT)}`}`}>
-                Sort these
-              </Link>
+            <FilterParts filter={filter} sources={trip?.sources ?? []} people={trip?.who ?? []} parts={trip?.parts ?? []} collections={trip?.collections ?? []} change={change} onClear={clear} />
+            {!selecting && (usable.length > 0 || collection) && (
+              <div>
+                {usable.length > 0 && (
+                  <Link className="chip" href={`/trips/${id}/sort${key === "choice=todo" ? "" : `?${filterQuery(filter, TO_SORT)}`}`}>
+                    Sort these
+                  </Link>
+                )}
+                {usable.length > 0 && owner && filter.find && (
+                  <button
+                    className="chip"
+                    onClick={() => {
+                      setSelecting(true);
+                      selectAll();
+                    }}
+                  >
+                    Put together
+                  </button>
+                )}
+                {owner && collection && (
+                  <button className="chip" onClick={() => setEditing(true)}>
+                    Edit
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
-        {items && !visible.length && (
+        {items && looking && <Loading label="Looking" />}
+        {items && filter.find && !looking && !visible.length && (
+          <Empty title={`Nothing found for “${filter.find}”`}>
+            <p className="muted">
+              {!owner
+                ? "Names, days and files can be searched here. Only the trip owner can search by what photos show."
+                : !searchable
+                  ? "Only names, days and files were searched. To find it by what photos show, turn that on in the search."
+                  : summary !== `“${filter.find}”`
+                    ? `None of the best matches fit the other filters: ${summary}.`
+                    : "No photo looks much like it. It can be wrong, so you can still see what comes closest."}
+            </p>
+            <div className="actions">
+              {more && <Button onClick={showMore}>{filter.more ? "Look further" : "Show the closest"}</Button>}
+              <Button kind="primary" onClick={() => setSearching(true)}>
+                Search again
+              </Button>
+              <Button kind="text" onClick={clear}>
+                Show everything
+              </Button>
+            </div>
+          </Empty>
+        )}
+        {items && !filter.find && !visible.length && (
           <Empty title={items.length ? "Nothing matches these filters" : "No photos yet"}>
             {items.length > 0 && (
               <>
@@ -400,8 +458,9 @@ export default function GridPage() {
             {days.map(({ day, title, items: shots }, i) => (
               <Day
                 key={`${day}-${i}`}
+                day={day}
                 title={title || partsOf(shots) || shortDay(day, true)}
-                about={title ? "Every day together" : `${partsOf(shots) ? shortDay(day, true) : dayName(day)}, ${number(shots.length)}`}
+                about={title ? (filter.order === "best" ? "Best match first. Some won't match." : "Every day together") : `${partsOf(shots) ? shortDay(day, true) : dayName(day)}, ${number(shots.length)}`}
                 items={shots}
                 me={me.id}
                 review={review}
@@ -420,6 +479,19 @@ export default function GridPage() {
             ))}
           </div>
         )}
+        {filter.find && !looking && visible.length > 0 && (more || unseen > 0) && (
+          <div className={styles.further}>
+            {unseen > 0 && (
+              <p className="muted small">
+                {count(unseen, "photo wasn't", "photos weren't")} looked at yet.{" "}
+                <Button kind="text" onClick={again}>
+                  Search again
+                </Button>
+              </p>
+            )}
+            {more && <Button onClick={showMore}>Show more</Button>}
+          </div>
+        )}
       </Page>
 
       {items && !selecting && (
@@ -435,10 +507,16 @@ export default function GridPage() {
               Undo
             </button>
           )}
+          <IconButton className={`over ${styles.search}`} aria-label="Search" aria-keyshortcuts="/" onClick={() => setSearching(true)}>
+            <SearchIcon />
+          </IconButton>
           <ChoiceTabs items={items} filter={filter} viewer={viewer} change={change} />
         </div>
       )}
-      {looking && picked.length > 0 && <LookPicker trip={id} items={picked} usual={trip?.look ?? null} onClose={() => setLooking(false)} onDone={() => setSelected(new Set())} />}
+      {dressing && picked.length > 0 && <LookPicker trip={id} items={picked} usual={trip?.look ?? null} onClose={() => setDressing(false)} onDone={() => setSelected(new Set())} />}
+      {collecting && <CollectionPicker trip={id} items={picked} collections={trip?.collections ?? []} usual={filter.find} onClose={() => setCollecting(false)} onDone={() => setSelected(new Set())} />}
+      {editing && collection && <CollectionEdit trip={id} collection={collection.id} onClose={() => setEditing(false)} onRemoved={() => change(() => ({ set: [] }))} />}
+      {searching && trip && items && <Search trip={trip} items={items} filter={filter} change={change} reload={() => Promise.all([reloadTrip(), reload()])} onClose={() => setSearching(false)} />}
       {placing && <PartPicker trip={id} items={picked} parts={trip?.parts ?? []} onClose={() => setPlacing(false)} onDone={() => setSelected(new Set())} />}
 
       {selecting && (
@@ -459,14 +537,19 @@ export default function GridPage() {
               </Button>
             )}
             {picked.length > 0 && (
-              <div className={styles.tools}>
+              <div className={`panel ${styles.tools}`}>
+                {owner && (
+                  <Button kind="text" onClick={() => setCollecting(true)}>
+                    Collection
+                  </Button>
+                )}
                 {owner && (
                   <Button kind="text" onClick={() => setPlacing(true)}>
                     Part
                   </Button>
                 )}
                 {owner && (
-                  <Button kind="text" onClick={() => setLooking(true)}>
+                  <Button kind="text" onClick={() => setDressing(true)}>
                     Look
                   </Button>
                 )}
@@ -503,6 +586,7 @@ export default function GridPage() {
             sources={trip?.sources ?? []}
             people={trip?.who ?? []}
             parts={trip?.parts ?? []}
+            collections={trip?.collections ?? []}
             found={visible.length}
             change={change}
             atRest={!summary}
@@ -520,10 +604,10 @@ export default function GridPage() {
                     { value: "square", label: "Squares" },
                   ]}
                 />
-                <IconButton className={styles.size} aria-label="Smaller photos" aria-keyshortcuts="-" disabled={tiles.size === 0} onClick={pressed(() => tiles.resize(-1))}>
+                <IconButton className="over" aria-label="Smaller photos" aria-keyshortcuts="-" disabled={tiles.size === 0} onClick={pressed(() => tiles.resize(-1))}>
                   <SmallerIcon />
                 </IconButton>
-                <IconButton className={styles.size} aria-label="Larger photos" aria-keyshortcuts="+" disabled={tiles.size === SIZES.length - 1} onClick={pressed(() => tiles.resize(1))}>
+                <IconButton className="over" aria-label="Larger photos" aria-keyshortcuts="+" disabled={tiles.size === SIZES.length - 1} onClick={pressed(() => tiles.resize(1))}>
                   <LargerIcon />
                 </IconButton>
               </div>
@@ -621,20 +705,22 @@ function Detail({ trip, look, owner, mappable, item, choice, others, place, onTu
     <Dialog title={item.file} onClose={onClose} full color={item.color}>
       <div className={styles.detail}>
         <header>
-          <IconButton onClick={onClose} aria-label="Close" data-autofocus>
+          <IconButton className="over" onClick={onClose} aria-label="Close" data-autofocus>
             <CloseIcon />
           </IconButton>
           <p className={styles.name}>
             <span>{item.file}</span>
             <span className="muted">{[!item.error && clock(item.taken), place].filter(Boolean).join(", ")}</span>
           </p>
-          <Download item={item} />
-          <IconButton onClick={() => onStep(-1)} disabled={first} aria-label="Previous">
-            <BackIcon />
-          </IconButton>
-          <IconButton onClick={() => onStep(1)} disabled={last} aria-label="Next">
-            <NextIcon />
-          </IconButton>
+          <div className="panel">
+            <Download item={item} />
+            <IconButton onClick={() => onStep(-1)} disabled={first} aria-label="Previous">
+              <BackIcon />
+            </IconButton>
+            <IconButton onClick={() => onStep(1)} disabled={last} aria-label="Next">
+              <NextIcon />
+            </IconButton>
+          </div>
         </header>
         <div className={styles.large}>
           {item.error ? (

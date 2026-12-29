@@ -335,12 +335,6 @@ def travels(path, kind):
     return ending(path) if ending(path) in right.get(found, ()) else ENDINGS[found]
 
 
-def shares(path):
-    """Whether a video can be shared without converting it, because it has normal colors and plays everywhere."""
-    look = video_look(path)
-    return what(path) in ("mp4", "mov", "") and look.codec in ("avc1", "hvc1", "") and look.transfer not in (PQ, HLG) and not look.log
-
-
 # Dates for files that don't hold one
 
 NAMED = re.compile(r"(?<!\d)(20\d\d)[-_.]?(\d\d)[-_.]?(\d\d)(?:(?:[-_ T.]| at )+(\d\d?)[-_.:hH]?(\d\d)[-_.:mM]?(\d\d)(?:\d{3})?\s?([AP]M)?)?(?!\d)")

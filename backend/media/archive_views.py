@@ -39,7 +39,7 @@ def archives(request, trip_id):
     if action == "remove":
         # Only reads. What it finds has to be confirmed.
         away.ready(t, a.id)
-        return queue(t, "remove-check", archive=a.id)
+        return queue(t, "remove-check", archive=a.id, linked=data.get("linked") is True)
     if action == "back":
         return queue(t, "bring-back", archive=a.id)
     archive.show(a)
