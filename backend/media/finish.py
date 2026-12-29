@@ -259,10 +259,13 @@ def album_files(trip):
 
 
 def tidy(trip):
-    """Remove folders the app made for sections once nothing of the owner's is in them."""
+    """Remove what an interruption left half made, which can be a whole video, and folders for sections once nothing of the owner's is in them."""
+    base, unfinished = files.photo_dir(trip), (MAKING, f".{MAKING}")
+    for p in (p for folder in ("Album", "Share/Feed", "Share/Stories") for p in listed(base / folder) if p.name.startswith(unfinished)):
+        p.unlink()
     for folder in map(Path, section_folders(trip)):
         left = list(folder.iterdir()) if folder.is_dir() else [folder]
-        if all(p.name == ".DS_Store" or p.name.startswith((MAKING, f".{MAKING}")) for p in left):
+        if all(p.name == ".DS_Store" or p.name.startswith(unfinished) for p in left):
             for p in left:
                 p.unlink()
             folder.rmdir()

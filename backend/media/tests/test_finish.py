@@ -274,6 +274,18 @@ class FinishTest(SorterTest):
         finish.finish(self.trip, progress)
         self.assertEqual(known[1:3], [{"DSC_0000.jpg"}, {"DSC_0000.jpg", "DSC_0001.jpg"}])
 
+    def test_what_was_half_made_goes_away(self):
+        self.photos(1)
+        self.bring_in()
+        self.vote(["share"])
+        finish.finish(self.trip, quiet)
+        # Closing the window while a video was being converted.
+        for folder in ("Album", "Share/Feed"):
+            for name in (finish.MAKING + ".mp4", f".{finish.MAKING}.part.mp4"):
+                (self.base / folder / name).write_bytes(b"half")
+        finish.undo_last(self.trip)
+        self.assertEqual(self.names("Album") + self.names("Share/Feed"), [])
+
     def test_an_edited_list_is_kept_when_finishing_again(self):
         self.photos(1)
         self.bring_in()
