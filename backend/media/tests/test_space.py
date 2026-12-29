@@ -385,6 +385,17 @@ class LockTest(SorterTest):
         self.assertTrue(self.trip.album_verified_at)
         return problems
 
+    def test_a_kept_copy_of_a_no_never_goes_to_google(self):
+        self.finish_and_upload("album", "album", "album")
+        m = self.trip.media.order_by("taken_at").first()
+        name = google.album_files(self.trip)[0].keys() - {f"{p.stem}.jpg" for p in self.originals[1:]}
+        self.assertEqual(len(name), 1)
+        Path(m.path).unlink()
+        self.trip.uploads.all().delete()
+        self.finish_and_upload("reject", "album", "album")
+        self.assertEqual(self.trip.uploads.filter(name__in=name).count(), 0)
+        self.assertEqual({p.name for p in (files.photo_dir(self.trip) / "Kept copies").iterdir()}, name)
+
     def ids(self):
         return list(self.trip.media.order_by("taken_at").values_list("id", flat=True))
 

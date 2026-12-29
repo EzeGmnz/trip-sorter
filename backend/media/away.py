@@ -51,6 +51,20 @@ def needed(m):
         raise UserError(f"The original is {where(m.away.all())}")
 
 
+def good_there(m):
+    """Whether the original that's only on a drive was read there just now, and is what was imported. Not if that drive isn't connected."""
+    row = m.away.filter(gone=True, path=m.path, copy__sha256=m.sha256).select_related("copy__archive").first()
+    if not row:
+        return False
+    try:
+        with Drive(archive.connected(row.copy.archive)) as held:
+            good = drives.hash_there(held.folder(row.copy.archive.folder, make=False) / row.copy.path) == m.sha256
+            held.there()
+            return good
+    except (OSError, UserError):
+        return False
+
+
 def all_here(rows):
     """Raises UserError while any of these files are only on a drive, before something that needs them or would take them for deleted ones."""
     if n := rows.count():

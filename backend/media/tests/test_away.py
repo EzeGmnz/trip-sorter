@@ -684,6 +684,31 @@ class AwayTest(AwayCase):
         m.refresh_from_db()
         self.assertEqual((m.state, Path(m.path).read_bytes()), (Media.ACTIVE, camera["DCIM/DSC_1.NEF"].read_bytes()))
 
+    def test_copies_of_a_no_whose_original_is_only_on_the_drive(self):
+        """They go once its original was read there and is good. Until then they're kept, but not in Share."""
+        m, share = self.trip.media.get(filename="DSC_0000.NEF"), files.photo_dir(self.trip) / "Share"
+        a = self.archive()
+        yes = self.check(a)[1]
+        away.remove(self.trip, quiet, a, {k: v for k, v in yes.items() if k in (f"photo:{m.id}", "album:Album/DSC_0000.jpg")})
+        there, original = self.disk.at / HOME / "Originals/DSC_0000.NEF", None
+        kept = files.photo_dir(self.trip) / "Kept copies"
+        made = {files.hash_file(p) for p in share.rglob("*") if p.is_file()}
+        self.assertEqual(len(made), 2)
+        self.vote(["reject", "album", "reject", "maybe"])
+        self.disk.pull_out()
+        out = finish.finish(self.trip, quiet)
+        self.disk.plug_in()
+        self.asked_again()
+        self.assertEqual(([p for p in share.rglob("*") if p.is_file()], {files.hash_file(p) for p in kept.iterdir()}), ([], made))
+        self.assertEqual([p["file"] for p in out["problems"]], [m.filename])
+        original = there.read_bytes()
+        there.write_bytes(b"\0" * len(original))
+        self.trip.refresh_from_db()
+        self.assertEqual((finish.finish(self.trip, quiet)["problems"], len(list(kept.iterdir()))), ([], 2))
+        there.write_bytes(original)
+        self.trip.refresh_from_db()
+        self.assertEqual((finish.finish(self.trip, quiet)["problems"], kept.exists()), ([], False))
+
     def test_an_older_version_of_an_album_photo_has_its_place(self):
         photo = files.photo_dir(self.trip) / "Album/DSC_0001.jpg"
         photo.write_bytes(b"the newer edit")

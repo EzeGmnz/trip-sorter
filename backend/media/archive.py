@@ -130,7 +130,9 @@ def others(trip, every):
                     continue
                 why = "" if same(p) in made else "The app didn't import or make it, so it isn't copied to the drive"
                 with suppress(OSError):
-                    if p.is_relative_to(share) and (same(p) in edited or same(p) in made and p.stat().st_mtime > trip.finished_at.timestamp() + 2):
+                    if p.parent == top / finish.KEPT:
+                        why = "It's a copy that was kept because its original isn't good, and it isn't copied to the drive"
+                    elif p.is_relative_to(share) and (same(p) in edited or same(p) in made and p.stat().st_mtime > trip.finished_at.timestamp() + 2):
                         why = "It was edited, and Share isn't copied to the drive"
                 if why:
                     out.append({"file": p.relative_to(top).as_posix(), "problem": why, "left": True})

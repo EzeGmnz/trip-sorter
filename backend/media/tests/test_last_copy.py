@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 from unittest import mock
 
-from media import choices, files, finish, tell
+from media import choices, files, finish, importer, tell
 from media.models import Media, Source
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
@@ -114,19 +114,97 @@ class LastCopyTest(SorterTest):
         self.assertEqual(self.there(), {})
 
     def test_finishing_again_keeps_the_last_copy_until_the_original_is_back(self):
-        self.made("album", "album", "album")
+        """Not in Album, because the photo isn't chosen anymore, and uploading takes all of that."""
+        self.made("album", "share", "album")
         a, b, c = self.all()
         before, away = self.there(), self.root / "away.jpg"
+        mine = {n: d for n, d in before.items() if Path(b.path).stem in n}
+        rest = {n: d for n, d in before.items() if n not in mine}
+        # Something of the owner's has the name there already.
+        kept = self.base / "Kept copies"
+        kept.mkdir()
+        theirs = kept / f"{Path(b.path).stem}.jpg"
+        theirs.write_bytes(b"theirs")
         Path(b.path).rename(away)
         out = self.finish("album", "maybe", "album")
-        self.assertEqual(self.there(), before)
+        self.assertEqual(self.there(), rest)
+        held = {n: d for n, d in self.there("Kept copies").items() if d != b"theirs"}
+        self.assertEqual((sorted(held.values()), theirs.read_bytes()), (sorted(mine.values()), b"theirs"))
         self.assertEqual([p["file"] for p in out["problems"]], [b.filename])
-        # Again, and it's still the app's own file and not one that somebody edited.
-        out = self.finish("album", "maybe", "album")
-        self.assertEqual((self.there(), [p["file"] for p in out["problems"]]), (before, [b.filename]))
+        self.assertIn("is in Kept copies now", out["problems"][0]["problem"])
+        # Again, also after undoing, and they're still the app's own and not ones that somebody edited. It's only said once.
+        for again in (lambda: self.finish("album", "maybe", "album"), lambda: finish.undo_last(self.trip), lambda: self.finish("album", "maybe", "album")):
+            out = again()
+            self.assertEqual((out.get("problems", []), out.get("kept_edited", []), self.told()), ([], [], []))
+            self.assertEqual(sorted(d for d in self.there("Kept copies").values() if d != b"theirs"), sorted(mine.values()))
+        self.assertEqual({str(p.relative_to(self.base)) for p in finish.album_files(self.trip)[0]}, {n for n in rest if n.startswith("Album")})
         away.rename(b.path)
+        theirs.unlink()
         out = self.finish("album", "maybe", "album")
-        self.assertEqual((self.there(), out["problems"]), ({n: d for n, d in before.items() if Path(b.path).stem not in n}, []))
+        self.assertEqual((self.there(), out["problems"], kept.exists()), (rest, [], False))
+
+    def test_a_kept_copy_goes_back_when_its_photo_is_chosen_again(self):
+        self.made("album", "share", maker=write_nef)
+        a, b = self.all()
+        before = self.there()
+        Path(b.path).write_bytes(Path(b.path).read_bytes()[:-9] + b"\0" * 9)
+        self.finish("album", "reject")
+        self.assertEqual(len(self.there("Kept copies")), 3)
+        out = self.finish("album", "share")
+        self.assertEqual((self.there(), self.there("Kept copies"), out["problems"]), (before, {}, []))
+        # Only what's shared leaves Share.
+        self.finish("album", "album")
+        self.assertEqual({n.split("/")[0]: 0 for n in self.there()}, {"Album": 0})
+        self.assertEqual((len(self.there()), len(self.there("Kept copies"))), (2, 2))
+
+    def test_an_edited_kept_copy_stays(self):
+        self.made("album", "album")
+        a, b = self.all()
+        Path(b.path).unlink()
+        self.finish("album", "reject")
+        copy, = (self.base / "Kept copies").iterdir()
+        copy.write_bytes(b"mine")
+        self.finish("album", "reject")
+        self.assertEqual(finish.undo_last(self.trip)["kept_edited"], [])
+        self.assertEqual(copy.read_bytes(), b"mine")
+
+    def test_kept_copies_are_never_imported(self):
+        self.made("album", "album")
+        Path(self.all()[1].path).unlink()
+        self.finish("album", "reject")
+        self.assertTrue(list((self.base / "Kept copies").iterdir()))
+        self.assertTrue(importer.made_here(self.base / "Kept copies"))
+        self.trip.name = "Another"
+        result = importer.run(Source.objects.create(trip=self.trip, kind=Source.FOLDER, label="Trip", location=str(self.base)), quiet)
+        self.assertIn("Kept copies", [p["file"] for p in result["problems"]])
+
+    def closed(self, after):
+        """The app closes right before or after a copy gets its name in Kept copies."""
+        self.made("album", "album")
+        b, real = self.all()[1], files.give_name
+        was = Path(b.path).read_bytes()
+        Path(b.path).unlink()
+
+        def closes(temp, path):
+            if "Kept copies" in str(path):
+                if after:
+                    real(temp, path)
+                raise KeyboardInterrupt
+            return real(temp, path)
+        with mock.patch("media.files.give_name", closes), self.assertRaises(KeyboardInterrupt):
+            self.finish("album", "reject")
+        self.finish("album", "reject")
+        self.assertTrue([d == was for d in self.there("Kept copies").values()] == [True])
+        # It's still known as the app's, so it goes once its original is back.
+        Path(b.path).write_bytes(was)
+        self.finish("album", "reject")
+        self.assertEqual(self.there("Kept copies").keys(), set())
+
+    def test_closed_right_before_a_copy_gets_its_place(self):
+        self.closed(after=False)
+
+    def test_closed_right_after_a_copy_got_its_place(self):
+        self.closed(after=True)
 
     def test_undone_and_finished_again_with_the_original_back(self):
         self.made("share", "album")
@@ -162,13 +240,14 @@ class LastCopyTest(SorterTest):
         for entry in action.details["created"]:
             for key in ("media", "was", "of", *([] if "Stories" in entry["path"] else ["share"])):
                 entry.pop(key, None)
-        # One that nobody can say anything about.
+        # One that nobody can say anything about, so it can't be told if it's chosen either.
         action.details["names"].pop(str(c.id))
         action.save()
         Path(b.path).unlink()
         finish.undo_last(self.trip)
-        self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(a.path).stem not in n})
-        self.assertEqual({f: p.split(",")[0] for f, p in self.told()}, {b.filename: f"Its original isn't in {Path(b.path).parent} now", f"{Path(c.path).stem}.jpg": "The app can't tell which photo this is a copy of"})
+        self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(b.path).stem in n})
+        self.assertEqual(self.there("Kept copies"), {n.replace("Album", "Kept copies"): d for n, d in before.items() if Path(c.path).stem in n})
+        self.assertEqual({f: p.split(",")[0] for f, p in self.told()}, {b.filename: f"Its original isn't in {Path(b.path).parent} now", f"{Path(c.path).stem}.jpg": "The app can't tell which photo this was made from"})
 
     def test_titles_and_lists_always_go(self):
         self.made("album", "album")

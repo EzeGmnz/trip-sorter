@@ -20,7 +20,7 @@ from .models import Archived, Job, Media, Source
 
 # Linked files are only read. Reading several at once takes under half the time.
 READERS = 4
-OURS = {"Journey", "Rejects", "Album", "Share", "Review", "My Picks"}
+OURS = {"Journey", "Kept copies", "Rejects", "Album", "Share", "Review", "My Picks"}
 # Google's notes about a photo are about 1 KB each. A huge one is something else, or a trap.
 DETAILS = 1 << 20
 SKIP_DIRS = OURS | {"@eaDir", "THMBNL"}

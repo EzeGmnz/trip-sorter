@@ -16,7 +16,7 @@ from bisect import bisect_left
 from collections import Counter
 from contextlib import suppress
 from datetime import datetime
-from functools import cache
+from functools import cache, cached_property
 from pathlib import Path
 
 from PIL import Image
@@ -37,6 +37,8 @@ PARTS, DAYS = "parts", "days"
 DIVISIONS = ("", PARTS, DAYS)
 # How the hidden folder starts where files are made. They only get their place and their name once they're in the log.
 MAKING = ".making"
+# For copies of photos that aren't chosen, which stay because their original isn't good.
+KEPT = "Kept copies"
 # Part of what every file is made from. It goes up when the app starts making the same file differently.
 RECIPE = 1
 
@@ -197,13 +199,34 @@ def workshop(trip):
 
 
 class Originals:
-    """Asked before a copy that the app made is removed for good. If its photo's original isn't there and good now, that copy can be the last one, so it stays."""
+    """Asked before a copy that the app made is removed for good. If its photo's original isn't there and good now, that copy can be the last one, so it stays.
 
-    def __init__(self):
-        self.photos, self.sums, self.names = {}, {}, {}
+    It stays where it is as long as its photo is chosen for that. Otherwise it goes to a folder of its own, where it's never uploaded or shared."""
+
+    def __init__(self, trip):
+        self.trip, self.photos, self.sums, self.names = trip, {}, {}, {}
+        self.folder = files.photo_dir(trip) / KEPT
+
+    @cached_property
+    def votes(self):
+        return choices.decided(self.trip)
+
+    def in_place(self, c, details):
+        """Whether a copy that has to stay can do that where it is."""
+        ids, path = self.made_from(c, details), Path(c["path"])
+        wanted = [Vote.SHARE] if path.is_relative_to(files.photo_dir(self.trip) / "Share") else choices.KEPT
+        # A Live Photo's clip has no choice of its own.
+        return path.parent == self.folder or bool(ids) and all((m := self.photos.get(i)) and (m.still_id or self.votes.get(i) in wanted) for i in ids)
+
+    def said(self, c, details, why, now=None):
+        """What the owner hears about a copy that stays. Nothing about one that was kept before. `now` is where it went."""
+        if Path(c["path"]).parent == self.folder:
+            return []
+        so = f"a copy the app made of it is in {KEPT} now" if now and now.parent == self.folder else "the copies the app made of it stay"
+        return [{"file": why["file"], "problem": f"{why['problem']}, so {so}"}]
 
     def missing(self, c, details):
-        """Why a file from the log has to stay, as what the owner hears, or None. `details` is the finish that made it."""
+        """The photo whose original isn't good and why, for a file from the log that has to stay, or None. `details` is the finish that made it."""
         ids = self.made_from(c, details)
         if ids is None:
             return None
@@ -211,8 +234,8 @@ class Originals:
             if i not in self.photos:
                 self.photos[i] = Media.objects.filter(id=i).first()
         if not ids or None in (found := [self.photos[i] for i in ids]):
-            return {"file": Path(c["path"]).name, "problem": "The app can't tell which photo this is a copy of, so it stays"}
-        return next(({"file": m.filename, "problem": f"{why}, so the copies the app made of it stay"} for m in found if (why := self.why(m, c))), None)
+            return {"file": Path(c["path"]).name, "problem": "The app can't tell which photo this was made from"}
+        return next(({"file": m.filename, "problem": why} for m in found if (why := self.why(m, c))), None)
 
     def made_from(self, c, details):
         """The ids of its photos. None for a title picture or a list, which can always be made again, and nothing if it can't be told."""
@@ -234,7 +257,9 @@ class Originals:
         if m.state == Media.TRASHED:
             return "Its original is in the Trash"
         if m.state == Media.AWAY:
-            return f"Its original is only on {away.names(m.away.all())}"
+            if m.id not in self.sums:
+                self.sums[m.id] = away.good_there(m)
+            return "" if self.sums[m.id] else f"Its original is only on {away.names(m.away.all())}"
         try:
             st, was = os.stat(m.path), c.get("was")
             look = [st.st_size, st.st_mtime_ns, st.st_ino]
@@ -270,7 +295,7 @@ def clear(trip):
 
     One that was set aside was in the folders before, so an editor can still have it open and save it. Each is compared with the log just before it goes.
     """
-    back, lost, stay, originals, users = [], [], [], Originals(), None
+    back, lost, originals, users = [], [], Originals(trip), None
     for name in set(finishes(trip).values_list("details__making", flat=True)) - {None, ""}:
         folder, known = files.photo_dir(trip) / name, {}
         if not folder.is_dir():
@@ -291,19 +316,22 @@ def clear(trip):
                 why = c and not edited and originals.missing(c, details)
                 if edited or why:
                     users = users or InUse()
-                    at = str(put_back(p, c["path"], users))
                     if edited:
-                        back.append(at)
-                    else:
-                        lost.append(why)
-                        stay.append({**c, "path": at})
+                        back.append(str(put_back(p, c["path"], users)))
+                        continue
+                    folder_of = Path(c["path"]).parent if originals.in_place(c, details) else originals.folder
+                    folder_of.mkdir(parents=True, exist_ok=True)
+                    # In the log before it has the name, so it's still known as the app's.
+                    now = files.give_free_name(p, folder_of, Path(c["path"]).name, users.taken, lambda at, c=c: keep_known(trip, [{**c, "path": str(at)}]))
+                    lost += originals.said(c, details, why, now)
                 else:
                     p.unlink()
             except OSError:
                 logger.exception("Something in %s can't be cleared now. The next finish or undo tries again.", name)
         with suppress(OSError):
             folder.rmdir()
-    keep_known(trip, stay)
+    with suppress(OSError):
+        originals.folder.rmdir()
     return back, lost
 
 
@@ -1093,14 +1121,17 @@ def undo_last(trip, aside=None, work=None):
             back |= {old: target, new: target}
         m.path, m.companions, m.state = back.get(m.path, m.path), [back.get(c, c) for c in m.companions], Media.ACTIVE
         m.save(update_fields=["path", "companions", "state"])
-    originals, stay = Originals(), []
+    originals, stay = Originals(trip), []
 
     def last_one(p, c):
-        """Whether a copy stays because its original isn't there."""
-        if why := originals.missing(c, action.details):
-            lost.append(why)
-            stay.append({**c, "path": str(p)})
-        return bool(why)
+        """Whether a copy stays because its original isn't there. If its photo isn't chosen anymore it's only hidden here, and `clear` gives it its place."""
+        if not (why := originals.missing(c, action.details)):
+            return False
+        if not originals.in_place(c, action.details):
+            return hide(p, c["sha256"], work / leaving(c))
+        lost.extend(originals.said(c, action.details, why))
+        stay.append({**c, "path": str(p)})
+        return True
 
     def leave(p, c, e):
         """It stays, and it's still the app's."""
