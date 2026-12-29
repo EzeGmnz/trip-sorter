@@ -395,6 +395,22 @@ class TakeoutTest(SorterTest):
         with self.assertRaisesMessage(UserError, "damaged or still downloading"):
             self.bring_in(Source.TAKEOUT, z)
 
+    def test_notes_that_make_no_sense_dont_stop_the_rest(self):
+        time, place = {"timestamp": "1777630000"}, {"latitude": 41.5, "longitude": 12.5}
+        bad = [{"title": 5, "photoTakenTime": time}, {"title": None, "photoTakenTime": time}, {"title": "0.jpg", "photoTakenTime": "x"}, {"title": "0.jpg", "photoTakenTime": [1]},
+               {"title": "0.jpg", "photoTakenTime": {"timestamp": "9" * 30}}, {"title": "0.jpg", "photoTakenTime": time, "geoData": [1]},
+               *({"title": "0.jpg", "photoTakenTime": time, "geoData": {**place, "latitude": x}} for x in (None, "x", [1], True, float("nan"), 1e300, 91))]
+        for n, notes in enumerate([*map(json.dumps, bad), "[" * 200_000]):
+            with self.subTest(notes=notes[:80]):
+                folder = self.root / f"t{n}"
+                write_jpeg(folder / "0.jpg", 2 * n)
+                write_jpeg(folder / "1.jpg", 2 * n + 1)
+                (folder / "0.jpg.json").write_text(notes)
+                (folder / "1.jpg.json").write_text(json.dumps({"title": "1.jpg", "photoTakenTime": time, "geoData": place}))
+                result = self.bring_in(Source.TAKEOUT, folder, analyze=False)
+                self.assertEqual((result["added"], result["problems"]), (2, []))
+                self.assertEqual([m.latitude for m in Media.objects.filter(source__location=str(folder)).order_by("filename")], [None, 41.5])
+
     def test_camera_date_wins_over_takeout(self):
         write_jpeg(self.root / "t/a.jpg", when=datetime(2026, 5, 3, 9))
         (self.root / "t/a.jpg.json").write_text(self.details("a.jpg"))

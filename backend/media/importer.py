@@ -142,20 +142,23 @@ def folder_items(root):
 # Google Takeout: details live in a JSON file next to each photo
 
 def takeout_details(raw):
+    """What Google noted about a photo. It comes from outside, so anything in it can be missing or make no sense, and then only that is left out."""
     try:
         d = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(d, dict) or "photoTakenTime" not in d:
         return None
-    out = {"title": d.get("title", "")}
+    out = {"title": d["title"] if isinstance(d.get("title"), str) else ""}
     try:
         out["taken_at"] = datetime.fromtimestamp(int(d["photoTakenTime"]["timestamp"]))
-    except (KeyError, ValueError, OSError):
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
         pass
-    geo = d.get("geoData") or {}
-    if geo.get("latitude") or geo.get("longitude"):
-        out["latitude"], out["longitude"] = geo["latitude"], geo["longitude"]
+    geo = d["geoData"] if isinstance(d.get("geoData"), dict) else {}
+    place = [geo.get(k) for k in ("latitude", "longitude")]
+    # Google writes zeros when it doesn't know.
+    if all(type(v) in (int, float) and abs(v) <= most for v, most in zip(place, (90, 180))) and any(place):
+        out["latitude"], out["longitude"] = place
     return out
 
 
