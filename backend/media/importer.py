@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 
-from . import files, helper
+from . import files, helper, system
 from .auth import UserError
 from .models import Media, Source
 
@@ -139,7 +139,7 @@ def takeout_items(location):
 
 def cards():
     out = []
-    for v in Path("/Volumes").iterdir():
+    for v in system.drives():
         try:
             if (v / "DCIM").is_dir() and not v.is_symlink():
                 out.append({"kind": Source.CARD, "id": str(v), "name": v.name})

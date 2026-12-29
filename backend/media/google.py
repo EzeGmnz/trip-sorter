@@ -8,7 +8,6 @@ import json
 import mimetypes
 import os
 import secrets
-import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -18,7 +17,7 @@ from pathlib import Path
 
 from django.conf import settings
 
-from . import files, finish
+from . import files, finish, system
 from .auth import UserError
 from .models import Trip, Upload
 
@@ -83,7 +82,7 @@ def start_login():
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     query = {"client_id": app["client_id"], "redirect_uri": REDIRECT, "response_type": "code", "scope": " ".join(SCOPES), "state": state,
              "code_challenge": challenge, "code_challenge_method": "S256", "access_type": "offline", "prompt": "consent"}
-    subprocess.run(["open", f"{AUTH}?{urllib.parse.urlencode(query)}"], check=True)
+    system.open_page(f"{AUTH}?{urllib.parse.urlencode(query)}")
 
 
 def finish_login(params):
