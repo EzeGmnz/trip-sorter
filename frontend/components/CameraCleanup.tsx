@@ -100,6 +100,11 @@ export function CameraCleanup({ trip, space, looks, reload }: { trip: Trip; spac
               )}
             </div>
           )}
+          {space.card_hidden.length > 0 && (
+            <p role="status">
+              Deleting was interrupted, so {space.card_hidden.join(", ")} may still be on the card with a hidden name. Connect the card and check it again, then {space.card_hidden.length === 1 ? "it gets its name" : "they get their names"} back.
+            </p>
+          )}
           {!space.locked && space.leftovers > 0 && (
             <p>
               An earlier version of the app deleted {count(space.leftovers, "RAW")} from the card without {space.leftovers === 1 ? "its JPEG or sidecar" : "their JPEGs or sidecars"}. The check looks for {space.leftovers === 1 ? "it" : "them"} too.

@@ -53,12 +53,18 @@ test.describe("by touch", () => {
     await expectCard(page, 1);
   });
 
-  test("a flick is enough", async ({ page, mac }) => {
+  test("a flick is enough, also when the phone is busy and gets to it late", async ({ page, mac }) => {
     const touch = await touches(page);
     const [x, y] = await middle(page);
-    await touch("touchStart", [[x, y]]);
-    for (const dy of [-20, -40, -60]) await touch("touchMove", [[x, y + dy]]);
-    await touch("touchEnd", []);
+    // Made 10 ms apart, and each only arrives after more than the time a flick is measured over.
+    const began = Date.now();
+    await touch("touchStart", [[x, y]], began);
+    for (const n of [1, 2, 3]) {
+      await page.waitForTimeout(120);
+      await touch("touchMove", [[x, y - 20 * n]], began + 10 * n);
+    }
+    await page.waitForTimeout(120);
+    await touch("touchEnd", [], began + 40);
     await expectCard(page, 2);
     await expect.poll(() => mac.vote(1)).toBe("share");
     expect(await page.evaluate(() => window.scrollY)).toBe(0);

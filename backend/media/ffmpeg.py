@@ -94,12 +94,14 @@ class Video:
         scale = min(1, most / max(self.size)) if most else 1
         return [max(2, round(n * scale / 2) * 2) for n in self.size]
 
-    def shown(self, size, temp, pixels, look=None, crop=None, hdr=False):
+    def shown(self, size, temp, pixels, look=None, crop=None, hdr=False, inside=None, around=None):
         """A chain of filters that turns, shrinks and gives normal colors to each frame, or as they're stored in 16 bits. A look goes on in the same step.
 
-        `crop` is a part of the picture as it's shown, and with `hdr` its colors stay as they are.
+        `crop` is a part of the picture as it's shown, and with `hdr` its colors stay as they are. `inside` is where that goes in a larger frame, as
+        [left, top, width, height], with the color `around` it.
         """
-        keep, graph = hdr, Graph()
+        keep, graph, whole = hdr, Graph(), size
+        size = inside[2:] if inside else size
         steps = [graph.add_buffer(template=self.stream)]
         # FFmpeg counts turns the other way around.
         steps += [graph.add("transpose", how) for how in {90: ["cclock"], 270: ["clock"], 180: ["clock", "clock"]}.get(self.turn, [])]
@@ -125,7 +127,13 @@ class Video:
         if look or (hdr and pixels != "gbrp16le") or (pixels.startswith("yuv420p") and not keep):
             steps.append(graph.add("setparams", "color_primaries=bt709:color_trc=bt709") if hdr or look else graph.add("null"))
             steps.append(graph.add("scale", "out_color_matrix=bt709:out_range=" + ("full" if pixels == "rgb24" else "limited")))
-        steps += [graph.add("format", pixels), graph.add("buffersink")]
+        steps.append(graph.add("format", pixels))
+        if inside:
+            rgb = [int(around[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            if keep:
+                rgb = color.as_hdr(rgb, self.primaries if self.primaries in color.PRIMARIES else 9, self.transfer)
+            steps.append(graph.add("pad", f"{whole[0]}:{whole[1]}:{inside[0]}:{inside[1]}:0x" + "".join(f"{round(255 * min(1, float(v))):02x}" for v in rgb)))
+        steps.append(graph.add("buffersink"))
         for a, b in zip(steps, steps[1:]):
             a.link_to(b)
         graph.configure()
@@ -350,7 +358,7 @@ def share(path, out, job):
     lead = 1024 / RATE
     with tempfile.TemporaryDirectory() as temp, av.open(str(out), "w", format="mov", options={"movflags": "+faststart+negative_cts_offsets", "use_editlist": "0"}) as made:
         picture = encoder(made, job, v.transfer)
-        graph = v.shown(job["size"], temp, "yuv420p10le" if job["deep"] or job["hdr"] else "yuv420p", look, job["crop"], job["hdr"])
+        graph = v.shown(job["size"], temp, "yuv420p10le" if job["deep"] or job["hdr"] else "yuv420p", look, job["crop"], job["hdr"], job["inside"], job["around"])
         voice = sound = None
         if track:
             voice = made.add_stream("aac", rate=RATE)

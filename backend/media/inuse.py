@@ -34,6 +34,10 @@ class InUse:
         found = {t for t in self.others(path, media).values() if t != trip.id}
         return " and ".join(Trip.objects.filter(id__in=found).order_by("id").values_list("name", flat=True)) if found else ""
 
+    def who(self, path, trip, media=None):
+        """Who else uses this file, in words, or an empty string. Another photo of this trip counts as much as another trip."""
+        return self.elsewhere(path, trip, media) or ("Another photo in this trip" if self.others(path, media) else "")
+
     def claimed(self, path):
         """Whether the name belongs to a photo, even if there's nothing there now."""
         return bool(self.names.get(same(path))) or same(path) in self.moving

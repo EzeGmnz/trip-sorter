@@ -7,10 +7,11 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 3. Choose between similar shots.
 4. If you like, give the copies a look from a `.cube` file, such as one for DaVinci Resolve. It's under **Look** in the trip.
 5. If you like, search in the grid for people, places, days or what photos show, like "tiles", and put what you find together. It gets an album of its own.
-6. Finish to create `Album`, and `Share` with `Feed`, `Reels` and `Stories` in the sizes Instagram takes.
-7. Upload the album to Google Photos, then free up the camera.
-8. Archive the album and the originals on an external drive, and check them there whenever you like.
-9. To free up the Mac, move what's on the drive to the Trash. You can still look through the trip, and bring the photos back later.
+6. See what you share as Instagram will show it, in Stories and feed. Move a photo or video in its frame, put several photos in one story or post, and change the order.
+7. Finish to create `Album`, and `Share` with `Feed`, `Reels` and `Stories`, as you saw them and in the sizes Instagram takes.
+8. Upload the album to Google Photos, then free up the camera.
+9. Archive the album and the originals on an external drive, and check them there whenever you like.
+10. To free up the Mac, move what's on the drive to the Trash. You can still look through the trip, and bring the photos back later.
 
 A trip with places can also become a **Journey**: a map that moves from place to place with the photos of each, as one page that opens without the app and as a
 video. It says where you were, so you choose which places and photos go in it and how exact they are.

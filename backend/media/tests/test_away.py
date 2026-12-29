@@ -10,7 +10,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import archive, away, choices, drives, files, finish, google, importer, looks, space, stop, system
+from media import analysis, archive, arrange, away, choices, drives, files, finish, google, importer, looks, space, stop, system
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Archived, Away, Job, Media, Source, Trip, Vote
@@ -649,7 +649,7 @@ class LinkedTest(AwayCase):
             yield {"key": lines[1], "error": "It's locked"}
         with mock.patch("media.helper.stream", stuck):
             out = away.remove(self.trip, quiet, a, self.agreed(a, kept))
-        self.assertEqual((out["removed"], self.why(out, "L0.NEF"), self.there(), self.trip.away.count()), (0, "It's locked", before, 0))
+        self.assertEqual((out["removed"], self.why(out, "L0.NEF"), self.there(), self.trip.away.count()), (0, "L0.xmp: It's locked. All of it stays.", before, 0))
 
     def test_back_into_the_folder_of_the_owner(self):
         kept, = self.link("album")
@@ -698,6 +698,59 @@ class LinkedTest(AwayCase):
         self.assertEqual(self.there(), before)
 
 
+class ArrangedTest(AwayCase):
+    """Share, and everything else that looks at photos, while the originals are only on a drive."""
+
+    def gone(self):
+        a = self.archive()
+        self.assertEqual(self.remove(a)["problems"], [])
+        return a
+
+    def test_arranging_goes_on_and_finishing_waits(self):
+        a, trip = self.gone(), self.trip
+        m = trip.media.get(filename="DSC_0000.NEF")
+        self.assertEqual(m.state, Media.AWAY)
+        share, before = {n: b for n, b in self.here().items() if n.startswith("Share/")}, self.here()
+        self.assertTrue(share)
+        made = arrange.as_json(trip)
+        self.assertEqual(made["posts"], [[m.id]])
+        arrange.crop(trip, m.id, arrange.FEED, {"x": .3, "y": .4, "z": 2, "o": m.orientation})
+        self.assertTrue(arrange.changed(trip))
+        self.assertEqual((finish.for_instagram(trip)["photos"], finish.for_instagram(trip)["changed"]), (1, 1))
+        for run in (lambda: finish.finish(trip, quiet), lambda: finish.undo_last(trip)):
+            with self.assertRaisesRegex(UserError, "Connect it, then bring the photos back"):
+                run()
+            self.assertEqual(self.here(), before)
+        self.assertEqual(away.bring_back(trip, quiet, a)["problems"], [])
+        self.assertEqual(finish.finish(trip, quiet)["problems"], [])
+        now = self.here()
+        self.assertNotEqual({n: now.get(n) for n in share if "Feed" in n}, {n: b for n, b in share.items() if "Feed" in n})
+        self.assertFalse(arrange.changed(trip))
+
+    def test_every_page_still_opens(self):
+        self.gone()
+        m = self.trip.media.get(filename="DSC_0000.NEF")
+        for page in ("", "/media", "/instagram", "/share", "/space", "/parts", "/collections", "/search", "/journey", "/archive"):
+            with self.subTest(page=page):
+                self.assertEqual(self.client.get(f"/api/trips/{self.trip.id}{page}").status_code, 200)
+
+    def test_a_video(self):
+        """What wasn't made or looked up yet can't be, and nothing tries to open a file that isn't there."""
+        self.gone()
+        m = self.trip.media.get(filename="DSC_0000.NEF")
+        Media.objects.filter(id=m.id).update(kind=Media.VIDEO, facts=None, log=None)
+        m.refresh_from_db()
+        with mock.patch("media.video.about", side_effect=AssertionError), mock.patch("media.video.share", side_effect=AssertionError), mock.patch("media.formats.video_look", side_effect=AssertionError):
+            self.assertIsNone(finish.hdr_view(m))
+            self.assertEqual((looks.log_of(m), finish.for_instagram(self.trip)["clips"]), ("", []))
+            with self.assertRaisesRegex(UserError, "only on Old photos"):
+                finish.facts_of(m)
+            # One that was made before still shows.
+            out = analysis.folder(m.id) / "hdr.mov"
+            out.write_bytes(b"made before")
+            self.assertEqual(finish.hdr_view(m), out)
+
+
 class LastMomentTest(AwayCase):
     """What the owner said yes to is exact, also when files change right while they move."""
 
@@ -724,7 +777,7 @@ class LastMomentTest(AwayCase):
                 out = away.remove(self.trip, quiet, a, yes)
                 self.assertEqual((out["removed"], path.read_bytes(), (self.root / "aside").read_bytes()), (0, theirs, was))
                 self.assertGreater(len(self.trashed), moves)
-                self.assertIn("Another file was in its place", self.why(out, m.filename))
+                self.assertIn("Another file had this name", self.why(out, m.filename))
                 self.assertEqual((self.trip.away.count(), list(self.bin.iterdir())), (0, []))
                 m.refresh_from_db()
                 self.assertEqual((m.state, all(Path(c).exists() for c in m.companions)), (Media.ACTIVE, True))
@@ -753,20 +806,26 @@ class LastMomentTest(AwayCase):
             yield {"key": str(path), "error": "It broke"}
         with mock.patch("media.helper.stream", failing):
             out = away.remove(self.trip, quiet, a, yes)
-        self.assertIn("next to it as DSC_0001-2.NEF", self.why(out, m.filename))
-        self.assertEqual((path.read_bytes(), self.raw("DSC_0001-2.NEF").read_bytes(), list(self.bin.iterdir())), (b"newer", was, []))
+        self.assertIn("DSC_0001.NEF is in the Trash. Put it back from there.", self.why(out, m.filename))
+        self.assertEqual((path.read_bytes(), [p.read_bytes() for p in self.bin.iterdir()], self.trip.away.count()), (b"newer", [was], 0))
 
-    def test_stops_when_the_trash_cannot_be_read(self):
-        a = self.archive()
-        _, keys = self.check(a)
+    def test_the_helper_knows_exactly_which_file_is_meant(self):
+        m = self.link("album")[0]
+        a, asked = self.archive(), []
+        yes = self.agreed(a, m)
 
-        def hidden(command, *args, lines=()):
-            for out in self.trash(command, lines=lines):
-                yield {**out, "to": ""}
-        with mock.patch("media.helper.stream", hidden), self.assertRaisesRegex(UserError, "put it back from there"):
-            away.remove(self.trip, quiet, a, keys)
-        # Only one was tried.
-        self.assertEqual(len(self.trashed), 1)
+        def helper(command, looks, lines=()):
+            asked.append((json.loads(looks), {p: [(st := os.lstat(p)).st_ino, st.st_size, st.st_mtime_ns] for p in lines}))
+            # Like the real one, when another file had the name: it's back already.
+            yield {"key": lines[0], "error": "Another file had this name by then, so it was put back"}
+            yield from self.trash(command, looks, lines=lines[1:])
+        before = self.there()
+        with mock.patch("media.helper.stream", helper):
+            out = away.remove(self.trip, quiet, a, yes)
+        self.assertEqual(len(asked[0][0]), 3)
+        self.assertEqual(*asked[0])
+        self.assertEqual((out["removed"], self.there(), self.trip.away.count(), list(self.bin.iterdir())), (0, before, 0, []))
+        self.assertIn("so it was put back. All of it stays.", self.why(out, m.filename))
 
     def test_a_yes_never_covers_what_came_later(self):
         m = self.link("album")[0]

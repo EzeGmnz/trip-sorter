@@ -11,7 +11,7 @@ test("finishing shows the plan, the result, and can be undone", async ({ page, m
   await expect(page.getByRole("heading", { name: "The trip is finished" })).toBeVisible();
   await expect(page.getByText("2 items in Album, 1 to share, 1 reject moved.")).toBeVisible();
   await expect(page.getByText("/Trips/Test trip")).toBeVisible();
-  await expect(page.getByText("1 photo may have the subject cut off")).toBeVisible();
+  await expect(page.getByText("1 item may have a face cut off")).toBeVisible();
   await expect(page.getByText("1 item was already in Google Photos")).toBeVisible();
 
   await page.getByRole("button", { name: "Finish again" }).click();
@@ -36,7 +36,7 @@ test("rejects go to the Trash only after confirming the count and size", async (
   await page.getByRole("button", { name: "Move rejects to Trash" }).click();
   await dialog.getByRole("button", { name: "Move to Trash" }).click();
   await expect(page.getByText("Moved 2 items to the Trash.")).toBeVisible();
-  expect(mac.sent("trips/1/trash")).toEqual([{ confirm: true }]);
+  expect(mac.sent("trips/1/trash")).toEqual([{ confirm: true, count: 2 }]);
 });
 
 test("the camera stays locked until the album is confirmed", async ({ page, mac }) => {
@@ -299,10 +299,13 @@ test("rejected originals are listed on their own and only go after a yes of thei
   mac.trip.finished = true;
   mac.space.linked_rejects = {
     places: [
-      { folder: "/Users/sam/Pictures/Lisbon", synced: "", ids: [4, 5], size: 5e7 },
-      { folder: "/Users/sam/Dropbox/Lisbon", synced: "Dropbox", ids: [6], size: 2e7 },
+      { folder: "/Users/sam/Pictures/Lisbon", synced: "", files: 4, size: 5e7 },
+      { folder: "/Users/sam/Dropbox/Lisbon", synced: "Dropbox", files: 1, size: 2e7 },
     ],
     stay: [{ why: "isn't on this Mac's own disk", count: 2 }],
+    count: 3,
+    size: 7e7,
+    token: "seen",
   };
   await page.goto("/trips/1/finish");
   await expect(page.getByText("3 rejects are originals, not copies.")).toBeVisible();
@@ -314,10 +317,10 @@ test("rejected originals are listed on their own and only go after a yes of thei
   await expect(dialog.getByText("This folder is in Dropbox, so it goes from there and your other devices too.")).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(mac.sent("trips/1/trash")).toEqual([]);
-  // One that's rejected while the question is open isn't part of the answer.
+  // What changes while the question is open isn't part of the answer.
   await page.getByRole("button", { name: "Move originals to Trash" }).click();
-  mac.space.linked_rejects.places[0].ids.push(7);
+  mac.space.linked_rejects = { ...mac.space.linked_rejects, token: "newer" };
   await dialog.getByRole("button", { name: "Move originals to Trash" }).click();
   await expect(page.getByText("Moved 3 items to the Trash.")).toBeVisible();
-  expect(mac.sent("trips/1/trash")).toEqual([{ confirm: true, linked: [4, 5, 6] }]);
+  expect(mac.sent("trips/1/trash")).toEqual([{ confirm: true, linked: "seen" }]);
 });

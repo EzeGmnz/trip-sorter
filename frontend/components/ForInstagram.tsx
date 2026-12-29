@@ -1,7 +1,7 @@
 "use client";
 
 import { api, type InstagramPlan } from "@/lib/api";
-import { count, duration } from "@/lib/format";
+import { duration } from "@/lib/format";
 import { useAction } from "@/lib/hooks";
 import { Store } from "@/lib/store";
 import { Segmented } from "./ui";
@@ -66,7 +66,6 @@ export function ForInstagram({ trip, plan, hdr, onHdr }: { trip: number; plan: I
             ))}
         </ul>
       )}
-      {plan.changed > 0 && <p role="status">Finish again to make {count(plan.changed, "item")} in Share anew. Files you edited there stay.</p>}
     </section>
   );
 }

@@ -1,0 +1,284 @@
+import type { Page } from "@playwright/test";
+import { expect, test, touches } from "./mac";
+
+const PAGE = "/trips/1/share";
+const tile = (page: Page, n: number) => page.getByTestId("tile").nth(n);
+const labels = (page: Page) => page.getByTestId("tile").evaluateAll((all) => all.map((t) => Number(/P(\d)/.exec(t.getAttribute("aria-label")!)?.[1] ?? 0)));
+const dialog = (page: Page) => page.getByRole("dialog");
+const bodies = (mac: { sent: (path: string) => Record<string, unknown>[] }) => mac.sent("trips/1/share");
+const near = (a: number, b: number, by = 1.5) => expect(Math.abs(a - b)).toBeLessThan(by);
+
+test.beforeEach(({ mac }) => {
+  mac.items.forEach((m) => mac.change(m.id, { votes: { 1: "share" }, face: null, taken: `2026-05-01T${10 + m.id}:00:00` }));
+});
+
+test("stories play by themselves, stop while held, and go on by tap and key", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Play the stories" }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Story 1 of 6");
+  await expect(page.getByTestId("covered")).toBeVisible();
+  await page.getByRole("button", { name: "Hide covered parts" }).click();
+  await expect(page.getByTestId("covered")).toHaveCount(0);
+  await expect(dialog(page)).toHaveAccessibleName("Story 2 of 6");
+  const tap = page.getByRole("button", { name: "Next story" });
+  const box = (await tap.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(1700);
+  const held = await dialog(page).getAttribute("aria-labelledby").then((id) => page.locator(`[id="${id}"]`).textContent());
+  await page.waitForTimeout(1300);
+  await expect(dialog(page)).toHaveAccessibleName(held!);
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Pause" }).click();
+  const now = Number(/\d/.exec(held!)![0]);
+  await page.keyboard.press("ArrowLeft");
+  await expect(dialog(page)).toHaveAccessibleName(`Story ${now - 1} of 6`);
+  await tap.click({ position: { x: box.width * 0.8, y: box.height / 2 } });
+  await expect(dialog(page)).toHaveAccessibleName(`Story ${now} of 6`);
+  await tap.click({ position: { x: box.width * 0.1, y: box.height / 2 } });
+  await expect(dialog(page)).toHaveAccessibleName(`Story ${now - 1} of 6`);
+  // Stopped, so it stays.
+  await page.waitForTimeout(1500);
+  await expect(dialog(page)).toHaveAccessibleName(`Story ${now - 1} of 6`);
+});
+
+test("someone who wants less movement starts the stories themselves", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Play the stories" }).click();
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(dialog(page)).toHaveAccessibleName("Story 1 of 6");
+});
+
+test("a photo moves with the pointer, stays where it's left, and goes back to automatic", async ({ page, mac }) => {
+  await page.goto(PAGE);
+  await tile(page, 1).click();
+  const frame = page.getByTestId("cropper");
+  const picture = frame.locator("img").first();
+  const box = (await frame.boundingBox())!;
+  const before = (await picture.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y, { steps: 4 });
+  // Nothing is asked while it moves.
+  expect(bodies(mac)).toEqual([]);
+  // The first few pixels only decide that it's a drag.
+  const during = (await picture.boundingBox())!;
+  expect(during.x - before.x).toBeGreaterThan(20);
+  await page.mouse.up();
+  await expect.poll(() => bodies(mac).length).toBe(1);
+  expect(bodies(mac)[0]).toMatchObject({ action: "crop", id: 2, where: "story", crop: { y: 0.5, z: 1, o: 1 } });
+  near((await picture.boundingBox())!.x, during.x);
+  await page.getByRole("button", { name: "Larger" }).click();
+  await expect.poll(() => mac.crops.story[2]).toMatchObject({ z: 1.25 });
+  // The keys do the same.
+  await frame.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("+");
+  await expect.poll(() => mac.crops.story[2]).toMatchObject({ z: 1.5625 });
+  await page.getByRole("button", { name: "All of it" }).click();
+  await expect.poll(() => mac.crops.story[2]).toEqual({ whole: true });
+  const whole = (await picture.boundingBox())!;
+  near(whole.width, box.width);
+  near(whole.y + whole.height / 2, y);
+  await page.getByRole("button", { name: "Automatic" }).click();
+  await expect.poll(() => mac.crops.story[2]).toBeUndefined();
+  near((await picture.boundingBox())!.x, before.x);
+  expect(mac.crops.feed).toEqual({});
+});
+
+test("two fingers zoom around what's between them", async ({ page, mac, browserName }) => {
+  test.skip(browserName !== "chromium", "Real touches only work in Chrome");
+  await page.goto(PAGE);
+  await tile(page, 0).click();
+  const box = (await page.getByTestId("cropper").boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const touch = await touches(page);
+  await touch("touchStart", [[x - 30, y]]);
+  await touch("touchMove", [[x - 30, y], [x + 30, y]]);
+  await touch("touchMove", [[x - 60, y], [x + 60, y]]);
+  await touch("touchEnd", []);
+  await expect.poll(() => mac.crops.story[1]).toMatchObject({ x: 0.5, y: 0.5, z: 2 });
+});
+
+test("several photos share a story, with layouts, lines and places to change", async ({ page, mac }) => {
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Put photos in one story" }).click();
+  const pick = (n: number) => dialog(page).getByRole("button", { name: `P${n}.jpg` });
+  await expect(dialog(page).getByText("Pick 2, 3, 4 or 6")).toBeVisible();
+  for (const n of [4, 2, 5, 1, 6]) await pick(n).click();
+  await expect(page.getByRole("button", { name: "5 don't fit in one story" })).toBeDisabled();
+  await pick(1).click();
+  await pick(6).click();
+  await page.getByRole("button", { name: "Put 3 in one story" }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Story 2 of 4");
+  // Wide photos, so they lose the least on top of each other.
+  await expect.poll(() => mac.stories?.map((s) => [s.photos, s.layout])).toEqual([[[1], ""], [[4, 2, 5], "rows-1-1-1"], [[3], ""], [[6], ""]]);
+  await page.getByRole("button", { name: "Rows of one, two" }).click();
+  await expect.poll(() => mac.stories![1].layout).toBe("rows-1-2");
+
+  const lines = page.getByRole("separator");
+  await expect(lines).toHaveCount(2);
+  const canvas = (await page.getByTestId("canvas").boundingBox())!;
+  const line = (await lines.first().boundingBox())!;
+  await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2 - canvas.height * 0.1, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => mac.stories![1].lines!.bands[0]).toBeCloseTo(0.5, 1);
+  await lines.nth(1).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => mac.stories![1].lines!.cells[1]).toEqual([0.52, 0.48]);
+
+  await page.getByRole("button", { name: "Space between" }).click();
+  await expect.poll(() => mac.stories![1].gap).toBe(false);
+  await page.getByRole("button", { name: "Swap", exact: true }).click();
+  await page.getByRole("button", { name: "Swap with P5.jpg" }).click();
+  await expect.poll(() => mac.stories![1].photos).toEqual([5, 2, 4]);
+  await page.getByRole("button", { name: "Take out" }).click();
+  await expect.poll(() => mac.stories!.map((s) => s.photos)).toEqual([[1], [5, 2], [4], [3], [6]]);
+  expect(mac.stories![1].gap).toBe(false);
+});
+
+test("the order changes by dragging and with buttons, and both views follow", async ({ page, mac }) => {
+  await page.goto(PAGE);
+  await expect(tile(page, 0)).toBeVisible();
+  const [from, to] = [(await tile(page, 3).boundingBox())!, (await tile(page, 0).boundingBox())!];
+  await page.mouse.move(from.x + 40, from.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 40, to.y + 60, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => mac.stories?.map((s) => s.photos[0])).toEqual([4, 1, 2, 3, 5, 6]);
+  expect(await labels(page)).toEqual([4, 1, 2, 3, 5, 6]);
+  // Letting go doesn't open it.
+  await expect(dialog(page)).toHaveCount(0);
+  await tile(page, 0).click();
+  await page.getByRole("button", { name: "Later", exact: true }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Story 2 of 6");
+  await expect.poll(() => mac.stories?.map((s) => s.photos[0])).toEqual([1, 4, 2, 3, 5, 6]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Put them back" }).click();
+  await expect.poll(() => mac.stories).toBeUndefined();
+  await expect.poll(() => labels(page)).toEqual([1, 2, 3, 4, 5, 6]);
+});
+
+test("holding a tile with a finger picks it up, and swiping over them scrolls", async ({ page, mac, browserName }) => {
+  test.skip(browserName !== "chromium", "Real touches only work in Chrome");
+  await page.goto(PAGE);
+  await expect(tile(page, 0)).toBeVisible();
+  const [a, b] = [(await tile(page, 0).boundingBox())!, (await tile(page, 2).boundingBox())!];
+  const touch = await touches(page);
+  await touch("touchStart", [[a.x + 40, a.y + 60]]);
+  await touch("touchMove", [[b.x + 40, b.y + 60]]);
+  await touch("touchEnd", []);
+  expect(mac.stories).toBeUndefined();
+  await touch("touchStart", [[a.x + 40, a.y + 60]]);
+  await page.waitForTimeout(400);
+  await touch("touchMove", [[a.x + 60, a.y + 60]]);
+  await touch("touchMove", [[b.x + 40, b.y + 60]]);
+  await touch("touchEnd", []);
+  await expect.poll(() => mac.stories?.map((s) => s.photos[0])).toEqual([2, 3, 1, 4, 5, 6]);
+});
+
+test("posts with several photos, the feed and the profile", async ({ page, mac }) => {
+  mac.change(6, { kind: "video", w: 1920, h: 1080, seconds: 8 });
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: /^Feed/ }).click();
+  await expect(tile(page, 5)).toHaveAccessibleName(/Reel/);
+  await page.getByRole("button", { name: "Put photos in one post" }).click();
+  await expect(dialog(page).getByRole("button", { name: "P6.jpg" })).toHaveCount(0);
+  for (const n of [3, 4, 1]) await dialog(page).getByRole("button", { name: `P${n}.jpg` }).click();
+  await page.getByRole("button", { name: "Put 3 in one post" }).click();
+  await expect.poll(() => mac.posts).toEqual([[3, 4, 1], [2], [5], [6]]);
+  await page.getByRole("button", { name: "Photo later" }).click();
+  await expect.poll(() => mac.posts![0]).toEqual([4, 3, 1]);
+  await page.getByRole("button", { name: "Close" }).click();
+
+  await page.getByRole("button", { name: "See the feed" }).click();
+  const post = page.getByRole("article", { name: "Post 1" });
+  await expect(post.getByText("1/3")).toBeVisible();
+  await post.getByRole("button", { name: "The next one" }).click();
+  await expect(post.getByText("2/3")).toBeVisible();
+  await page.getByRole("button", { name: "Profile", exact: true }).click();
+  const grid = dialog(page).getByRole("listitem");
+  await expect(grid).toHaveCount(4);
+  // The last post is the first one there, and it's cut at 3:4.
+  const cell = (await grid.first().boundingBox())!;
+  near(cell.width / cell.height, 0.75, 0.01);
+  await expect(grid.first().locator("img")).toHaveAttribute("src", /\/files\/6\//);
+});
+
+test("a video is a reel and a story, moved in each, and says how its copy is made", async ({ page, mac }) => {
+  mac.change(1, { kind: "video", w: 1920, h: 1080, seconds: 3 });
+  const clip = { id: 1, file: "P1.jpg", seconds: 90, size: [1080, 1920] as [number, number], hdr: true, can_hdr: true, fast: false, slow: false, stories: 2, says: ["becomes 2 stories, because one has 60 seconds at most"] };
+  mac.instagram.clips = [clip];
+  await page.goto(PAGE);
+  await expect(tile(page, 0)).toContainText("2 stories");
+  await expect(page.getByText("6 items in the feed and 7 stories.")).toBeVisible();
+  await tile(page, 0).click();
+  await expect(page.getByText("It becomes 2 stories, because one has 60 seconds at most.")).toBeVisible();
+  await page.getByRole("button", { name: "Larger" }).click();
+  await expect.poll(() => mac.crops.story[1]).toMatchObject({ z: 1.25 });
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Play the stories" }).click();
+  await expect(page.getByText(/copy (stays that way|is HDR)/)).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: /^Feed/ }).click();
+  await expect(tile(page, 0)).toHaveAccessibleName(/Reel/);
+  await tile(page, 0).click();
+  await page.getByRole("button", { name: "All of it" }).click();
+  await expect.poll(() => mac.crops.feed[1]).toEqual({ whole: true });
+
+  // Normal colors and slow motion are chosen in Finish.
+  mac.instagram.clips = [{ ...clip, hdr: false, slow: true, fast: true, stories: 1, says: [] }];
+  await page.reload();
+  await tile(page, 0).click();
+  await expect(page.getByText("It's in slow motion, without sound. Its copy gets normal colors, as chosen in Finish.")).toBeVisible();
+});
+
+test("photos that belong together are only suggested", async ({ page, mac }) => {
+  mac.change(2, { taken: "2026-05-01T12:00:00" });
+  mac.change(3, { taken: "2026-05-01T12:04:00" });
+  await page.goto(PAGE);
+  const idea = page.getByRole("region", { name: "Suggestion" });
+  await expect(idea).toContainText("These 2 belong together");
+  expect(bodies(mac)).toEqual([]);
+  await idea.getByRole("button", { name: "Put together" }).click();
+  await expect.poll(() => mac.stories?.map((s) => s.photos)).toEqual([[1], [2, 3], [4], [5], [6]]);
+});
+
+test("a change that can't be saved is taken back", async ({ page, mac }) => {
+  await page.goto(PAGE);
+  await tile(page, 0).click();
+  mac.shareRevision = 7;
+  await page.getByRole("button", { name: "Later", exact: true }).click();
+  await expect(page.getByText("The order was just changed on another device.")).toBeVisible();
+  await expect(dialog(page)).toHaveAccessibleName("Story 1 of 6");
+});
+
+test("finishing again is offered when only the arrangement changed", async ({ page, mac }) => {
+  mac.trip.finished = true;
+  await page.goto(PAGE);
+  await tile(page, 0).click();
+  await page.getByRole("button", { name: "All of it" }).click();
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("link", { name: "Go to Finish" }).click();
+  await expect(page.getByText("Share is out of date.")).toBeVisible();
+  await page.getByRole("button", { name: "Finish again" }).click();
+  await expect(page.getByText("Share is out of date.")).toHaveCount(0);
+});
+
+test("others only look, and not before they've chosen themselves", async ({ page, mac }) => {
+  mac.me = { id: 2, name: "Alex", role: "voter" };
+  await page.goto(PAGE);
+  await expect(page.getByText("once you've chosen for every photo")).toBeVisible();
+  await expect(page.getByTestId("tile")).toHaveCount(0);
+  mac.items.forEach((m) => mac.change(m.id, { votes: { ...m.votes, 2: "album" } }));
+  await page.reload();
+  await tile(page, 1).click();
+  await expect(dialog(page)).toHaveAccessibleName("Story 2 of 6");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Put photos in one story" })).toHaveCount(0);
+});

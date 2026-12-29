@@ -161,7 +161,7 @@ def open_look(lut, strength=100):
 
 def log_of(m):
     """The kind of log a video is in. Ones from before this was kept are looked at once."""
-    if m.log is None and m.kind == Media.VIDEO:
+    if m.log is None and m.kind == Media.VIDEO and m.state != Media.AWAY:
         try:
             m.log = formats.video_look(m.path).log
         except OSError:

@@ -201,6 +201,7 @@ export type Trip = {
   /** What the owner put together under a name, like "Portugal tiles". */ collections: Named[];
   /** The parts changed since their albums were last uploaded. */ parts_changed: boolean;
   /** Only the owner knows. */ look: PickedLook | null;
+  /** What's in Share was arranged another way since the folders were made. Only the owner knows. */ share_changed?: boolean;
   sources: Source[];
 };
 export type Named = { id: number; name: string };
@@ -255,6 +256,8 @@ export type Space = {
   removable: number;
   /** RAWs that an earlier version deleted from the card without the JPEG or sidecar next to them. Those may still be there. */
   leftovers: number;
+  /** Files that may still have a hidden name on the card, because deleting them was interrupted. */
+  card_hidden: string[];
   /** Why nothing on the camera can be freed although the album is confirmed, or nothing. */
   locked: string;
   /** Files on the camera that were added after the trip was finished, so they wait for the next upload. */
@@ -264,7 +267,7 @@ export type Space = {
   /** Rejects that would stay on the camera if they went to the Trash now. */
   rejects_there: number;
   /** Rejected photos that are read where they are. `places` are folders on this Mac whose rejects may go to the Trash, with the service that syncs one, if any. */
-  linked_rejects: { places: { folder: string; synced: string; ids: number[]; size: number }[]; /** Those that can't, by why. */ stay: { why: string; count: number }[] };
+  linked_rejects: { places: { folder: string; synced: string; files: number; size: number }[]; /** Photos, and the size of all their files. */ count: number; size: number; /** Stands for exactly these files. */ token: string; /** Those that can't, by why. */ stay: { why: string; count: number }[] };
   album_verified: boolean;
 };
 
@@ -274,7 +277,7 @@ export type InstagramPlan = {
   photos: number;
   feed: [number, number];
   story: [number, number];
-  clips: { id: number; file: string; /** As it plays. */ seconds: number; size: [number, number]; hdr: boolean; can_hdr: boolean; /** Recorded fast enough for slow motion. */ fast: boolean; slow: boolean; says: string[] }[];
+  clips: { id: number; file: string; /** As it plays. */ seconds: number; size: [number, number]; hdr: boolean; can_hdr: boolean; /** Recorded fast enough for slow motion. */ fast: boolean; slow: boolean; /** How many files it is in Stories. */ stories: number; says: string[] }[];
   changed: number;
 };
 
@@ -335,5 +338,5 @@ export async function api<T>(path: string, body?: object, options: { method?: st
   throw new ApiError(response.status, data?.error ?? NOT_RUNNING);
 }
 
-type FileName = "thumb" | "view" | "phone" | "full" | "still" | "play" | "download" | `moment-${number}` | `spot-${number}-${number}` | `frame${0 | 1 | 2 | 3 | 4 | 5}`;
+type FileName = "thumb" | "view" | "phone" | "full" | "still" | "play" | "hdr" | "download" | `moment-${number}` | `spot-${number}-${number}` | `frame${0 | 1 | 2 | 3 | 4 | 5}`;
 export const fileUrl = (item: { id: number; v: number }, name: FileName) => `/files/${item.id}/${name}?v=${item.v}`;

@@ -238,9 +238,14 @@ export default function TripPage() {
                   {lookInWords(looks, trip.look) || "Colors for the copies, from a .cube file"}
                 </Row>
               )}
+              {counts.share > 0 && (
+                <Row href={`${base}/share`} name="Stories and feed">
+                  {owner ? "See and arrange what you share" : "See what's shared"}
+                </Row>
+              )}
               {owner && (
                 <Row href={`${base}/finish`} name="Finish">
-                  {!trip.finished ? "Make the folders" : changed ? `${count(changed, "change")} not in the folders` : "Finished"}
+                  {!trip.finished ? "Make the folders" : trip.share_changed && !changed ? "Share was arranged again" : changed ? `${count(changed, "change")} not in the folders` : "Finished"}
                 </Row>
               )}
             </nav>

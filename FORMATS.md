@@ -116,7 +116,7 @@ isn't opened: the largest from phones have 200. FFmpeg runs as a program of its 
 
 - **Photos:** `Share/Feed` is up to 1440 x 1800 and `Share/Stories` up to 1440 x 2560, never enlarged, as the best JPEG under 8 MB. Shown at 1440 across after another save,
   they keep more than the old 1080 files (SSIM .91 to .96 instead of .82 to .94 for the feed, five pictures). Shown at 1080, the two are about the same.
-- **Videos:** `Share/Reels` and `Share/Stories`, 1080 x 1920 HEVC in a MOV at up to 25 Mbps, cropped to 9:16 around the subject. A clip over a minute becomes several stories.
+- **Videos:** `Share/Reels` and `Share/Stories`, 1080 x 1920 HEVC in a MOV at up to 25 Mbps, cropped to 9:16 around the subject or as the owner put it. A clip over a minute becomes several stories.
 - **Speed:** as shot, but steady. 120 and 240 a second become 60, or 30 in slow motion if the phone meant that or the owner says so. Slow motion has no sound.
 - **Sound:** AAC stereo at -14 LUFS, the whole clip changed by the same amount, with peaks at -1 dB or lower and never more than 12 dB louder.
 

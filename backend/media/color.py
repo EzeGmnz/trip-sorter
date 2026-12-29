@@ -59,6 +59,18 @@ def light(rgb, primaries, transfer):
     return np.clip(rgb, 0, 1)
 
 
+def as_hdr(rgb, primaries, transfer):
+    """The stored values, from 0 to 1, that show as this dark sRGB color in an HDR picture. It undoes `light`, for colors that aren't squeezed there."""
+    v = np.linalg.inv(matrix(primaries)) @ decode(np.asarray(rgb, float), None)
+    v = np.maximum(v, 0)
+    if transfer == PQ:
+        p = (v * WHITE / 10000) ** (2610 / 16384)
+        return ((3424 / 4096 + 2413 / 128 * p) / (1 + 2392 / 128 * p)) ** (2523 / 32)
+    power = 1.2 * 1.111 ** np.log2(.1) - 1
+    v = v / max(to_xyz(primaries if primaries in PRIMARIES else 9)[1] @ v, 1e-6) ** (power / (1 + power))
+    return np.where(v <= 1 / 12, np.sqrt(3 * v), .17883277 * np.log(np.maximum(12 * v - .28466892, 1e-6)) + .55991073)
+
+
 def to_normal(pixels, primaries, transfer):
     """An array of 8 or 16 bit RGB as 8 bit sRGB."""
     most = np.iinfo(pixels.dtype).max

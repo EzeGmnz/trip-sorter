@@ -20,7 +20,7 @@ from .models import Job, Media, Source
 
 # Linked files are only read. Reading several at once takes under half the time.
 READERS = 4
-OURS = {"Rejects", "Album", "Share", "Review", "My Picks"}
+OURS = {"Journey", "Rejects", "Album", "Share", "Review", "My Picks"}
 # Google's notes about a photo are about 1 KB each. A huge one is something else, or a trap.
 DETAILS = 1 << 20
 SKIP_DIRS = OURS | {"@eaDir", "THMBNL"}
@@ -48,6 +48,15 @@ def still(path, size, mtime):
     except OSError:
         return False
     return (st.st_size, st.st_mtime) == (size, mtime)
+
+
+def made_here(folder):
+    """Whether it's in a folder that finishing a trip fills and empties, also through a link. Originals are fine: nothing that's used is ever moved out of those."""
+    p = Path(folder).resolve()
+    for top in (settings.PHOTO_TRIPS.resolve(), settings.VIDEO_TRIPS.resolve()):
+        if p.is_relative_to(top) and {files.same(part) for part in p.relative_to(top).parts[1:2]} & {files.same(name) for name in OURS}:
+            return True
+    return False
 
 
 class Item:

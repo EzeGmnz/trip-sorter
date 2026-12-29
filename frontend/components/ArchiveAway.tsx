@@ -5,12 +5,13 @@ import { api, messageOf, type Archive, type JobResult, type Trip } from "@/lib/a
 import { count, formatSize } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
 import { Dialog } from "./Dialog";
+import { Places } from "./LinkedRejects";
 import { howMany, Problems } from "./Problems";
 import { Button } from "./ui";
 import styles from "./ArchiveDrive.module.css";
 
 type Step = { step: 1 | 2 | 3; token: string };
-type Places = NonNullable<JobResult["places"]>;
+type Folders = NonNullable<JobResult["places"]>;
 
 /** Long enough that a double click on one step can't also press the next. */
 const PAUSE = 900;
@@ -130,25 +131,14 @@ export function FreeMac({ trip, archive: a, onCamera, reload }: { trip: Trip; ar
 }
 
 /** Originals in the owner's own folders, by folder, because they may not expect those to go. */
-const Originals = ({ places }: { places: Places }) => (
+const Originals = ({ places }: { places: Folders }) => (
   <>
     <p>That includes originals in folders this trip is linked to, not only copies:</p>
-    <ul className="stack small">
-      {places.map((p) => (
-        <li key={p.folder}>
-          {count(p.files, "file")} ({formatSize(p.size)}) in <span style={{ overflowWrap: "anywhere" }}>{p.folder}</span>
-          {p.synced && (
-            <>
-              . <strong>This folder is in {p.synced}, so {p.files === 1 ? "it goes" : "they go"} from there and your other devices too.</strong>
-            </>
-          )}
-        </li>
-      ))}
-    </ul>
+    <Places places={places} />
   </>
 );
 
-type StepProps = { step: 1 | 2 | 3; trip: string; drive: string; files: string; size: string; places: Places; onAnswer: (text: string) => Promise<void>; onClose: () => void };
+type StepProps = { step: 1 | 2 | 3; trip: string; drive: string; files: string; size: string; places: Folders; onAnswer: (text: string) => Promise<void>; onClose: () => void };
 
 function TrashStep({ step, trip, drive, files, size, places, onAnswer, onClose }: StepProps) {
   const [ready, setReady] = useState(false);

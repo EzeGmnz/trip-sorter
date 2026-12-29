@@ -1,6 +1,8 @@
 """Space used, and the only code that removes files. Each removal needs its own confirmations."""
+import hashlib
 import json
 import os
+import secrets
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -61,7 +63,7 @@ def linked_files(all_of_it):
 
 def linked_places(trip):
     """Rejected originals that could go to the Trash from where they are, by folder, for the owner to read. And how many have to stay, by why."""
-    users, others, places, stay = InUse(), linked.folders_of_others(trip), {}, {}
+    users, others, places, stay, seen, size = InUse(), linked.folders_of_others(trip), {}, {}, {}, 0
     for m, all_of_it in units(linked_rejects(trip)):
         known = linked_files(all_of_it)
         why = next((w for p in known if (w := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others))), "")
@@ -71,11 +73,24 @@ def linked_places(trip):
         if why:
             stay[why] = stay.get(why, 0) + 1
             continue
-        folder = str(Path(m.path).parent)
-        at = places.setdefault(folder, {"folder": folder, "synced": linked.synced(folder), "ids": [], "size": 0})
-        at["ids"].append(m.id)
-        at["size"] += sum(map(os.path.getsize, known))
-    return {"places": list(places.values()), "stay": [{"why": w, "count": n} for w, n in stay.items()]}
+        seen[m.id] = snapshot(all_of_it)
+        # A JPEG that came later can be in another folder than its RAW, so each folder that loses something is there.
+        for p in known:
+            folder = str(Path(p).parent)
+            at = places.setdefault(folder, {"folder": folder, "synced": linked.synced(folder), "files": 0, "size": 0})
+            at["files"] += 1
+            at["size"] += os.path.getsize(p)
+            size += os.path.getsize(p)
+    return {"places": list(places.values()), "stay": [{"why": w, "count": n} for w, n in stay.items()], "count": len(seen), "size": size, "token": sign_linked(trip, seen)}
+
+
+def snapshot(all_of_it):
+    """Stands for exactly these files with these contents, so what the owner says yes to is what goes."""
+    return hashlib.sha256(json.dumps(sorted(linked_files(all_of_it).items())).encode()).hexdigest()[:32]
+
+
+def sign_linked(trip, seen):
+    return signing.dumps({"trip": trip.id, "seen": {str(i): s for i, s in seen.items()}}, salt="linked", compress=True)
 
 
 def unconfirmed(trip):
@@ -96,7 +111,7 @@ def usage(trip):
         "album": folder_size(photo / "Album")[0], "album_files": len(photos), "titles": len(title_pictures), "share": folder_size(photo / "Share")[0],
         "previews": sum(folder_size(settings.CACHE_DIR / str(i))[0] for i in trip.media.values_list("id", flat=True)),
         "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0, "rejected_unconfirmed": unconfirmed(trip).count(),
-        "removable": removable(trip).exclude(state=Media.TRASHED).filter(source_deleted_at=None).count(), "leftovers": leftovers(trip).count(), "locked": lock(trip) if trip.finished_at else "", "later": removable(trip).filter(source_deleted_at=None).exclude(state=Media.TRASHED).exclude(id__in=freeable(trip).values("id")).count(),
+        "removable": removable(trip).exclude(state=Media.TRASHED).filter(source_deleted_at=None).count(), "leftovers": leftovers(trip).count(), "card_hidden": on_card_hidden(trip), "locked": lock(trip) if trip.finished_at else "", "later": removable(trip).filter(source_deleted_at=None).exclude(state=Media.TRASHED).exclude(id__in=freeable(trip).values("id")).count(),
         "only_there": only_there(trip).count(), "rejects_there": rejects(trip).filter(id__in=removable(trip).values("id"), still=None).count(), "album_verified": bool(trip.album_verified_at),
         "linked_rejects": linked_places(trip),
     }
@@ -127,15 +142,26 @@ def trash_rejects(trip):
     return {"trashed": gone, "problems": problems}
 
 
-def trash_linked(trip, ids):
-    """Move rejected originals to the Trash from where they are: those the owner was shown and said yes to, if everything about them still holds."""
+def trash_linked(trip, token):
+    """Move rejected originals to the Trash from where they are: exactly those files the owner was shown and said yes to, if everything about them still holds."""
+    try:
+        said = signing.loads(token, salt="linked", max_age=3600)
+    except signing.BadSignature:
+        raise UserError("That list is too old. Look at it again.")
+    if said["trip"] != trip.id:
+        raise UserError("That list is of another trip")
+    seen = {int(i): s for i, s in said["seen"].items()}
     finish.on_its_own(trip)
     problems, gone, users = recover(trip), 0, InUse()
     helper.build()
     linked.in_package.cache_clear()
-    for m, all_of_it in units(linked_rejects(trip).filter(Q(id__in=ids) | Q(still__in=ids)).order_by("id")):
+    found = {m.id: (m, all_of_it) for m, all_of_it in units(linked_rejects(trip).order_by("id")) if m.id in seen}
+    names = dict(trip.media.filter(id__in=seen.keys() - found.keys()).values_list("id", "filename"))
+    problems += [{"file": name, "problem": "It isn't on the list anymore, so it stays"} for name in names.values()]
+    for m, all_of_it in found.values():
         try:
-            why = trash_unit(trip, m, all_of_it, users)
+            same = snapshot(all_of_it) == seen[m.id]
+            why = trash_unit(trip, m, all_of_it, users) if same else "What belongs to it changed since you saw the list, so all of it stays. Look at the list again"
         except UserError as e:
             if not gone:
                 raise
@@ -159,7 +185,7 @@ def trash_unit(trip, m, all_of_it, users):
             return f"{Path(p).name} was changed since the app read it, so all of it stays. To let it go anyway, import the folder again first"
 
     def unchanged():
-        return all(not linked.refusal(p, trip, users, {x.id for x in all_of_it}, others) and look_of(os.lstat(p)) == before[p] for p in files_)
+        return before if all(not linked.refusal(p, trip, users, {x.id for x in all_of_it}, others) and look_of(os.lstat(p)) == before[p] for p in files_) else None
     return to_trash(trip, all_of_it, list(files_), unchanged)
 
 
@@ -175,7 +201,7 @@ def trash_one(trip, m, sums, users):
     # Reading them takes a while, so that's done before anybody has to wait.
     before = {}
     for p in paths:
-        if names := users.elsewhere(p, trip, m.id):
+        if names := users.who(p, trip, m.id):
             return f"{names} uses {Path(p).name} where it is, so it stays in Rejects"
         if not files.own(p):
             return f"{Path(p).name} isn't in Rejects anymore, so nothing was moved"
@@ -186,11 +212,13 @@ def trash_one(trip, m, sums, users):
             return f"{Path(p).name} is another file now, so it stays in Rejects"
 
     def unchanged():
-        return all(files.own(p) and look_of(os.lstat(p)) == before[p] for p in paths)
+        return before if all(files.own(p) and look_of(os.lstat(p)) == before[p] for p in paths) else None
     return to_trash(trip, [m], paths, unchanged)
 
 
 def to_trash(trip, all_of_it, paths, unchanged):
+    """Move a photo and all that belongs to it to the Trash, or nothing. `unchanged` is asked last, and gives {path: look_of} of what was compared, or nothing
+    if something's different. What arrives in the Trash has to be exactly that."""
     # Written down before anything moves. `recover` finishes it if the app closes in between.
     action = Action.objects.create(trip=trip, kind="trash", details={"media": [m.id for m in all_of_it], "files": paths, "done": False})
     try:
@@ -213,34 +241,45 @@ def still_no(trip, m):
 def move_to_trash(trip, all_of_it, paths, unchanged):
     if not all(still_no(trip, m) for m in all_of_it):
         return "It was chosen again meanwhile, so it stays", {}
-    if not unchanged():
+    looks = unchanged()
+    if not looks:
         return "It changed just now, so it stays", {}
     moved, why = {}, ""
-    for out in helper.stream("trash", lines=paths):
+    for out in helper.stream("trash", json.dumps({p: looks[p][1:] for p in paths}), lines=paths):
         if "error" in out:
-            why = why or out["error"]
+            why = why or f"{Path(out.get('key', paths[0])).name}: {out['error']}"
         else:
             moved[out["trashed"]] = out.get("to", "")
-    if all_of_it[0].path not in moved or not all_of_it[0].managed and why:
+            if is_other(moved[out["trashed"]], looks[out["trashed"]]):
+                why = why or f"{Path(out['trashed']).name}: Another file had this name by then"
+    if why or all_of_it[0].path not in moved:
         # What went before it comes back, so everything that belongs together stays together.
-        put_back(moved)
-        return why or "It couldn't be moved to the Trash", moved
+        return " ".join([f"{why or 'It could not be moved to the Trash'}. All of it stays.", *put_back(moved)]), moved
     if not all(still_no(trip, m) for m in all_of_it):
-        put_back(moved)
-        return "It was chosen again meanwhile. If it isn't where it was, put it back from the Trash", moved
+        return " ".join(["It was chosen again meanwhile, so it stays.", *put_back(moved)]), moved
     ids = [m.id for m in all_of_it if m.path in moved]
     Media.objects.filter(id__in=ids).update(state=Media.TRASHED)
     choices.touch(trip.id, ids)
     return why, moved
 
 
+def is_other(path, look):
+    """Whether a file in the Trash isn't the one that was meant. The helper looks too, and this app may not be allowed to look in there."""
+    try:
+        return look_of(os.lstat(path)) != look
+    except OSError:
+        return False
+
+
 def put_back(moved):
+    """Give files in the Trash their place again. Returns what the owner has to do for any that couldn't get it."""
+    left = []
     for path, to in moved.items():
-        if to and os.path.exists(to):
-            try:
-                files.give_name(to, path)
-            except FileExistsError:
-                pass
+        try:
+            files.give_name(to, path)
+        except OSError:
+            left.append(f"{Path(path).name} is in the Trash. Put it back from there.")
+    return left
 
 
 def recover(trip):
@@ -348,6 +387,15 @@ class OnCard:
     """One file of a photo on a card: the photo's own, with an empty `ending`, or one that belongs to it. `path` is the Mac's copy and `sha` what both have to be."""
     def __init__(self, m, ending, origin, path, sha, size):
         self.m, self.ending, self.origin, self.path, self.sha, self.size, self.name = m, ending, origin, path, sha, size, Path(origin).name
+        # `look_of` when it was compared.
+        self.look = None
+
+    def as_compared(self):
+        """A quick look, without reading it again."""
+        try:
+            return self.look is not None and look_of(os.lstat(self.origin)) == self.look
+        except OSError:
+            return False
 
     def on_mac(self):
         """Whether the exact original is on this Mac now, as a file of its own. What went to the Trash can be gone at any moment, so it doesn't count."""
@@ -395,6 +443,7 @@ def unnoted(m, ending):
 
 def same_as_mac(f, root):
     try:
+        f.look = look_of(os.lstat(f.origin))
         return bool(f.sha) and apart(f, root) and files.hash_file(f.origin) == f.sha and f.on_mac()
     except OSError:
         return False
@@ -483,6 +532,37 @@ def on_camera(source, items, tick):
     return [m for here in found.values() if len(here) == 1 for m in here if m]
 
 
+def survey(trip, by, tick, cameras=lambda m: True):
+    """Every file of each photo, wherever it still is, before anything is deleted: {photo: [(source, file)], its own file last} and {photo: why all of it stays}.
+
+    One that isn't the same, can't be read or is on a card that isn't here keeps the others, on whatever card or camera they are. `cameras` says for which
+    photos a USB camera is asked, because it has to hand over each file.
+    """
+    kinds, good, why, errors = dict(trip.sources.values_list("id", "kind")), {}, {}, []
+    for source, mine in by:
+        there = [m for m in mine if m.source_id == source.id and not m.source_deleted_at and not m.beside.get("", {}).get("gone")]
+        if source.kind == Source.CARD and Path(source.location).is_dir():
+            found, bad = on_card(source, mine, tick)
+            why.update(bad)
+        elif source.kind == Source.CARD:
+            found = {}
+            why.update({m: f"{'Part of it' if len(m.companions) else 'It'} is on {source.label}, which isn't connected, so all of it stays" for m in mine
+                        if m in there or any(known.get("source", m.source_id) == source.id for _, _, known in companions_there(m, kinds))})
+        else:
+            ask, found = [m for m in there if cameras(m)], {}
+            try:
+                found = {m: [OnCard(m, "", m.origin, m.path, m.sha256, m.size)] for m in on_camera(source, ask, tick)} if ask else {}
+            except UserError as e:
+                errors.append(e)
+            why.update({m: f"Its file on {source.label} isn't the same as the copy on this Mac or can't be read, so all of it stays" for m in ask if m not in found})
+        for m, files_ in found.items():
+            good.setdefault(m, []).extend((source, f) for f in files_)
+    good = {m: sorted(found, key=lambda x: x[1].ending == "") for m, found in good.items() if m not in why}
+    if errors and not good:
+        raise errors[0]
+    return good, why
+
+
 def by_source(trip, items):
     """[(source, photos with a file there)]. A JPEG that came later can be on another card than its RAW."""
     sources, out = {s.id: s for s in trip.sources.filter(kind__in=FREES)}, {}
@@ -504,24 +584,17 @@ def ticker(progress, total):
 
 def check(trip, progress):
     """Compare every camera file with the Mac's copy, byte for byte. Deletes nothing."""
+    problems = recover_card(trip)
     google.verify(trip)
     unlocked(trip)
-    items = by_source(trip, freeable(trip).select_related("source"))
-    tick = ticker(progress, sum(len(mine) for _, mine in items))
-    which, size, skipped, problems, seen = {}, 0, set(), [], set()
-    for source, mine in items:
-        if source.kind == Source.CARD:
-            good, why = on_card(source, mine, tick)
-            problems += [{"file": m.filename, "problem": reason} for m, reason in why.items() if m.companions]
-        else:
-            good = {m: [OnCard(m, "", m.origin, m.path, m.sha256, m.size)] for m in on_camera(source, mine, tick)}
-        for m, found in good.items():
-            which.setdefault(m.id, []).extend(f.ending for f in found)
-            size += sum(f.size for f in found)
-        seen |= {m.id for m in good}
-        # One whose RAW went before is only looked at in case its JPEG is still there.
-        skipped |= {m.id for m in mine if m not in good and not m.source_deleted_at}
-    return {"ids": sorted(which), "files": which, "count": sum(map(len, which.values())), "skipped": len(skipped - seen), "bytes": size, "problems": problems, "token": sign(trip, which, 0)}
+    by = by_source(trip, freeable(trip).select_related("source"))
+    good, why = survey(trip, by, ticker(progress, sum(len(mine) for _, mine in by)))
+    which = {m.id: [f.ending for _, f in found] for m, found in good.items()}
+    problems += [{"file": m.filename, "problem": reason} for m, reason in why.items() if m.companions]
+    # One whose RAW went before is only looked at in case its JPEG is still there.
+    skipped = {m.id for _, mine in by for m in mine if m not in good and not m.source_deleted_at}
+    return {"ids": sorted(which), "files": which, "count": sum(map(len, which.values())), "skipped": len(skipped), "bytes": sum(f.size for found in good.values() for _, f in found), "problems": problems,
+            "token": sign(trip, which, 0)}
 
 
 def sign(trip, which, step):
@@ -559,7 +632,8 @@ def look_of(st):
 def remove_from_card(f, root, disk):
     """Delete one file from the card, compared once more while it's held open. Returns why not, or an empty string.
 
-    The folder and the file stay open from comparing to deleting, so another file, card or folder with that name is never taken for this one.
+    A name can get another file at any moment, also after the last look. So the file first gets a hidden name that nobody else knows, and what has that name
+    then is compared with the one that's held open. Only that one is deleted. Any other gets its name back. It's written down first, see `recover_card`.
     """
     changed = "It changed while it was being compared, so it was left alone"
     if not apart(f, root):
@@ -576,17 +650,64 @@ def remove_from_card(f, root, disk):
             now = [look_of(os.fstat(held.fileno())), look_of(os.stat(there.name, dir_fd=folder, follow_symlinks=False)), look_of(os.lstat(there))]
             if now != [before] * 3 or os.stat(root).st_dev != disk:
                 return changed
-            os.remove(there.name, dir_fd=folder)
+            hidden = there.with_name(f".deleting-{secrets.token_hex(6)}{there.suffix}")
+            action = Action.objects.create(trip=f.m.trip, kind="card", details={"origin": str(there), "hidden": str(hidden), "done": False})
+            why = changed
+            try:
+                files.give_name(there, hidden)
+                claimed, mine = (look_of(st) for st in (os.stat(hidden.name, dir_fd=folder, follow_symlinks=False), os.fstat(held.fileno())))
+                # On a card a file's number can change with its name, so both are asked for it now.
+                if claimed == mine and mine[2:] == before[2:]:
+                    os.remove(hidden.name, dir_fd=folder)
+                    why = ""
+            except OSError as e:
+                why = e.strerror or str(e)
+            return " ".join(filter(None, [why, settle_card(action)]))
     finally:
         os.close(folder)
+
+
+def settle_card(action):
+    """Give a file on a card its name back if it still has the hidden one. Returns what the owner has to do if that can't be done now."""
+    origin, hidden = Path(action.details["origin"]), Path(action.details["hidden"])
+    if os.path.lexists(hidden):
+        try:
+            files.give_free_name(hidden, origin.parent, origin.name)
+        except OSError:
+            pass
+    if os.path.lexists(hidden) or not origin.parent.is_dir():
+        return f"{origin.name} may still be on the card with a hidden name. Connect the card and check it again, then it gets its name back."
+    action.details["done"] = True
+    action.save(update_fields=["details"])
     return ""
+
+
+def on_card_hidden(trip):
+    """Names of files that were about to be deleted from a card when the app closed or the card was pulled out."""
+    return [Path(origin).name for origin in trip.actions.filter(kind="card", details__done=False).values_list("details__origin", flat=True)]
+
+
+def recover_card(trip):
+    """Settle those. Says what happened to each, once its card is there."""
+    problems = []
+    for action in trip.actions.filter(kind="card", details__done=False).order_by("id"):
+        origin, hidden = Path(action.details["origin"]), Path(action.details["hidden"])
+        back = os.path.lexists(hidden)
+        if settle_card(action):
+            continue
+        if back:
+            problems.append({"file": origin.name, "problem": "Deleting it was interrupted. It has its name on the card back"})
+        elif not os.path.lexists(origin):
+            problems.append({"file": origin.name, "problem": f"Deleting it was interrupted, and it isn't on this card. If this is another card, look for {hidden.name} on the right one"})
+    return problems
 
 
 def erase(trip, which, progress):
     """Delete checked files from the card or camera, comparing each with the Mac's copy once more first. `which` is {photo: endings of its files}, as confirmed."""
     which = {int(i): set(e) for i, e in which.items()}
+    problems = recover_card(trip)
     google.verify(trip)
-    items, gone, problems, known = [], 0, [], None
+    gone, known, users = 0, None, InUse()
 
     def allowed():
         """Someone can change a choice at any moment, so this is asked before every single file. It only takes long when something did change."""
@@ -605,49 +726,63 @@ def erase(trip, which, progress):
         problems.append({"file": m.filename, "problem": why})
 
     allowed()
-    kinds = dict(trip.sources.values_list("id", "kind"))
-    for source, mine in by_source(trip, freeable(trip).filter(id__in=which).select_related("source")):
-        try:
-            if source.kind == Source.CARD:
-                erase_from_card(source, mine, which, kinds, progress, allowed, mark, left)
+    kinds, by = dict(trip.sources.values_list("id", "kind")), by_source(trip, freeable(trip).filter(id__in=which).select_related("source"))
+    cards = {s.id: (root := Path(s.location).resolve(), os.stat(root).st_dev if root.exists() else None) for s, _ in by if s.kind == Source.CARD}
+    whose = {}
+    for source, mine in by:
+        for m in mine:
+            whose.setdefault(m, []).append(source)
+    # Everything first, on every card, so what's going bad or was changed shows before anything is gone. A photo that's only on a camera is compared there.
+    only_camera = {m for m, sources in whose.items() if [s.kind for s in sources] == [Source.CAMERA]}
+    good, why = survey(trip, [(s, [m for m in mine if m not in only_camera]) for s, mine in by], ticker(progress, 2 * sum(len(mine) for _, mine in by)), lambda m: m not in only_camera)
+    ready, label = set(only_camera), by[0][0].label if by else ""
+    try:
+        for n, m in enumerate(m for m in whose if m not in only_camera):
+            progress(len(whose) + n, 2 * len(whose), m.filename)
+            if reason := why.get(m) or refused(m, good.get(m), which[m.id], users):
+                left(m, reason)
+                continue
+            label = good[m][0][0].label
+            for source, f in good[m]:
+                if source.kind == Source.CAMERA:
+                    # Last, and only once everything that belongs to it is gone from the cards.
+                    ready.add(m)
+                    continue
+                allowed()
+                try:
+                    reason = remove_from_card(f, *cards[source.id])
+                except OSError as e:
+                    reason = e.strerror or str(e)
+                if reason:
+                    # What comes after it stays too, so the RAW is never gone while its JPEG is still there.
+                    left(m, f"{f.name}: {reason}" if f.ending else reason)
+                    break
+                mark(m, f.ending)
             else:
-                erase_from_camera(source, [m for m in mine if "" in which[m.id]], progress, allowed, mark, left)
-        except UserError as e:
-            # What's gone is gone, so the owner has to hear how many that were.
-            problems.append({"file": source.label, "problem": str(e)})
-            break
+                for source in whose[m]:
+                    if source.id in cards and m not in ready:
+                        note_missing(m, source, kinds)
+        for source, mine in by:
+            if source.kind == Source.CAMERA and (mine := [m for m in mine if m in ready and "" in which[m.id]]):
+                label = source.label
+                erase_from_camera(source, mine, progress, allowed, mark, left)
+    except UserError as e:
+        # What's gone is gone, so the owner has to hear how many that were.
+        problems.append({"file": label, "problem": str(e)})
     return {"deleted": gone, "problems": problems}
 
 
-def erase_from_card(source, items, which, kinds, progress, allowed, mark, left):
-    root = Path(source.location).resolve()
-    disk = os.stat(root).st_dev if root.exists() else None
-    # Everything first, so a card that's going bad or was changed shows before anything is gone.
-    (good, reasons), users = on_card(source, items, ticker(progress, 2 * len(items))), InUse()
-    for n, m in enumerate(items):
-        progress(len(items) + n, 2 * len(items), m.filename)
-        if m not in good:
-            left(m, reasons.get(m) or "It couldn't be found on the card")
-            continue
-        if not {f.ending for f in good[m]} <= which[m.id]:
-            left(m, "There's another file next to it since the check, so it was left alone")
-            continue
-        if names := next((names for f in good[m] if (names := users.elsewhere(f.origin, m.trip, m.id))), ""):
-            left(m, f"{names} uses this file on the card, so it was left alone")
-            continue
-        for f in good[m]:
-            allowed()
-            try:
-                why = remove_from_card(f, root, disk)
-            except OSError as e:
-                why = e.strerror or str(e)
-            if why:
-                # What comes after it stays too, so the RAW is never gone while its JPEG is still there.
-                left(m, f"{f.name}: {why}" if f.ending else why)
-                break
-            mark(m, f.ending)
-        else:
-            note_missing(m, source, kinds)
+def refused(m, found, confirmed, users):
+    """Why a photo that was compared can't go all the same, or an empty string."""
+    if not found:
+        return "It couldn't be found on the card"
+    if not {f.ending for _, f in found} <= confirmed:
+        return "There's another file next to it since the check, so it was left alone"
+    if names := next((names for _, f in found if (names := users.who(f.origin, m.trip, m.id))), ""):
+        return f"{names} uses this file on the card, so it was left alone"
+    if not all(f.as_compared() for source, f in found if source.kind == Source.CARD):
+        return "One of its files changed since it was compared, so all of it was left alone"
+    return ""
 
 
 def erase_from_camera(source, items, progress, allowed, mark, left):

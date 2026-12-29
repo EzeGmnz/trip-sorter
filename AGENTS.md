@@ -24,6 +24,8 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Reels`, `Share/Stories` and `Rejects`, and undoes it.
   - `media/platforms.py` - every size and limit Instagram has, with its source. Nothing else may name one.
   - `media/export.py` and `media/clips.py` - the best photo, and how a video is made, within those limits. `ffmpeg.py` makes the video (`share`).
+  - `media/instagram.py` - the layouts, and where each picture goes in its frame. No Django in it.
+  - `media/arrange.py` - how the owner arranged Share: the posts, the stories with several photos, their order and the crops.
   - `media/cube.py` - reads looks (`.cube` files) and works out their colors, for photos and as filters for FFmpeg.
   - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
   - `media/ahead.py` - does slow work on a few threads just before it's asked for. Finishing draws its pictures this way.
@@ -66,9 +68,11 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 3. Only `space.py` and `away.py` remove a user's files. `away.py` does only what rule 12 says. On the Mac `space.py` can only move rejected imports to
    the Trash, and only those the owner still says no to. A choice can change after finishing, while the file is still in `Rejects`.
    So it's one photo at a time, with the choice asked again inside the transaction that votes wait for, and only if each file is still the one the app put
-   there. It's written down first, and `space.recover` settles what an interruption left.
+   there. It's written down first, and `space.recover` settles what an interruption left. What arrived in the Trash is compared as well. If it's another file, or
+   one of a photo's files can't go, all of them come back.
    A linked photo is often the only original, so for `space.trash_linked` all of this has to be true as well. Never widen it:
-   - It was there when the trip was finished and wasn't kept, it's rejected now, and the owner saw it in the list of originals and said yes to that list.
+   - It was there when the trip was finished and wasn't kept, it's rejected now, and the owner said yes to a signed list of exactly these files with these
+     contents, with every folder that loses one. If anything about a photo is different when it goes, all of it stays.
    - It's a real file on the Mac's own startup disk (`system.on_own_disk`). Not another disk, a card, a disk image, a network, anything behind a link, a folder
      of the app, or inside a package like a Photos library. What can't be told counts as no, and on Linux it's always no. `linked.refusal` asks all of it.
    - No other photo uses it, and no other trip uses it or is linked to a folder it's in.
@@ -77,12 +81,13 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
    copy matches byte for byte, and the owner has confirmed three separate times. Check all of it again just before
    deleting. Camera files are matched by path and size, because cameras reuse names.
    What belongs to a RAW there, its JPEG and sidecar, goes with it under the same checks, each against its own copy on the Mac. A photo goes whole or not at
-   all: if one of its files isn't the same, all stay. They go before the RAW, and it's only noted as freed once nothing of it is left. Where a file next to a RAW
+   all, over all its cards (`survey`): if one of its files isn't the same, or is on a card that isn't connected, all stay. They go before the RAW, and it's only noted as freed once nothing of it is left. Where a file next to a RAW
    came from is in `Media.beside`. For older photos only the one file with its name, ending and exact contents counts.
    Nothing can be deleted while a photo that's chosen for the album has no confirmed copy in Google, unless it counts as already
    there. A file whose photo was added after the last finish stays until the next finish and upload are confirmed.
    The Mac's copy has to be there now, as a real file of its own (`files.own`) and not a link. So what went to the Trash stays on the camera.
-   Compare and delete each file in one go: on a card while the file and its folder are held open, on a USB camera in the session that handed it over.
+   Compare and delete each file in one go: on a card while the file is held open, after giving it a hidden name, because a name can get another file at any
+   moment. On a USB camera in the session that handed it over. What an interruption leaves hidden gets its name back in `recover_card`.
    A video only counts as in Google once Google says it's ready.
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
@@ -109,7 +114,7 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
     What the drive doesn't have always stays: rejects, not sure, unsorted, and files in Album that changed or that somebody added.
     The owner says yes to exact files with exact contents, all in what was signed: anything added or changed since needs a new check. Each file is in `Away` before it
     moves. A photo goes with its clip and the files next to it, or not at all. What arrives in the Trash has to be the very file that was read, or all of it
-    comes back. `away.recover` settles what an interruption left. A file in a folder that any trip reads stays, also this trip's own.
+    comes back: the helper looks and `away.py` looks again, with the same functions as `space.py`. `away.recover` settles what an interruption left. A file in a folder that any trip reads stays, also this trip's own.
     Originals in linked folders stay unless the owner includes them. Then the page names every folder one of their files is in, and all of rule 3's `linked.refusal` has to be true
     as well, twice: before reading and right before moving. Each file has to have the contents the app read. Bringing back makes those among the app's files first.
     A drive's copy never counts as the Mac's for freeing a camera. Bringing back copies like an import, and never replaces a file.
@@ -155,6 +160,7 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
 - Every page has the same header from `Page`. Use the parts in `components/ui.tsx`, `Dialog`, `Stop` and `TurnButtons` instead of styling a button,
   switch, sheet, step or message again.
 - Photos show whole, in rows of one height (`shapeOf`). Where one has to be cut, `keepInView` keeps the face or the subject.
+  In Stories and feed they're cut exactly as their copies are, with `Frame` in `components/share`. While one is dragged only its transform changes.
 - Movement explains where something went: a card leaves the way it was thrown and undo brings it back from there, and the shot
   that's kept stays while the next comes in. It never delays input. Whatever is next takes presses at once.
 - On photos, animate only transform and opacity. Values that follow a finger live in Motion values or `LiveView`, never in
@@ -289,6 +295,22 @@ Use throwaway data while developing, never the real library:
 - A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the
   original, like the JPEG of a RAW. `looks.key` names what a look does to a photo, and is in `used` like the
   rotation. Assistants hear nothing about looks and can't choose them, but a finish they start still follows them.
+- The page gets sizes from the API, and `lib/share.ts` works out the same places as `instagram.py` from them.
+  Both are tested with `tests/crops.json`: after changing where pictures go on purpose, write `test_arrange.examples()` to it and make the page follow.
+- A crop is saved as its middle in shares of the upright photo, how close it is (1 is the largest part that fits) and the rotation it was made in. So it's the same
+  spot at any size, in any frame and after a turn. `whole` shows all of the photo with its own color around it.
+- `Arrangement` is compared with the choices each time it's used (`arrange.plan`). A photo that's no longer Share is only left out, so its place comes back
+  with it, and one that joins goes next to the one taken before it. Without an arrangement everything is on its own in the order it was taken.
+- Names in `Share` get a number in front only once the owner put posts or stories in order, and only if the names alone wouldn't give it. `share` in the log says which
+  post or story a file is, so an edited one moves to its new number and is never made again next to it, unless `InUse` says another trip uses it: then it keeps its name. `details["share"]` is what the page compares to say it's out of date.
+- A story with several photos is put together after all photos are drawn, from pieces that `draw` left in the hidden folder. One photo that can't be drawn only costs that story.
+- A video is always a post of its own, because Instagram makes a reel of it, and a story too. Posts and reels have one row of numbers, so `03` in `Reels` comes after `02` in `Feed`.
+  A long one is several files in `Stories` with the number of its story, and the log knows each piece on its own (`story:7:2/3`).
+- The owner's crop of a video goes through `clip_job`. Showing all of it is done by `ffmpeg.py`, with a color that looks the same in HDR (`color.as_hdr`).
+- The preview plays a small HDR copy of a clip (`files/<id>/hdr`, made when first asked for) if its files will be HDR, and `play.mp4` until that's there.
+- Picking another frame of a Live Photo goes back to the automatic crops (`arrange.forget`). Only cut faces are marked: of a landscape something is nearly always cut.
+- `details["shared"]` says what each file in Share was made from, and `details["share"]` how they were arranged. Finish says it once when either is out of date.
+- Others may see Stories and feed only when it can't tell them a choice they may not know yet (`arrange.may_look`). Assistants hear nothing about it.
 - Every file in the log has `of`, which names all it's made from (`finish.recipe`). Finishing again sets files aside in the hidden folder and puts
   back those with the same `of`, so only what changed is made. Raise `RECIPE` when the app starts making the same file differently.
 - `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the

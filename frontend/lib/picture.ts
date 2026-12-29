@@ -37,3 +37,16 @@ export function pictureOf(item: Item): Source {
     sizes: `((max-width: 760px) or (max-height: 500px)) ${room(0.7)}, ${room(1)}`,
   };
 }
+
+/** The longest side of a thumbnail. */
+const SMALL = 520;
+
+/** What to load for a photo or video that's drawn this wide, as a length in CSS. A phone claims less room, like in `pictureOf`. */
+export function sourceAt(item: Item, width: string): Source {
+  const src = poster(item);
+  const small = fileUrl(item, "thumb");
+  if (!item.w || !item.h) return { src };
+  const sizes = `((max-width: 760px) or (max-height: 500px)) calc(0.7 * ${width}), ${width}`;
+  if (item.kind === "video") return { src, srcSet: `${small} ${widthAt(item, SMALL)}w, ${src} ${widthAt(item, LARGE)}w`, sizes };
+  return { src, srcSet: `${small} ${widthAt(item, SMALL)}w, ${fileUrl(item, "phone")} ${widthAt(item, PHONE)}w, ${src} ${widthAt(item, LARGE)}w`, sizes };
+}

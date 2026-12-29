@@ -176,9 +176,9 @@ class Comparing:
                 elif not files.own(w.source):
                     return f"{w.source.name} isn't there as a file of its own", []
                 me = None if w.role == ALBUM else w.media
-                if others := self.users.others(w.source, me):
-                    return f"{self.users.elsewhere(w.source, self.trip, me) or f'{len(others)} more in this trip'} uses {w.source.name} too", []
-                before = finish.look_of(w.source)
+                if names := self.users.who(w.source, self.trip, me):
+                    return f"{names} uses {w.source.name} too", []
+                before = space.look_of(os.lstat(w.source))
                 sha = files.hash_file(w.source)
                 if unit.linked and unit.linked[str(w.source)] != sha:
                     return f"{w.source.name} was changed since the app read it. Import the folder again and archive again first", []
@@ -193,7 +193,7 @@ class Comparing:
                 if not row:
                     return f"The copy of {w.source.name} on the drive is missing or different", []
                 copies.taken.add(row.id)
-                out.append((w, row, before, finish.look_of(self.work.home / row.path)))
+                out.append((w, row, before, space.look_of(os.lstat(self.work.home / row.path))))
         except drives.Gone:
             raise
         except (OSError, UserError) as e:
@@ -202,13 +202,14 @@ class Comparing:
         return "", out
 
     def unchanged(self, unit, found):
-        """Whether nobody wrote to either copy since they were read, and the one on the drive still is on it."""
+        """{path: how it looked when it was read}, if nobody wrote to either copy since and the one on the drive still is on it. Nothing otherwise."""
         try:
             self.held.there()
-            return not self.refused(unit) and all((unit.linked or files.own(w.source)) and finish.look_of(w.source) == here and finish.look_of(self.work.home / row.path) == there
-                       and self.held.holds(os.lstat(self.work.home / row.path)) for w, row, here, there in found)
+            same_still = not self.refused(unit) and all((unit.linked or files.own(w.source)) and space.look_of(os.lstat(w.source)) == here and space.look_of(os.lstat(self.work.home / row.path)) == there
+                                                        and self.held.holds(os.lstat(self.work.home / row.path)) for w, row, here, there in found)
         except OSError:
-            return False
+            return None
+        return {str(w.source): here for w, _, here, _ in found} if same_still else None
 
 
 def ready(trip, archive_id):
@@ -347,64 +348,40 @@ def remove(trip, progress, archive_id, agreed):
 def to_trash(trip, look, unit, found, allowed):
     """Move one unit, which was read just now. Returns why not, or an empty string."""
     # Written down before anything moves. `recover` settles it if the app closes in between.
-    rows = Away.objects.bulk_create([Away(trip=trip, media_id=w.media, copy=row, path=str(w.source), changed=here[1]) for w, row, here, _ in found])
-    paths, stuck = [r.path for r in rows], []
+    rows = Away.objects.bulk_create([Away(trip=trip, media_id=w.media, copy=row, path=str(w.source), changed=here[-1]) for w, row, here, _ in found])
+    paths = [r.path for r in rows]
     try:
         with transaction.atomic():
             if not allowed(unit):
                 why = "Its choice changed just now, so it stays"
-            elif not look.unchanged(unit, found):
+            elif not (looks := look.unchanged(unit, found)):
                 look.held.there()
                 why = "It changed just now, so it stays"
             else:
                 why, moved = "", {}
-                for out in helper.stream("trash", lines=paths):
+                # The helper compares what arrived in the Trash and puts another file straight back, also when this app closes. It's looked at here once more.
+                for out in helper.stream("trash", json.dumps({p: looks[p][1:] for p in paths}), lines=paths):
                     if "error" in out:
-                        why = why or out["error"]
+                        why = why or f"{Path(out.get('key', paths[0])).name}: {out['error']}"
                     else:
                         moved[out["trashed"]] = out.get("to", "")
+                        if space.is_other(moved[out["trashed"]], looks[out["trashed"]]):
+                            why = why or f"{Path(out['trashed']).name}: Another file had this name by then"
                 if not why and moved.keys() != set(paths):
                     why = "It couldn't be moved to the Trash"
-                # Another file can get the name in the very last moment. Nobody said yes to that one.
-                if not why and any(look_in_trash(moved[str(w.source)]) != here for w, _, here, _ in found):
-                    why = "Another file was in its place just then, so it all stays"
                 try:
                     look.held.there()
                 except drives.Gone as e:
                     # Pulled out in this very moment. The copy was fine, but both have to be sure.
                     why = why or str(e)
                 if why:
-                    names, stuck = put_back(moved)
-                    why += f". Something else had its name by then, so what was in the Trash is next to it as {' and '.join(names)}" if names else ""
+                    why = " ".join([f"{why}. All of it stays.", *space.put_back(moved)])
             settle(trip, rows)
     except UserError:
         recover(trip)
         raise
-    if stuck:
-        # Something's wrong with the Trash itself, so nothing else goes there.
-        raise UserError(f"{why}. {' and '.join(stuck)} couldn't be brought back from the Trash, so put it back from there")
     look.held.there()
     return why
-
-
-def look_in_trash(path):
-    """How the file that arrived there looks. Moving keeps all of it, so it's the same as before only if it's the very same file and nobody wrote to it."""
-    try:
-        return finish.look_of(path)
-    except OSError:
-        return None
-
-
-def put_back(moved):
-    """Give what went to the Trash its name again. Returns (names of those that got another one, because theirs was taken meanwhile, those that are still there)."""
-    other, stuck = [], []
-    for path, to in moved.items():
-        try:
-            back = files.give_free_name(to, Path(path).parent, Path(path).name)
-            other += [back.name] if str(back) != path else []
-        except OSError:
-            stuck.append(Path(path).name)
-    return other, stuck
 
 
 def settle(trip, rows):

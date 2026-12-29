@@ -134,6 +134,8 @@ def recover():
             space.recover(trip)
         for trip in Trip.objects.filter(away__isnull=False).distinct():
             away.recover(trip)
+        for trip in Trip.objects.filter(actions__kind="card", actions__details__done=False).distinct():
+            space.recover_card(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
             finish.settle(trip)
     Job.objects.filter(kind__in=(Job.LAND, Job.JOURNEY, *Job.ARCHIVING), state=Job.STOPPING).update(state=Job.STOPPED, message="")

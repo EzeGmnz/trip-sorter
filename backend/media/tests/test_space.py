@@ -607,6 +607,96 @@ class LockTest(SorterTest):
         found = space.check(self.trip, quiet)
         self.assertEqual((found["ids"], found["skipped"], space.usage(self.trip)["leftovers"]), ([], 0, 0))
 
+    def two_cards(self):
+        """The RAW and its sidecar on one card, its JPEG on another."""
+        raw, jpeg, note = self.pair()
+        second = self.root / "CARD2/DCIM"
+        second.mkdir(parents=True)
+        jpeg = jpeg.rename(second / jpeg.name)
+        self.bring_in()
+        shutil.copy2(raw, second)
+        self.bring_in("card", second.parent)
+        self.finish_and_upload(*["album"] * 4)
+        return raw, jpeg, note, {Media.objects.get(filename="PAIR.NEF").id: ["", ".jpg", ".xmp"]}
+
+    def test_what_isnt_right_on_one_card_keeps_all_of_it_on_the_others(self):
+        raw, jpeg, note, which = self.two_cards()
+        card, data = jpeg.parent.parent, jpeg.read_bytes()
+
+        def changed():
+            jpeg.write_bytes(data[:-1] + b"x")
+            return lambda: jpeg.write_bytes(data)
+
+        def not_connected():
+            card.rename(self.root / "in a drawer")
+            return lambda: (self.root / "in a drawer").rename(card)
+
+        def fails_at_the_end():
+            real = space.remove_from_card
+            p = mock.patch("media.space.remove_from_card", lambda f, *more: "Input/output error" if f.ending == ".jpg" else real(f, *more))
+            p.start()
+            return p.stop
+        for case in (changed, not_connected):
+            with self.subTest(case=case.__name__):
+                back = case()
+                self.assertFalse(which.keys() & set(space.check(self.trip, quiet)["ids"]))
+                result = space.erase(self.trip, which, quiet)
+                self.assertEqual((result["deleted"], len(result["problems"]), raw.exists(), note.exists()), (0, 1, True, True))
+                self.assertIsNone(Media.objects.get(filename="PAIR.NEF").source_deleted_at)
+                back()
+        # Only then something of it can be gone, but never the RAW before its JPEG.
+        back = fails_at_the_end()
+        space.erase(self.trip, which, quiet)
+        self.assertEqual((raw.exists(), jpeg.exists()), (True, True))
+        back()
+        space.erase(self.trip, space.check(self.trip, quiet)["files"], quiet)
+        self.assertEqual((raw.exists(), jpeg.exists(), note.exists()), (False, False, False))
+        self.assertIsNotNone(Media.objects.get(filename="PAIR.NEF").source_deleted_at)
+
+    def test_a_file_that_gets_the_name_after_the_last_look_stays(self):
+        self.finish_and_upload("album", "album", "album")
+        which, a, real = space.check(self.trip, quiet)["files"], self.originals[0], files.give_name
+        new = write_nef(self.root / "new.NEF", 72).read_bytes()
+
+        def swapped(temp, path):
+            if Path(temp) == a and not (self.root / "old.NEF").exists():
+                a.rename(self.root / "old.NEF")
+                a.write_bytes(new)
+            return real(temp, path)
+        with mock.patch("media.files.give_name", swapped):
+            result = space.erase(self.trip, which, quiet)
+        self.assertEqual((result["deleted"], [p["file"] for p in result["problems"]]), (2, [a.name]))
+        self.assertEqual([(p.name, p.read_bytes() == new) for p in a.parent.iterdir()], [(a.name, True)])
+
+    def test_nothing_stays_hidden_on_a_card_without_a_word(self):
+        """The app closes, or the card is pulled out, between hiding a file and deleting it."""
+        self.finish_and_upload("album", "album", "album")
+        which, a = space.check(self.trip, quiet)["files"], self.originals[0]
+        away = self.root / "pulled out"
+
+        def closes(*args, **more):
+            raise KeyboardInterrupt
+
+        def pulled(*args, **more):
+            self.card.rename(away)
+            raise OSError(6, "Device not configured")
+        for then in (closes, pulled):
+            with self.subTest(then=then.__name__):
+                with mock.patch("media.space.os.remove", then):
+                    if then is closes:
+                        with self.assertRaises(KeyboardInterrupt):
+                            space.erase(self.trip, which, quiet)
+                    else:
+                        self.assertIn("Connect the card and check it again", space.erase(self.trip, which, quiet)["problems"][0]["problem"])
+                        self.assertEqual(space.recover_card(self.trip), [])
+                self.assertEqual(space.usage(self.trip)["card_hidden"], [a.name])
+                if away.exists():
+                    away.rename(self.card)
+                found = space.check(self.trip, quiet)
+                self.assertEqual(([p["file"] for p in found["problems"]], len(found["ids"]), a.exists(), space.usage(self.trip)["card_hidden"]), ([a.name], 3, True, []))
+        self.assert_freed(3)
+        self.assertEqual([p for p in self.card.rglob("*") if p.is_file()], [])
+
     def test_a_jpeg_from_another_card_goes_from_that_one(self):
         raw, jpeg, _ = self.pair()
         second = self.root / "CARD2/DCIM"
