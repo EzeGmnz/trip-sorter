@@ -101,13 +101,20 @@ describe("what a page shows before the Mac answers", () => {
   for (const mode of ["everyone", "split"] as const)
     it(`is what the Mac then decides (${mode})`, () => {
       const items = new Mac(4).items.map((m): Item => (mode === "split" ? { ...m, decided: null, stuck: false } : m));
-      for (const { person, photo, change, answer } of real[mode]) {
+      const before = new Map<string, Item["decided"]>();
+      for (const { person, photo, change, answer, rescued } of real[mode]) {
         const now = items[photo - 1];
-        if (!change.undo) {
+        if (change.undo) change.back = before.get(change.seen![0]);
+        else before.set(change.tag!, now.decided);
+        // Undoing something that never counted, or without having seen the latest: what's left then only the Mac can tell.
+        const unknown = change.undo && (change.back?.tag !== (change.tag ?? undefined) || (!now.decided && answer.split?.kept));
+        if (!unknown) {
+          // Only the owner hears that someone else kept it, and for an undo or a choice that came too late not before the Mac says so.
+          const mine = person === 1 && !change.undo && !answer.split?.kept;
           const shown = withChange(now, person, change, person === 1);
-          expect([change, shown.decided, shown.votes[person]]).toEqual([change, answer.split?.decided, answer.votes[person]]);
+          expect([change, shown.decided, shown.votes[person], shown.stuck, mine && !!shown.rescued]).toEqual([change, answer.split?.decided, answer.votes[person], answer.split?.stuck ?? now.stuck, mine && rescued]);
         }
-        items[photo - 1] = { ...now, votes: answer.votes, ...(answer.split && { decided: answer.split.decided }) };
+        items[photo - 1] = { ...now, votes: answer.votes, rescued, ...(answer.split && { decided: answer.split.decided, stuck: answer.split.stuck }) };
       }
     });
 
