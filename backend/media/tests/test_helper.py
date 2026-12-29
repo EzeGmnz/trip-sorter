@@ -8,6 +8,8 @@ from django.test import SimpleTestCase
 from media import helper, system
 from media.auth import UserError
 
+from . import samples
+
 
 @skipUnless(system.MAC, "The helper is only for a Mac")
 class HelperTest(SimpleTestCase):
@@ -60,3 +62,26 @@ class HelperTest(SimpleTestCase):
             picture(1).save(p)
             out = helper.run("faces", lines=[p, f"{d}/nope.jpg"])
         self.assertEqual({o["path"]: o["faces"] for o in out}, {str(p): [], f"{d}/nope.jpg": []})
+
+    def test_a_small_copy_doesnt_say_where_a_video_was_made(self):
+        """Anyone who sorts can save it, and only the owner may know where that was."""
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a.mov", "a.mp4"):
+                p = samples.clip(Path(d) / name, place=b"+10.5000-020.2500/")
+                self.assertEqual(helper.run("video", p, d, 1)[-1]["location"], "+10.5000-020.2500/")
+                copy = (Path(d) / "play.mp4").read_bytes()
+                self.assertEqual([mark for mark in (b"+10.5", b"\xa9xyz", b"loci") if mark in copy], [], name)
+
+    def test_a_video_cant_show_another_file(self):
+        """A movie can say that its picture is in another file. One that's sent here could then show any video on this Mac."""
+        with tempfile.TemporaryDirectory() as d:
+            private = samples.clip(Path(d) / "private.mov")
+            p = samples.elsewhere(Path(d) / "sent.mov", private)
+            self.assertLess(p.stat().st_size, 3000)
+            for command in (("video", p, d, 1), ("video-share", p, f"{d}/share.mov"), ("video-convert", p, f"{d}/copy.mp4", "full"), ("moments", p, d, 1)):
+                with self.subTest(command[0]):
+                    try:
+                        out = helper.run(*command)[-1]
+                    except UserError:
+                        out = {}
+                    self.assertFalse(out.get("frames") or out.get("proxy") or out.get("ok") or out.get("at"), out)

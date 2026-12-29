@@ -12,9 +12,10 @@ import numpy as np
 from django.conf import settings
 from PIL import Image
 
-from media import analysis, files, importer
+from media import analysis, files, importer, video
 from media.models import Group, Media, Source
 
+from . import samples
 from .base import SorterTest, picture, write_jpeg, write_nef
 
 
@@ -448,3 +449,19 @@ class PhoneViewTest(SorterTest):
         (home / "view.jpg").unlink()
         analysis.phone_view(m).unlink()
         self.assertEqual(self.client.get(f"/files/{m.id}/phone").status_code, 404)
+
+    def test_small_copies_from_before_forget_where_they_were_made(self):
+        plain, told = (samples.clip(self.root / name, place=place) for name, place in (("a.mp4", None), ("b.mp4", b"+10.5000-020.2500/")))
+        copies = []
+        for i, p in enumerate((plain, told)):
+            copies.append(settings.CACHE_DIR / str(i) / "play.mp4")
+            copies[i].parent.mkdir()
+            copies[i].write_bytes(p.read_bytes())
+        self.assertIn(b"+10.5000", copies[1].read_bytes())
+        for _ in range(2):
+            analysis.forget_places()
+        self.assertNotIn(b"+10.5000", copies[1].read_bytes())
+        for p, copy in zip((plain, told), copies):
+            self.assertEqual(copy.stat().st_size, p.stat().st_size)
+            before, after = (video.ffmpeg("video", x, copy.parent, 1) for x in (p, copy))
+            self.assertEqual({k: after[k] for k in ("duration", "width", "height", "location")}, {**{k: before[k] for k in ("duration", "width", "height")}, "location": ""})

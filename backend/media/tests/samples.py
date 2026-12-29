@@ -193,6 +193,18 @@ def clip(path, codec="libx264", pixels="yuv420p", color=None, tag=None, size=(64
     return path
 
 
+def elsewhere(path, other):
+    """A movie without any picture of its own: it only says which file has it. `other` is a clip made here, as an address."""
+    data = other.read_bytes()
+    start = data.index(b"moov") - 4
+    data = data[:int.from_bytes(data[:4], "big")] + data[start:start + int.from_bytes(data[start:start + 4], "big")]
+    # What says that the picture is in this same file gets the address of the other, right behind it.
+    address, at = other.as_uri().encode() + b"\0", data.index(b"url \0\0\0\1") - 4
+    data = insert(data, (b"moov", b"trak", b"mdia", b"minf", b"dinf", b"dref"), address)
+    path.write_bytes(data[:at] + struct.pack(">I4sI", 12 + len(address), b"url ", 0) + data[at + 12:])
+    return path
+
+
 def bars(values, size=(640, 480)):
     """Gray bars with these stored values, from 0 to 1."""
     a = np.zeros((size[1], size[0]))

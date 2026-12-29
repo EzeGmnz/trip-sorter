@@ -496,6 +496,13 @@ class FinishTest(SorterTest):
                 near(self, seen(next(f.decode(video=0)).to_image()), CORNERS, 14)
                 self.assertEqual(bool(f.streams.audio), "edit" not in name)
 
+    def test_a_video_whose_picture_is_in_another_file_isnt_opened(self):
+        sent = samples.elsewhere(self.root / "sent.mov", samples.clip(self.root / "private.mov"))
+        with self.assertRaises(UserError):
+            video.read(sent, self.root, 1)
+        with self.assertRaises(UserError):
+            video.ffmpeg("video", sent, self.root, 1)
+
     def test_a_video_that_cant_be_converted_is_reported(self):
         (self.root / "in").mkdir()
         samples.clip(self.root / "in/a.webm", "libvpx-vp9")
