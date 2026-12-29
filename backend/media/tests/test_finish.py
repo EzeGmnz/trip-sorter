@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from django.core.management import call_command
-from django.db import OperationalError
+from django.db import OperationalError, transaction
 from PIL import Image
 
 from media import analysis, files, finish, importer, space
@@ -577,6 +577,33 @@ class FinishTest(SorterTest):
                     seen = finish.finishes(self.trip).get().details["created"]
                 self.assertEqual(seen, rows[:len(seen)])
                 self.assertGreaterEqual(len(seen), begun)
+
+    def test_the_log_after_a_disk_was_too_full_to_save_all_of_it(self):
+        """The database only says so at the very end. What was counted as saved by then would be missing for good once there's space."""
+        log = Action.objects.create(trip=self.trip, kind="finish", details={"created": [], "moves": []})
+
+        def add(*names):
+            for name in names:
+                log.details["created"].append({"path": name})
+                log.add("created")
+
+        class Full:
+            def __enter__(self):
+                self.inside = transaction.atomic()
+                self.inside.__enter__()
+
+            def __exit__(self, *error):
+                full = OperationalError("database or disk is full")
+                self.inside.__exit__(type(full), full, None)
+                raise full
+        add("a", "b")
+        # Another list changed too, so all of it is saved.
+        log.details["moves"].append({"files": []})
+        with mock.patch("media.models.transaction", mock.Mock(atomic=Full)), self.assertRaises(OperationalError):
+            add("c")
+        add("d", "e")
+        now = Action.objects.get(id=log.id).details
+        self.assertEqual(([c["path"] for c in now["created"]], len(now["moves"])), (["a", "b", "c", "d", "e"], 1))
 
     def test_the_log_after_the_app_closed(self):
         self.photos(4)

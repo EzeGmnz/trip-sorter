@@ -331,9 +331,11 @@ class Action(models.Model):
             self.details[self.ADDING] = True
         with transaction.atomic():
             super().save(*args, **kwargs)
-            if "details" in (kwargs.get("update_fields") or ["details"]):
+            if whole := "details" in (kwargs.get("update_fields") or ["details"]):
                 self.steps().delete()
-                self.saved, self.small = {key: len(rows) for key, rows in self.details.items() if isinstance(rows, list)}, 0
+        if whole:
+            # Only now, because on a full disk it can still fail when it's done, and then none of it was saved.
+            self.saved, self.small = {key: len(rows) for key, rows in self.details.items() if isinstance(rows, list)}, 0
 
     def add(self, key):
         """Save what was just put at the end of a list in `details`, or taken from it. The one before goes along, because it may have changed."""
