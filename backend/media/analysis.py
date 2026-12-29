@@ -337,11 +337,11 @@ def regroup(trip):
 
 
 def pair_live(trip):
-    """Join each Live Photo's clip to its photo. A clip someone already chose for itself is left alone. Returns {clip: photo}."""
+    """Join each Live Photo's clip to its photo. A clip someone already chose for itself is left alone, but an assistant's advice doesn't count. Returns {clip: photo}."""
     active = trip.media.filter(state=Media.ACTIVE).exclude(live_id="")
     stills = dict(active.filter(kind=Media.PHOTO, clip=None).order_by("-id").values_list("live_id", "id"))
     pairs = {}
-    for clip, live_id in active.filter(kind=Media.VIDEO, still=None, votes=None).values_list("id", "live_id"):
+    for clip, live_id in active.filter(kind=Media.VIDEO, still=None).exclude(votes__person__in=choices.reviewers()).values_list("id", "live_id"):
         if live_id in stills:
             pairs[clip] = stills.pop(live_id)
             Media.objects.filter(id=clip).update(still=pairs[clip])

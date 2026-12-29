@@ -219,13 +219,23 @@ def check_space(needed):
         raise UserError(f"This needs {needed / 1e9:.1f} GB and only {free / 1e9:.1f} GB is free. The app keeps 5 GB spare.")
 
 
+def saved(path):
+    """When a file was last changed, in a list, which is empty when it's gone."""
+    try:
+        return [os.stat(path).st_mtime]
+    except OSError:
+        return []
+
+
 class Importer:
     def __init__(self, source, progress):
         self.source, self.trip, self.progress = source, source.trip, progress
         self.known = set(self.trip.media.values_list("sha256", flat=True))
         self.used = set(map(files.same, self.trip.paths()))
-        # Cameras can reuse a name after a card is formatted, so the size has to match too. `here` looks at the time as well, where there's one.
-        self.origins = {(origin, size): path for origin, size, path in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path")}
+        # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken)]}.
+        self.origins = {}
+        for origin, size, *known in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at"):
+            self.origins.setdefault((origin, size), []).append(known)
         self.added, self.duplicates, self.problems = 0, 0, []
         # Anything else worth telling about where the files came from.
         self.notes = {}
@@ -281,14 +291,16 @@ class Importer:
 
     def here(self, item):
         """Whether this very file was imported before. RAW files can all have one size, so a file on a disk needs the same time too, or it's compared by its contents."""
-        path = self.origins.get((item.origin, item.size))
-        if path is None or not item.path or item.path == Path(path):
-            return path is not None
-        try:
-            # Cards keep times in steps of two seconds.
-            return abs(os.stat(path).st_mtime - item.mtime) <= 2
-        except OSError:
-            return False
+        known = self.origins.get((item.origin, item.size), [])
+        if not item.path or any(item.path == Path(path) for path, _ in known):
+            return bool(known)
+        # Cards keep times in steps of two seconds.
+        return any(abs(t - item.mtime) <= 2 for path, _ in known for t in saved(path))
+
+    def on_camera(self):
+        """What the helper needs to leave out what was imported, as "size, name, times". Without the copy, when it was taken still says which photo it was."""
+        return [f"{size}\t{key}\t{','.join(str(t) for path, taken in known for t in [*saved(path), *([taken.timestamp()] if taken else [])])}"
+                for (key, size), known in self.origins.items()]
 
     def have(self, item):
         """Whether the trip already has this exact file, for a source that can tell without sending it."""
@@ -328,7 +340,7 @@ class Importer:
         shutil.rmtree(temp, ignore_errors=True)
         temp.mkdir(parents=True)
         total = n = 0
-        coming = stop.arriving(helper.stream("camera-fetch", self.source.location, temp, lines=[f"{size}\t{key}" for key, size in self.origins]))
+        coming = stop.arriving(helper.stream("camera-fetch", self.source.location, temp, lines=self.on_camera()))
         try:
             for out in coming:
                 if "total" in out:

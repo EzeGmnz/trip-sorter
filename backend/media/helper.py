@@ -1,4 +1,5 @@
 """Runs the small Swift helper, compiling it when its source changes. Anywhere but on a Mac, `system.linux` answers instead."""
+import hashlib
 import json
 import os
 import subprocess
@@ -16,13 +17,16 @@ BINARY = settings.DATA_DIR / "helper"
 def build():
     if not system.MAC:
         return system.ready()
-    if not BINARY.exists() or BINARY.stat().st_mtime < SOURCE.stat().st_mtime:
+    # By what's in the source, because dates say nothing after the data folder or the app was copied from somewhere else.
+    wanted, note = hashlib.sha256(SOURCE.read_bytes()).hexdigest(), BINARY.with_name(f"{BINARY.name}.sha256")
+    if not BINARY.exists() or not note.exists() or note.read_text() != wanted:
         # Built aside and swapped in, because the server and the worker may both need it.
         temp = BINARY.with_name(f"helper-{os.getpid()}-{threading.get_ident()}")
         r = subprocess.run(["swiftc", "-O", "-swift-version", "5", str(SOURCE), "-o", str(temp)], capture_output=True, text=True)
         if r.returncode:
             raise RuntimeError(f"The Mac helper didn't compile: {r.stderr[-2000:]}")
         os.replace(temp, BINARY)
+        note.write_text(wanted)
 
 
 def stream(*args, lines=()):

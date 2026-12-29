@@ -219,7 +219,9 @@ def list_json(trip, person, media):
         if m.id not in known:
             continue
         items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
-                      "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
+                      "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.",
+                      # A photo in Rejects gives away the owner's No, so it says so only where that shows too.
+                      "state": m.state if owner or trip.mode == Trip.SPLIT or known[m.id]["votes"] else Media.ACTIVE,
                       "place": m.latitude is not None, "source": m.source_id, "part": m.part_id if m.part_id in parts else None, "who": inside.get(m.id, []), **known[m.id],
                       "look": looks.as_json(m) if owner else None, "log": looks.log_of(m), "made": None if made is None else was(made, m)})
     return items
