@@ -9,7 +9,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import files, sources, space, stop
+from media import files, finish, sources, space, stop, titles
 from media.models import Job, Media, Source
 from media.sources.phone import PIECE, clean, fingerprint
 
@@ -372,6 +372,13 @@ class PhoneTest(SorterTest):
         self.assertEqual(Path(Media.objects.get().path).parent, files.originals_dir(self.trip, "photo"))
         for key in ("../../x", "0" * 63, "Z" * 64):
             self.assertIn(self.put(p, 0, key=key).status_code, (400, 404))
+
+    def test_a_title_picture_isnt_a_photo(self):
+        p = self.root / "00 Sintra.jpg"
+        finish.save_jpeg(titles.picture("Sintra", ""), titles.details(None), p, place=False)
+        self.give(p)
+        self.work()
+        self.assertEqual((Media.objects.count(), self.about(p)["state"], self.waiting()), (0, "there", []))
 
     def test_only_photos_and_videos(self):
         p = self.root / "notes.txt"

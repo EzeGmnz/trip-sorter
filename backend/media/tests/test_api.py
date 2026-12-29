@@ -48,6 +48,13 @@ class ApiTest(SorterTest):
         for url in (f"{t}/space", "/api/people", "/api/connected"):
             self.assertEqual(self.client.get(url).status_code, 403, url)
 
+    def test_trips_never_share_a_folder(self):
+        """macOS ignores capitals and how an accent is written, also before a trip has any files."""
+        self.sign_in()
+        self.assertEqual(self.post("/api/trips", {"name": "Málaga"}).status_code, 200)
+        for name in ("Málaga", "MÁLAGA", "Ma\u0301laga", "lisbon"):
+            self.assertEqual(self.post("/api/trips", {"name": name}).json(), {"error": "A trip with that name already exists"})
+
     def test_other_sites_cannot_post(self):
         self.sign_in()
         self.assertEqual(self.client.post(f"/api/media/{self.ids[0]}/vote", "choice=reject", content_type="application/x-www-form-urlencoded").status_code, 415)
