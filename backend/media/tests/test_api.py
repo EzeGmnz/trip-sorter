@@ -276,6 +276,14 @@ class ApiTest(SorterTest):
         self.assertEqual(left(), 0)
         self.sign_in()
         self.assertEqual(left(), 1)
+        # For someone new, the one that two people weren't sure about is out of the deck as well.
+        self.sign_in(Person.objects.create(name="Third"))
+        self.assertEqual(left(), 1)
+        self.sign_in()
+        # Their own old No doesn't count once someone opened the decision again.
+        self.vote([None, None, None, None, "reject"])
+        self.assertEqual(left(), 1)
+        self.vote([None, None, None, None, None])
         # An assistant's is only advice, so its not sure doesn't make two of them.
         robot = Person.objects.create(name="Assistant", role=Person.ASSISTANT)
         self.vote([None, None, None, None, "maybe"], robot)

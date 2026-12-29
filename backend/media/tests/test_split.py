@@ -266,12 +266,16 @@ class SplitTest(SorterTest):
         a, b, c, d = self.ids
         self.vote(["album", "maybe", None, None])
         self.vote(["reject", "share", "reject", "maybe"], self.friend)
+        # Another trip keeps its own way of reviewing, and has no decisions because of this.
+        other = Media.objects.create(trip=Trip.objects.create(name="PORTO"), source=self.trip.sources.first(), kind="photo", filename="x.jpg", path="x.jpg", sha256="x", size=1)
+        Vote.objects.create(person=self.friend, media=other, choice="reject")
         before = list(Vote.objects.order_by("id").values_list("person", "media", "choice"))
         self.sign_in()
         url = f"/api/trips/{self.trip.id}/mode"
         self.assertEqual(self.client.get(url).json(), {"mine": 1, "theirs": 1, "unsure": 1})
         self.assertEqual(self.post(url, {"mode": "split"}).json(), {"mode": "split"})
         self.assertEqual(self.decided(), {a: "album", c: "reject"})
+        self.assertFalse(Decision.objects.filter(media=other).exists())
         self.assertEqual(self.post(url, {"mode": "everyone"}).json(), {"mode": "everyone"})
         self.assertEqual(self.decided(), {a: "album", b: "maybe"})
         self.assertEqual(list(Vote.objects.order_by("id").values_list("person", "media", "choice")), before)
@@ -411,6 +415,17 @@ class SplitTest(SorterTest):
         self.assertEqual(Decision.objects.get(media=b).person, self.friend)
         self.assertEqual((space.usage(self.trip)["rejected_count"], space.usage(self.trip)["rejected_unconfirmed"]), (1, 0))
         self.assertEqual(self.trash(), 1)
+
+    def test_what_someone_opened_again_never_goes_to_the_trash(self):
+        """The owner said no, and someone else isn't sure since. Nobody decided against it now, so the owner's old No isn't enough."""
+        a, b, *_ = self.ids
+        self.split()
+        self.swipe(self.owner, a, "album")
+        self.swipe(self.owner, b, "reject")
+        self.put_in_rejects()
+        self.change(self.friend, b, "maybe")
+        self.assertEqual((self.decided(), Vote.objects.get(media=b, person=self.owner).choice), ({a: "album"}, "reject"))
+        self.assertEqual((space.rejects(self.trip).count(), self.trash()), (0, 0))
 
     def test_what_someone_rescued_never_goes_to_the_trash(self):
         a, b, *_ = self.ids
