@@ -251,6 +251,8 @@ export type Space = {
   removable: number;
   /** RAWs that an earlier version deleted from the card without the JPEG or sidecar next to them. Those may still be there. */
   leftovers: number;
+  /** Files that may still have a hidden name on the card, because deleting them was interrupted. */
+  card_hidden: string[];
   /** Why nothing on the camera can be freed although the album is confirmed, or nothing. */
   locked: string;
   /** Files on the camera that were added after the trip was finished, so they wait for the next upload. */

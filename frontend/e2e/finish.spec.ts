@@ -36,7 +36,7 @@ test("rejects go to the Trash only after confirming the count and size", async (
   await page.getByRole("button", { name: "Move rejects to Trash" }).click();
   await dialog.getByRole("button", { name: "Move to Trash" }).click();
   await expect(page.getByText("Moved 2 items to the Trash.")).toBeVisible();
-  expect(mac.sent("trips/1/trash")).toEqual([{ confirm: true }]);
+  expect(mac.sent("trips/1/trash")).toEqual([{ confirm: true, count: 2 }]);
 });
 
 test("the camera stays locked until the album is confirmed", async ({ page, mac }) => {

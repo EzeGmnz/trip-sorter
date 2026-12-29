@@ -41,6 +41,7 @@ export class Mac {
     rejected_unconfirmed: 0,
     removable: 3,
     leftovers: 0,
+    card_hidden: [],
     locked: "",
     later: 0,
     only_there: 0,
