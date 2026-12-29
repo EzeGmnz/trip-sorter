@@ -637,7 +637,8 @@ export class Mac {
       if (method === "POST") Object.assign(this.instagram.clips.find((c) => c.id === body.id)!, { slow: body.slow });
       return structuredClone(this.instagram);
     }
-    if (action === "finish" && method === "GET") return this.division;
+    // The Mac always knows how a finished trip's album was divided.
+    if (action === "finish" && method === "GET") return { ...this.division, made: this.trip.finished ? (this.division.made ?? "") : null };
     if (action === "finish") {
       const by = (body.by as Division) ?? this.division.by;
       this.division = { ...this.division, by, made: by, changed: 0 };

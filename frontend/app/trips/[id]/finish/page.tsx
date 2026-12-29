@@ -91,11 +91,11 @@ export default function FinishPage() {
   const unseen = split ? items.filter((m) => inReview("theirno", m, me.id)).length : 0;
   const by = picked ?? division?.by;
   const divide = trip.finished && !!division && (by !== division.made || division.changed > 0);
-  /** The folders don't match what was chosen, so making them again comes before anything else. */
   /** What HDR videos become was changed here, so the ones in Share are another kind. */
   const recolor = trip.finished && !!share && hdr !== share.hdr;
   const remake = trip.finished ? (share?.changed ?? 0) : 0;
   const shareOld = !!trip.share_changed || remake > 0 || recolor;
+  /** The folders don't match what was chosen, so making them again comes before anything else. */
   const again = changed > 0 || divide || shareOld;
   // The last finish stopped halfway, like when the disk was full.
   const failed = trip.jobs.find((j) => j.kind === "finish")?.state === "failed";

@@ -5,7 +5,6 @@ const drive = (changes: Partial<ArchiveDrive> = {}): ArchiveDrive => ({ id: "A",
 
 test.beforeEach(({ mac }) => {
   mac.trip.finished = true;
-  mac.division.made = "";
   mac.change(1, { votes: { 1: "album" }, made: ["album", 1, null, ""] });
 });
 
