@@ -3,6 +3,7 @@ import type { Account, AirDrop, Choice, Division, Divisions, Folder, Google, Ite
 import type { AssistantSettings } from "../lib/assistant";
 import type { Change } from "../lib/media";
 import type { Known } from "../lib/send";
+import type { Crop, Share, ShareAnswer, Story, Where } from "../lib/share";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -97,6 +98,54 @@ export class Mac {
   private reset = 1;
   private known = new Map<number, { text: string; at: number }>();
   private knownGroups = "";
+
+  /** What the owner arranged for Instagram. Without it, everything's on its own in the order it was taken. */
+  posts?: number[][];
+  stories?: Story[];
+  crops: Share["crops"] = { feed: {}, story: {} };
+  shareRevision = 0;
+  shareChanged = false;
+  /** Whether the copies of videos follow the preview. */
+  shareVideos: Share["videos"] = { cropped: false, hdr: false };
+  hdr = new Set<number>();
+  private shareAnswer(body: Record<string, unknown>): ShareAnswer | string {
+    const on = (m: Item) => (m.decided === undefined ? m.votes[1] : m.decided?.choice) === "share" && !m.error;
+    if (this.me.role !== "owner" && this.mode === "everyone" && this.items.some((m) => !this.vote(m.id))) return { wait: true };
+    const about = this.items.filter(on);
+    const goes = (where: Where) => about.filter((m) => m.kind === "photo" || (where === "story") === m.h > m.w).map((m) => m.id);
+    if (body.action === "crop") {
+      const { id, where, crop } = body as { id: number; where: Where; crop: Crop | null };
+      if (crop && "whole" in crop) this.crops[where][id] = { whole: true };
+      else if (crop) this.crops[where][id] = { x: crop.x, y: crop.y, z: crop.z };
+      else delete this.crops[where][id];
+    }
+    if (body.action === "order") {
+      if (body.seen !== this.shareRevision) return "The order was just changed on another device. Take another look and try again.";
+      if ("posts" in body) this.posts = (body.posts as number[][] | null) ?? undefined;
+      if ("stories" in body) this.stories = (body.stories as Story[] | null) ?? undefined;
+    }
+    if (body.action) {
+      this.shareRevision += 1;
+      this.shareChanged = this.trip.finished;
+    }
+    return {
+      posts: this.posts ?? goes("feed").map((id) => [id]),
+      stories: this.stories ?? goes("story").map((id) => ({ photos: [id], layout: "", lines: null, gap: true })),
+      crops: structuredClone(this.crops),
+      about: Object.fromEntries(about.map((m) => [m.id, { subject: m.face, around: "#203040", hdr: this.hdr.has(m.id) }])),
+      revision: this.shareRevision,
+      sizes: { feed: [400, 500], story: [900, 1600], grid: [3, 4], covered: { top: 0.14, bottom: 0.13 }, seconds: 1, most: 20, closest: 5, space: 0.011, space_color: "#ffffff", least: 0.15 },
+      videos: this.shareVideos,
+      layouts: [
+        { key: "columns-1-1", bands: [0.5, 0.5], cells: [[1], [1]] },
+        { key: "rows-1-1", bands: [0.5, 0.5], cells: [[1], [1]] },
+        { key: "rows-1-1-1", bands: [0.3333, 0.3333, 0.3333], cells: [[1], [1], [1]] },
+        { key: "rows-1-2", bands: [0.6, 0.4], cells: [[1], [0.5, 0.5]] },
+        { key: "rows-2-2", bands: [0.5, 0.5], cells: [[0.5, 0.5], [0.5, 0.5]] },
+        { key: "rows-2-2-2", bands: [0.3333, 0.3333, 0.3333], cells: [[0.5, 0.5], [0.5, 0.5], [0.5, 0.5]] },
+      ],
+    };
+  }
 
   assistants: AssistantSettings = { on: false, changes: false, setup: { command: "/opt/homebrew/bin/uv", args: ["--directory", "/Trip Sorter/mcp-server", "run", "server.py"], env: {} }, log: [], older: 0 };
 
@@ -315,7 +364,8 @@ export class Mac {
       return { ...it, ...(body.action === "undo" && { left: 1 }) };
     }
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished }] };
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, look: this.me.role === "owner" ? this.look : null, share_changed: this.shareChanged };
+    if (path === "trips/1/share") return this.shareAnswer(body);
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
       return this.partsAnswer();
@@ -480,6 +530,7 @@ export class Mac {
       this.division = { ...this.division, by, made: by, changed: 0 };
       this.space.titles = by ? this.division[by].length : 0;
       Object.assign(this.trip, { finished: true, album_verified: false });
+      this.shareChanged = false;
       for (const m of this.items) m.made = [m.votes[this.me.id] === "maybe" ? "" : (m.votes[this.me.id] ?? ""), m.o, m.frame, m.look?.key ?? ""];
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }

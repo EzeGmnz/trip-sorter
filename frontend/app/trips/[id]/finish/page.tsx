@@ -79,7 +79,8 @@ export default function FinishPage() {
   const by = picked ?? division?.by;
   const divide = trip.finished && !!division && (by !== division.made || division.changed > 0);
   /** The folders don't match what was chosen, so making them again comes before anything else. */
-  const again = changed > 0 || divide;
+  const again = changed > 0 || divide || !!trip.share_changed;
+  const sharing = plan.feedAndStories + plan.shareVideos;
   const nothing = plan.album + plan.inGoogle === 0;
   const readable = items.filter((m) => !m.error);
   const kept = readable.filter((m) => isKept(decision(m, me.id)));
@@ -126,10 +127,17 @@ export default function FinishPage() {
               <JobProgress jobs={trip.jobs} kinds={["finish"]} />
               {keptEdited.length > 0 && <KeptEdited files={keptEdited} />}
               {result && <Result result={result} />}
+              {sharing > 0 && <ArrangeLink trip={id} />}
               {changed > 0 ? (
                 <Message role="status">
                   <p>
                     <strong>The folders are out of date.</strong> {count(changed, "item")} changed since you finished. Finish again to update them{space.data?.album_verified ? ", then upload the album again" : ""}.
+                  </p>
+                </Message>
+              ) : trip.share_changed ? (
+                <Message role="status">
+                  <p>
+                    <strong>Share is out of date.</strong> You arranged the stories or the feed since you finished. Finish again to update them.
                   </p>
                 </Message>
               ) : (
@@ -168,6 +176,7 @@ export default function FinishPage() {
                     <Line name="Share/Stories" value={plan.feedAndStories} />
                     <Line name="Rejects" value={plan.rejectsMoved} />
                   </dl>
+                  {sharing > 0 && <ArrangeLink trip={id} />}
                   <details className={styles.more}>
                     <summary>What goes where</summary>
                     <ul className="stack">
@@ -176,7 +185,7 @@ export default function FinishPage() {
                         {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
                       </li>
                       <li>
-                        <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16.
+                        <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16, as you see and arrange them in Stories and feed.
                         {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} also ${plan.shareVideos === 1 ? "goes" : "go"} to Feed or Stories by shape, not cropped.`}
                       </li>
                       <li>
@@ -263,6 +272,13 @@ export default function FinishPage() {
   );
 }
 
+/** What's in Share, before or after the folders are made. */
+const ArrangeLink = ({ trip }: { trip: number }) => (
+  <div className="actions">
+    <ButtonLink href={`/trips/${trip}/share`}>See the stories and feed</ButtonLink>
+  </div>
+);
+
 /** Rejects that only someone else said no to, or that somebody rescued. */
 function Unseen({ trip, n, split }: { trip: number; n: number; split: boolean }) {
   return (
@@ -310,7 +326,7 @@ function Result({ result }: { result: JobResult }) {
       )}
       {!!result.check_crop && (
         <p>
-          {count(result.check_crop, "photo")} may have the subject cut off by the crop. Check {result.check_crop === 1 ? "it" : "them"} in Share before posting.
+          {count(result.check_crop, "photo")} may have the subject cut off by the crop. Move {result.check_crop === 1 ? "it" : "them"} in Stories and feed.
         </p>
       )}
       {!!result.in_google?.length && (

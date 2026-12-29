@@ -20,6 +20,8 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/choices.py` - saves votes and says what was decided for each photo, in both ways of reviewing.
   - `media/deal.py` - who is on which photos in a split deck. Only a courtesy, so it's kept in memory.
   - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
+  - `media/instagram.py` - every size and layout Instagram's pictures have, with where it was read, and where each photo goes in its frame. No Django in it.
+  - `media/arrange.py` - how the owner arranged Share: the posts, the stories with several photos, their order and the crops.
   - `media/cube.py` - reads looks (`.cube` files) and works out their colors, for photos and as filters for FFmpeg.
   - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
   - `media/ahead.py` - does slow work on a few threads just before it's asked for. Finishing draws its pictures this way.
@@ -97,6 +99,7 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
 - Every page has the same header from `Page`. Use the parts in `components/ui.tsx`, `Dialog`, `Stop` and `TurnButtons` instead of styling a button,
   switch, sheet, step or message again.
 - Photos show whole, in rows of one height (`shapeOf`). Where one has to be cut, `keepInView` keeps the face or the subject.
+  In Stories and feed they're cut exactly as their copies are, with `Frame` in `components/share`. While one is dragged only its transform changes.
 - Movement explains where something went: a card leaves the way it was thrown and undo brings it back from there, and the shot
   that's kept stays while the next comes in. It never delays input. Whatever is next takes presses at once.
 - On photos, animate only transform and opacity. Values that follow a finger live in Motion values or `LiveView`, never in
@@ -223,6 +226,17 @@ Use throwaway data while developing, never the real library:
 - A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the
   original, like the JPEG of a RAW. `looks.key` names what a look does to a photo, and is in `used` like the
   rotation. Assistants hear nothing about looks and can't choose them, but a finish they start still follows them.
+- `instagram.py` is the only place that names a size. The page gets them from the API, and `lib/share.ts` works out the same places from them.
+  Both are tested with `tests/crops.json`: after changing where pictures go on purpose, write `test_arrange.examples()` to it and make the page follow.
+- A crop is saved as its middle in shares of the upright photo, how close it is (1 is the largest part that fits) and the rotation it was made in. So it's the same
+  spot at any size, in any frame and after a turn. `whole` shows all of the photo with its own color around it.
+- `Arrangement` is compared with the choices each time it's used (`arrange.plan`). A photo that's no longer Share is only left out, so its place comes back
+  with it, and one that joins goes next to the one taken before it. Without an arrangement everything is on its own in the order it was taken.
+- Names in `Share` get a number in front only once the owner put posts or stories in order, and only if the names alone wouldn't give it. `share` in the log says which
+  post or story a file is, so an edited one moves to its new number and is never made again next to it. `details["share"]` is what the page compares to say it's out of date.
+- A story with several photos is put together after all photos are drawn, from pieces that `draw` left in the hidden folder. One photo that can't be drawn only costs that story.
+- Videos have crops too, but their copies don't follow them yet, and HDR gets normal colors. `instagram.VIDEOS` says what copies have, and the page tells the owner what's missing.
+- Others may see Stories and feed only when it can't tell them a choice they may not know yet (`arrange.may_look`). Assistants hear nothing about it.
 - Every file in the log has `of`, which names all it's made from (`finish.recipe`). Finishing again sets files aside in the hidden folder and puts
   back those with the same `of`, so only what changed is made. Raise `RECIPE` when the app starts making the same file differently.
 - `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the

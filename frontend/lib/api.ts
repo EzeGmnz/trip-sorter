@@ -157,6 +157,7 @@ export type Trip = {
   /** Places and activities, in the order they were visited. */ parts: Named[];
   /** The parts changed since their albums were last uploaded. */ parts_changed: boolean;
   /** Only the owner knows. */ look: PickedLook | null;
+  /** What's in Share was arranged another way since the folders were made. Only the owner knows. */ share_changed?: boolean;
   sources: Source[];
 };
 export type Named = { id: number; name: string };
