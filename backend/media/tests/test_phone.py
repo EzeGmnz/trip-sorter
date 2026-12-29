@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core.management import call_command
 
 from media import files, finish, sources, space, stop, titles
+from media.management.commands import worker
 from media.models import Job, Media, Source
 from media.sources.phone import PIECE, clean, fingerprint
 
@@ -225,6 +226,12 @@ class PhoneTest(SorterTest):
                 self.work()
         self.assertEqual(Media.objects.count(), 1)
 
+    def test_a_clock_that_was_set_back_doesnt_keep_photos_waiting(self):
+        self.give(from_iphone(self.root / "a.jpeg"))
+        with mock.patch("media.sources.phone.time.time", return_value=time.time() - 3600), mock.patch("media.sources.phone.QUIET", 60):
+            self.work()
+        self.assertEqual(Media.objects.count(), 1)
+
     def test_a_failed_import_isnt_tried_over_and_over(self):
         self.give(from_iphone(self.root / "a.jpeg", 1))
         with mock.patch("media.importer.check_space", side_effect=OSError("full")):
@@ -421,6 +428,34 @@ class PhoneTest(SorterTest):
             self.assertEqual((m.state, files.hash_file(m.path), self.waiting()), (Media.ACTIVE, m.sha256, []))
             self.assertEqual(self.about(card)["state"], "there")
         self.assertEqual(Media.objects.count(), 1)
+
+    def test_the_same_phone_sends_a_photo_again_that_went_to_the_trash_or_is_gone(self):
+        """It was passed over without a word, so it still waited, and the worker went back to the same import forever."""
+        photo = from_iphone(self.root / "IMG_1.jpeg", 1)
+        for gone in (Media.TRASHED, Media.ACTIVE):
+            self.give(photo)
+            self.work()
+            m = Media.objects.get()
+            Path(m.path).unlink()
+            Media.objects.filter(id=m.id).update(state=gone)
+            self.assertEqual(self.about(photo)["have"], 0)
+            self.give(photo)
+            with mock.patch.object(worker, "start", side_effect=[*[True] * 6, SystemExit]), mock.patch.object(worker, "run", wraps=worker.run) as run:
+                self.work()
+            self.assertLess(run.call_count, 5)
+            m.refresh_from_db()
+            self.assertEqual((m.state, Path(m.path).read_bytes(), Media.objects.count()), (Media.ACTIVE, photo.read_bytes(), 1))
+            self.assertEqual((self.about(photo)["state"], self.waiting()), ("added", []))
+
+    def test_an_import_that_leaves_something_waiting_isnt_started_over_and_over(self):
+        self.give(from_iphone(self.root / "a.jpeg", 1))
+        with mock.patch("media.importer.Importer.run"), mock.patch.object(worker, "start", side_effect=[*[True] * 6, SystemExit]):
+            self.work()
+        self.assertEqual(Job.objects.filter(kind="import").count(), 1)
+        # It isn't forgotten: another photo brings it along.
+        self.give(from_iphone(self.root / "b.jpeg", 2))
+        self.work()
+        self.assertEqual((Media.objects.count(), self.waiting()), (2, []))
 
     def test_what_a_phone_sent_waits_while_the_drive_with_the_trips_copy_is_away(self):
         drive = self.root / "drive"

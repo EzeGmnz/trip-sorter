@@ -37,7 +37,7 @@ class Phone(Kind):
     id, name, choose, phone = Source.PHONE, "Phone", "sent", True
 
     def __init__(self):
-        # How many files were waiting when this worker last tried, by source. Forgotten when the app closes, so an interrupted import goes on.
+        # Which files were waiting when this worker last tried, by source. Forgotten when the app closes, so an interrupted import goes on.
         self.tried = {}
 
     # A phone that scanned the code can add to one trip, and see or do nothing else.
@@ -141,13 +141,14 @@ class Phone(Kind):
         """Called by the worker when it has nothing else to do. Returns an import if a phone sent something."""
         for source in Source.objects.filter(kind=self.id):
             ready = [w for w in self.ready(source) if not w.info["state"]]
-            if not ready or self.paused(source) or len(ready) < MANY and time.time() - max(w.part.stat().st_mtime for w in ready) < QUIET:
+            if not ready or self.paused(source) or len(ready) < MANY and 0 <= time.time() - max(w.part.stat().st_mtime for w in ready) < QUIET:
                 continue
             last = self.last(source)
-            # Trying the same thing right after it failed won't help. Another file or the owner starts it again.
-            if last and last.state == Job.FAILED and self.tried.get(source.id) == len(ready):
+            # Trying the same thing right after it failed, or left it waiting, won't help. Another file, one that's sent again or the owner starts it again.
+            now = {(w.key, w.part.stat().st_mtime_ns) for w in ready}
+            if last and last.state in (Job.FAILED, Job.DONE) and now <= self.tried.get(source.id, set()):
                 continue
-            self.tried[source.id] = len(ready)
+            self.tried[source.id] = now
             # One transfer is one import, however many times the worker goes back to it.
             if last and last.state == Job.DONE and not source.trip.jobs.filter(id__gt=last.id).exclude(kind__in=["analyze", *Job.QUIET, Job.PARTS]).exists():
                 Job.objects.filter(id=last.id).update(state=Job.QUEUED)
@@ -183,6 +184,8 @@ class Phone(Kind):
             except Exception as e:
                 waiting.note(state="problem", problem=str(e))
                 raise
+            # The phone's owner may delete it there once they hear that it's here.
+            files.settled()
             # One of the app's own title pictures is left out on purpose, so there's no use in sending it again.
             waiting.note(state="added" if trip.media.filter(origin=origin(key)).exists() else "there", lost=missing, skipped=not self.known(trip, key, info["size"]))
             waiting.drop()

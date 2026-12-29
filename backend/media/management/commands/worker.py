@@ -3,7 +3,7 @@ import time
 import traceback
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 
 from media import analysis, archive, away, faces, files, finish, google, helper, importer, parts, search, sources, space, stop
@@ -165,7 +165,19 @@ class Command(BaseCommand):
 
     def handle(self, once=False, **options):
         helper.build()
-        recover()
+        while True:
+            try:
+                recover()
+                return self.work(once)
+            except Exception:
+                if once:
+                    raise
+                # Like when the disk is so full that it can't even be noted. Nobody would start the worker again, so once it works this goes on as after the app was closed.
+                traceback.print_exc()
+                connection.close()
+                time.sleep(5)
+
+    def work(self, once):
         analysis.forget_places()
         # Only the first time after an update, for photos from before there were colors.
         colors = True
@@ -188,10 +200,12 @@ class Command(BaseCommand):
                 else:
                     with files.exclusive(wait=True):
                         state, result = Job.DONE, run(job)
+                        # Someone may format their card once this says it's done.
+                        files.settled()
                 end(job, state=state, result=result, message="")
             except UserError as e:
                 end(job, state=Job.FAILED, error=str(e))
             except Exception as e:
                 traceback.print_exc()
-                full = isinstance(e, OSError) and e.errno == errno.ENOSPC
+                full = isinstance(e, OSError) and e.errno == errno.ENOSPC or "disk is full" in str(e)
                 end(job, state=Job.FAILED, error="The disk is full. Free some space, then try again." if full else f"Unexpected problem: {e}")

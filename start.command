@@ -25,7 +25,9 @@ done
 set -e
 mkdir -p data
 echo "Getting ready..."
-(cd backend && uv sync --frozen -q && uv run --frozen python manage.py migrate -v 0)
+(cd backend && uv sync --frozen -q)
+(cd backend && uv run --frozen python manage.py check_database) || stop
+(cd backend && uv run --frozen python manage.py migrate -v 0)
 cd frontend
 [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --silent
 if [ ! -f .next/BUILD_ID ] || [ -n "$(find app components lib public next.config.ts package.json -newer .next/BUILD_ID 2>/dev/null | head -1)" ]; then

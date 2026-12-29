@@ -497,7 +497,8 @@ class Importer:
         for i in items:
             if self.only_away and i.size is not None and i.size not in {size for _, size in self.away.values()}:
                 continue
-            known = self.here(i)
+            # A phone only sends what the trip doesn't have anymore, and `save` says what happens then. Left out here, it would wait forever.
+            known = None if self.source.kind == Source.PHONE else self.here(i)
             if known in self.away:
                 self.stay.add(known)
             if known in trashed:

@@ -398,6 +398,9 @@ Use throwaway data while developing, never the real library:
 - An import passes over a photo that's away, and doesn't bring it back: only the owner does, on the Finish page or with Put Back in the Trash, which `recover` notices.
 - `SORTER_RANDOM=60 uv run python manage.py test media.tests.test_away.RandomTest` archives, changes, removes and brings back for a minute, while the app closes and the
   drive is pulled out at random. It prints its seed, and `SORTER_SEED` repeats one. Run it after changing `archive.py`, `away.py` or how files move.
+- `SORTER_RANDOM=300 uv run python manage.py test media.tests.test_whole_life` does the same for all of a trip's life, with real processes that are killed, power cuts, full disks and
+  two people at once, and compares every file with its own list. `SORTER_STORY=1` prints each step. Run it after changing anything that moves, makes or removes files.
+- fsync on a Mac only hands data to the disk, so a power cut can still lose it. The server waits for the disk itself with every save (`wsgi.py`), and the worker once before it says a task is done (`files.settled`).
 - macOS answers from memory even when a file is opened with F_NOCACHE. `system.past_cache` drops that first and says whether it could. If not, `files.hash_on_disk` fails and the
   file stays. It was tried on APFS, exFAT and FAT.
 - Paths go to the helper as JSON, one on each line, because a name can have a line break in it. Never join paths with one, or with a tab.

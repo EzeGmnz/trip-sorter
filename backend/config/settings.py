@@ -30,9 +30,12 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 def load_secret():
     f = DATA_DIR / "secret.key"
-    if not f.exists():
-        f.touch(mode=0o600)
-        f.write_text(secrets.token_urlsafe(50))
+    # An empty one is left when the app was closed while it made it, and with that it would never start again.
+    if not f.exists() or not f.read_text():
+        part = f.with_name(f".{secrets.token_hex(8)}.part")
+        part.touch(mode=0o600)
+        part.write_text(secrets.token_urlsafe(50))
+        os.replace(part, f)
     return f.read_text()
 
 
@@ -78,7 +81,8 @@ DATABASES = {
         'OPTIONS': {
             'timeout': 30,
             'transaction_mode': 'IMMEDIATE',
-            'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
+            # What's written down has to outlive a power cut as well as the file moves that come after it. `wsgi.py` asks for more.
+            'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA checkpoint_fullfsync=ON;',
         },
     }
 }
