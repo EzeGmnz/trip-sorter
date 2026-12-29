@@ -1,6 +1,6 @@
-import type { Choice, Item, Source } from "./api";
+import type { Choice, Item, Named, Source } from "./api";
 import { shortDay } from "./format";
-import { byOrder, CHOICES, dayOf, disagree, ORDERS, ownVote, type Order } from "./media";
+import { byOrder, CHOICES, dayOf, decision, disagree, isKept, ORDERS, otherVotes, ownVote, type Order } from "./media";
 
 export type Show = "todo" | Choice;
 export const SHOWS: Show[] = ["todo", "album", "share", "maybe", "reject"];
@@ -11,15 +11,40 @@ export const SHAPES: Record<Shape, string> = { horizontal: "Horizontal", vertica
 export const SHAPE_ORDER = Object.keys(SHAPES) as Shape[];
 const shapeOf = (item: Item): Shape => (item.h > item.w ? "vertical" : "horizontal");
 
-type Flag = "blurry" | "unsure" | "similar" | "people" | "disagree" | "broken";
-export const FLAGS: Record<Flag, string> = { blurry: "May be blurry", unsure: "Rotation to check", similar: "Similar shots", people: "With people", disagree: "We disagree", broken: "Couldn't be opened" };
+/** Lists for looking at each other's choices. */
+export type ReviewFlag = "theypicked" | "ipicked" | "notsure" | "disagree" | "theirno" | "picks";
+type Flag = "blurry" | "unsure" | "similar" | "people" | "broken" | ReviewFlag;
+export const FLAGS: Record<Flag, string> = {
+  blurry: "May be blurry",
+  unsure: "Rotation to check",
+  similar: "Similar shots",
+  people: "With people",
+  broken: "Couldn't be opened",
+  theypicked: "They picked, I didn't",
+  ipicked: "I picked, they didn't",
+  notsure: "Someone wasn't sure",
+  disagree: "We disagree",
+  theirno: "Rejected by the other person",
+  picks: "Everyone's picks",
+};
 export const FLAG_ORDER = Object.keys(FLAGS) as Flag[];
+const REVIEWS: Record<"everyone" | "split", ReviewFlag[]> = { everyone: ["theypicked", "ipicked", "notsure", "disagree", "picks"], split: ["theirno", "notsure", "picks"] };
+export const reviewFlags = (split: boolean) => REVIEWS[split ? "split" : "everyone"];
+export const PLAIN_FLAGS = FLAG_ORDER.filter(
+  (f) =>
+    !Object.values(REVIEWS)
+      .flat()
+      .includes(f as ReviewFlag),
+);
+const NO_FLAGS = Object.fromEntries(FLAG_ORDER.map((f) => [f, false])) as Record<Flag, boolean>;
 
 /** Options in one facet widen the result, and facets narrow each other. An empty facet lets everything through. */
-export type Filter = { choice: Show[]; type: Item["kind"][]; shape: Shape[]; day: string[]; source: number[]; order: Order } & Record<Flag, boolean>;
+export type Filter = { choice: Show[]; type: Item["kind"][]; shape: Shape[]; day: string[]; source: number[]; /** People found in the photos. */ who: number[]; /** Parts of the trip. NO_PART is everything outside them. */ part: number[]; order: Order } & Record<Flag, boolean>;
 export type Facet = Exclude<keyof Filter, "order">;
 
-export const EVERYTHING: Filter = { choice: [], type: [], shape: [], day: [], source: [], order: "oldest", blurry: false, unsure: false, similar: false, people: false, disagree: false, broken: false };
+export const NO_PART = 0;
+export const NO_PART_NAME = "Not in a part";
+export const EVERYTHING: Filter = { choice: [], type: [], shape: [], day: [], source: [], who: [], part: [], order: "oldest", ...NO_FLAGS };
 export const TO_SORT: Filter = { ...EVERYTHING, choice: ["todo"] };
 
 const known = <T extends string>(value: string | null, allowed: readonly T[]) => allowed.filter((a) => value?.split(",").includes(a));
@@ -27,24 +52,28 @@ const known = <T extends string>(value: string | null, allowed: readonly T[]) =>
 /** Reads a filter from an address, ignoring anything it doesn't know. `usual` fills in when no choice is given. */
 export function parseFilter(query: string, usual: Filter): Filter {
   const params = new URLSearchParams(query);
-  const list = (name: string, valid: RegExp) => [...new Set(params.get(name)?.split(",").filter((v) => valid.test(v)))].sort();
+  const list = (name: string, valid: RegExp) =>
+    [
+      ...new Set(
+        params
+          .get(name)
+          ?.split(",")
+          .filter((v) => valid.test(v)),
+      ),
+    ].sort();
   const choice = known(params.get("choice"), SHOWS);
   const type = known(params.get("type"), ["photo", "video"] as const);
   const shape = known(params.get("shape"), SHAPE_ORDER);
-  const flag = (name: Flag) => params.get(name) === "1";
   return {
     choice: params.get("choice") === "all" || choice.length === SHOWS.length ? [] : choice.length ? choice : usual.choice,
     type: type.length === 2 ? [] : type,
     shape: shape.length === 2 ? [] : shape,
     day: list("day", /^\d{4}-\d\d-\d\d$/),
     source: list("source", /^\d+$/).map(Number),
+    who: list("who", /^\d+$/).map(Number),
+    part: list("part", /^\d+$/).map(Number),
     order: known(params.get("order"), Object.keys(ORDERS) as Order[])[0] ?? "oldest",
-    blurry: flag("blurry"),
-    unsure: flag("unsure"),
-    similar: flag("similar"),
-    people: flag("people"),
-    disagree: flag("disagree"),
-    broken: flag("broken"),
+    ...(Object.fromEntries(FLAG_ORDER.map((f) => [f, params.get(f) === "1"])) as Record<Flag, boolean>),
   };
 }
 
@@ -57,6 +86,8 @@ export function filterQuery(filter: Filter, usual: Filter): string {
   for (const flag of FLAG_ORDER) if (filter[flag]) parts.push(`${flag}=1`);
   if (filter.day.length) parts.push(`day=${filter.day.join(",")}`);
   if (filter.source.length) parts.push(`source=${filter.source.join(",")}`);
+  if (filter.who.length) parts.push(`who=${filter.who.join(",")}`);
+  if (filter.part.length) parts.push(`part=${filter.part.join(",")}`);
   if (filter.order !== "oldest") parts.push(`order=${filter.order}`);
   return parts.join("&");
 }
@@ -89,20 +120,27 @@ const has: Record<Flag, (item: Item, viewer: Viewer) => boolean> = {
   people: (item) => item.faces > 0,
   disagree: (item, { me }) => disagree(item, me),
   broken: (item) => !!item.error,
+  theypicked: (item, { me }) => isPassed(ownVote(item, me)) && otherVotes(item, me).some(([, c]) => isKept(c)),
+  ipicked: (item, { me }) => isKept(ownVote(item, me)) && otherVotes(item, me).some(([, c]) => isPassed(c)),
+  // In a split deck a decision ends the doubt.
+  notsure: (item) => !item.decided && (!!item.stuck || Object.values(item.votes).includes("maybe")),
+  // Saying no as well is what takes it off this list.
+  theirno: (item, { me }) => item.decided?.choice === "reject" && item.decided.by !== me && ownVote(item, me) !== "reject",
+  picks: (item) => isKept(item.decided?.choice) || Object.values(item.votes).some(isKept),
 };
+const isPassed = (choice: Choice | null) => choice === "reject" || choice === "maybe";
+export const inReview = (flag: ReviewFlag, item: Item, me: number) => !item.error && has[flag](item, { me, similar: NO_GROUPS });
+const NO_GROUPS = new Set<number>();
 
 const passes: Record<Facet, (item: Item, filter: Filter, viewer: Viewer) => boolean> = {
-  choice: (item, { choice }, { me }) => !choice.length || choice.includes(ownVote(item, me) ?? "todo"),
+  choice: (item, { choice }, { me }) => !choice.length || choice.includes(decision(item, me) ?? "todo"),
   type: (item, { type }) => !type.length || type.includes(item.kind),
   shape: (item, { shape }) => !shape.length || shape.includes(shapeOf(item)),
   day: (item, { day }) => !day.length || day.includes(dayOf(item)),
   source: (item, { source }) => !source.length || source.includes(item.source),
-  blurry: (item, filter, viewer) => !filter.blurry || has.blurry(item, viewer),
-  unsure: (item, filter, viewer) => !filter.unsure || has.unsure(item, viewer),
-  similar: (item, filter, viewer) => !filter.similar || has.similar(item, viewer),
-  people: (item, filter, viewer) => !filter.people || has.people(item, viewer),
-  disagree: (item, filter, viewer) => !filter.disagree || has.disagree(item, viewer),
-  broken: (item, filter, viewer) => !filter.broken || has.broken(item, viewer),
+  part: (item, { part }) => !part.length || part.includes(item.part ?? NO_PART),
+  who: (item, { who }) => !who.length || who.some((id) => item.who.includes(id)),
+  ...(Object.fromEntries(FLAG_ORDER.map((f) => [f, (item: Item, filter: Filter, viewer: Viewer) => !filter[f] || has[f](item, viewer)])) as Record<Flag, (item: Item, filter: Filter, viewer: Viewer) => boolean>),
 };
 const FACETS = Object.keys(passes) as Facet[];
 
@@ -120,13 +158,15 @@ export type FacetCounts = {
   shape: Map<Shape, number>;
   day: Map<string, number>;
   source: Map<number, number>;
+  who: Map<number, number>;
+  part: Map<number, number>;
   flags: Record<Flag, number>;
 };
 
 /** How many photos each option would give, going by every facet except its own. */
 export function facetCounts(items: Item[], filter: Filter, viewer: Viewer): FacetCounts {
-  const counts: FacetCounts = { total: 0, choice: new Map(), type: new Map(), shape: new Map(), day: new Map(), source: new Map(), flags: { blurry: 0, unsure: 0, similar: 0, people: 0, disagree: 0, broken: 0 } };
-  const add = <K,>(map: Map<K, number>, key: K, n: number) => map.set(key, (map.get(key) ?? 0) + n);
+  const counts: FacetCounts = { total: 0, choice: new Map(), type: new Map(), shape: new Map(), day: new Map(), source: new Map(), who: new Map(), part: new Map(), flags: Object.fromEntries(FLAG_ORDER.map((f) => [f, 0])) as Record<Flag, number> };
+  const add = <K>(map: Map<K, number>, key: K, n: number) => map.set(key, (map.get(key) ?? 0) + n);
   for (const item of items) {
     const failed = FACETS.filter((f) => !passes[f](item, filter, viewer));
     const counted = (facet: Facet) => (failed.length === 0 || (failed.length === 1 && failed[0] === facet) ? 1 : 0);
@@ -135,11 +175,13 @@ export function facetCounts(items: Item[], filter: Filter, viewer: Viewer): Face
       continue;
     }
     if (!failed.length) counts.total += 1;
-    add(counts.choice, ownVote(item, viewer.me) ?? "todo", counted("choice"));
+    add(counts.choice, decision(item, viewer.me) ?? "todo", counted("choice"));
     add(counts.type, item.kind, counted("type"));
     add(counts.shape, shapeOf(item), counted("shape"));
     add(counts.day, dayOf(item), counted("day"));
     add(counts.source, item.source, counted("source"));
+    add(counts.part, item.part ?? NO_PART, counted("part"));
+    for (const id of item.who) add(counts.who, id, counted("who"));
     for (const flag of FLAG_ORDER) if (has[flag](item, viewer)) counts.flags[flag] += counted(flag);
   }
   return counts;
@@ -148,8 +190,10 @@ export function facetCounts(items: Item[], filter: Filter, viewer: Viewer): Face
 export type Part = { label: string; without: (now: Filter) => Partial<Filter> };
 
 /** Everything the filter narrows by, in plain words, each with the change that drops it. */
-export function filterParts(filter: Filter, sources: Source[] = []): Part[] {
-  const drop = <F extends "choice" | "type" | "shape" | "day" | "source">(facet: F, value: Filter[F][number]) => (now: Filter) => ({ [facet]: (now[facet] as unknown[]).filter((v) => v !== value) });
+export function filterParts(filter: Filter, sources: Source[] = [], people: Named[] = [], parts: Named[] = []): Part[] {
+  const drop =
+    <F extends "choice" | "type" | "shape" | "day" | "source" | "who" | "part">(facet: F, value: Filter[F][number]) =>
+    (now: Filter) => ({ [facet]: (now[facet] as unknown[]).filter((v) => v !== value) });
   return [
     ...filter.type.map((t) => ({ label: t === "video" ? "Videos" : "Photos", without: drop("type", t) })),
     ...filter.choice.map((c) => ({ label: showName(c), without: drop("choice", c) })),
@@ -157,12 +201,14 @@ export function filterParts(filter: Filter, sources: Source[] = []): Part[] {
     ...FLAG_ORDER.filter((f) => filter[f]).map((f) => ({ label: FLAGS[f], without: () => ({ [f]: false }) })),
     ...(filter.day.length > 2 ? [{ label: `${filter.day.length} days`, without: () => ({ day: [] }) }] : filter.day.map((d) => ({ label: shortDay(d), without: drop("day", d) }))),
     ...filter.source.map((id) => ({ label: sources.find((s) => s.id === id)?.label ?? "One source", without: drop("source", id) })),
+    ...filter.who.map((id) => ({ label: people.find((p) => p.id === id)?.name ?? "One person", without: drop("who", id) })),
+    ...filter.part.map((id) => ({ label: id === NO_PART ? NO_PART_NAME : (parts.find((p) => p.id === id)?.name ?? "One part"), without: drop("part", id) })),
   ];
 }
 
-/** The filter as one line, like "Videos, not sure, 5 May". Names of sources keep their capitals. */
-export function describeFilter(filter: Filter, sources: Source[] = []): string {
-  const parts = filterParts(filter, sources);
-  const named = parts.length - filter.source.length;
-  return parts.map(({ label }, i) => (i && i < named ? label.charAt(0).toLowerCase() + label.slice(1) : label)).join(", ");
+/** The filter as one line, like "Videos, not sure, 5 May". Names of sources, people and parts keep their capitals. */
+export function describeFilter(filter: Filter, sources: Source[] = [], people: Named[] = [], parts: Named[] = []): string {
+  const all = filterParts(filter, sources, people, parts);
+  const named = all.length - filter.source.length - filter.who.length - filter.part.length;
+  return all.map(({ label }, i) => (i && i < named ? label.charAt(0).toLowerCase() + label.slice(1) : label)).join(", ");
 }

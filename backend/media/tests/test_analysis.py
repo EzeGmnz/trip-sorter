@@ -1,4 +1,5 @@
 import base64
+import io
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -265,3 +266,27 @@ class AnalysisTest(SorterTest):
         with mock.patch("media.files.to_srgb", lambda im: sizes.append(im.size) or real(im)):
             analysis.prepare(m)
         self.assertEqual((sizes[0], m.width, m.height), ((3000, 2000), 6000, 4000))
+
+
+class PhoneViewTest(SorterTest):
+    def test_a_smaller_view_is_made_when_asked_for_and_follows_every_turn(self):
+        write_nef(self.card / "a.NEF", size=(3000, 2000))
+        self.bring_in()
+        m = Media.objects.get()
+        self.sign_in(self.friend)
+        home = settings.CACHE_DIR / str(m.id)
+        self.assertEqual(list(home.glob("phone-*")), [])
+
+        def size(version):
+            r = self.client.get(f"/files/{m.id}/phone", {"v": version})
+            self.assertIn("immutable", r["Cache-Control"])
+            with Image.open(io.BytesIO(b"".join(r.streaming_content))) as im:
+                self.assertIn("icc_profile", im.info)
+                return im.size
+        self.assertEqual(size(0), (1440, 960))
+        analysis.rotate([m], 1)
+        self.assertEqual(size(1), (960, 1440))
+        self.assertEqual([p.name for p in home.glob("phone-*")], ["phone-1.jpg"])
+        (home / "view.jpg").unlink()
+        analysis.phone_view(m).unlink()
+        self.assertEqual(self.client.get(f"/files/{m.id}/phone").status_code, 404)

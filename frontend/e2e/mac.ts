@@ -1,5 +1,6 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Choice, Google, Item, Job, Person, SetUndo, Source, Space, Turned } from "../lib/api";
+import type { Choice, Google, Item, Job, Mode, Named, PartsAnswer, Person, SavedVote, SetUndo, Source, Space, Turned, WhoAnswer } from "../lib/api";
+import type { Change } from "../lib/media";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -20,14 +21,48 @@ export class Mac {
   items: Item[] = [];
   groups: Record<string, boolean> = {};
   jobs: Job[] = [];
-  space: Space = { originals: 9e9, rejects: 1.5e9, album: 2e8, album_files: 143, share: 1e7, previews: 5e7, linked: 0, free: 1e11, disk: 5e11, rejected_count: 2, rejected_size: 1.5e9, removable: 3, album_verified: false };
+  space: Space = {
+    originals: 9e9,
+    rejects: 1.5e9,
+    album: 2e8,
+    album_files: 143,
+    share: 1e7,
+    previews: 5e7,
+    linked: 0,
+    free: 1e11,
+    disk: 5e11,
+    rejected_count: 2,
+    rejected_size: 1.5e9,
+    rejected_unconfirmed: 0,
+    removable: 3,
+    album_verified: false,
+  };
   google: Google = { configured: false, connected: false, account: "" };
   uploadResult: Job["result"] = { album_url: "https://photos.google.com/album/1", uploaded: 140, already: 3, removed: 0, count: 143, bytes: 2e8, problems: [] };
   trashed = 0;
+  /** People found in the photos: which faces are whose. A face has the id of its photo. */
+  found: { id: number; name: string; of: number[] }[] = [];
+  finding: WhoAnswer["job"] | "off" = "off";
+  /** Places and activities. Without a name they're suggestions. */
+  parts: Named[] = [];
+  partsChanged = false;
+  splitting: PartsAnswer["job"] | "off" = "off";
   /** Images that fail to load, by id. */
   broken = new Set<number>();
+  /** Originals that are on a drive that isn't connected, by id. */
+  missing = new Set<number>();
   /** Every change asked for, in order. */
   requests: { path: string; body: Record<string, unknown> }[] = [];
+
+  mode: Mode = "everyone";
+  /** Photos someone else is on. */
+  others: number[] = [];
+  /** The photos this phone last said it's on. */
+  holding: number[] = [];
+  revision = 1;
+  private reset = 1;
+  private known = new Map<number, { text: string; at: number }>();
+  private knownGroups = "";
 
   constructor(count = 6) {
     for (let id = 1; id <= count; id++) this.items.push(this.item(id));
@@ -35,18 +70,93 @@ export class Mac {
 
   item(id: number, changes: Partial<Item> = {}): Item {
     return {
-      id, kind: "photo", file: `P${id}.jpg`, taken: `2026-05-01T10:00:${String(id).padStart(2, "0")}`, w: 6000, h: 4000, v: 1, group: null, soft: false, sharp: 0.1,
-      faces: 0, face: [0.4, 0.4, 0.1, 0.1], guessed: false, unsure: false, seconds: null, error: "", state: "active", place: false, source: 1, votes: {}, o: 1, made: null, live: false, frame: null, ...changes,
+      id,
+      kind: "photo",
+      file: `P${id}.jpg`,
+      taken: `2026-05-01T10:00:${String(id).padStart(2, "0")}`,
+      w: 6000,
+      h: 4000,
+      v: 1,
+      group: null,
+      soft: false,
+      sharp: 0.1,
+      faces: 0,
+      face: [0.4, 0.4, 0.1, 0.1],
+      guessed: false,
+      unsure: false,
+      seconds: null,
+      error: "",
+      state: "active",
+      place: false,
+      source: 1,
+      who: [],
+      part: null,
+      votes: {},
+      o: 1,
+      made: null,
+      live: false,
+      frame: null,
+      ...changes,
     };
   }
 
   change(id: number, changes: Partial<Item>) {
-    Object.assign(this.items.find((m) => m.id === id)!, changes);
+    Object.assign(
+      this.items.find((m) => m.id === id)!,
+      changes,
+    );
   }
 
   vote(id: number) {
     return this.items.find((m) => m.id === id)?.votes[this.me.id] ?? null;
   }
+
+  split() {
+    this.mode = "split";
+    for (const m of this.items) Object.assign(m, { decided: null, stuck: false });
+    this.reset = ++this.revision;
+  }
+
+  /** What someone on another phone does. */
+  decide(id: number, person: number, choice: Choice, tag = `p${person}-${id}-${choice}`) {
+    this.change(id, { decided: { choice, by: person, tag }, votes: { ...this.items.find((m) => m.id === id)!.votes, [person]: choice } });
+  }
+
+  /** Whatever a test did to the photos becomes a change to tell about. */
+  private notice() {
+    const groups = JSON.stringify(this.groups);
+    const changed = this.items.filter((m) => this.known.get(m.id)?.text !== JSON.stringify(m));
+    const gone = [...this.known.keys()].filter((id) => !this.items.some((m) => m.id === id));
+    if (!changed.length && !gone.length && groups === this.knownGroups) return;
+    this.revision += 1;
+    if (gone.length || groups !== this.knownGroups) this.reset = this.revision;
+    for (const m of changed) this.known.set(m.id, { text: JSON.stringify(m), at: this.revision });
+    for (const id of gone) this.known.delete(id);
+    this.knownGroups = groups;
+  }
+
+  private seen = (m: Item): Item => ({ ...m, votes: this.me.role === "owner" || m.votes[this.me.id] ? m.votes : {} });
+
+  /** Saves a choice by the same rules as the real one. */
+  private save(item: Item, { choice, tag, seen = [], undo }: Change): SavedVote {
+    let kept = false;
+    const now = item.decided;
+    if (now !== undefined) {
+      const mayReplace = !now || seen.includes(now.tag) || now.tag === tag;
+      if (undo ? now && now.by !== this.me.id && now.tag !== tag : !mayReplace) kept = true;
+      else if (undo) item.decided = tag ? (this.replaced.get(tag) ?? null) : null;
+      else if (choice && choice !== "maybe") {
+        if (now) this.replaced.set(now.tag, now);
+        if (now?.choice !== choice) item.decided = { choice, by: this.me.id, tag: tag! };
+      } else if (choice === "maybe" || now?.by === this.me.id) item.decided = null;
+    }
+    item.votes = { ...item.votes, [this.me.id]: choice as Choice };
+    if (!choice) delete item.votes[this.me.id];
+    if (now === undefined) return { votes: this.seen(item).votes };
+    item.stuck = !item.decided && Object.values(item.votes).filter((c) => c === "maybe").length > 1;
+    return { votes: this.seen(item).votes, split: { decided: item.decided!, stuck: item.stuck, kept } };
+  }
+  private replaced = new Map<string, NonNullable<Item["decided"]>>();
 
   sent(path: string) {
     return this.requests.filter((r) => r.path === path).map((r) => r.body);
@@ -62,6 +172,47 @@ export class Mac {
     return job.id;
   }
 
+  private correct({ action, who, into, faces = [], name }: { action: string; who: number; into: number; faces: number[]; name: string }) {
+    const person = this.found.find((p) => p.id === who);
+    const other = this.found.find((p) => p.id === into);
+    if (action === "find") this.finding = { state: "running", done: 2, total: 6, error: "" };
+    if (action === "name") person!.name = name;
+    if (action === "merge") other!.of.push(...person!.of);
+    if (action === "merge" || action === "ignore") this.found = this.found.filter((p) => p !== person);
+    if (["remove", "move", "split"].includes(action)) for (const p of this.found) p.of = p.of.filter((f) => !faces.includes(f));
+    if (action === "move") other!.of.push(...faces);
+    if (action === "split") this.found.push({ id: 90 + this.found.length, name: "", of: faces });
+    this.found = this.found.filter((p) => p.of.length);
+    for (const m of this.items) m.who = this.found.filter((p) => p.name && p.of.includes(m.id)).map((p) => p.id);
+  }
+
+  private correctParts({ action, part, into, media = [], name = "" }: { action: string; part: number; into: number; media: number[]; name: string }) {
+    const same = this.parts.find((p) => p.name && p.name === name.trim() && p.id !== part);
+    const move = (from: (m: Item) => boolean, to: number | null) => this.items.filter(from).forEach((m) => (m.part = to));
+    if (action === "find") this.splitting = { state: "running", error: "" };
+    if (action === "name" && !same) this.parts.find((p) => p.id === part)!.name = name.trim();
+    if (action === "merge" || (action === "name" && same)) move((m) => this.placed(m) === part, same?.id ?? into);
+    if (action === "remove") move((m) => this.placed(m) === part, null);
+    if (action === "take") move((m) => media.includes(m.id), null);
+    if (action === "put") {
+      if (!part && !same) this.parts.push({ id: 50 + this.parts.length, name: name.trim() });
+      move((m) => media.includes(m.id), part || (same?.id ?? this.parts.at(-1)!.id));
+    }
+    for (const [id, to] of this.guesses) if (this.parts.find((p) => p.id === to)?.name) this.change(id, { part: to });
+    if (action !== "find") this.parts = this.parts.filter((p) => this.items.some((m) => this.placed(m) === p.id));
+  }
+  /** Photos of a suggestion. The list of photos doesn't mention a part before it has a name. */
+  guesses = new Map<number, number>();
+  private placed = (m: Item) => m.part ?? this.guesses.get(m.id) ?? null;
+
+  private partsAnswer(): PartsAnswer {
+    const parts = this.parts.map((p) => {
+      const own = this.items.filter((m) => this.placed(m) === p.id);
+      return { ...p, count: own.length, days: [...new Set(own.map((m) => m.taken!.slice(0, 10)))], from: own[0].taken, to: own.at(-1)!.taken, album: "", photos: own.slice(0, 4).map(({ id, v }) => ({ id, v })) };
+    });
+    return { on: this.splitting !== "off", parts, left: this.items.filter((m) => this.placed(m) === null).length, places: true, job: this.splitting === "off" ? null : this.splitting };
+  }
+
   private turned = ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame }: Item): Turned => ({ id, v, w, h, o, face, faces, soft, guessed, unsure, frame });
 
   private turn(items: Item[], turns: number) {
@@ -70,7 +221,7 @@ export class Mac {
     return { media: items.map(this.turned) };
   }
 
-  private answer(path: string, method: string, body: Record<string, unknown>): object | string {
+  private answer(path: string, method: string, body: Record<string, unknown>, query: URLSearchParams): object | string {
     const [, id, action, gid] = path.split("/");
     if (path === "pair") {
       if (body.code !== this.code) return "That code is wrong or has expired. Ask for a new one.";
@@ -80,10 +231,46 @@ export class Mac {
     if (path === "me") return this.me;
     if (path === "people") return method === "GET" ? { people: [{ ...OWNER, devices: 1 }], address: "http://192.168.1.5:3000" } : { person: VOTER, code: this.code, address: "http://192.168.1.5:3000" };
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, cover: 1, cover_v: 0, finished: this.trip.finished }] };
-    if (path === "trips/1") return { ...this.trip, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], sources: this.sources };
+    if (path === "trips/1") return { ...this.trip, mode: this.mode, ready: this.items.length, jobs: this.jobs, people: [OWNER, VOTER], who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources, parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged };
+    if (path === "trips/1/parts") {
+      if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
+      return this.partsAnswer();
+    }
     if (path === "trips/1/media") {
-      const media = this.items.map((m) => ({ ...m, votes: this.me.role === "owner" || m.votes[this.me.id] ? m.votes : {} }));
-      return { media, groups: this.groups, me: this.me.id };
+      this.notice();
+      return { media: this.items.map(this.seen), groups: this.groups, me: this.me.id, mode: this.mode, revision: this.revision };
+    }
+    if (path === "trips/1/changes") {
+      this.notice();
+      const since = Number(query.get("since"));
+      const common = { revision: this.revision, ...(query.has("hold") && this.mode === "split" && { others: this.others }) };
+      if (query.has("hold")) this.holding = query.get("hold")!.split(",").filter(Boolean).map(Number);
+      if (since < this.reset) return { ...common, full: true };
+      const media = this.items.filter((m) => this.known.get(m.id)!.at > since).map(this.seen);
+      return media.length ? { ...common, media, gone: [], groups: this.groups } : common;
+    }
+    if (path === "trips/1/who") {
+      if (body.action) this.correct(body as Parameters<Mac["correct"]>[0]);
+      const people = this.found.map(({ of, ...p }) => ({ ...p, media: of.length, faces: of.slice(0, 4) }));
+      return { on: this.finding !== "off", people, left: 0, job: this.finding === "off" ? null : this.finding } satisfies WhoAnswer;
+    }
+    if (path.startsWith("trips/1/who/")) return { faces: this.found.find((p) => p.id === Number(gid))!.of.map((id) => ({ id, media: id })) };
+    if (path === "faces" && method === "DELETE") {
+      this.found = [];
+      this.finding = "off";
+      return { ok: true };
+    }
+    if (path === "trips/1/mode") {
+      if (method === "GET") return { mine: this.items.filter((m) => m.votes[1] && m.votes[1] !== "maybe").length, theirs: this.items.filter((m) => !m.votes[1] && m.votes[2]).length, unsure: 0 };
+      if (body.mode === "split") {
+        this.split();
+        for (const m of this.items) for (const p of [2, 1]) if (m.votes[p] && m.votes[p] !== "maybe") m.decided = { choice: m.votes[p], by: p, tag: `s${m.id}` };
+      } else {
+        this.mode = "everyone";
+        for (const m of this.items) Object.assign(m, { decided: undefined, stuck: undefined });
+        this.reset = ++this.revision;
+      }
+      return { mode: this.mode };
     }
     if (path === "choose") return { path: "/Pictures/Spring" };
     if (path === "connected") return { devices: [{ kind: "camera", id: "cam-1", name: "Test camera" }] };
@@ -101,21 +288,23 @@ export class Mac {
       return { job: this.job("upload", this.uploadResult) };
     }
     if (path === "votes") {
-      const saved: Record<string, Item["votes"]> = {};
-      for (const { id: itemId, choice } of body.votes as { id: number; choice: Choice | null }[]) {
-        const item = this.items.find((m) => m.id === itemId)!;
-        item.votes = { ...item.votes, [this.me.id]: choice as Choice };
-        if (!choice) delete item.votes[this.me.id];
-        saved[itemId] = item.votes;
+      const votes: Record<string, Item["votes"]> = {};
+      const split: Record<string, SavedVote["split"]> = {};
+      for (const { id: itemId, ...change } of body.votes as ({ id: number } & Change)[]) {
+        const saved = this.save(
+          this.items.find((m) => m.id === itemId)!,
+          change,
+        );
+        votes[itemId] = saved.votes;
+        if (saved.split) split[itemId] = saved.split;
       }
-      return { votes: saved };
+      return { votes, split };
     }
-    if (path.startsWith("media/") && action === "vote") {
-      const item = this.items.find((m) => m.id === Number(id))!;
-      item.votes = { ...item.votes, [this.me.id]: body.choice as Choice };
-      if (!body.choice) delete item.votes[this.me.id];
-      return { votes: item.votes };
-    }
+    if (path.startsWith("media/") && action === "vote")
+      return this.save(
+        this.items.find((m) => m.id === Number(id))!,
+        body as Change,
+      );
     if (path.startsWith("media/") && action === "frame") {
       const item = this.items.find((m) => m.id === Number(id))!;
       if (method === "GET") return { at: Array.from({ length: 30 }, (_, i) => i / 10), size: [1440, 1080], main: [4032, 3024], frame: item.frame };
@@ -123,27 +312,43 @@ export class Mac {
       Object.assign(item, { frame: seconds, v: item.v + 1, ...(seconds === null ? { w: 4032, h: 3024 } : { w: 1440, h: 1080 }) });
       return { media: [this.turned(item)] };
     }
-    if (path === "media/rotate") return this.turn(this.items.filter((m) => (body.ids as number[]).includes(m.id)), body.turns as number);
-    if (path.startsWith("media/") && action === "rotate") return this.turn(this.items.filter((m) => m.id > Number(id) && m.guessed), body.turns as number);
+    if (path.startsWith("media/") && action === "prepare") return this.missing.has(Number(id)) ? "The original isn't available on the Mac. If it's on a drive, connect it and try again." : { ok: true };
+    if (path === "media/rotate")
+      return this.turn(
+        this.items.filter((m) => (body.ids as number[]).includes(m.id)),
+        body.turns as number,
+      );
+    if (path.startsWith("media/") && action === "rotate")
+      return this.turn(
+        this.items.filter((m) => m.id > Number(id) && m.guessed),
+        body.turns as number,
+      );
     if (action === "groups") {
       const undo = body.undo as SetUndo | undefined;
       if (undo) {
         for (const [itemId, [, old]] of Object.entries(undo.votes)) {
-          const m = this.items.find((i) => i.id === Number(itemId))!;
-          m.votes = { ...m.votes, [this.me.id]: old! };
-          if (!old) delete m.votes[this.me.id];
+          this.save(
+            this.items.find((i) => i.id === Number(itemId))!,
+            { choice: old, tag: undo.tags[itemId], undo: true },
+          );
         }
         this.groups[gid] = undo.resolved;
         return { ok: true };
       }
-      const before: SetUndo = { votes: {}, resolved: this.groups[gid] };
+      const before: SetUndo = { votes: {}, tags: {}, resolved: this.groups[gid] };
+      const kept: number[] = [];
       for (const m of this.items.filter((i) => i.group === Number(gid))) {
         const choice = (body.keep as number[]).includes(m.id) ? (body.choice as Choice) : "reject";
+        if (m.decided && m.decided.by !== this.me.id) {
+          kept.push(m.id);
+          continue;
+        }
         before.votes[m.id] = [choice, m.votes[this.me.id] ?? null];
-        m.votes = { ...m.votes, [this.me.id]: choice };
+        before.tags[m.id] = m.decided?.tag ?? null;
+        this.save(m, { choice, tag: `g${gid}-${m.id}`, seen: m.decided ? [m.decided.tag] : [] });
       }
       this.groups[gid] = true;
-      return { undo: before };
+      return { undo: before, kept };
     }
     if (action === "finish") {
       Object.assign(this.trip, { finished: true, album_verified: false });
@@ -180,12 +385,13 @@ export class Mac {
       return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(id), name) });
     }
     const path = url.pathname.replace("/api/", "");
+    if (/^faces\/\d+$/.test(path)) return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(path.split("/")[1]), "face") });
     if (!this.signedIn && path !== "pair") return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
     if (request.method() !== "GET") {
       if (request.headers()["content-type"] !== "application/json") return route.fulfill({ status: 415, json: { error: "JSON only" } });
       this.requests.push({ path, body: request.postDataJSON() });
     }
-    const answer = this.answer(path, request.method(), request.postDataJSON() ?? {});
+    const answer = this.answer(path, request.method(), request.postDataJSON() ?? {}, url.searchParams);
     return typeof answer === "string" ? route.fulfill({ status: 400, json: { error: answer } }) : route.fulfill({ json: answer });
   };
 
@@ -194,11 +400,14 @@ export class Mac {
   }
 }
 
-export const test = base.extend<{ mac: Mac; learned: boolean }>({
+export const test = base.extend<{ mac: Mac; learned: boolean; loupe: boolean }>({
+  /** Whether similar shots open with the loupe, the way they do on a new device. */
+  loupe: [false, { option: true }],
   /** Whether this device has seen the swiping lesson. */
   learned: [true, { option: true }],
   mac: [
-    async ({ page, learned }, use) => {
+    async ({ page, learned, loupe }, use) => {
+      if (!loupe) await page.addInitScript(() => localStorage.getItem("trip-sorter:similar") ?? localStorage.setItem("trip-sorter:similar", "pairs"));
       if (learned) await page.addInitScript(() => localStorage.setItem("trip-sorter:learned", "1"));
       const mac = new Mac();
       await mac.connect(page);

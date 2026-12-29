@@ -1,109 +1,174 @@
 "use client";
 
 import Link from "next/link";
-import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { useSession } from "@/components/App";
 import { ChoiceBar, numberChoice, pressed, release } from "@/components/ChoiceBar";
 import { Dialog } from "@/components/Dialog";
+import { Download } from "@/components/Download";
 import { ChoiceTabs, FilterParts } from "@/components/FilterBar";
 import { FilterPanel } from "@/components/FilterPanel";
 import { FramePicker } from "@/components/FramePicker";
-import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, RotateIcon, RotateLeftIcon, SmallerIcon, UndoIcon, WholeIcon } from "@/components/Icons";
+import { PartPicker } from "@/components/PartPicker";
+import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SmallerIcon, UndoIcon, WholeIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
-import { nextZoom, Picture, poster, Shot } from "@/components/Photo";
+import { ItemPicture, Shot, toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
+import { TurnButtons } from "@/components/TurnButtons";
+import { Button, IconButton } from "@/components/ui";
 import { fileUrl, type Choice, type Item } from "@/lib/api";
-import { applyFilter, describeFilter, EVERYTHING, filterQuery, similarGroups, TO_SORT } from "@/lib/filter";
+import { applyFilter, describeFilter, EVERYTHING, filterQuery, reviewFlags, similarGroups, TO_SORT, type ReviewFlag } from "@/lib/filter";
 import { clock, count, dayName, duration, number } from "@/lib/format";
 import { ARROWS, neighbor, SIZES, useTiles } from "@/lib/grid";
-import { hasModifier, isUndo, useFilter, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { byDay, CHOICES, ORDERS, otherVotes, ownVote } from "@/lib/media";
-import { WHOLE, type View } from "@/lib/zoom";
+import { GLIDE } from "@/lib/motion";
+import { poster } from "@/lib/picture";
+import { hasModifier, isUndo, nameOf, useFilter, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
+import { byDay, CHOICES, decision, differs, isKept, opinions, ORDERS, ownVote, undoing, untouched, type Step } from "@/lib/media";
+import { useLiveView } from "@/lib/view";
+import { WHOLE } from "@/lib/zoom";
 import styles from "./grid.module.css";
 
 const NOTHING: Item[] = [];
 
-type TileProps = { item: Item; choice: Choice | null; selected?: boolean; focusable: boolean };
+/** Short enough for a tile: who picked it, or what someone else said. */
+function whoChose(item: Item, me: number, review: ReviewFlag) {
+  if (review !== "picks")
+    return opinions(item, me)
+      .map(([person, choice]) => `${nameOf(person)}: ${CHOICES[choice].label}`)
+      .join(", ");
+  const pickers = item.decided
+    ? [item.decided.by]
+    : Object.keys(item.votes)
+        .map(Number)
+        .filter((person) => isKept(item.votes[person]));
+  return pickers.map((person) => (person === me ? "You" : nameOf(person))).join(", ");
+}
 
-const Tile = memo(function Tile({ item, choice, selected, focusable }: TileProps) {
-  const label = `${item.kind === "video" ? "Video" : "Photo"} ${item.file}, ${item.error ? "couldn't be opened" : choice ? CHOICES[choice].label : "not sorted"}`;
+type TileProps = { item: Item; choice: Choice | null; note?: string; selected?: boolean; focusable: boolean };
+
+/** With more tiles than this, moving them all would be slower than it looks. */
+const FEW = 150;
+
+const Tile = memo(function Tile({ item, choice, note, selected, focusable }: TileProps) {
+  const label = `${item.kind === "video" ? "Video" : "Photo"} ${item.file}, ${item.error ? "couldn't be opened" : choice ? CHOICES[choice].label : "not sorted"}${note ? `, ${note}` : ""}`;
   return (
-    <li className={styles.tile} data-id={item.id}>
-      <button aria-label={label} aria-pressed={selected} tabIndex={focusable ? 0 : -1} data-choice={choice ?? undefined}>
-        {item.error ? <span className={styles.broken}>{item.file}</span> : <Picture src={fileUrl(item, "thumb")} alt="" lazy />}
-        {choice && (
-          <span className={styles.badge} data-choice={choice}>
-            <ChoiceIcon choice={choice} />
-          </span>
-        )}
-        {item.kind === "video" && !item.error && <span className={styles.time}>{duration(item.seconds ?? 0)}</span>}
-        {selected && (
-          <span className={styles.selected}>
-            <CheckIcon />
-          </span>
-        )}
-      </button>
-    </li>
+    <button aria-label={label} aria-pressed={selected} tabIndex={focusable ? 0 : -1} data-choice={choice ?? undefined}>
+      {item.error ? <span className={styles.broken}>{item.file}</span> : <ItemPicture item={item} name="thumb" alt="" lazy />}
+      {choice && (
+        <span className={styles.badge} data-choice={choice}>
+          <ChoiceIcon choice={choice} />
+        </span>
+      )}
+      {item.kind === "video" && !item.error && <span className={styles.time}>{duration(item.seconds ?? 0)}</span>}
+      {note && <span className={styles.note}>{note}</span>}
+      {selected && (
+        <span className={styles.selected}>
+          <CheckIcon />
+        </span>
+      )}
+    </button>
   );
 });
 
-type DayProps = { title: string; items: Item[]; me: number; selecting: boolean; selected: string; focusId?: number };
+type DayProps = {
+  title: string;
+  /** The parts of the trip these are from. */ parts: string;
+  items: Item[];
+  me: number;
+  /** Which review list this is, to say what others chose. */ review?: ReviewFlag;
+  selecting: boolean;
+  selected: string;
+  focusId?: number;
+  /** Photos that leave fade out, and the rest close the gap. */ moving: boolean;
+};
 
 const sameDay = (a: DayProps, b: DayProps) =>
-  a.title === b.title && a.me === b.me && a.selecting === b.selecting && a.selected === b.selected && a.focusId === b.focusId && a.items.length === b.items.length && a.items.every((m, i) => m === b.items[i]);
+  a.title === b.title &&
+  a.parts === b.parts &&
+  a.me === b.me &&
+  a.review === b.review &&
+  a.selecting === b.selecting &&
+  a.selected === b.selected &&
+  a.focusId === b.focusId &&
+  a.moving === b.moving &&
+  a.items.length === b.items.length &&
+  a.items.every((m, i) => m === b.items[i]);
 
 /** Draws again only when something in it changed, which keeps thousands of photos quick to sort. */
-const Day = memo(function Day({ title, items, me, selecting, selected, focusId }: DayProps) {
+const Day = memo(function Day({ title, parts, items, me, review, selecting, selected, focusId, moving }: DayProps) {
   const chosen = new Set(selected.split(",").map(Number));
   const usable = items.filter((m) => !m.error);
   return (
     <section className={styles.day}>
       <header>
-        <h2>{title}</h2>
+        <h2>
+          {title}
+          {parts && <span className="muted">{parts}</span>}
+        </h2>
         {selecting && usable.length > 0 && (
-          <button className="text-button" data-day={usable.map((m) => m.id).join()}>
+          <Button kind="text" data-day={usable.map((m) => m.id).join()}>
             {usable.every((m) => chosen.has(m.id)) ? "Deselect" : "Select"} {title === ORDERS.soft ? "all" : "day"}
-          </button>
+          </Button>
         )}
       </header>
       <ul className={styles.grid}>
-        {items.map((item) => (
-          <Tile key={item.id} item={item} choice={ownVote(item, me)} selected={selecting && !item.error ? chosen.has(item.id) : undefined} focusable={item.id === focusId} />
-        ))}
+        <Moving on={moving}>
+          {items.map((item) => {
+            const tile = <Tile item={item} choice={decision(item, me)} note={review && whoChose(item, me, review)} selected={selecting && !item.error ? chosen.has(item.id) : undefined} focusable={item.id === focusId} />;
+            return moving ? (
+              <motion.li key={item.id} className={styles.tile} data-id={item.id} layout="position" exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.14 } }} transition={GLIDE}>
+                {tile}
+              </motion.li>
+            ) : (
+              <li key={item.id} className={styles.tile} data-id={item.id}>
+                {tile}
+              </li>
+            );
+          })}
+        </Moving>
       </ul>
     </section>
   );
 }, sameDay);
 
+const Moving = ({ on, children }: { on: boolean; children: ReactNode }) =>
+  on ? (
+    <AnimatePresence mode="popLayout" initial={false}>
+      {children}
+    </AnimatePresence>
+  ) : (
+    children
+  );
+
 type Change = {
   choice: Choice | null;
-  items: { id: number; previous: Choice | null }[];
+  steps: Step[];
   /** Made in an open photo, so undoing it goes back there. */
   open?: boolean;
 };
 
 export default function GridPage() {
   const id = useTripId();
-  const { me, owner } = useSession();
+  const { me, owner, notify } = useSession();
   const { trip } = useTrip(id);
-  const { items, byId, error, reload, vote, voteAll } = useMedia(id);
+  const { items, byId, split, error, reload, changeAll, chooseAll } = useMedia(id);
   useReloadAfterJobs(trip, reload);
-  const { filter, change, query, write } = useFilter(`/trips/${id}/grid`, EVERYTHING, owner);
+  const { filter, change, query, write } = useFilter(`/trips/${id}/grid`, EVERYTHING);
   const key = filterQuery(filter, EVERYTHING);
-  const { turn, turning, held } = useTurn(id, filter.unsure ? key : null);
+  const { turn, held } = useTurn(id, filter.unsure ? key : null);
   const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING), held }), [me.id, items, held]);
   const visible = useMemo(() => applyFilter(items ?? NOTHING, filter, viewer), [items, filter, viewer]);
   // Thousands of tiles can take a moment to appear. The filters stay quick meanwhile.
   const drawn = useDeferredValue(visible);
   // By sharpness, neighbors come from different days.
-  const days = useMemo(
-    () => (filter.order === "soft" ? (drawn.length ? [{ title: ORDERS.soft, items: drawn }] : []) : byDay(drawn).map(({ day, items: shots }) => ({ title: dayName(day), items: shots }))),
-    [drawn, filter.order],
-  );
+  const days = useMemo(() => (filter.order === "soft" ? (drawn.length ? [{ title: ORDERS.soft, items: drawn }] : []) : byDay(drawn).map(({ day, items: shots }) => ({ title: dayName(day), items: shots }))), [drawn, filter.order]);
   const tiles = useTiles();
 
   const [filtering, setFiltering] = useState(false);
   const [selecting, setSelecting] = useState(false);
+  /** Choosing a part of the trip for the selected ones. */
+  const [placing, setPlacing] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [lastPicked, setLastPicked] = useState<number>();
   const [history, setHistory] = useState<Change[]>([]);
@@ -181,38 +246,40 @@ export default function GridPage() {
   }
 
   function apply(choice: Choice | null) {
-    const items = picked.filter((m) => ownVote(m, me.id) !== choice).map((m) => ({ id: m.id, previous: ownVote(m, me.id) }));
-    const change = { choice, items };
+    const steps = chooseAll(picked.filter((m) => differs(m, me.id, choice)).map((item) => ({ item, choice })));
+    const change = { choice, steps };
     setBulk(change);
     setSelected(new Set());
-    if (!items.length) return;
-    setHistory((all) => [...all, change]);
-    voteAll(items.map((m) => ({ id: m.id, choice })));
+    if (steps.length) setHistory((all) => [...all, change]);
   }
 
   function chooseOpen(item: Item, pressedChoice: Choice) {
-    const previous = ownVote(item, me.id);
-    const choice = previous === pressedChoice ? null : pressedChoice;
-    setHistory((all) => [...all, { choice, items: [{ id: item.id, previous }], open: true }]);
-    vote(item.id, choice);
+    const choice = differs(item, me.id, pressedChoice) ? pressedChoice : null;
+    const steps = chooseAll([{ item, choice }]);
+    setHistory((all) => [...all, { choice, steps, open: true }]);
   }
 
   // They stay selected, so one more turn is one more press.
-  const turnPicked = (turns: 0 | 1 | 3) => void turn(picked.filter((m) => m.kind === "photo").map((m) => m.id), turns);
+  const turnPicked = (turns: 0 | 1 | 3) =>
+    void turn(
+      picked.filter((m) => m.kind === "photo").map((m) => m.id),
+      turns,
+    );
 
   function undo() {
     const last = history.at(-1);
     if (!last) return;
     // Leaves alone anything that was changed again since.
-    const same = last.items.filter((b) => byId.has(b.id) && ownVote(byId.get(b.id)!, me.id) === last.choice);
-    voteAll(same.map((b) => ({ id: b.id, choice: b.previous })));
+    const same = last.steps.filter((s) => byId.has(s.id) && ownVote(byId.get(s.id)!, me.id) === s.choice && untouched(byId.get(s.id)!, s));
+    changeAll(same.map((s) => ({ id: s.id, change: undoing(s) })));
+    if (same.length < last.steps.length) notify(`${count(last.steps.length - same.length, "photo")} changed again since, so ${last.steps.length - same.length === 1 ? "it stays" : "they stay"}.`);
     setHistory(history.slice(0, -1));
     setBulk(undefined);
-    if (photo !== undefined) write(withPhoto(last.items[0].id));
+    if (photo !== undefined) write(withPhoto(last.steps[0].id));
     else if (!selecting) {
       // Shows where it happened, and leaves Undo within reach for another press.
-      setFocused(last.items[0].id);
-      focusTile(last.items[0].id);
+      setFocused(last.steps[0].id);
+      focusTile(last.steps[0].id);
     }
   }
 
@@ -245,16 +312,17 @@ export default function GridPage() {
       // The first press shows where you are instead of moving on from an unseen place.
       const onTile = (e.target as HTMLElement).closest("li[data-id]");
       const at = drawn.findIndex((m) => m.id === focusId);
-      const next = drawn[
-        onTile
-          ? neighbor(
-              days.map((d) => d.items.length),
-              at,
-              e.key,
-              columns,
-            )
-          : at
-      ];
+      const next =
+        drawn[
+          onTile
+            ? neighbor(
+                days.map((d) => d.items.length),
+                at,
+                e.key,
+                columns,
+              )
+            : at
+        ];
       setFocused(next.id);
       focusTile(next.id);
     } else if (e.key === "f") setFiltering(!filtering);
@@ -264,7 +332,15 @@ export default function GridPage() {
     e.preventDefault();
   });
 
-  const summary = describeFilter(filter, trip?.sources);
+  const partsOf = (shots: Item[]) => {
+    const there = new Set(shots.map((m) => m.part));
+    return (trip?.parts ?? [])
+      .filter((p) => there.has(p.id))
+      .map((p) => p.name)
+      .join(", ");
+  };
+  const review = reviewFlags(split).find((flag) => filter[flag]);
+  const summary = describeFilter(filter, trip?.sources, trip?.who, trip?.parts);
   const clear = () => change((now) => ({ ...EVERYTHING, order: now.order }));
 
   return (
@@ -273,12 +349,13 @@ export default function GridPage() {
         title="Grid"
         back={{ href: `/trips/${id}`, label: "trip" }}
         wide
+        nav={{ trip: id, on: "Grid" }}
         action={
           items && (
             <>
               {!selecting && history.length > 0 && (
-                <button
-                  className="icon"
+                <IconButton
+                  className="glass"
                   aria-label="Undo"
                   aria-keyshortcuts="z"
                   onClick={(e) => {
@@ -287,15 +364,12 @@ export default function GridPage() {
                   }}
                 >
                   <UndoIcon />
-                </button>
+                </IconButton>
               )}
-              <button className="button" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
-                {selecting ? "Done" : "Select"}
-              </button>
-              <button className={`button ${styles.filters}`} onClick={() => setFiltering(!filtering)} aria-expanded={filtering} aria-keyshortcuts="f">
+              <Button className="glass" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? "Done" : "Select"}</Button>
+              <IconButton className="glass" aria-label="Filters" onClick={() => setFiltering(!filtering)} aria-expanded={filtering} aria-keyshortcuts="f">
                 <FilterIcon />
-                Filters
-              </button>
+              </IconButton>
             </>
           )
         }
@@ -303,20 +377,19 @@ export default function GridPage() {
         {!items && (error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading photos" />)}
         {items && (
           <div className={styles.toolbar}>
-            <ChoiceTabs items={items} filter={filter} viewer={viewer} change={change} />
             <div className={styles.summary}>
               <p className="muted">{count(visible.length, "item")}</p>
-              <FilterParts filter={filter} sources={trip?.sources ?? []} change={change} onClear={clear} />
+              <FilterParts filter={filter} sources={trip?.sources ?? []} people={trip?.who ?? []} parts={trip?.parts ?? []} change={change} onClear={clear} />
               <div className={styles.view} role="group" aria-label="View">
-                <button className="icon" aria-label="Show whole photos" aria-pressed={tiles.whole} onClick={pressed(() => tiles.toggleWhole())}>
+                <IconButton aria-label="Show whole photos" aria-pressed={tiles.whole} onClick={pressed(() => tiles.toggleWhole())}>
                   <WholeIcon />
-                </button>
-                <button className="icon" aria-label="Smaller photos" aria-keyshortcuts="-" disabled={tiles.size === 0} onClick={pressed(() => tiles.resize(-1))}>
+                </IconButton>
+                <IconButton aria-label="Smaller photos" aria-keyshortcuts="-" disabled={tiles.size === 0} onClick={pressed(() => tiles.resize(-1))}>
                   <SmallerIcon />
-                </button>
-                <button className="icon" aria-label="Larger photos" aria-keyshortcuts="+" disabled={tiles.size === SIZES.length - 1} onClick={pressed(() => tiles.resize(1))}>
+                </IconButton>
+                <IconButton aria-label="Larger photos" aria-keyshortcuts="+" disabled={tiles.size === SIZES.length - 1} onClick={pressed(() => tiles.resize(1))}>
                   <LargerIcon />
-                </button>
+                </IconButton>
               </div>
               {usable.length > 0 && !selecting && (
                 <Link className={styles.sort} href={`/trips/${id}/sort${key === "choice=todo" ? "" : `?${filterQuery(filter, TO_SORT)}`}`}>
@@ -331,111 +404,121 @@ export default function GridPage() {
             {items.length > 0 && (
               <>
                 <p className="muted">{summary}</p>
-                <button className="button primary" onClick={clear}>
+                <Button kind="primary" onClick={clear}>
                   Clear filters
-                </button>
+                </Button>
               </>
             )}
           </Empty>
         )}
         {/* The tiles inside are buttons. This only gathers their clicks. */}
         {items && (
-        <div ref={list} onClick={press} className={styles.photos} data-whole={tiles.whole || undefined} style={tiles.style}>
-          {days.map(({ title, items: shots }, i) => (
-            <Day
-              key={`${title}-${i}`}
-              title={title}
-              items={shots}
-              me={me.id}
-              selecting={selecting}
-              selected={
-                picked.length
-                  ? shots
-                      .filter((m) => selected.has(m.id))
-                      .map((m) => m.id)
-                      .join()
-                  : ""
-              }
-              focusId={shots.some((m) => m.id === focusId) ? focusId : undefined}
-            />
-          ))}
-        </div>
+          <div ref={list} onClick={press} className={styles.photos} data-whole={tiles.whole || undefined} style={tiles.style}>
+            {days.map(({ title, items: shots }, i) => (
+              <Day
+                key={`${title}-${i}`}
+                title={title}
+                parts={partsOf(shots)}
+                items={shots}
+                me={me.id}
+                review={review}
+                moving={drawn.length <= FEW}
+                selecting={selecting}
+                selected={
+                  picked.length
+                    ? shots
+                        .filter((m) => selected.has(m.id))
+                        .map((m) => m.id)
+                        .join()
+                    : ""
+                }
+                focusId={shots.some((m) => m.id === focusId) ? focusId : undefined}
+              />
+            ))}
+          </div>
         )}
       </Page>
+
+      {items && !selecting && (
+        <div className={styles.tabs}>
+          <ChoiceTabs items={items} filter={filter} viewer={viewer} change={change} />
+        </div>
+      )}
+      {placing && <PartPicker trip={id} items={picked} parts={trip?.parts ?? []} onClose={() => setPlacing(false)} onDone={() => setSelected(new Set())} />}
 
       {selecting && (
         <section className={styles.bar} aria-label="Selected photos">
           <div>
             <p role="status">
               {picked.length || !bulk
-                ? `${number(picked.length)} selected${turning ? ", turning" : ""}`
-                : !bulk.items.length
+                ? `${number(picked.length)} selected`
+                : !bulk.steps.length
                   ? "Nothing needed changing"
                   : bulk.choice
-                    ? `${count(bulk.items.length, "item")} marked ${CHOICES[bulk.choice].label}`
-                    : `${count(bulk.items.length, "item")} cleared`}
+                    ? `${count(bulk.steps.length, "item")} marked ${CHOICES[bulk.choice].label}`
+                    : `${count(bulk.steps.length, "item")} cleared`}
             </p>
-            {!!bulk?.items.length && !picked.length && (
-              <button className="text-button" onClick={undo} aria-keyshortcuts="z">
+            {!!bulk?.steps.length && !picked.length && (
+              <Button kind="text" onClick={undo} aria-keyshortcuts="z">
                 Undo
-              </button>
+              </Button>
             )}
             {picked.length > 0 && (
               <div className={styles.tools}>
-                {picked.some((m) => ownVote(m, me.id)) && (
-                  <button className="text-button" onClick={() => apply(null)}>
+                {owner && (
+                  <Button kind="text" onClick={() => setPlacing(true)}>
+                    Part
+                  </Button>
+                )}
+                {picked.some((m) => decision(m, me.id)) && (
+                  <Button kind="text" onClick={() => apply(null)}>
                     Clear choice
-                  </button>
+                  </Button>
                 )}
                 {picked.some((m) => m.guessed || held.has(m.id)) && (
-                  <button className="text-button" onClick={() => turnPicked(0)}>
+                  <Button kind="text" onClick={() => turnPicked(0)}>
                     Confirm rotation
-                  </button>
+                  </Button>
                 )}
-                {picked.some((m) => m.kind === "photo") && (
-                  <>
-                    <button className="icon" aria-label="Turn left" aria-keyshortcuts="Shift+R" onClick={pressed(() => turnPicked(3))}>
-                      <RotateLeftIcon />
-                    </button>
-                    <button className="icon" aria-label="Turn right" aria-keyshortcuts="r" onClick={pressed(() => turnPicked(1))}>
-                      <RotateIcon />
-                    </button>
-                  </>
-                )}
+                {picked.some((m) => m.kind === "photo") && <TurnButtons what="photos" onTurn={turnPicked} />}
               </div>
             )}
             {!picked.length && !bulk && usable.length > 0 && (
-              <button className="text-button" onClick={selectAll}>
+              <Button kind="text" onClick={selectAll}>
                 Select all {number(usable.length)}
-              </button>
+              </Button>
             )}
           </div>
           <ChoiceBar onChoose={apply} disabled={!picked.length} keys="numbers" />
         </section>
       )}
 
-      {filtering && items && (
-        <FilterPanel
-          items={items}
-          filter={filter}
-          viewer={viewer}
-          owner={owner}
-          sources={trip?.sources ?? []}
-          found={visible.length}
-          change={change}
-          atRest={!summary}
-          onClear={clear}
-          onClose={() => setFiltering(false)}
-        />
-      )}
+      <AnimatePresence>
+        {filtering && items && (
+          <FilterPanel
+            items={items}
+            filter={filter}
+            viewer={viewer}
+            split={split}
+            sources={trip?.sources ?? []}
+            people={trip?.who ?? []}
+            parts={trip?.parts ?? []}
+            found={visible.length}
+            change={change}
+            atRest={!summary}
+            onClear={clear}
+            onClose={() => setFiltering(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {shown && (
         <Detail
           trip={id}
           owner={owner}
           item={shown}
-          choice={ownVote(shown, me.id)}
-          others={otherVotes(shown, me.id).map(([person, c]) => `${trip?.people.find((p) => p.id === Number(person))?.name ?? "Someone"}: ${CHOICES[c].label}`)}
+          choice={decision(shown, me.id)}
+          others={opinions(shown, me.id).map(([person, c]) => `${nameOf(person)}: ${CHOICES[c].label}`)}
           place={path.length > 1 && step >= 0 ? `${number(step + 1)} of ${number(path.length)}` : ""}
           onTurn={(turns) => void turn([shown.id], turns)}
           first={step <= 0}
@@ -452,17 +535,35 @@ export default function GridPage() {
   );
 }
 
-type DetailProps = { trip: number; owner: boolean; item: Item; choice: Choice | null; others: string[]; place: string; onTurn: (turns: 1 | 3) => void; first: boolean; last: boolean; onStep: (by: number) => void; onChoose: (choice: Choice) => void; onUndo: () => void; canUndo: boolean; onConfirmTurn: () => void; onClose: () => void };
+type DetailProps = {
+  trip: number;
+  owner: boolean;
+  item: Item;
+  choice: Choice | null;
+  others: string[];
+  place: string;
+  onTurn: (turns: 1 | 3) => void;
+  first: boolean;
+  last: boolean;
+  onStep: (by: number) => void;
+  onChoose: (choice: Choice) => void;
+  onUndo: () => void;
+  canUndo: boolean;
+  onConfirmTurn: () => void;
+  onClose: () => void;
+};
 
 const sideways = (x: number, y: number) => Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y);
 
 function Detail({ trip, owner, item, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
-  const [zoom, setZoom] = useState<{ id?: number; view: View }>({ view: WHOLE });
+  const view = useLiveView();
   const [framing, setFraming] = useState(false);
   const start = useRef<{ x: number; y: number }>(undefined);
-  const view = zoom.id === item.id ? zoom.view : WHOLE;
-  const setView = (next: View) => setZoom({ id: item.id, view: next });
-  const toggleZoom = () => setView(nextZoom(view));
+  useLayoutEffect(() => view.set(WHOLE), [item.id, view]);
+  const turnIt = (turns: 1 | 3) => {
+    view.set(WHOLE);
+    onTurn(turns);
+  };
   const turnable = item.kind === "photo" && !item.error;
 
   useKeys((e) => {
@@ -472,9 +573,9 @@ function Detail({ trip, owner, item, choice, others, place, onTurn, first, last,
     } else if (hasModifier(e)) return;
     else if (e.key === "ArrowLeft") onStep(-1);
     else if (e.key === "ArrowRight") onStep(1);
-    else if (e.key === " " && item.kind === "photo") toggleZoom();
+    else if (e.key === " " && item.kind === "photo") toggleZoom(view);
     else if (numberChoice(e.key) && !item.error && !e.repeat) onChoose(numberChoice(e.key)!);
-    else if (e.key.toLowerCase() === "r" && turnable) onTurn(e.shiftKey ? 3 : 1);
+    else if (e.key.toLowerCase() === "r" && turnable) turnIt(e.shiftKey ? 3 : 1);
     else return;
     e.preventDefault();
   }, true);
@@ -490,24 +591,20 @@ function Detail({ trip, owner, item, choice, others, place, onTurn, first, last,
     <Dialog title={item.file} onClose={onClose} full>
       <div className={styles.detail}>
         <header>
-          <button className="icon" onClick={onClose} aria-label="Close" data-autofocus>
+          <IconButton onClick={onClose} aria-label="Close" data-autofocus>
             <CloseIcon />
-          </button>
+          </IconButton>
           <p className={styles.name}>
             <span>{item.file}</span>
             <span className="muted">{[!item.error && clock(item.taken), place].filter(Boolean).join(", ")}</span>
           </p>
-          {turnable && (
-            <button className="icon" onClick={pressed(() => onTurn(1))} aria-label="Turn photo right" aria-keyshortcuts="r">
-              <RotateIcon />
-            </button>
-          )}
-          <button className="icon" onClick={() => onStep(-1)} disabled={first} aria-label="Previous">
+          <Download item={item} />
+          <IconButton onClick={() => onStep(-1)} disabled={first} aria-label="Previous">
             <BackIcon />
-          </button>
-          <button className="icon" onClick={() => onStep(1)} disabled={last} aria-label="Next">
+          </IconButton>
+          <IconButton onClick={() => onStep(1)} disabled={last} aria-label="Next">
             <NextIcon />
-          </button>
+          </IconButton>
         </header>
         <div className={styles.large}>
           {item.error ? (
@@ -517,30 +614,30 @@ function Detail({ trip, owner, item, choice, others, place, onTurn, first, last,
               <video key={item.id} src={fileUrl(item, "play")} poster={poster(item)} controls playsInline autoPlay muted loop />
             </div>
           ) : (
-            <Shot
-              key={item.id}
-              item={item}
-              view={view}
-              onView={setView}
-              onTap={toggleZoom}
-              swipe={{ move: () => {}, cancel: () => {}, end: (by) => sideways(by.x, by.y) && onStep(by.x < 0 ? 1 : -1) }}
-            />
+            <Shot key={item.id} item={item} view={view} onTap={() => toggleZoom(view)} swipe={{ move: () => {}, cancel: () => {}, end: (by) => sideways(by.x, by.y) && onStep(by.x < 0 ? 1 : -1) }} />
           )}
+          {turnable && <TurnButtons onTurn={turnIt} over="corners" />}
         </div>
         <ChoiceBar value={choice} onChoose={onChoose} onUndo={onUndo} canUndo={canUndo} disabled={!!item.error} keys="numbers" />
         <p className={`muted small ${styles.help}`}>
           {others.length > 0 && <span>{others.join(", ")}. </span>}
           {owner && item.live && (
-            <button className="text-button" onClick={() => setFraming(true)}>
+            <Button kind="text" onClick={() => setFraming(true)}>
               Choose frame
-            </button>
+            </Button>
           )}{" "}
           {item.unsure && (
-            <button className="text-button" onClick={pressed(onConfirmTurn)}>
+            <Button kind="text" onClick={pressed(onConfirmTurn)}>
               Confirm rotation
-            </button>
+            </Button>
           )}{" "}
-          {item.state === "rejected" ? (choice === "reject" ? "This one is in the Rejects folder. Change your choice and finish again to bring it back." : "This one stays in the Rejects folder until you finish again.") : choice ? "Tap your choice again to clear it." : ""}
+          {item.state === "rejected"
+            ? choice === "reject"
+              ? "This one is in the Rejects folder. Change your choice and finish again to bring it back."
+              : "This one stays in the Rejects folder until you finish again."
+            : choice
+              ? "Tap your choice again to clear it."
+              : ""}
         </p>
       </div>
     </Dialog>

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useState } from "react";
 import { useSession } from "@/components/App";
 import { CameraCleanup } from "@/components/CameraCleanup";
@@ -8,9 +7,12 @@ import { Confirm } from "@/components/Dialog";
 import { GooglePhotos } from "@/components/GooglePhotos";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
+import { reviewLink } from "@/components/ReviewLists";
 import { Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
+import { Button, ButtonLink, Message } from "@/components/ui";
 import { api, type JobResult, type Problem, type Space } from "@/lib/api";
+import { inReview } from "@/lib/filter";
 import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { changedSince, countChoices, finishPlan } from "@/lib/media";
@@ -27,7 +29,7 @@ export default function FinishPage() {
   const id = useTripId();
   const { me, owner, queue, notify } = useSession();
   const { trip, error, reload } = useTrip(id);
-  const { items, error: mediaError, reload: reloadMedia } = useMedia(id);
+  const { items, split, error: mediaError, reload: reloadMedia } = useMedia(id);
   const { busy, run } = useAction();
   const [undoing, setUndoing] = useState(false);
   const [keptEdited, setKeptEdited] = useState<string[]>([]);
@@ -65,6 +67,8 @@ export default function FinishPage() {
   const active = trip.jobs.find(isActive);
   const changed = changedSince(items, trip.sources, me.id).length;
   const result = trip.finished ? trip.jobs.find((j) => j.kind === "finish" && j.state === "done")?.result : undefined;
+  // They may move to Rejects, but not to the Trash until the owner has looked at them.
+  const unseen = split ? items.filter((m) => inReview("theirno", m, me.id)).length : 0;
   const nothing = plan.album + plan.inGoogle === 0;
 
   const finish = () =>
@@ -92,17 +96,17 @@ export default function FinishPage() {
     });
 
   return (
-    <Page title="Finish" back={back}>
+    <Page title="Finish" back={back} nav={{ trip: id, on: "Finish" }}>
       <JobProgress jobs={trip.jobs} kinds={["import", "analyze", "finish", "check", "erase"]} />
       {keptEdited.length > 0 && (
-        <div role="status" className={styles.note}>
+        <Message role="status">
           <p>The finish was undone. {count(keptEdited.length, "file")} you had edited stayed in place:</p>
           <ul className="small muted">
             {keptEdited.map((path) => (
               <li key={path}>{path}</li>
             ))}
           </ul>
-        </div>
+        </Message>
       )}
 
       {trip.finished ? (
@@ -110,21 +114,21 @@ export default function FinishPage() {
           <h2>The trip is finished</h2>
           {result && <Result result={result} />}
           {changed > 0 ? (
-            <div role="status" className={styles.note}>
+            <Message role="status">
               <p>
                 <strong>The folders are out of date.</strong> {count(changed, "item")} changed since you finished. Finish again to update them{space.data?.album_verified ? ", then upload the album again" : ""}.
               </p>
-            </div>
+            </Message>
           ) : (
             <p className="muted">If you change a choice or turn a photo, finish again to update the folders. Undo puts everything back.</p>
           )}
           <div className="actions">
-            <button className={changed ? "button primary" : "button"} onClick={() => void finish()} disabled={busy || !!active || nothing}>
+            <Button kind={changed ? "primary" : "plain"} onClick={() => void finish()} disabled={busy || !!active || nothing}>
               Finish again
-            </button>
-            <button className="button" onClick={() => setUndoing(true)} disabled={busy || !!active}>
+            </Button>
+            <Button onClick={() => setUndoing(true)} disabled={busy || !!active}>
               Undo finish
-            </button>
+            </Button>
           </div>
         </section>
       ) : (
@@ -132,7 +136,7 @@ export default function FinishPage() {
           <h2>What happens when you finish</h2>
           <dl className={`rows ${styles.plan}`}>
             <Line name="Album" value={plan.album}>
-              Copies for Google Photos.
+              Copies for Google Photos.{trip.parts.length > 0 && ` There, ${trip.parts.length === 1 ? "one part" : `each of the ${number(trip.parts.length)} parts`} of the trip also gets its own album.`}
               {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already there, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied.`}
             </Line>
             <Line name="Share/Feed" value={plan.feedAndStories}>
@@ -143,33 +147,28 @@ export default function FinishPage() {
               {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} also ${plan.shareVideos === 1 ? "goes" : "go"} to Feed or Stories by shape, not cropped.`}
             </Line>
             <Line name="Rejects" value={plan.rejectsMoved}>
-              {plan.rejectsMoved ? "Copied imports you said no to move here. Nothing is deleted." : "Nothing moves here."}
-              {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} you said no to ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place, because linked files never move.`}
+              {plan.rejectsMoved ? "Rejected imports move here. Nothing is deleted." : "Nothing moves here."}
+              {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place, because linked files never move.`}
             </Line>
           </dl>
           {(counts.todo > 0 || counts.maybe > 0) && (
-            <div className={styles.note}>
+            <Message>
               <p>
                 {[counts.todo > 0 && `${number(counts.todo)} still to sort`, counts.maybe > 0 && `${number(counts.maybe)} marked not sure`].filter(Boolean).join(" and ")}. They&apos;ll stay where they are and won&apos;t go in any folder.
               </p>
               <div className="actions">
-                {counts.todo > 0 && (
-                  <Link className="button" href={`/trips/${id}/sort`}>
-                    Keep sorting
-                  </Link>
-                )}
-                {counts.maybe > 0 && (
-                  <Link className="button" href={`/trips/${id}/compare`}>
-                    Compare
-                  </Link>
-                )}
+                {counts.todo > 0 && <ButtonLink href={`/trips/${id}/sort`}>Keep sorting</ButtonLink>}
+                {counts.maybe > 0 && <ButtonLink href={`/trips/${id}/compare`}>Compare</ButtonLink>}
               </div>
-            </div>
+            </Message>
           )}
-          <button className="button primary big" onClick={() => void finish()} disabled={busy || !!active || nothing}>
+          {unseen > 0 && <Unseen trip={id} n={unseen} split />}
+          <Button kind="primary" big onClick={() => void finish()} disabled={busy || !!active || nothing}>
             {active?.kind === "finish" ? "Finishing" : "Finish trip"}
-          </button>
-          <p className="muted small">{nothing ? "Mark at least one photo as Album or Share first." : "Only your choices count. You can undo this."}</p>
+          </Button>
+          <p className="muted small">
+            {nothing ? "Mark at least one photo as Album or Share first." : split ? "What was decided for each photo counts, whoever decided it. You can undo this." : "Only your choices count. You can undo this."}
+          </p>
         </section>
       )}
 
@@ -187,10 +186,11 @@ export default function FinishPage() {
                 {trashed.problems.length > 0 && <Problems problems={trashed.problems} />}
               </div>
             )}
+            {space.data.rejected_unconfirmed > 0 && <Unseen trip={id} n={space.data.rejected_unconfirmed} split={split} />}
             {space.data.rejected_count > 0 && (
-              <button className="button" onClick={() => setTrashing(true)} disabled={busy || !!active}>
+              <Button onClick={() => setTrashing(true)} disabled={busy || !!active}>
                 Move rejects to Trash
-              </button>
+              </Button>
             )}
           </>
         )}
@@ -211,6 +211,20 @@ export default function FinishPage() {
         </Confirm>
       )}
     </Page>
+  );
+}
+
+/** Rejects that only someone else said no to, or that somebody rescued. */
+function Unseen({ trip, n, split }: { trip: number; n: number; split: boolean }) {
+  return (
+    <Message>
+      <p>
+        {split ? `Someone else rejected ${count(n, "photo")} you haven't looked at.` : `Someone else kept ${count(n, "photo")} you said no to.`} {n === 1 ? "It" : "They"} can&apos;t go to the Trash until you look and say no too.
+      </p>
+      <div className="actions">
+        <ButtonLink href={reviewLink(trip, "sort", split ? "theirno" : "theypicked")}>Review {n === 1 ? "it" : "them"}</ButtonLink>
+      </div>
+    </Message>
   );
 }
 
@@ -239,7 +253,11 @@ function Result({ result }: { result: JobResult }) {
           <span className={styles.path}>{result.folder}</span>
         </p>
       )}
-      {!!result.check_crop && <p>{count(result.check_crop, "photo")} may have the subject cut off by the crop. Check {result.check_crop === 1 ? "it" : "them"} in Share before posting.</p>}
+      {!!result.check_crop && (
+        <p>
+          {count(result.check_crop, "photo")} may have the subject cut off by the crop. Check {result.check_crop === 1 ? "it" : "them"} in Share before posting.
+        </p>
+      )}
       {!!result.in_google?.length && (
         <details className="problems">
           <summary>{count(result.in_google.length, "item was", "items were")} already in Google Photos</summary>

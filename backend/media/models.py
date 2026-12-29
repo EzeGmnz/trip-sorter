@@ -22,9 +22,22 @@ class PairCode(models.Model):
 
 
 class Trip(models.Model):
+    EVERYONE, SPLIT = "everyone", "split"
     name = models.CharField(max_length=120, unique=True)
+    # Everyone reviews everything and the owner decides, or the deck is split and the first decision stands.
+    mode = models.CharField(max_length=10, default=EVERYONE)
+    # Goes up with every change someone could see. Phones ask for what changed since the number they have.
+    revision = models.IntegerField(default=0)
+    # The revision of the last change that touched the whole trip, so older lists have to be loaded again.
+    reset = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    # The owner asked to find who is in the photos. Off until then.
+    find_faces = models.BooleanField(default=False)
+    # The owner asked to split the trip into parts, so new photos are put in one too.
+    find_parts = models.BooleanField(default=False)
+    # The parts changed since their albums in Google Photos were last updated.
+    parts_changed = models.BooleanField(default=False)
     google_album_id = models.CharField(max_length=200, blank=True)
     google_album_url = models.URLField(max_length=500, blank=True)
     album_verified_at = models.DateTimeField(null=True, blank=True)
@@ -47,12 +60,23 @@ class Group(models.Model):
     resolved = models.BooleanField(default=False)
 
 
+class Part(models.Model):
+    """A place or an activity in a trip, like Sintra. Without a name it's only a suggestion."""
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="parts")
+    name = models.CharField(max_length=80, blank=True)
+    google_album_id = models.CharField(max_length=200, blank=True)
+    google_album_url = models.URLField(max_length=500, blank=True)
+
+
 class Media(models.Model):
     PHOTO, VIDEO = "photo", "video"
     ACTIVE, REJECTED, TRASHED = "active", "rejected", "trashed"
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="media")
     source = models.ForeignKey(Source, models.CASCADE, related_name="media")
     group = models.ForeignKey(Group, models.SET_NULL, null=True, blank=True, related_name="media")
+    part = models.ForeignKey(Part, models.SET_NULL, null=True, blank=True, related_name="media")
+    # The owner said which part this belongs to, or that it belongs to none.
+    part_fixed = models.BooleanField(default=False)
     kind = models.CharField(max_length=5, default=PHOTO)
     state = models.CharField(max_length=10, default=ACTIVE, db_index=True)
     managed = models.BooleanField(default=True)
@@ -88,6 +112,8 @@ class Media(models.Model):
     fingerprint = models.BinaryField(null=True, blank=True)
     version = models.IntegerField(default=0)
     source_deleted_at = models.DateTimeField(null=True, blank=True)
+    # The trip's revision when anything about this last changed.
+    changed = models.IntegerField(default=0)
 
     class Meta:
         ordering = ["taken_at", "filename", "id"]
@@ -106,6 +132,19 @@ class Vote(models.Model):
         constraints = [models.UniqueConstraint(fields=["person", "media"], name="one_vote_each")]
 
 
+class Decision(models.Model):
+    """What a split deck decided for a photo. Votes stay each person's own record next to it."""
+    media = models.OneToOneField(Media, models.CASCADE, related_name="decision")
+    # The last person to change it, and how. No choice means a decision was taken back on purpose.
+    person = models.ForeignKey(Person, models.CASCADE, related_name="decisions")
+    choice = models.CharField(max_length=10, blank=True)
+    # Names this exact decision, so a change can say which one it replaces.
+    tag = models.CharField(max_length=40)
+    decided_at = models.DateTimeField()
+    # The decisions this one replaced, oldest first, as [person, choice, tag, time]. Undo goes back through them.
+    earlier = models.JSONField(default=list)
+
+
 class Upload(models.Model):
     """A file from the Album folder that Google Photos confirmed receiving."""
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="uploads")
@@ -117,7 +156,36 @@ class Upload(models.Model):
         constraints = [models.UniqueConstraint(fields=["trip", "name"], name="one_upload_per_file")]
 
 
+class Lookalike(models.Model):
+    """Faces that belong to one person in a trip. Without a name it's only a suggestion."""
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="lookalikes")
+    name = models.CharField(max_length=60, blank=True)
+
+
+class Face(models.Model):
+    media = models.ForeignKey(Media, models.CASCADE, related_name="found")
+    # Where it is in the stored picture, before turning, as shares of its size.
+    box = models.JSONField()
+    # What the face looks like, as 128 numbers. Never logged or sent anywhere.
+    vector = models.BinaryField()
+    who = models.ForeignKey(Lookalike, models.SET_NULL, null=True, related_name="faces")
+    # The owner said who this is, or who it isn't.
+    fixed = models.BooleanField(default=False)
+    never = models.JSONField(default=list)
+    # Someone the owner doesn't want to find, like a stranger in the background.
+    ignored = models.BooleanField(default=False)
+
+
+class Look(models.Model):
+    """That a photo was looked at for faces, and what it was like then."""
+    media = models.OneToOneField(Media, models.CASCADE, related_name="look")
+    key = models.CharField(max_length=60)
+
+
 class Job(models.Model):
+    # Finding people only runs when nothing else is waiting, and nothing waits for it.
+    FACES = "faces"
+    PARTS = "parts"
     QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
     trip = models.ForeignKey(Trip, models.CASCADE, null=True, related_name="jobs")
     kind = models.CharField(max_length=20)

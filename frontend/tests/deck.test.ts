@@ -2,15 +2,20 @@ import { describe, expect, it } from "vitest";
 import type { Choice, Item } from "@/lib/api";
 import { choose, deal, newDeck, stop, takeBack, type Deck } from "@/lib/deck";
 import { applyFilter, EVERYTHING, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
-import { withVote } from "@/lib/media";
+import { withChange } from "@/lib/media";
 import { make } from "./make";
 
 /** Sorts a pretend trip the way the screen does. */
 function sorting(items: Item[], filter: Filter, keep?: number) {
   const matching = () => applyFilter(items, filter, { me: 1, similar: similarGroups(items) });
-  let deck: Deck = newDeck("", matching(), 1, items.find((m) => m.id === keep));
+  let deck: Deck = newDeck(
+    "",
+    matching(),
+    1,
+    items.find((m) => m.id === keep),
+  );
   const cards = () => deal(matching(), deck, 1, filter.order, new Map(items.map((m) => [m.id, m]))).map((m) => m.id);
-  const set = (id: number, choice: Choice | null) => (items = items.map((m) => (m.id === id ? withVote(m, 1, choice, true) : m)));
+  const set = (id: number, choice: Choice | null) => (items = items.map((m) => (m.id === id ? withChange(m, 1, { choice }, true) : m)));
   return {
     cards,
     set,
@@ -18,10 +23,19 @@ function sorting(items: Item[], filter: Filter, keep?: number) {
     vote(choice: Choice) {
       const [id, next] = cards();
       const previous = items.find((m) => m.id === id)!.votes[1] ?? null;
-      deck = choose(deck, id, items.find((m) => m.id === next));
+      deck = choose(
+        deck,
+        id,
+        items.find((m) => m.id === next),
+      );
       set(id, choice);
       return () => {
-        deck = takeBack(deck, id, choice, items.find((m) => m.id === cards()[0]));
+        deck = takeBack(
+          deck,
+          id,
+          choice,
+          items.find((m) => m.id === cards()[0]),
+        );
         set(id, previous);
       };
     },
@@ -37,7 +51,10 @@ const voted = (id: number, choice: Choice) => make(id, { votes: { 1: choice } })
 
 describe("sorting deck", () => {
   it("moves on after each choice and undoes in reverse", () => {
-    const s = sorting([1, 2, 3].map((id) => make(id)), TO_SORT);
+    const s = sorting(
+      [1, 2, 3].map((id) => make(id)),
+      TO_SORT,
+    );
     const first = s.vote("album");
     const second = s.vote("reject");
     expect(s.cards()).toEqual([3]);

@@ -1,0 +1,51 @@
+.button {
+  width: 48px;
+  height: 48px;
+}
+
+.wait {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--edge);
+  border-top-color: var(--text);
+  border-radius: 50%;
+  animation: turn 800ms linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.hold {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+
+.hold header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 4px 0 16px;
+}
+
+/* Holding it has to bring up the phone's own menu. */
+.hold img {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  object-fit: contain;
+  opacity: 0;
+  user-select: auto;
+  -webkit-user-select: auto;
+  -webkit-touch-callout: default;
+}
+
+.hold img[data-ready] {
+  opacity: 1;
+}

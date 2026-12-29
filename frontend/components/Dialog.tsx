@@ -1,6 +1,9 @@
 "use client";
 
+import { motion } from "motion/react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { GLIDE } from "@/lib/motion";
+import { Button } from "./ui";
 
 type Props = { title: string; onClose: () => void; children: ReactNode; full?: boolean };
 
@@ -20,8 +23,11 @@ export function Dialog({ title, onClose, children, full }: Props) {
     };
   }, []);
   return (
-    <dialog
+    <motion.dialog
       ref={ref}
+      initial={full ? { opacity: 0 } : { opacity: 0, y: 24 }}
+      animate={full ? { opacity: 1 } : { opacity: 1, y: 0 }}
+      transition={full ? { duration: 0.12 } : GLIDE}
       className={full ? "full" : undefined}
       aria-labelledby={titleId}
       onCancel={(e) => {
@@ -36,7 +42,7 @@ export function Dialog({ title, onClose, children, full }: Props) {
         </h2>
         {children}
       </div>
-    </dialog>
+    </motion.dialog>
   );
 }
 
@@ -47,12 +53,12 @@ export function Confirm({ title, children, confirm, busy, disabled, danger, onCo
     <Dialog title={title} onClose={onClose}>
       {children}
       <div className="dialog-actions">
-        <button className="button" onClick={onClose} data-autofocus>
+        <Button onClick={onClose} data-autofocus>
           Cancel
-        </button>
-        <button className={danger ? "button danger" : "button primary"} onClick={onConfirm} disabled={busy || disabled}>
+        </Button>
+        <Button kind={danger ? "danger" : "primary"} onClick={onConfirm} disabled={busy || disabled}>
           {confirm}
-        </button>
+        </Button>
       </div>
     </Dialog>
   );

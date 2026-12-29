@@ -8,12 +8,23 @@
 }
 
 .toolbar {
-  position: sticky;
-  z-index: 3;
-  top: 0;
-  margin: 0 -20px 8px;
-  padding: var(--safe-top) 20px 0;
-  background: var(--background);
+  margin-bottom: 8px;
+}
+
+/* Floats above the way around on a phone, and at the bottom on a Mac. */
+.tabs {
+  composes: glass from global;
+  position: fixed;
+  z-index: 5;
+  right: calc(12px + var(--safe-right) + var(--panel));
+  bottom: calc(84px + var(--safe-bottom));
+  left: calc(12px + var(--safe-left));
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
+  padding: 2px;
+  overflow: hidden;
+  border-radius: 24px;
 }
 
 .summary {
@@ -52,6 +63,20 @@
   margin-bottom: 32px;
 }
 
+@media (max-width: 559px) {
+  .tabs {
+    width: auto;
+    max-width: none;
+  }
+}
+
+.day h2 span {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
 .day header {
   display: flex;
   align-items: center;
@@ -63,13 +88,13 @@
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), 100%), 1fr));
-  gap: 4px;
+  gap: 2px;
 }
 
 .tile {
   aspect-ratio: 1;
   content-visibility: auto;
-  scroll-margin: 112px 0 160px;
+  scroll-margin: 80px 0 200px;
 }
 
 .tile button {
@@ -142,6 +167,24 @@
   line-height: 24px;
 }
 
+.note {
+  position: absolute;
+  inset: auto 4px 4px;
+  padding: 0 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--stage);
+  font-size: 13px;
+  line-height: 24px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile button:has(.note) .badge {
+  bottom: 32px;
+}
+
 .broken {
   display: grid;
   place-items: center;
@@ -157,9 +200,17 @@
   position: fixed;
   z-index: 5;
   inset: auto var(--panel) 0 0;
-  padding: 0 calc(8px + var(--safe-right)) calc(4px + var(--safe-bottom)) calc(8px + var(--safe-left));
-  border-top: 1px solid var(--line);
-  background: var(--background);
+  padding: 4px calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
+  border-radius: 28px 28px 0 0;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* One layer of glass is enough. */
+.bar > [role="group"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .bar > div:first-child {
@@ -223,6 +274,10 @@
   flex: none;
 }
 
+.detail > [role="group"] {
+  padding: 8px;
+}
+
 .large {
   position: relative;
   flex: 1;
@@ -254,24 +309,6 @@
   text-align: center;
 }
 
-/* Leaves room for Undo beside the title. */
-@media (max-width: 380px) {
-  .filters svg {
-    display: none;
-  }
-}
-
-@media (max-width: 350px) {
-  .page h1 {
-    font-size: 16px;
-    line-height: 24px;
-  }
-
-  .page > main > header :global(.button) {
-    padding: 8px;
-  }
-}
-
 @media (max-width: 480px) {
   .detail header .name {
     flex-direction: column;
@@ -290,20 +327,33 @@
   }
 }
 
-@media (max-height: 560px) {
-  .toolbar {
-    position: static;
-  }
-}
-
 @media (max-width: 760px) and (orientation: portrait) {
   .page[data-panel] .bar {
     display: none;
   }
 }
 
+.page[data-bar] nav {
+  display: none;
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  .page[data-panel] .tabs,
+  .page[data-panel] nav {
+    display: none;
+  }
+}
+
 @media (min-width: 900px) {
+  .page main {
+    padding-bottom: 96px;
+  }
+
+  .tabs {
+    bottom: calc(16px + var(--safe-bottom));
+  }
+
   .grid {
-    gap: 8px;
+    gap: 4px;
   }
 }

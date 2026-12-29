@@ -10,12 +10,16 @@ It runs on one Mac. There is no cloud server.
   - `media/files.py` - copying, hashing, moving and RAW previews. All file writes start here.
   - `media/importer.py` - folders, cards, USB cameras and Takeout.
   - `media/analysis.py` - previews, orientation, sharpness and similar-shot groups.
-  - `media/finish.py` - turns votes into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
-  - `media/google.py` - signs in to Google, uploads `Album` and confirms every file arrived.
+  - `media/choices.py` - saves votes and says what was decided for each photo, in both ways of reviewing.
+  - `media/deal.py` - who is on which photos in a split deck. Only a courtesy, so it's kept in memory.
+  - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
+  - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
+  - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
+  - `media/google.py` - signs in to Google, uploads `Album`, confirms every file arrived, and gives each part its own album.
   - `media/space.py` - the only code that removes a user's files.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
-  - `helper/helper.swift` - Apple Vision, AVFoundation and camera access. Compiled to `data/helper` when it changes.
-- `frontend/` - Next.js. Serves phones on port 3000 and passes `/api` and `/files` to Django.
+  - `helper/helper.swift` - Apple Vision, AVFoundation, place names and camera access. Compiled to `data/helper` when it changes.
+- `frontend/` - Next.js. Shared controls are in `components/ui.tsx`. Serves phones on port 3000 and passes `/api` and `/files` to Django.
   Read `frontend/AGENTS.md` first: this Next.js version differs from older ones.
 - `data/` - database, previews and secret key. Ignored by git.
 
@@ -35,8 +39,14 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
 7. Undo must keep any file that was edited after the app made it.
-8. The owner's vote decides. Other people's votes are advice, hidden from each other until they've voted.
+8. Each trip is reviewed in one of two ways. Only `choices.py` and `decision()` in `frontend/lib/media.ts` know which.
+   - Everyone reviews everything (the default): the owner's vote decides. Other people's votes are advice.
+   - Split deck: the first No, Album or Share for a photo stands, whoever made it. A later one never replaces it unless it
+     names the decision it saw, which only a change made on purpose does. The server enforces this in one transaction.
 
+   In both, a vote stays hidden from anyone but the owner until they've voted on that photo, and changing the way of
+   reviewing never changes or deletes a vote. A photo goes to the Trash only if what was decided is No and the owner's own
+   vote is No too. One the owner rejected and someone else rescued never does, until one of those two says no again.
 9. Log a file move before making it, so an interruption at any point can be undone. Save the log after each file made
    too: one that's missing from it looks edited, so it would never be updated or removed. Closing the window counts.
 10. Anything that moves or removes trip files runs in the worker or inside `files.exclusive()`, never alongside a task.
@@ -44,9 +54,26 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 
 ## Design
 
-The photos carry the color, so the interface stays neutral gray. One accent marks selection and focus. Spacing is on
-a 4 px grid. The contact strip is the one signature detail. No gradients, glows, badges or decorative icons.
-Text is short, plain and in sentence case. Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
+The photo has the whole screen and the controls float over it on glass. The photos carry the color, so the interface stays
+neutral. One accent marks selection and focus. Spacing is on a 4 px grid. The contact strip is the one signature detail.
+No gradients, glows, badges or decorative icons. Text is short, plain and in sentence case. Based on the "unslop" skill by
+Damir Sokolovsky (@heydamir, CC BY 4.0).
+
+- Glass (`.glass` in `globals.css`) is only for what floats over photos: round buttons, the choices, tabs and the way around.
+  Text and icons on it are white, never `--muted` or a choice's color: white on a 60% tint is 4.75:1 over a pure white photo,
+  and colors aren't enough. Blur doesn't help with that, so don't lower the tint. Lists, sheets and dialogs that are read stay
+  solid. Reduced transparency and higher contrast make all of it solid. Never put glass on glass.
+- In Sort a tall photo fills a phone's screen, and one button shows it whole. That choice stays on the device (`lib/fit.ts`). A wide
+  photo always shows whole. `lib/zoom.ts` knows the room the controls take, so zooming starts from what's on screen.
+- Design for a phone in portrait first, then the Mac. Everything that's pressed is at least 44 px, and 48 px or more for
+  what's used while sorting.
+- Away from photos, controls and groups of rows are filled surfaces (`--surface`, `--raised`), not outlines. White is for the one main action
+  on a screen. A choice that was made is filled with its color.
+- Use the parts in `components/ui.tsx`, `Dialog` and `TurnButtons` instead of styling a button, switch, sheet or message again.
+- Movement explains where something went: a card leaves the way it was thrown and undo brings it back from there, and the shot
+  that's kept stays while the next comes in. It never delays input. Whatever is next takes presses at once.
+- On photos, animate only transform and opacity. Values that follow a finger live in Motion values or `LiveView`, never in
+  React state of a page. Reduced motion is respected by `MotionConfig`, and by `reducedMotion()` for animations started in code.
 
 ## Develop
 
@@ -86,9 +113,35 @@ Use throwaway data while developing, never the real library:
   clip through `analysis.open_full`. Nothing is written to `Originals`. Only the owner picks, because it decides what's made.
 - Groups of similar shots keep their number until their photos change, because someone may be choosing between them.
 - Files that couldn't be opened are tried again after every import, because a drive may have been unplugged.
+- `Trip.revision` goes up with every change someone could see, and `Media.changed` holds the revision of its last one.
+  Phones ask `changes?since=` every 2 seconds. Call `choices.touch` after changing anything the photo list shows.
+- `Vote` is each person's own record and `Decision` is what a split deck decided. `Decision.tag` names one exact decision, so
+  a late vote, a repeated request or an undo can't hit a newer one. The rules are in `choices.resolve`, and
+  `decidedAfter` in `frontend/lib/media.ts` follows them to show the result before the Mac answers.
+- `space.rejects` counts on `choices.confirmed_rejects`. `Decision` rows outlive a split deck to keep protecting rescued photos.
 - Sorting pins the photo on screen (`Deck.from`). Photos can arrive or change at any moment, and one that slipped in
   front would get the swipe meant for another.
 - Save only the fields you changed (`update_fields`). A task can move a file while someone turns or votes on it.
+- Phones load `phone` (1440 px) and larger screens `view` (2048 px), chosen with `srcset` in `lib/picture.ts`. `phone` is made
+  when first asked for. In Chrome with a slowed CPU, at 12 Mbps, going from 763 KB to 186 KB a swipe took quick swiping (350 ms
+  each) from 15 blank cards in 25 to none, and the first photo from 3.4 s to 0.7 s. It hasn't been measured on a real phone.
+- Next already compresses the photo list, and Grid scrolls 1,100 tiles smoothly, so neither needs more work.
+- Downloads take the `full` JPEG and add the date without encoding it again. An iPhone can't save a download to Photos over HTTP,
+  so it shows the photo to press and hold. Don't use HEAD requests: waitress answers them with a body, which breaks Next's proxy.
+- `Person` is someone who uses the app, and `Lookalike` is someone found in photos. `Media.faces` comes from Apple Vision and only
+  says where faces are. `Face.vector` must never be logged or sent to the browser.
+- A `Part` with a name is part of the trip. One without is only a suggestion, which only the owner sees. `Media.part_fixed` means the
+  owner put it there, and nothing found later moves it. Parts go by place first and breaks in time second, and cameras without
+  GPS borrow the place of a photo from a phone taken close in time. That goes wrong if their clocks differ.
+- Finding parts is off until the owner asks, because it sends Apple the middle of each place, rounded to 3 decimals, to get its
+  name. Nothing else about the photos is sent, and coordinates never reach the browser.
+- Each named part gets its own Google album with the items already uploaded for the trip's album, so nothing uploads twice. Only the
+  trip's album counts for `album_verified_at`: a problem with a part never unlocks or blocks freeing a camera. An app can't
+  delete an album, so one from a removed part stays in Google Photos.
+- The loupe cuts the same square (`SPOT`, in `analysis.py` and `lib/loupe.ts`) out of every similar shot at full size, so comparing
+  five of them doesn't load five whole photos.
+- Finding people is off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any
+  other task is waiting. The limits at the top of `faces.py` are strict on purpose. They still have to be checked on real photos.
 - NEFs contain a full-size JPEG. Previews and unedited album photos use it, so nothing decodes RAW data.
 - Previews are made in batches, in time order, and each batch shows as soon as it's done. Speed matters here: someone is
   waiting. Read RAW files whole and open JPEGs at a reduced size (`draft`). On 1,107 real files the first photos took

@@ -18,18 +18,6 @@
   font-weight: 600;
 }
 
-.note {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-  width: 100%;
-  margin-bottom: 4px;
-  padding: 16px;
-  border-radius: 8px;
-  background: var(--raised);
-  overflow-wrap: anywhere;
-}
-
 .path {
   overflow-wrap: anywhere;
   user-select: all;
@@ -46,9 +34,6 @@
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 4px 16px;
-}
-
-.space dd {
 }
 
 .space span {

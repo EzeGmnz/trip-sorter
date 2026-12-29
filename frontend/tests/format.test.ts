@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cleanCode, count, duration, formatSize, showCode } from "@/lib/format";
+import { cleanCode, count, daysInShort, duration, formatSize, showCode } from "@/lib/format";
 
 it("cleans up typed and pasted codes", () => {
   expect(cleanCode("abcd-efgh")).toBe("ABCDEFGH");
@@ -27,3 +27,13 @@ it("shows video lengths", () => {
   expect(duration(9.2)).toBe("0:09");
   expect(duration(59.8)).toBe("1:00");
 });
+
+it.each([
+  [["2026-05-01"], "Fri 1 May"],
+  [["2026-05-01", "2026-05-02"], "1 and 2 May"],
+  [["2026-05-01", "2026-05-02", "2026-05-03"], "1 to 3 May"],
+  [["2026-05-01", "2026-05-04", "2026-05-06"], "1, 4 and 6 May"],
+  [["2026-04-30", "2026-05-01", "2026-05-02"], "30 Apr to 2 May"],
+  [["2026-05-01", "2026-05-03", "2026-05-05", "2026-05-07"], "4 days, 1 to 7 May"],
+  [[], "No date"],
+])("says %j as %s", (days, said) => expect(daysInShort(days)).toBe(said));

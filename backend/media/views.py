@@ -1,6 +1,7 @@
+import io
+import logging
 import re
 import subprocess
-from datetime import datetime
 from pathlib import Path
 
 from django.db import transaction
@@ -9,19 +10,21 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, auth, files, google, helper, importer
+from . import analysis, auth, choices, deal, faces, files, google, helper, importer
 from . import finish as finishing
+from . import parts as splitting
 from . import space as storage
 from .auth import UserError, api
-from .models import Job, Media, Person, Source, Trip, Vote
+from .models import Face, Job, Media, Person, Source, Trip, Vote
 
 
+logger = logging.getLogger(__name__)
 BUSY = "Wait for the current task to finish"
 
 
 def queue(trip, kind, **params):
     with transaction.atomic():
-        if trip.jobs.filter(state__in=[Job.QUEUED, Job.RUNNING]).exists():
+        if trip.jobs.filter(state__in=[Job.QUEUED, Job.RUNNING]).exclude(kind=Job.FACES).exists():
             raise UserError(BUSY)
         return {"job": Job.objects.create(trip=trip, kind=kind, params=params).id}
 
@@ -162,9 +165,12 @@ def trip(request, trip_id):
     # Errors and problems can name folders on the Mac, so only the owner sees them.
     jobs = [{"id": j.id, "kind": j.kind, "state": j.state, "done": j.done, "total": j.total, "message": j.message if owner else "",
              "error": j.error if owner or not j.error else "Something went wrong on the Mac", "result": j.result if owner else {}} for j in t.jobs.order_by("-id")[:12]]
-    return {"id": t.id, "name": t.name, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
+    return {"id": t.id, "name": t.name, "mode": t.mode, "finished": bool(t.finished_at), "album_url": t.google_album_url, "album_verified": bool(t.album_verified_at), "jobs": jobs,
+            "parts": [{"id": i, "name": name} for i, name in splitting.named(t).items()],
+            # Only once there's an album, because the first upload makes them all.
+            "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
-            "people": [person_json(p) for p in Person.objects.all()],
+            "people": [person_json(p) for p in Person.objects.all()], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else []}
                         for s in t.sources.annotate(count=Count("media", filter=Q(media__still=None))).order_by("id")]}
 
@@ -192,58 +198,147 @@ def view_json(m):
             "soft": m.soft and m.frame is None, "faces": len(m.faces)}
 
 
-@api("GET")
-def media_list(request, trip_id):
-    t = get_object_or_404(Trip, id=trip_id)
-    votes = {}
-    for person_id, media_id, choice in Vote.objects.filter(media__trip=t).values_list("person_id", "media_id", "choice"):
-        votes.setdefault(media_id, {})[person_id] = choice
-    mine, owner = request.person.id, request.person.role == Person.OWNER
-    # Only the owner's choices make the folders, so only the owner needs to know when they no longer match.
-    made, items = finishing.made_from(t) if owner else None, []
-    for m in t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).select_related("clip").defer("fingerprint", "clip__fingerprint"):
-        v = votes.get(m.id, {})
-        # Votes stay hidden from the other person until they've made their own choice.
+def list_json(trip, person, media):
+    """Photos as one person may see them, without the ones that aren't shown at all."""
+    owner = person.role == Person.OWNER
+    # Only the owner needs to know when the folders no longer match the choices.
+    made, items = finishing.made_from(trip) if owner else None, []
+    media = media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED)
+    known, inside, parts = choices.shown(person, media), faces.named(trip), splitting.named(trip)
+    for m in media.select_related("clip").defer("fingerprint", "clip__fingerprint"):
+        if m.id not in known:
+            continue
         items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
                       "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.", "state": m.state,
-                      "place": m.latitude is not None, "source": m.source_id, "votes": v if owner or mine in v else {},
+                      "place": m.latitude is not None, "source": m.source_id, "part": m.part_id if m.part_id in parts else None, "who": inside.get(m.id, []), **known[m.id],
                       "made": None if made is None else (made.get(str(m.id), ["", m.orientation]) + [None])[:3]})
-    return {"media": items, "groups": {g.id: g.resolved for g in t.groups.all()}, "me": mine}
+    return items
+
+
+def groups_json(trip):
+    return {g.id: g.resolved for g in trip.groups.all()}
+
+
+@api("GET")
+def media_list(request, trip_id):
+    # The revision is read first. A change that lands meanwhile is then only sent again, never missed.
+    t = get_object_or_404(Trip, id=trip_id)
+    return {"media": list_json(t, request.person, t.media.all()), "groups": groups_json(t), "me": request.person.id, "mode": t.mode, "revision": t.revision}
+
+
+@api("GET")
+def changes(request, trip_id):
+    """What changed since a revision. Someone sorting a split deck also says which photos they're on, and hears what others are on."""
+    t = get_object_or_404(Trip, id=trip_id)
+    since, out = int(request.GET["since"]), {"revision": t.revision}
+    if t.mode == Trip.SPLIT and "hold" in request.GET:
+        out["others"] = deal.hold(t, request.person, [int(i) for i in request.GET["hold"].split(",") if i])
+    if not t.reset <= since <= t.revision:
+        return {**out, "full": True}
+    ids = set(t.media.filter(changed__gt=since).values_list("id", flat=True))
+    if ids:
+        out["media"] = list_json(t, request.person, t.media.filter(changed__gt=since))
+        out["gone"] = sorted(ids - {m["id"] for m in out["media"]})
+        out["groups"] = groups_json(t)
+    return out
+
+
+@api("GET", "POST", owner=True)
+def mode(request, trip_id):
+    """How the trip is reviewed. Asking says what a split deck would start with."""
+    t = get_object_or_404(Trip, id=trip_id)
+    if request.method == "POST":
+        choices.switch(t, request.data.get("mode"))
+        return {"mode": t.mode}
+    plan, me = choices.split_plan(t), request.person.id
+    unsure = Vote.objects.filter(person=request.person, choice=Vote.MAYBE, media__in=t.media.filter(still=None)).count()
+    return {"mine": sum(p == me for p, _ in plan.values()), "theirs": sum(p != me for p, _ in plan.values()), "unsure": unsure}
+
+
+@api("GET", "POST", owner=True)
+def who(request, trip_id):
+    """Who was found in the photos, and the owner's corrections."""
+    t = get_object_or_404(Trip, id=trip_id)
+    if request.method == "POST":
+        action = request.data.get("action")
+        if action == "find":
+            Trip.objects.filter(id=t.id).update(find_faces=True)
+            faces.later(t)
+        else:
+            faces.correct(t, action, request.data)
+        t.refresh_from_db()
+    job = t.jobs.filter(kind=Job.FACES).order_by("-id").first()
+    return {"on": t.find_faces, "people": faces.people_in(t), "left": len(faces.waiting(t)) if t.find_faces else 0,
+            "job": job and {"state": job.state, "done": job.done, "total": job.total, "error": job.error}}
+
+
+@api("GET", owner=True)
+def who_faces(request, trip_id, who_id):
+    found = Face.objects.filter(media__trip=trip_id, who=who_id).exclude(media__state=Media.TRASHED).order_by("media__taken_at", "id")
+    return {"faces": [{"id": i, "media": m} for i, m in found.values_list("id", "media")]}
+
+
+@api("GET", "POST", owner=True)
+def parts(request, trip_id):
+    """The parts of a trip, and the owner's changes to them."""
+    t = get_object_or_404(Trip, id=trip_id)
+    if request.method == "POST":
+        action = request.data.get("action")
+        if action == "find":
+            queue(t, Job.PARTS)
+            Trip.objects.filter(id=t.id).update(find_parts=True)
+        else:
+            splitting.correct(t, action, request.data)
+        t.refresh_from_db()
+    job = t.jobs.filter(kind=Job.PARTS).order_by("-id").first()
+    return {"on": t.find_parts, "parts": splitting.parts_in(t), "left": splitting.usable(t).filter(part=None).count(),
+            "places": splitting.usable(t).exclude(latitude=None).exists(), "job": job and {"state": job.state, "error": job.error}}
+
+
+@api("DELETE", owner=True)
+def all_faces(request):
+    faces.forget_everything()
+    return {"ok": True}
+
+
+@api("GET", owner=True)
+def face_picture(request, face_id):
+    face = get_object_or_404(Face.objects.select_related("media"), id=face_id)
+    out = io.BytesIO()
+    try:
+        faces.picture(face).save(out, "JPEG", quality=85)
+    except OSError:
+        return HttpResponse(status=404)
+    # Not kept by the browser, so deleting face data leaves none of these behind.
+    return HttpResponse(out.getvalue(), content_type="image/jpeg")
 
 
 def get_media(media_id):
     return get_object_or_404(Media.objects.exclude(state=Media.TRASHED), id=media_id)
 
 
+def answer(person, ids, kept):
+    """What a person sees of the photos they just chose for."""
+    shown = choices.shown(person, Media.objects.filter(id__in=ids))
+    split = {i: {"decided": s["decided"], "stuck": s["stuck"], "kept": i in kept} for i, s in shown.items() if "decided" in s}
+    return {i: s["votes"] for i, s in shown.items()}, split
+
+
 @api("POST")
 def vote(request, media_id):
-    m, choice = get_media(media_id), request.data.get("choice")
-    if choice is None:
-        Vote.objects.filter(person=request.person, media=m).delete()
-    elif choice in Vote.CHOICES:
-        Vote.objects.update_or_create(person=request.person, media=m, defaults={"choice": choice})
-    else:
-        raise UserError("Unknown choice")
-    visible = choice is not None or request.person.role == Person.OWNER
-    return {"votes": dict(m.votes.values_list("person_id", "choice")) if visible else {}}
+    m = get_media(media_id)
+    kept = choices.save(request.person, {m.id: choices.read_change(request.data)})
+    votes, split = answer(request.person, [m.id], kept)
+    return {"votes": votes[m.id], **({"split": split[m.id]} if split else {})}
 
 
 @api("POST")
 def votes(request):
     """Save many votes at once. Photos that are gone are skipped, so one can't hold up the rest."""
-    wanted = {int(v["id"]): v["choice"] for v in request.data["votes"][:500]}
-    if not set(wanted.values()) <= {None, *Vote.CHOICES}:
-        raise UserError("Unknown choice")
-    known = set(Media.objects.exclude(state=Media.TRASHED).filter(id__in=wanted).values_list("id", flat=True))
-    with transaction.atomic():
-        Vote.objects.filter(person=request.person, media__in=[i for i in known if wanted[i] is None]).delete()
-        Vote.objects.bulk_create([Vote(person=request.person, media_id=i, choice=wanted[i], updated_at=datetime.now()) for i in known if wanted[i]],
-                                 update_conflicts=True, unique_fields=["person", "media"], update_fields=["choice", "updated_at"])
-    found = {i: {} for i in known}
-    for media_id, person_id, choice in Vote.objects.filter(media__in=known).values_list("media_id", "person_id", "choice"):
-        found[media_id][person_id] = choice
-    owner = request.person.role == Person.OWNER
-    return {"votes": {i: v if owner or wanted[i] else {} for i, v in found.items()}}
+    wanted = {int(v["id"]): choices.read_change(v) for v in request.data["votes"][:500]}
+    kept = choices.save(request.person, wanted)
+    votes, split = answer(request.person, Media.objects.exclude(state=Media.TRASHED).filter(id__in=wanted).values("id"), kept)
+    return {"votes": votes, "split": split}
 
 
 def turns_in(request, least):
@@ -318,38 +413,31 @@ def settle_group(request, trip_id, group_id):
         return unsettle(request.person, t, g, request.data["undo"])
     if not g:
         raise UserError("These shots were just put in different sets, because the trip changed. Take another look.")
-    keep, choice = set(request.data.get("keep", [])), request.data.get("choice", Vote.ALBUM)
-    undo = {"votes": {}, "resolved": g.resolved}
+    keep, choice, me = set(request.data.get("keep", [])), request.data.get("choice", Vote.ALBUM), request.person.id
     with transaction.atomic():
-        members = list(g.media.all())
-        if not keep <= {m.id for m in members} or choice not in (Vote.ALBUM, Vote.SHARE):
+        known = choices.shown(request.person, g.media.all())
+        if not keep <= known.keys() or choice not in (Vote.ALBUM, Vote.SHARE):
             raise UserError("Those photos aren't in this group")
-        for m in members:
-            current = Vote.objects.filter(person=request.person, media=m).values_list("choice", flat=True).first()
-            new = (current if current == Vote.SHARE else choice) if m.id in keep else Vote.REJECT
-            Vote.objects.update_or_create(person=request.person, media=m, defaults={"choice": new})
-            undo["votes"][m.id] = [new, current]
-        if request.person.role == Person.OWNER:
+        # In a split deck, the ones somebody else already decided stay as they are.
+        before = {i: k.get("decided") for i, k in known.items()}
+        kept = [i for i, d in before.items() if d and d["by"] != me]
+        current = {i: k["votes"].get(me) for i, k in known.items() if i not in kept}
+        new = {i: (c if c == Vote.SHARE else choice) if i in keep else Vote.REJECT for i, c in current.items()}
+        choices.save(request.person, {i: choices.read_change({"choice": c, "seen": [before[i]["tag"]] if before[i] else []}) for i, c in new.items()})
+        if request.person.role == Person.OWNER and not kept:
             # Not save(), which would bring back a set that was replaced meanwhile.
             t.groups.filter(id=g.id).update(resolved=True)
-    return {"undo": undo}
+    return {"undo": {"votes": {i: [new[i], current[i]] for i in new}, "tags": {i: before[i] and before[i]["tag"] for i in new}, "resolved": g.resolved}, "kept": kept}
 
 
 def unsettle(person, trip, group, undo):
-    """Put back the votes a set had before, except any that changed again since."""
+    """Put back the choices a set had before, except any that changed again since."""
     changes = {int(i): (new, old) for i, (new, old) in undo["votes"].items()}
-    if not {c for pair in changes.values() for c in pair} <= {None, *Vote.CHOICES}:
-        raise UserError("Unknown choice")
+    tags = {int(i): tag for i, tag in undo.get("tags", {}).items()}
+    wanted = {i: choices.read_change({"choice": old, "tag": tags.get(i), "undo": True}) for i, (_, old) in changes.items()}
     with transaction.atomic():
-        for v in Vote.objects.filter(person=person, media__trip=trip, media__in=changes):
-            new, old = changes[v.media_id]
-            if v.choice != new:
-                continue
-            if old:
-                v.choice = old
-                v.save()
-            else:
-                v.delete()
+        same = [i for i, c in Vote.objects.filter(person=person, media__trip=trip, media__in=changes).values_list("media_id", "choice") if c == changes[i][0]]
+        choices.save(person, {i: wanted[i] for i in same})
         if group and person.role == Person.OWNER:
             trip.groups.filter(id=group.id).update(resolved=bool(undo["resolved"]))
     return {"ok": True}
@@ -401,8 +489,16 @@ def serve(request, media_id, name):
     if not request.person:
         return HttpResponse(status=401)
     m = get_media(media_id)
+    if name == "download":
+        return download(request, m)
+    if spot := re.fullmatch(r"spot-(\d{1,4})-(\d{1,4})", name):
+        return loupe(m, *(min(1, int(n) / 1000) for n in spot.groups()))
     if name == "full" and m.kind == Media.PHOTO:
-        path = analysis.full_image(m)
+        path = full_or_none(m)
+        if not path:
+            return HttpResponse(status=404)
+    elif name == "phone" and m.analyzed and not m.error:
+        path = analysis.phone_view(m)
     elif name in NAMES or re.fullmatch(r"frame[0-5]|moment-\d\d?", name):
         path = analysis.folder(m.id) / NAMES.get(name, f"{name}.jpg")
     else:
@@ -410,6 +506,42 @@ def serve(request, media_id, name):
     if not path.exists():
         return HttpResponse(status=404)
     return ranged(request, path)
+
+
+def loupe(m, x, y):
+    """One spot of a photo at full size, so comparing several shots doesn't load all of them whole."""
+    if m.kind != Media.PHOTO or m.error or not full_or_none(m):
+        return HttpResponse(status=404)
+    out = io.BytesIO()
+    analysis.spot(m, x, y).save(out, "JPEG", quality=88)
+    return HttpResponse(out.getvalue(), content_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+def full_or_none(m):
+    """The full-size JPEG, or nothing when its original is somewhere this Mac can't reach now."""
+    try:
+        return analysis.full_image(m)
+    except (OSError, UserError):
+        logger.warning("Media %s has no full-size image, because its original can't be read", m.id)
+
+
+@api("GET")
+def prepare(request, media_id):
+    """Get a photo ready to download, so any problem shows before the download starts."""
+    m = get_media(media_id)
+    if m.kind != Media.PHOTO or m.error or not full_or_none(m):
+        raise UserError("The original isn't available on the Mac. If it's on a drive, connect it and try again.")
+    return {"ok": True}
+
+
+def download(request, m):
+    """The photo at full size as someone would share it: upright, with the date it was taken and without the place."""
+    path = m.kind == Media.PHOTO and not m.error and full_or_none(m)
+    if not path:
+        return HttpResponse(status=404)
+    data = files.with_exif(path.read_bytes(), finishing.capture_exif(m, place=False))
+    # Phones that can only save what they show ask for it without a download.
+    return FileResponse(io.BytesIO(data), as_attachment="show" not in request.GET, filename=f"{Path(m.filename).stem}.jpg", content_type="image/jpeg")
 
 
 def ranged(request, path):

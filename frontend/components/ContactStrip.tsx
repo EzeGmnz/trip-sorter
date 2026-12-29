@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { Choice, Item } from "@/lib/api";
 import { useSize } from "@/lib/hooks";
-import { dayOf, ownVote } from "@/lib/media";
+import { dayOf, decision } from "@/lib/media";
 import styles from "./ContactStrip.module.css";
 
 /** Height as well as color tells the choices apart. */
@@ -68,7 +68,7 @@ export function ContactStrip({ items, me, currentId, label, className, onJump, o
     for (const [choice, tick] of Object.entries(TICKS)) {
       pen.fillStyle = theme.getPropertyValue(tick.color);
       items.forEach((item, i) => {
-        if ((ownVote(item, me) ?? "todo") === choice) pen.fillRect(at[i], h * (1 - tick.height), width, h * tick.height);
+        if ((decision(item, me) ?? "todo") === choice) pen.fillRect(at[i], h * (1 - tick.height), width, h * tick.height);
       });
     }
   }, [items, me, w, h]);
@@ -88,7 +88,10 @@ export function ContactStrip({ items, me, currentId, label, className, onJump, o
 
   const under = (e: PointerEvent) => {
     const x = e.clientX - box.current!.getBoundingClientRect().x;
-    return Math.max(0, layout(items, w).at.findLastIndex((start) => start <= x));
+    return Math.max(
+      0,
+      layout(items, w).at.findLastIndex((start) => start <= x),
+    );
   };
 
   function onKeyDown(e: KeyboardEvent) {

@@ -9,11 +9,12 @@ from django.conf import settings
 from django.core import signing
 from django.db.models import Count, Q, Sum
 
-from . import files, google, helper
+from . import choices, files, google, helper
 from .auth import UserError
-from .models import Media, Person, Source, Vote
+from .models import Media, Source, Vote
 
 STEPS = 3
+AT_ONCE = 20
 
 
 def folder_size(path):
@@ -33,9 +34,15 @@ def folder_size(path):
 
 
 def rejects(trip):
-    """Rejected imports the owner still says no to. One they changed their mind about must not go to the Trash."""
-    no = Vote.objects.filter(person__role=Person.OWNER, choice=Vote.REJECT).values("media")
+    """Rejected imports the owner still says no to. One that anybody rescued, or that only someone else rejected, must not go to the Trash."""
+    no = choices.confirmed_rejects(trip)
     return trip.media.filter(Q(id__in=no) | Q(still__in=no), state=Media.REJECTED, managed=True)
+
+
+def unconfirmed(trip):
+    """Photos in Rejects that can't go to the Trash until the owner looks at them and says no too."""
+    against = [i for i, c in choices.decided(trip).items() if c == Vote.REJECT]
+    return trip.media.filter(id__in=against, state=Media.REJECTED, managed=True, still=None).exclude(id__in=rejects(trip).values("id"))
 
 
 def usage(trip):
@@ -49,16 +56,26 @@ def usage(trip):
         "rejects": folder_size(photo / "Rejects")[0] + folder_size(video / "Rejects")[0],
         "album": album, "album_files": album_files, "share": folder_size(photo / "Share")[0],
         "previews": sum(folder_size(settings.CACHE_DIR / str(i))[0] for i in trip.media.values_list("id", flat=True)),
-        "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0,
+        "linked": media["linked"] or 0, "free": disk.free, "disk": disk.total, "rejected_count": gone["count"], "rejected_size": gone["size"] or 0, "rejected_unconfirmed": unconfirmed(trip).count(),
         "removable": removable(trip).count(), "album_verified": bool(trip.album_verified_at),
     }
 
 
 def trash_rejects(trip):
     """Move rejected imports to the Mac's Trash, where they can still be recovered."""
+    ids, gone, problems = list(rejects(trip).values_list("id", flat=True)), 0, []
+    # A few at a time, asking again just before, because someone may rescue one meanwhile.
+    for i in range(0, len(ids), AT_ONCE):
+        n, bad = trash_some(trip, [m for m in rejects(trip).filter(id__in=ids[i:i + AT_ONCE]) if Path(m.path).parent.name == "Rejects"])
+        gone, problems = gone + n, problems + bad
+    return {"trashed": gone, "problems": problems}
+
+
+def trash_some(trip, items):
     gone, problems = 0, []
-    items = [m for m in rejects(trip) if Path(m.path).parent.name == "Rejects"]
     owners = {p: m for m in items for p in [m.path, *m.companions]}
+    if not owners:
+        return gone, problems
     for out in helper.stream("trash", lines=owners):
         if "error" in out:
             problems.append({"file": Path(out["key"]).name, "problem": out["error"]})
@@ -67,7 +84,8 @@ def trash_rejects(trip):
             m.state = Media.TRASHED
             m.save(update_fields=["state"])
             gone += not m.still_id
-    return {"trashed": gone, "problems": problems}
+    choices.touch(trip.id, [m.id for m in items])
+    return gone, problems
 
 
 def removable(trip):

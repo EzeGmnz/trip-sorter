@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui";
 import { api, messageOf } from "@/lib/api";
 import { cleanCode } from "@/lib/format";
 import styles from "./pair.module.css";
@@ -41,7 +42,11 @@ export default function PairPage() {
     queueMicrotask(() => {
       setCode(given);
       // The start script always sends a code, but this browser is usually signed in already.
-      if (params.has("keep")) api("me").then(() => window.location.replace("/"), () => void pair(given));
+      if (params.has("keep"))
+        api("me").then(
+          () => window.location.replace("/"),
+          () => void pair(given),
+        );
       else void pair(given);
     });
   }, []);
@@ -79,9 +84,9 @@ export default function PairPage() {
         <p id="code-help" role={error ? "alert" : undefined} className={error ? styles.error : "muted small"}>
           {error || "8 letters and numbers. Codes work once, for 10 minutes."}
         </p>
-        <button className="button primary big" disabled={busy || code.length !== 8}>
+        <Button kind="primary" big disabled={busy || code.length !== 8}>
           {busy ? "Connecting" : "Connect"}
-        </button>
+        </Button>
       </form>
     </main>
   );

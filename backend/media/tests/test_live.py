@@ -1,3 +1,4 @@
+import io
 import struct
 from pathlib import Path
 from unittest import mock
@@ -136,6 +137,10 @@ class LiveTest(SorterTest):
         self.assertEqual((m["w"], m["h"], m["v"], m["frame"]), (320, 240, before.version + 1, listed["at"][11]))
         self.assertAlmostEqual(self.shade(home / "view.jpg"), picked, delta=2)
         self.assertAlmostEqual(self.shade(analysis.full_image(self.still())), picked, delta=2)
+
+        with Image.open(io.BytesIO(b"".join(self.client.get(f"/files/{self.still().id}/download").streaming_content))) as im:
+            self.assertEqual((im.size, im.getexif().get_ifd(34665)[36867]), ((320, 240), "2026:05:01 10:00:00"))
+            self.assertAlmostEqual(files.to_srgb(im).convert("L").getpixel((160, 120)), picked, delta=2)
 
         self.vote(["share"])
         result = finish.finish(self.trip, quiet)

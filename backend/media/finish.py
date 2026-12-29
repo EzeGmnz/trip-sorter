@@ -8,16 +8,11 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, files, helper
+from . import analysis, choices, files, helper
 from .auth import UserError
-from .models import Action, Media, Person, Source, Vote
+from .models import Action, Media, Source, Vote
 
 FEED, STORY = (1080, 1350), (1080, 1920)
-
-
-def final_votes(trip):
-    """The owner's votes decide. Everyone else's are advice."""
-    return dict(Vote.objects.filter(media__trip=trip, person__role=Person.OWNER).values_list("media_id", "choice"))
 
 
 def outcome(m, choice):
@@ -103,8 +98,14 @@ def output_names(trip, chosen):
     return {m.id: Path(m.filename).stem + (f"-{m.id}" if stems[Path(m.filename).stem.lower()] > 1 else "") for m in chosen}
 
 
+def album_names(trip):
+    """{name in Album without its ending: photo}, as it was when the folders were made."""
+    action = trip.actions.filter(kind="finish", undone_at=None).order_by("-id").first()
+    return {name: int(i) for i, name in action.details.get("names", {}).items()} if action else {}
+
+
 def finish(trip, progress):
-    votes = final_votes(trip)
+    votes = choices.decided(trip)
 
     def load():
         live = list(trip.media.select_related("source").exclude(state=Media.TRASHED))
@@ -122,7 +123,8 @@ def finish(trip, progress):
     names, base = output_names(trip, chosen), files.photo_dir(trip)
     album, feed, stories, review = base / "Album", base / "Share" / "Feed", base / "Share" / "Stories", base / "Review"
     action = Action.objects.create(trip=trip, kind="finish", details={
-        "moves": [], "created": [], "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame] for m in live}})
+        "moves": [], "created": [], "names": {str(m.id): names[m.id] for m in chosen}, "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame] for m in live}})
+    parts = dict(trip.parts.values_list("id", "name"))
     moves, created, rows, in_google, problems = action.details["moves"], action.details["created"], [], [], []
 
     def record(path):
@@ -145,7 +147,7 @@ def finish(trip, progress):
             progress(n, total, m.filename)
             share, name, ext = votes[m.id] == Vote.SHARE, names[m.id], Path(m.path).suffix.lower()
             google = m.source.kind in (Source.TAKEOUT, Source.GOOGLE) and m.frame is None
-            row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation,
+            row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation, "part": parts.get(m.part_id, ""),
                    "share": share, "album_file": "", "feed_file": "", "story_file": "", "note": ""}
             try:
                 same = m.kind == Media.VIDEO or (ext in (".jpg", ".jpeg", ".heic") and m.orientation_source != "manual" and m.frame is None)
@@ -194,7 +196,8 @@ def finish(trip, progress):
     finally:
         action.save()
     trip.finished_at, trip.album_verified_at = datetime.now(), None
-    trip.save()
+    trip.save(update_fields=["finished_at", "album_verified_at"])
+    choices.touch(trip.id)
     progress(total, total, "")
     return {"album": sum(bool(r["album_file"]) for r in rows), "share": sum(r["share"] for r in rows), "rejected": sum(not m.still_id for m in rejected),
             "check_crop": sum("crop" in r["note"] and "check" in r["note"] for r in rows), "in_google": in_google,
@@ -247,5 +250,6 @@ def undo_last(trip):
     action.undone_at = datetime.now()
     action.save()
     trip.finished_at = trip.album_verified_at = None
-    trip.save()
+    trip.save(update_fields=["finished_at", "album_verified_at"])
+    choices.touch(trip.id)
     return {"kept_edited": kept}

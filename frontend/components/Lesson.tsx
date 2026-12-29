@@ -5,6 +5,7 @@ import type { Choice } from "@/lib/api";
 import { CHOICE_ORDER, CHOICES } from "@/lib/media";
 import { deviceStorage } from "@/lib/votes";
 import { ChoiceIcon } from "./Icons";
+import { Button } from "./ui";
 import styles from "./Lesson.module.css";
 
 const SEEN = "trip-sorter:learned";
@@ -39,9 +40,9 @@ export function Lesson({ onClose }: { onClose: () => void }) {
         <p>
           Swipe the photo<span className={styles.keys}>, or use the arrow keys</span>
         </p>
-        <button className="button primary" onClick={onClose}>
+        <Button kind="primary" onClick={onClose}>
           Got it
-        </button>
+        </Button>
       </div>
     </div>
   );

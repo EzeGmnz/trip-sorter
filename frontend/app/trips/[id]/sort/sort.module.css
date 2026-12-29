@@ -1,170 +1,220 @@
 .screen {
   position: fixed;
   inset: 0;
-  display: grid;
-  grid-template: "top" auto "strip" auto "stage" minmax(0, 1fr) "info" auto "bottom" auto / minmax(0, 1fr);
   height: 100dvh;
-  padding: var(--safe-top) calc(var(--safe-right) + var(--panel)) calc(var(--safe-bottom) + 4px) var(--safe-left);
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
   background: var(--stage);
 }
 
-.top {
-  grid-area: top;
-  display: flex;
-  align-items: center;
-  min-height: 48px;
-  padding: 0 4px;
-}
-
-.progress {
-  flex: 1;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 20px;
-  text-align: center;
-}
-
-.progress > span {
-  display: block;
-}
-
-.progress > span:empty {
-  display: none;
-}
-
-.summary {
-  overflow: hidden;
-  color: var(--text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.strip {
-  grid-area: strip;
-  height: 12px;
-  margin: 4px 16px 12px;
-}
-
+/* The photo has the whole screen. Everything else floats over it. */
 .stage {
-  grid-area: stage;
-  position: relative;
-  min-height: 0;
+  position: absolute;
+  inset: 0 var(--panel) var(--sheet) 0;
 }
 
 .stage :global(.state) {
   position: absolute;
-  inset: 0;
+  inset: var(--clear-top) var(--clear-right) var(--clear-bottom) 0;
   min-height: 0;
   overflow-y: auto;
   justify-content: safe center;
   touch-action: pan-y;
 }
 
+.top {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  right: var(--panel);
+  left: 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
+  pointer-events: none;
+}
+
+.top > *,
+.under button,
+.under a {
+  pointer-events: auto;
+}
+
+.progress {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  gap: 4px 0;
+  min-width: 0;
+  max-width: 480px;
+  min-height: 48px;
+  padding: 6px 18px 8px;
+  border-radius: 24px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.said {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.said > p {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.said > .summary {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.progress > :global(.icon) {
+  margin: -13px -14px -13px 0;
+}
+
+.strip {
+  grid-column: 1 / -1;
+  height: 12px;
+}
+
 .hint {
   position: absolute;
   z-index: 4;
-  top: 16px;
-  left: 50%;
+  top: calc(var(--clear-top) + 16px);
+  left: calc(50% - var(--clear-right) / 2);
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px 8px 12px;
-  border-radius: 8px;
-  background: var(--stage);
-  color: var(--choice, var(--text));
+  max-width: calc(100% - 32px);
+  padding: 12px 20px 12px 16px;
+  border-radius: 24px;
+  background: var(--choice, var(--text));
+  color: var(--on-light);
+  font-size: 17px;
   font-weight: 600;
   white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
 }
 
-.info {
-  grid-area: info;
-  display: flex;
-  align-items: center;
-  gap: 4px 16px;
-  width: 100%;
-  max-width: 720px;
-  min-height: 48px;
+.under {
+  position: absolute;
+  z-index: 5;
+  right: var(--panel);
+  bottom: 0;
+  left: 0;
+  display: grid;
+  gap: 8px;
+  max-width: 584px;
   margin: 0 auto;
-  padding: 0 4px 0 16px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 20px;
-  white-space: nowrap;
-  overflow: hidden;
+  pointer-events: none;
 }
 
-.info > :global(.icon) {
-  margin-left: auto;
-  color: var(--muted);
+/* Keeps its room when it's empty, so nobody reaching for a turn presses a choice. */
+.info {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
 }
 
-.info a {
+.info > * {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  color: var(--text);
-  text-underline-offset: 4px;
+  padding: 0 16px;
+  border-radius: 22px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.tools {
+  display: flex;
+  gap: 8px;
+  padding: 0 calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
+}
+
+.tools > span {
+  flex: 1;
 }
 
 .bottom {
-  grid-area: bottom;
-  padding: 0 8px;
+  padding: 0 calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
+}
+
+.bottom > * {
+  pointer-events: auto;
+}
+
+/* On a Mac there's room beside the choices, so nothing but a note is over the photo. */
+@media (min-width: 1320px) {
+  .tools {
+    position: fixed;
+    right: var(--panel);
+    bottom: calc(12px + var(--safe-bottom));
+    left: 0;
+  }
+
+  .info {
+    min-height: 0;
+  }
+}
+
+@media (min-width: 1000px) {
+  .screen:not([data-panel]) .tools {
+    position: fixed;
+    right: 0;
+    bottom: calc(12px + var(--safe-bottom));
+    left: 0;
+  }
+
+  .screen:not([data-panel]) .info {
+    min-height: 0;
+  }
 }
 
 /* The filters cover these, and the photo gets the room above. */
 @media (max-width: 760px) and (orientation: portrait) {
-  .screen[data-panel] {
-    padding-bottom: var(--sheet);
-  }
-
-  .screen[data-panel] .info,
-  .screen[data-panel] .bottom {
+  .screen[data-panel] .under {
     display: none;
   }
 }
 
 @media (orientation: landscape) and (max-height: 560px) {
-  .screen {
-    grid-template: "stage top" auto "stage strip" auto "stage info" minmax(0, 1fr) "stage bottom" auto / minmax(0, 1fr) 208px;
+  .top,
+  .under {
+    left: auto;
+    width: calc(280px + var(--safe-right));
+    margin: 0;
+    padding-left: 0;
   }
 
-  .strip {
-    margin: 4px 12px;
+  .top {
+    padding-right: calc(8px + var(--safe-right));
+  }
+
+  .tools,
+  .info,
+  .bottom {
+    padding-right: calc(8px + var(--safe-right));
+    padding-left: 0;
   }
 
   .info {
-    flex-direction: column;
-    align-items: flex-start;
-    align-content: flex-start;
-    gap: 0 12px;
-    padding: 0 8px 0 16px;
-  }
-
-  .info > * {
-    min-height: 28px;
-  }
-
-  .info > :global(.icon) {
-    margin: 0 0 0 -12px;
-  }
-
-  .bottom > div {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0;
-  }
-
-  .bottom button:first-child {
-    grid-column: span 2;
-  }
-
-  .bottom button {
-    min-height: 48px;
+    justify-content: flex-start;
   }
 }

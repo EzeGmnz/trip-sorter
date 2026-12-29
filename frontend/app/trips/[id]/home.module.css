@@ -1,10 +1,39 @@
-.home {
-  display: grid;
-  gap: 24px;
+.cover {
+  position: relative;
+  display: block;
+  height: 46dvh;
+  overflow: hidden;
+  background: var(--raised);
 }
 
-.home > * {
+.cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Lies over the photo like a card, and holds everything that has to be read. */
+.sheet {
+  position: relative;
+  display: grid;
+  gap: 32px;
+  margin-top: -28px;
+  padding: 24px calc(20px + var(--safe-right)) calc(112px + var(--safe-bottom)) calc(20px + var(--safe-left));
+  border-radius: 28px 28px 0 0;
+  background: var(--surface);
+}
+
+.sheet > * {
   min-width: 0;
+}
+
+.sheet h2 {
+  margin-bottom: 8px;
+}
+
+.sheet :global(.list) {
+  background: var(--raised);
 }
 
 .start {
@@ -13,15 +42,92 @@
   gap: 12px;
 }
 
+.start h1 {
+  overflow-wrap: anywhere;
+}
+
+.strip {
+  height: 24px;
+}
+
+.parts header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.parts header a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 13px;
+  text-underline-offset: 4px;
+}
+
+.parts ul {
+  display: flex;
+  gap: 12px;
+  margin: 0 -20px;
+  padding: 0 20px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.parts li {
+  flex: 0 0 148px;
+  min-width: 0;
+}
+
+.parts li a {
+  display: grid;
+  text-decoration: none;
+}
+
+.parts img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  margin-bottom: 8px;
+  border-radius: 14px;
+  background: var(--raised);
+  object-fit: cover;
+}
+
+.parts li strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 72px;
+  padding: 12px 16px;
+  border-radius: var(--round);
+  background: var(--raised);
+  text-decoration: none;
+}
+
+.find > span {
+  flex: 1;
+  display: grid;
+}
+
+.find svg {
+  flex: none;
+}
+
 .links a {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 48px;
-  border-top: 1px solid var(--line);
-  font-weight: 500;
-  text-decoration: none;
+  min-height: 56px;
+  padding: 0 16px;
+  font-weight: 550;
 }
 
 .links span {
@@ -56,14 +162,13 @@
   color: var(--muted);
 }
 
-.days ul:last-child a {
+.days a {
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr) 64px;
   align-items: center;
   gap: 12px;
-  min-height: 48px;
-  border-top: 1px solid var(--line);
-  text-decoration: none;
+  min-height: 52px;
+  padding: 0 16px;
 }
 
 .day,
@@ -88,7 +193,8 @@
 
 @media (hover: hover) {
   .links a:hover,
-  .days ul:last-child a:hover .day,
+  .days a:hover .day,
+  .parts li a:hover strong,
   .choices a:hover {
     text-decoration: underline;
     text-underline-offset: 4px;
@@ -96,30 +202,43 @@
 }
 
 @media (min-width: 760px) {
-  .home {
-    grid-template: "sheet start" auto "sheet links" 1fr "days days" auto / minmax(0, 3fr) minmax(0, 2fr);
-    gap: 24px 32px;
+  .cover {
+    height: 56dvh;
   }
 
   .sheet {
-    grid-area: sheet;
+    grid-template: "start parts" auto "start days" auto "links days" auto "review mode" auto / minmax(0, 2fr) minmax(0, 3fr);
+    gap: 40px 64px;
+    padding: 40px max(48px, calc(50vw - 640px)) calc(112px + var(--safe-bottom));
+    border-radius: 32px 32px 0 0;
   }
 
   .start {
     grid-area: start;
   }
 
-  .links {
-    grid-area: links;
+  .parts {
+    grid-area: parts;
   }
 
   .days {
     grid-area: days;
   }
 
-  .choices {
-    justify-content: flex-start;
-    gap: 0 24px;
+  .links {
+    grid-area: links;
+    align-self: start;
+  }
+
+  .parts ul {
+    margin: 0;
+    padding: 0;
+  }
+}
+
+@media (min-width: 900px) {
+  .sheet {
+    padding-bottom: 48px;
   }
 }
 

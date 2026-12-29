@@ -14,6 +14,9 @@ class HelperTest(SimpleTestCase):
         self.assertIn("error", out.stdout)
         self.assertEqual(out.returncode, 1)
 
+    def test_a_place_that_cant_be_read_has_no_name(self):
+        self.assertEqual(helper.run("places", lines=["nowhere"]), [{"key": 0, "name": ""}])
+
     def test_vision_reads_an_image(self):
         import tempfile
 

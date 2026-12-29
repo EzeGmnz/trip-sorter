@@ -6,6 +6,7 @@ import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
 import { Dialog } from "./Dialog";
 import { Problems } from "./Problems";
+import { Button } from "./ui";
 
 type Step = { step: 1 | 2 | 3; token: string };
 
@@ -51,15 +52,11 @@ export function CameraCleanup({ trip, space, reload }: { trip: Trip; space: Spac
       {!space.album_verified ? (
         <>
           <p>Available after the album is confirmed in Google Photos. Google keeps JPEGs only, so your original RAW files must stay on this Mac.</p>
-          <button className="button" disabled>
-            Check the camera or card
-          </button>
+          <Button disabled>Check the camera or card</Button>
         </>
       ) : (
         <>
-          <p>
-            Your original RAW files must stay on this Mac, because Google keeps JPEGs only. First, every file on the camera or card is compared with this Mac&apos;s copy. Nothing is deleted during the check.
-          </p>
+          <p>Your original RAW files must stay on this Mac, because Google keeps JPEGs only. First, every file on the camera or card is compared with this Mac&apos;s copy. Nothing is deleted during the check.</p>
           {erase?.state === "done" && (
             <div role="status">
               <p>Deleted {count(erase.result.deleted ?? 0, "file")} from the camera or card.</p>
@@ -73,16 +70,16 @@ export function CameraCleanup({ trip, space, reload }: { trip: Trip; space: Spac
                 {skipped > 0 && ` ${count(skipped, "file")} didn't match or couldn't be found, and will be left alone.`}
               </p>
               {ids.length > 0 && (
-                <button className="button danger" disabled={active} onClick={() => setConfirming({ step: 1, token })}>
+                <Button kind="danger" disabled={active} onClick={() => setConfirming({ step: 1, token })}>
                   Delete from camera or card
-                </button>
+                </Button>
               )}
             </div>
           )}
           {space.removable > 0 ? (
-            <button className="button" disabled={busy || active} onClick={() => void startCheck()}>
+            <Button disabled={busy || active} onClick={() => void startCheck()}>
               {check ? "Check again" : "Check the camera or card"}
-            </button>
+            </Button>
           ) : (
             <p className="muted">Nothing from this trip is left to delete on the camera or card.</p>
           )}
@@ -139,10 +136,8 @@ function CleanupStep({ step, tripName, files, size, total, trashed, onAnswer, on
       <p className="muted small">Step {step} of 3</p>
       {step < 3 && trashed > 0 && (
         <p>
-          <strong>
-            {trashed === total ? `${trashed === 1 ? "This is a reject" : "All of these are rejects"}` : `${number(trashed)} of these ${trashed === 1 ? "is a reject" : "are rejects"}`} you moved to the Trash.
-          </strong>{" "}
-          After this {trashed === 1 ? "it" : "they"} can only be recovered from there, and not at all once the Trash is emptied.
+          <strong>{trashed === total ? `${trashed === 1 ? "This is a reject" : "All of these are rejects"}` : `${number(trashed)} of these ${trashed === 1 ? "is a reject" : "are rejects"}`} you moved to the Trash.</strong> After this{" "}
+          {trashed === 1 ? "it" : "they"} can only be recovered from there, and not at all once the Trash is emptied.
         </p>
       )}
       {step === 2 && total > trashed && <p>{trashed ? `The other ${count(total - trashed, "original")} ${total - trashed === 1 ? "stays" : "stay"} on this Mac.` : "The originals stay on this Mac."}</p>}
@@ -156,12 +151,12 @@ function CleanupStep({ step, tripName, files, size, total, trashed, onAnswer, on
       )}
       {error && <p role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button className="button" onClick={onClose} data-autofocus>
+        <Button onClick={onClose} data-autofocus>
           Cancel
-        </button>
-        <button className="button danger" disabled={!ready || busy || (step === 3 && typed !== tripName)} onClick={() => void confirm()} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}>
+        </Button>
+        <Button kind="danger" disabled={!ready || busy || (step === 3 && typed !== tripName)} onClick={() => void confirm()} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}>
           {step === 3 ? `Delete ${files}` : "Continue"}
-        </button>
+        </Button>
       </div>
     </Dialog>
   );

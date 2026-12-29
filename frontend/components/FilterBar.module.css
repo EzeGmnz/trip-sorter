@@ -1,8 +1,5 @@
 .tabs {
   display: flex;
-  gap: 4px;
-  margin: 0 -20px;
-  padding: 0 20px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -10,17 +7,32 @@
 .tabs button {
   flex: none;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 22px;
   background: none;
-  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.tabs button:first-child {
-  margin-left: -12px;
+/* All six fit a phone, with the count below the name. */
+@media (max-width: 559px) {
+  .tabs button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 48px;
+    padding: 0;
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .tabs button > span {
+    display: block;
+    margin: 0;
+    font-size: 12px;
+  }
 }
 
 .tabs button:disabled {
@@ -29,13 +41,8 @@
 }
 
 .tabs button[aria-pressed="true"] {
-  background: var(--raised);
-  color: var(--text);
+  background: var(--glass-on);
   font-weight: 600;
-}
-
-.tabs button:first-child[aria-pressed="true"] {
-  margin-left: 0;
 }
 
 .tabs button:focus-visible,
@@ -45,7 +52,6 @@
 
 .tabs span {
   margin-left: 4px;
-  color: var(--muted);
   font-size: 13px;
   font-weight: 400;
 }
@@ -63,11 +69,11 @@
   align-items: center;
   gap: 4px;
   max-width: 220px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 8px 0 12px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: none;
+  border: 0;
+  border-radius: 22px;
+  background: var(--surface);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -75,6 +81,7 @@
 .parts .clear {
   padding: 0 4px;
   border: 0;
+  background: none;
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -92,36 +99,11 @@
 }
 
 @media (hover: hover) {
-  .tabs button:hover:not(:disabled) {
-    color: var(--text);
+  .tabs button:not([aria-pressed="true"]):hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.08);
   }
 
   .parts button:not(.clear):hover {
     background: var(--raised);
-  }
-}
-
-/* Six narrow columns, so every choice shows without scrolling. */
-@media (max-width: 560px) {
-  .tabs {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 0;
-    margin: 0 -12px;
-    padding: 0;
-  }
-
-  .tabs button,
-  .tabs button:first-child,
-  .tabs button:first-child[aria-pressed="true"] {
-    margin: 0;
-    padding: 4px 0;
-    font-size: 13px;
-    line-height: 20px;
-  }
-
-  .tabs span {
-    display: block;
-    margin: 0;
   }
 }

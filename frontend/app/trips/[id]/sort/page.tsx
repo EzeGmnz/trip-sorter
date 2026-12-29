@@ -1,33 +1,46 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { SaveStatus, useSession } from "@/components/App";
+import { AnimatePresence } from "motion/react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { SaveStatus, tellStood, useSession } from "@/components/App";
+import { Backdrop } from "@/components/Backdrop";
 import { ChoiceBar, pressed, release } from "@/components/ChoiceBar";
 import { ContactStrip } from "@/components/ContactStrip";
+import { Download } from "@/components/Download";
 import { FilterPanel } from "@/components/FilterPanel";
 import { FramePicker } from "@/components/FramePicker";
-import { BackIcon, ChoiceIcon, CloseIcon, FilterIcon, RotateIcon, SoundIcon } from "@/components/Icons";
+import { BackIcon, ChoiceIcon, CloseIcon, FillIcon, FilterIcon, FitIcon, SoundIcon, UndoIcon } from "@/components/Icons";
 import { Lesson, useLesson } from "@/components/Lesson";
-import { nextZoom, poster } from "@/components/Photo";
+import { toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { EXIT_TIME, SwipeCard, togglePlay } from "@/components/SwipeCard";
-import { api, type Choice, type Item } from "@/lib/api";
+import { TurnButtons } from "@/components/TurnButtons";
+import { Button, ButtonLink, IconButton, IconLink } from "@/components/ui";
+import { api, fileUrl, type Choice, type Item } from "@/lib/api";
 import * as decks from "@/lib/deck";
 import { applyFilter, describeFilter, filterQuery, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
 import { count, number, shortDay } from "@/lib/format";
-import { hasModifier, isUndo, useFilter, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
-import { changedSince, CHOICES, countChoices, dayOf, groupsOf, otherVotes, ownVote } from "@/lib/media";
+import { useFill } from "@/lib/fit";
+import { hasModifier, isUndo, nameOf, useFilter, useKeys, useMedia, useReloadAfterJobs, useSize, useTrip, useTripId, useTurn } from "@/lib/hooks";
+import { changedSince, CHOICES, choosing, countChoices, dayOf, decision, groupsOf, opinions, undoing, untouched, type Step as Made } from "@/lib/media";
+import { pictureOf } from "@/lib/picture";
+import { Preloader, type Want } from "@/lib/preload";
 import { collectSettled, type Settled } from "@/lib/sets";
 import { KEYS } from "@/lib/swipe";
-import { WHOLE, type View } from "@/lib/zoom";
+import { useLiveView } from "@/lib/view";
+import { canFill, WHOLE } from "@/lib/zoom";
 import styles from "./sort.module.css";
 
 const AHEAD = 6;
+const THUMBS_AHEAD = 12;
+/** Between a whole photo and the controls. */
+const GAP = 8;
 const NOTHING: Item[] = [];
+const NONE: number[] = [];
 
 type Turned = { id: number; guessed: boolean; turns: number };
-type Step = { id: number; previous: Choice | null; choice: Choice } | Settled;
+type Step = Made | Settled;
 type Card = { item: Item; role: "current" | "next" | "leaving"; toward?: Choice };
 
 export default function SortPage() {
@@ -35,58 +48,63 @@ export default function SortPage() {
   const base = `/trips/${id}`;
   const { me, owner, notify } = useSession();
   const { trip, busy } = useTrip(id);
-  const { items, byId, groups, error, reload, vote } = useMedia(id);
+  const [hold, setHold] = useState<number[]>([]);
+  const { items, byId, groups, split, others, error, reload, changeAll } = useMedia(id, hold);
   useReloadAfterJobs(trip, reload);
 
-  const { filter, change, query, write } = useFilter(`${base}/sort`, TO_SORT, owner);
+  const { filter, change, query, write } = useFilter(`${base}/sort`, TO_SORT);
   const key = filterQuery(filter, TO_SORT);
-  const { turn, turnNeighbors, turning, held } = useTurn(id, filter.unsure ? key : null);
-  const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING), held }), [me.id, items, held]);
+  const { turn, turnNeighbors, held: turnedHere } = useTurn(id, filter.unsure ? key : null);
+  const viewer = useMemo(() => ({ me: me.id, similar: similarGroups(items ?? NOTHING), held: turnedHere }), [me.id, items, turnedHere]);
   const readable = useMemo(() => (items ?? NOTHING).filter((m) => !m.error), [items]);
   const matching = useMemo(() => applyFilter(readable, filter, viewer), [readable, filter, viewer]);
 
   const [deck, setDeck] = useState<decks.Deck>();
   const [keep, setKeep] = useState<Item>();
-  if (items && deck?.filter !== key) {
+  if (items && deck?.filter !== key && (!split || others)) {
     // The address holds the photo someone left from, to compare it with similar ones.
     const left = byId.get(Number(new URLSearchParams(query).get("at")));
-    setDeck(decks.newDeck(key, matching, me.id, deck ? keep : left));
+    setDeck(decks.newDeck(key, matching, me.id, deck ? keep : left, split ? others : undefined));
   }
-  const cards = useMemo(() => (deck ? decks.deal(matching, deck, me.id, filter.order, byId) : NOTHING), [matching, deck, me.id, filter.order, byId]);
+  const cards = useMemo(() => (deck ? decks.deal(matching, deck, me.id, filter.order, byId, split ? others : undefined) : NOTHING), [matching, deck, me.id, filter.order, byId, split, others]);
   const current = cards[0] as Item | undefined;
+  if (deck && current && !deck.back && deck.from?.id !== current.id) setDeck({ ...deck, from: current });
+  const held = split && deck ? decks.holding(cards, deck, me.id, byId, AHEAD) : NONE;
+  if (held.join() !== hold.join()) setHold(held);
+
+  // The decision a photo had when it came on screen. A choice may only replace that one.
+  const [front, setFront] = useState<{ id: number; tag?: string }>();
+  if (current && front?.id !== current.id) setFront({ id: current.id, tag: current.decided?.tag });
+  const overtaken = current?.decided && front?.id === current.id && current.decided.by !== me.id && current.decided.tag !== front.tag ? current.decided : undefined;
 
   const [history, setHistory] = useState<Step[]>([]);
   const [leaving, setLeaving] = useState<{ item: Item; choice: Choice }[]>([]);
   const [hint, setHint] = useState<Choice | null>(null);
-  const [zoom, setZoom] = useState<{ id?: number; view: View }>({ view: WHOLE });
+  const view = useLiveView();
   const [sound, setSound] = useState(false);
   const [filtering, setFiltering] = useState(false);
   const [turned, setTurned] = useState<Turned>();
   const [aim, setAim] = useState<number>();
   const [framing, setFraming] = useState<number>();
   const lesson = useLesson();
-  const view = zoom.id === current?.id ? zoom.view : WHOLE;
+  const [fill, toggleFill] = useFill();
+  const [screen, top, bottom] = [useRef<HTMLDivElement>(null), useRef<HTMLElement>(null), useRef<HTMLElement>(null)];
+  const [stage, above, below] = [useSize(screen), useSize(top), useSize(bottom)];
+  // On a phone on its side the controls sit beside the photo. Upright, only the round buttons are over a whole photo's corners.
+  const beside = above.w > 0 && above.w < stage.w * 0.6;
+  const insets = beside ? { top: 0, right: above.w + 2 * GAP, bottom: 0, left: 0 } : { top: above.h && above.h + GAP, right: 0, bottom: below.h && below.h + GAP, left: 0 };
+  const fills = (item: Item) => fill && canFill(item, stage);
+  // Whatever comes on screen starts whole.
+  useLayoutEffect(() => view.set(WHOLE), [current?.id, view]);
 
-  const aheadKey = cards
-    .slice(1, 1 + AHEAD)
-    .map(poster)
-    .join("|");
-  const loaded = useRef(new Map<string, HTMLImageElement>());
+  const [preloader] = useState(() => new Preloader());
+  const last = history.at(-1);
+  const before = last && !("group" in last) ? byId.get(last.id) : undefined;
   useEffect(() => {
-    const wanted = aheadKey ? aheadKey.split("|") : [];
-    for (const src of loaded.current.keys()) if (!wanted.includes(src)) loaded.current.delete(src);
-    wanted.forEach((src, i) => {
-      let image = loaded.current.get(src);
-      if (!image) {
-        image = new Image();
-        image.onerror = () => loaded.current.delete(src);
-        image.src = src;
-        loaded.current.set(src, image);
-      }
-      // Ready to paint before its card is on top.
-      if (i < 2) image.decode().catch(() => {});
-    });
-  }, [aheadKey]);
+    // The one on screen first, then the next. Thumbnails are tiny, so they run further ahead.
+    const wanted = cards.slice(0, 1 + THUMBS_AHEAD).flatMap((m, i): Want[] => [{ source: { src: fileUrl(m, "thumb") } }, ...(i <= AHEAD ? [{ source: pictureOf(m), large: true }] : [])]);
+    preloader.want(wanted, before && [pictureOf(before).src, fileUrl(before, "thumb")]);
+  }, [preloader, cards, before]);
 
   // Runs again each time this page comes back, which may be after settling a set of similar shots.
   useEffect(() => collectSettled(id, (set) => setHistory((all) => [...all, set])), [id]);
@@ -94,15 +112,18 @@ export default function SortPage() {
   function choose(choice: Choice) {
     if (!current || !deck) return;
     const item = current;
-    setHistory((all) => [...all, { id: item.id, previous: ownVote(item, me.id), choice }]);
+    const { step, change } = choosing(item, me.id, choice, front?.tag);
     setLeaving((all) => [...all.filter((l) => l.item.id !== item.id), { item, choice }]);
     setTimeout(() => setLeaving((all) => all.filter((l) => l.item.id !== item.id)), EXIT_TIME);
     setTurned(undefined);
     setHint(null);
-    setZoom({ view: WHOLE });
+    view.set(WHOLE);
     setDeck(decks.choose(deck, item.id, cards[1]));
     lesson.finish();
-    vote(item.id, choice);
+    // Someone else was first, so this only moves on.
+    if (overtaken) return;
+    setHistory((all) => [...all, step]);
+    changeAll([{ id: item.id, change }]);
   }
 
   function undo() {
@@ -110,11 +131,14 @@ export default function SortPage() {
     if (!last || !deck) return;
     setHistory(history.slice(0, -1));
     setTurned(undefined);
-    setZoom({ view: WHOLE });
+    view.set(WHOLE);
     if ("group" in last) return void undoSet(last);
+    const item = byId.get(last.id);
+    const change = undoing(last);
+    changeAll([{ id: last.id, change }]);
+    if (item?.decided && !untouched(item, last)) return notify(tellStood([{ id: item.id, change, decided: item.decided }]));
     setLeaving((all) => all.filter((l) => l.item.id !== last.id));
-    setDeck(decks.takeBack(deck, last.id, last.choice, current));
-    vote(last.id, last.previous);
+    setDeck(decks.takeBack(deck, last.id, last.choice ?? undefined, current));
   }
 
   async function undoSet(set: Settled) {
@@ -132,7 +156,7 @@ export default function SortPage() {
     const to = decks.stop(readable, cards, at, toward);
     if (!to || !deck || to.id === current?.id) return;
     setTurned(undefined);
-    setZoom({ view: WHOLE });
+    view.set(WHOLE);
     setDeck({ ...deck, from: to, back: undefined });
   }
 
@@ -145,8 +169,10 @@ export default function SortPage() {
   async function rotate(turns: 1 | 3) {
     if (current?.kind !== "photo") return;
     const { id: mediaId, guessed } = current;
+    view.set(WHOLE);
     setTurned((t) => (t?.id === mediaId ? { ...t, turns: t.turns + turns } : { id: mediaId, guessed, turns }));
-    if (!(await turn([mediaId], turns))) setTurned(undefined);
+    const back = (t?: Turned) => (t?.id === mediaId && t.turns > turns ? { ...t, turns: t.turns - turns } : undefined);
+    if (!(await turn([mediaId], turns))) setTurned(back);
   }
 
   async function fixNext({ id: mediaId, turns }: Turned) {
@@ -155,9 +181,9 @@ export default function SortPage() {
     if (changed !== undefined) notify(changed ? `Turned ${count(changed, "more photo")}` : "No other photos needed turning");
   }
 
-  const toggleZoom = () => {
+  const zoomOrLearn = () => {
     if (lesson.open) lesson.finish();
-    else if (current) setZoom({ id: current.id, view: nextZoom(view) });
+    else if (current) toggleZoom(view);
   };
 
   useKeys((e) => {
@@ -177,10 +203,10 @@ export default function SortPage() {
       e.preventDefault();
       if (e.repeat) return;
       if (learning) return;
-      if (current?.kind === "photo") toggleZoom();
+      if (current?.kind === "photo") zoomOrLearn();
       else togglePlay(document.querySelector<HTMLVideoElement>("[data-testid=card] video"));
     } else if (e.key === "Escape") {
-      if (view !== WHOLE) setZoom({ view: WHOLE });
+      if (view.get() !== WHOLE) view.set(WHOLE);
       else setFiltering(false);
     } else if (e.key.toLowerCase() === "r" && !e.repeat) void rotate(e.shiftKey ? 3 : 1);
     else if (e.key.toLowerCase() === "f") setFiltering(!filtering);
@@ -195,86 +221,75 @@ export default function SortPage() {
   const similar = current && current.group !== null ? readable.filter((m) => m.group === current.group).length : 0;
   const offerFix = turned && turned.id === current?.id && turned.guessed && turned.turns % 4 !== 0;
   const placeOf = (at: number) => `${shortDay(dayOf(readable[at]), true)}, ${number(at + 1)} of ${number(readable.length)}`;
-  const summary = key.replace(/&?order=\w+/, "") ? describeFilter(filter, trip?.sources) || "Everything" : "";
+  const summary = key.replace(/&?order=\w+/, "") ? describeFilter(filter, trip?.sources, trip?.who, trip?.parts) || "Everything" : "";
+  const part = current && trip?.parts.find((p) => p.id === current.part)?.name;
 
   return (
-    <main className={styles.screen} data-panel={filtering || undefined}>
+    <main className={styles.screen} data-panel={filtering || undefined} style={{ "--clear-top": `${insets.top}px`, "--clear-right": `${insets.right}px`, "--clear-bottom": `${insets.bottom}px` } as CSSProperties}>
       <h1 className="visually-hidden">Sort {trip?.name}</h1>
-      <header className={styles.top}>
-        <Link className="icon" href={base} aria-label="Back to trip">
+      <header ref={top} className={styles.top}>
+        <IconLink className="glass" href={base} aria-label="Back to trip">
           <BackIcon />
-        </Link>
-        <div className={styles.progress}>
-          {summary ? (
-            <>
-              <p className={styles.summary}>{summary}</p>
-              <p>{number(cards.length)} left</p>
-            </>
-          ) : (
-            items && (
-              <p>
-                {number(counts.total - counts.todo)} of {number(counts.total)} sorted
-              </p>
-            )
+        </IconLink>
+        <div className={`glass ${styles.progress}`}>
+          <div className={styles.said}>
+            {summary ? (
+              <>
+                <p className={styles.summary}>{summary}</p>
+                <p>{number(cards.length)} left</p>
+              </>
+            ) : (
+              items && (
+                <p>
+                  {part && `${part}, `}
+                  {number(counts.total - counts.todo)} of {number(counts.total)} sorted
+                </p>
+              )
+            )}
+            <SaveStatus />
+          </div>
+          {summary && (
+            <IconButton aria-label="Clear filters" onClick={clear}>
+              <CloseIcon />
+            </IconButton>
           )}
-          <SaveStatus />
+          {readable.length > 0 && (
+            <ContactStrip
+              className={styles.strip}
+              items={readable}
+              me={me.id}
+              currentId={current?.id ?? -1}
+              label={current ? placeOf(readable.indexOf(current)) : `${number(readable.length)} in the trip`}
+              onJump={current && jump}
+              onAim={setAim}
+            />
+          )}
         </div>
-        {summary && (
-          <button className="icon" aria-label="Clear filters" onClick={clear}>
-            <CloseIcon />
-          </button>
-        )}
-        <button
-          className="icon"
-          aria-label="Filters"
-          aria-expanded={filtering}
-          aria-keyshortcuts="f"
-          onClick={(e) => {
-            release(e);
-            setFiltering(!filtering);
-          }}
-        >
-          <FilterIcon />
-        </button>
+        <IconButton className="glass" aria-label="Undo" aria-keyshortcuts="z" disabled={!history.length} onClick={pressed(undo)}>
+          <UndoIcon />
+        </IconButton>
       </header>
 
-      {readable.length > 0 && (
-        <ContactStrip
-          className={styles.strip}
-          items={readable}
-          me={me.id}
-          currentId={current?.id ?? -1}
-          label={current ? placeOf(readable.indexOf(current)) : `${number(readable.length)} in the trip`}
-          onJump={current && jump}
-          onAim={setAim}
-        />
-      )}
-
-      <div className={styles.stage}>
+      <div ref={screen} className={styles.stage}>
+        {current && !fills(current) && <Backdrop item={current} />}
         {stack.map(({ item, role, toward }) => (
-          <SwipeCard
-            key={item.id}
-            item={item}
-            role={role}
-            toward={toward}
-            view={role === "current" ? view : WHOLE}
-            onView={(next) => setZoom({ id: item.id, view: next })}
-            sound={sound}
-            onSound={setSound}
-            onChoose={choose}
-            onHint={setHint}
-            onZoom={toggleZoom}
-          />
+          <SwipeCard key={item.id} item={item} role={role} toward={toward} view={view} stage={stage} insets={insets} fill={fills(item)} sound={sound} onSound={setSound} onChoose={choose} onHint={setHint} onZoom={zoomOrLearn} />
         ))}
         {aim !== undefined && readable[aim] && (
           <p className={styles.hint} data-testid="aim">
             {placeOf(aim)}
           </p>
         )}
-        {hint && (
+        {hint && !overtaken && (
           <p className={styles.hint} data-choice={hint} data-testid="hint">
             <ChoiceIcon choice={hint} />
             {CHOICES[hint].label}
+          </p>
+        )}
+        {overtaken && (
+          <p className={styles.hint} role="status" data-choice={overtaken.choice} data-testid="overtaken">
+            <ChoiceIcon choice={overtaken.choice} />
+            {nameOf(overtaken.by)} chose {CHOICES[overtaken.choice].label}. Swipe to go on.
           </p>
         )}
         {lesson.open && current && !filtering && <Lesson onClose={lesson.finish} />}
@@ -288,7 +303,8 @@ export default function SortPage() {
             todo={counts.todo}
             busy={busy}
             owner={owner}
-            maybe={counts.maybe}
+            maybe={split ? (owner ? readable.filter((m) => m.stuck).length : 0) : counts.maybe}
+            elsewhere={split && !summary ? readable.filter((m) => !m.decided && !(owner && m.stuck)).length : 0}
             changed={owner && trip ? changedSince(readable, trip.sources, me.id).length : 0}
             finished={trip?.finished ?? false}
             groups={groupsOf(readable, groups!, me.id, owner).filter((g) => !g.resolved).length}
@@ -298,88 +314,98 @@ export default function SortPage() {
         )}
       </div>
 
-      <div className={styles.info}>
-        {turning && <span role="status">Turning</span>}
-        {offerFix && !turning && (
-          <button className="text-button" onClick={() => void fixNext(turned)}>
-            {filter.order === "newest" ? "Also fix the ones before it" : "Also fix the next photos"}
-          </button>
-        )}
-        {!offerFix && !turning && current?.unsure && (
-          <button className="text-button" onClick={pressed(() => void turn([current.id], 0))}>
-            Confirm rotation
-          </button>
-        )}
-        {!offerFix && current?.soft && <span>May be blurry</span>}
-        {!offerFix && current && similar > 1 && (
-          <Link
-            href={`${base}/duplicates?group=${current.group}&from=sort`}
-            prefetch={false}
-            onClick={() => write([key, `at=${current.id}`].filter(Boolean).join("&"))}
-          >
-            {similar} similar
-          </Link>
-        )}
-        {!offerFix && owner && current?.live && (
-          <button className="text-button" onClick={pressed(() => setFraming(current.id))}>
-            Choose frame
-          </button>
-        )}
-        {!offerFix &&
-          current &&
-          otherVotes(current, me.id).map(([person, choice]) => (
-            <span key={person}>
-              {trip?.people.find((p) => p.id === Number(person))?.name ?? "Someone"}: {CHOICES[choice].label}
-            </span>
-          ))}
-        {current?.kind === "video" && (
-          <button
-            className="icon"
-            aria-label={sound ? "Turn sound off" : "Turn sound on"}
-            aria-pressed={sound}
+      <div className={styles.under}>
+        <div className={styles.tools}>
+          {current?.kind === "photo" && !lesson.open && <TurnButtons onTurn={(turns) => void rotate(turns)} over="together" />}
+          <span />
+          {current && canFill(current, stage) && (
+            <IconButton className="glass" aria-label={fill ? "Show the whole photo" : "Fill the screen"} onClick={pressed(toggleFill)}>
+              {fill ? <FitIcon /> : <FillIcon />}
+            </IconButton>
+          )}
+          {current?.kind === "video" && (
+            <IconButton
+              className="glass"
+              aria-label={sound ? "Turn sound off" : "Turn sound on"}
+              aria-pressed={sound}
+              onClick={(e) => {
+                release(e);
+                setSound(!sound);
+              }}
+            >
+              <SoundIcon on={sound} />
+            </IconButton>
+          )}
+          {current && <Download item={current} />}
+          <IconButton
+            className="glass"
+            aria-label="Filters"
+            aria-expanded={filtering}
+            aria-keyshortcuts="f"
             onClick={(e) => {
               release(e);
-              setSound(!sound);
+              setFiltering(!filtering);
             }}
           >
-            <SoundIcon on={sound} />
-          </button>
-        )}
-        {current?.kind === "photo" && (
-          <button
-            className="icon"
-            aria-label="Turn photo right"
-            aria-keyshortcuts="r"
-            onClick={(e) => {
-              release(e);
-              void rotate(1);
-            }}
-          >
-            <RotateIcon />
-          </button>
-        )}
+            <FilterIcon />
+          </IconButton>
+        </div>
+        <div className={styles.info}>
+          {offerFix && (
+            <Button kind="text" className="glass" onClick={() => void fixNext(turned)}>
+              {filter.order === "newest" ? "Also fix the ones before it" : "Also fix the next photos"}
+            </Button>
+          )}
+          {!offerFix && current?.unsure && (
+            <Button kind="text" className="glass" onClick={pressed(() => void turn([current.id], 0))}>
+              Confirm rotation
+            </Button>
+          )}
+          {!offerFix && current?.soft && <span className="glass">May be blurry</span>}
+          {!offerFix && current && similar > 1 && (
+            <Link className="glass" href={`${base}/duplicates?group=${current.group}&from=sort`} prefetch={false} onClick={() => write([key, `at=${current.id}`].filter(Boolean).join("&"))}>
+              {similar} similar
+            </Link>
+          )}
+          {!offerFix && owner && current?.live && (
+            <Button kind="text" className="glass" onClick={pressed(() => setFraming(current.id))}>
+              Choose frame
+            </Button>
+          )}
+          {!offerFix &&
+            current &&
+            !overtaken &&
+            opinions(current, me.id).map(([person, choice]) => (
+              <span key={person} className="glass">
+                {nameOf(person)}: {CHOICES[choice].label}
+              </span>
+            ))}
+        </div>
+        <footer ref={bottom} className={styles.bottom}>
+          <ChoiceBar value={current ? decision(current, me.id) : null} onChoose={choose} disabled={!current} keys="arrows" />
+        </footer>
       </div>
-
-      <footer className={styles.bottom}>
-        <ChoiceBar value={current ? ownVote(current, me.id) : null} onChoose={choose} onUndo={undo} canUndo={history.length > 0} disabled={!current} keys="arrows" />
-      </footer>
 
       {framing !== undefined && byId.has(framing) && <FramePicker trip={id} item={byId.get(framing)!} onClose={() => setFraming(undefined)} />}
 
-      {filtering && items && (
-        <FilterPanel
-          items={readable}
-          filter={filter}
-          viewer={viewer}
-          owner={owner}
-          sources={trip?.sources ?? []}
-          found={cards.length}
-          change={narrow}
-          atRest={!summary}
-          onClear={clear}
-          onClose={() => setFiltering(false)}
-        />
-      )}
+      <AnimatePresence>
+        {filtering && items && (
+          <FilterPanel
+            items={readable}
+            filter={filter}
+            viewer={viewer}
+            split={split}
+            sources={trip?.sources ?? []}
+            people={trip?.who ?? []}
+            parts={trip?.parts ?? []}
+            found={cards.length}
+            change={narrow}
+            atRest={!summary}
+            onClear={clear}
+            onClose={() => setFiltering(false)}
+          />
+        )}
+      </AnimatePresence>
     </main>
   );
 }
@@ -393,6 +419,8 @@ type EndProps = {
   busy: boolean;
   owner: boolean;
   maybe: number;
+  /** Photos of a split deck that wait for someone else. */
+  elsewhere: number;
   groups: number;
   finished: boolean;
   changed: number;
@@ -400,15 +428,15 @@ type EndProps = {
   onAgain: () => void;
 };
 
-function End({ base, summary, passed, total, todo, busy, owner, maybe, groups, finished, changed, onClear, onAgain }: EndProps) {
+function End({ base, summary, passed, total, todo, busy, owner, maybe, elsewhere, groups, finished, changed, onClear, onAgain }: EndProps) {
   if (!total)
     return (
       <Empty title={busy ? "Getting your photos ready" : "No photos yet"}>
         <p className="muted">{busy ? "The first ones show up here in a moment." : "Photos show up here once they're added to the trip."}</p>
         {owner && !busy && (
-          <Link className="button primary" href={`${base}/add`}>
+          <ButtonLink kind="primary" href={`${base}/add`}>
             Add photos
-          </Link>
+          </ButtonLink>
         )}
       </Empty>
     );
@@ -416,21 +444,19 @@ function End({ base, summary, passed, total, todo, busy, owner, maybe, groups, f
     return (
       <Empty title="Nothing matches these filters">
         <p className="muted">{summary}</p>
-        <button className="button primary" onClick={onClear}>
+        <Button kind="primary" onClick={onClear}>
           Clear filters
-        </button>
+        </Button>
       </Empty>
     );
   if (summary)
     return (
       <Empty title="That's everything with these filters">
         <p className="muted">{summary}</p>
-        <button className="button primary" onClick={onClear}>
+        <Button kind="primary" onClick={onClear}>
           {todo ? `Go to the ${number(todo)} left to sort` : "Clear filters"}
-        </button>
-        <button className="button" onClick={onAgain}>
-          Go through them again
-        </button>
+        </Button>
+        <Button onClick={onAgain}>Go through them again</Button>
       </Empty>
     );
   const steps = [
@@ -441,12 +467,12 @@ function End({ base, summary, passed, total, todo, busy, owner, maybe, groups, f
     { href: "grid", label: "See everything in the grid" },
   ].filter((s) => !!s);
   return (
-    <Empty title="All sorted">
-      <p className="muted">{busy ? "More photos are still being added." : "Here's what you can do next."}</p>
+    <Empty title={elsewhere ? "Nothing left for you right now" : "All sorted"}>
+      <p className="muted">{elsewhere ? `${count(elsewhere, "photo is", "photos are")} with someone else. Any they let go of show up here.` : busy ? "More photos are still being added." : "Here's what you can do next."}</p>
       {steps.map((step, i) => (
-        <Link key={step.href} className={i ? "button" : "button primary"} href={`${base}/${step.href}`}>
+        <ButtonLink key={step.href} kind={i ? "plain" : "primary"} href={`${base}/${step.href}`}>
           {step.label}
-        </Link>
+        </ButtonLink>
       ))}
     </Empty>
   );

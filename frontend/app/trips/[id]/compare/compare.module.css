@@ -1,134 +1,90 @@
-.compare {
-  display: flex;
-  flex-direction: column;
-  height: calc(100dvh - 100px - var(--safe-top) - var(--safe-bottom));
-  min-height: 420px;
-}
-
-.help {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
-.place {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-}
-
-.pair {
-  flex: 1;
-  min-height: 0;
+.screen {
+  position: fixed;
+  inset: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.pair.alone {
-  grid-template-columns: 1fr;
-}
-
-.pair figure {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  margin: 0;
-}
-
-.photo {
-  position: relative;
-  flex: 1;
-  min-height: 0;
+  grid-template: "top" auto "stage" minmax(0, 1fr) "bottom" auto / minmax(0, 1fr);
+  height: 100dvh;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   overflow: hidden;
   background: var(--stage);
 }
 
-.pair figcaption {
+.top {
+  grid-area: top;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 0;
-  font-size: 13px;
-  line-height: 20px;
+  gap: 4px 12px;
+  min-height: 52px;
+  padding: 0 16px 0 4px;
 }
 
-.pair figcaption :global(.button) svg {
-  color: var(--album);
+.top h1 {
+  flex: 1;
+  font-size: 16px;
 }
 
-.pair figcaption :global(.icon) {
-  margin-left: auto;
+.progress {
   color: var(--muted);
+  font-size: 13px;
+}
+
+.stage {
+  grid-area: stage;
+  position: relative;
+  min-height: 0;
+}
+
+.stage :global(.state) {
+  min-height: 0;
+  height: 100%;
 }
 
 .bottom {
+  grid-area: bottom;
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 12px 4px;
+}
+
+.bottom > div {
   display: flex;
-  justify-content: center;
+  align-items: center;
   gap: 8px;
-  padding-top: 8px;
 }
 
-.bottom > :first-child {
-  margin-right: auto;
+.bottom p {
+  flex: 1;
+  text-align: center;
 }
 
-.bottom > :last-child {
-  margin-left: auto;
-}
-
-@media (orientation: portrait) and (max-width: 700px) {
-  .pair:not(.alone) {
-    grid-template: 1fr 1fr / 1fr;
-    gap: 4px;
-  }
-
-  .pair figcaption {
-    padding: 4px 0;
-  }
+.bottom :global(.button) {
+  flex: 1;
 }
 
 @media (orientation: landscape) and (max-height: 560px) {
-  .compare {
-    display: grid;
-    grid-template: "pair help" auto "pair bottom" minmax(0, 1fr) / minmax(0, 1fr) 136px;
-    gap: 0 16px;
-    height: calc(100dvh - 92px - var(--safe-top) - var(--safe-bottom));
-    min-height: 224px;
-  }
-
-  .pair {
-    grid-area: pair;
-  }
-
-  .pair figcaption {
-    padding: 0;
-  }
-
-  .help {
-    grid-area: help;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    margin: 0;
-    font-size: 13px;
-    line-height: 20px;
+  .screen {
+    grid-template: "stage top" auto "stage bottom" minmax(0, 1fr) / minmax(0, 1fr) 184px;
   }
 
   .bottom {
-    grid-area: bottom;
+    align-content: end;
+  }
+
+  .bottom > div {
     flex-wrap: wrap;
-    align-content: flex-end;
+    justify-content: space-between;
     gap: 4px;
-    padding: 0;
   }
 
   .bottom :global(.button) {
     flex: 1 0 100%;
-    order: 1;
+  }
+
+  .bottom p {
+    flex: 1 0 100%;
+    order: -1;
   }
 }

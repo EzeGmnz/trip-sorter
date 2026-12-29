@@ -1,0 +1,37 @@
+.parts {
+  max-height: 40dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--raised);
+}
+
+.parts:empty {
+  display: none;
+}
+
+.parts button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.parts button:disabled {
+  cursor: default;
+}
+
+.add {
+  display: flex;
+  gap: 8px;
+}
+
+.add input {
+  flex: 1;
+  min-width: 0;
+}

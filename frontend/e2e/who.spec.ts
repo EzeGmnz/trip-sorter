@@ -1,0 +1,63 @@
+import { card, expect, test } from "./mac";
+
+test("people are found on request, named, corrected and used as a filter", async ({ page, mac }) => {
+  await page.goto("/trips/1");
+  await page.getByRole("link", { name: /People in photos/ }).click();
+  await expect(page.getByText("It all happens on this Mac.")).toBeVisible();
+  await page.getByRole("button", { name: "Find people" }).click();
+  await expect(page.getByText("2 of 6")).toBeVisible();
+  mac.found = [
+    { id: 7, name: "", of: [1, 2, 3] },
+    { id: 8, name: "", of: [4, 5, 6] },
+  ];
+  mac.finding = { state: "done", done: 6, total: 6, error: "" };
+  await expect(page.getByRole("heading", { name: "Who is this?" })).toBeVisible();
+  await expect(page.getByText("People seen from behind or far away won't be found")).toBeVisible();
+  await page
+    .getByRole("textbox", { name: "Name" })
+    .or(page.getByRole("combobox", { name: "Name" }))
+    .first()
+    .fill("Ana");
+  await page.getByRole("button", { name: "Save" }).first().click();
+  await expect(page.getByRole("button", { name: "Ana 3 photos" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Ana 3 photos" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Face 3" }).click();
+  await dialog.getByRole("button", { name: "Take out 1" }).click();
+  await expect(dialog.getByRole("button", { name: /^Face/ })).toHaveCount(2);
+  await dialog.getByLabel("The same person as").selectOption({ label: "Not named, 3 photos" });
+  await expect(dialog).toBeHidden();
+  expect(mac.requests.map((r) => r.body)).toEqual([{ action: "find" }, { action: "name", who: 7, name: "Ana" }, { action: "remove", faces: [3] }, { action: "merge", who: 7, into: 8 }]);
+});
+
+test("the filter by person works in Sort and in the grid, for everyone", async ({ page, mac }) => {
+  mac.me = { id: 2, name: "Alex", role: "voter" };
+  mac.found = [{ id: 7, name: "Ana", of: [2, 5] }];
+  for (const id of [2, 5]) mac.change(id, { who: [7] });
+  await page.goto("/trips/1/sort");
+  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByLabel(/^Ana/).check();
+  await expect(card(page)).toHaveAttribute("data-id", "2");
+  await expect(page.getByText("People seen from behind or far away aren't found.")).toBeVisible();
+  expect(new URL(page.url()).search).toBe("?who=7");
+  await page.goto("/trips/1/grid?who=7");
+  await expect(page.getByText("2 items", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Remove Ana" }).click();
+  await expect(page.getByText("6 items", { exact: true })).toBeVisible();
+  expect(mac.requests).toEqual([]);
+});
+
+test("finding people holds nothing else up, and all of it can be deleted", async ({ page, mac }) => {
+  mac.change(1, { votes: { 1: "album" } });
+  mac.finding = { state: "running", done: 1, total: 6, error: "" };
+  mac.found = [{ id: 7, name: "Ana", of: [2, 5] }];
+  mac.jobs = [{ id: 1, kind: "faces", state: "running", done: 1, total: 6, message: "", error: "", result: {} }];
+  await page.goto("/trips/1/finish");
+  await expect(page.getByRole("button", { name: "Finish trip" })).toBeEnabled();
+  await page.goto("/trips/1/who");
+  await page.getByRole("button", { name: "Delete all face data" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("button", { name: "Find people" })).toBeVisible();
+  await expect(page.getByText("Ana")).toBeHidden();
+});

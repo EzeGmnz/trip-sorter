@@ -100,9 +100,14 @@ test("photos with a guessed rotation are turned or confirmed together", async ({
   await tile(page, 1).click();
   await tile(page, 2).click();
   // Still here after turning, in case one turn isn't enough.
-  await page.getByRole("button", { name: "Turn right" }).click();
-  await page.getByRole("button", { name: "Turn right" }).click();
-  await expect.poll(() => mac.sent("media/rotate")).toEqual([{ ids: [1, 2], turns: 1 }, { ids: [1, 2], turns: 1 }]);
+  await page.getByRole("button", { name: "Turn photos right" }).click();
+  await page.getByRole("button", { name: "Turn photos right" }).click();
+  await expect
+    .poll(() => mac.sent("media/rotate"))
+    .toEqual([
+      { ids: [1, 2], turns: 1 },
+      { ids: [1, 2], turns: 1 },
+    ]);
   await expect(page.getByText("2 selected")).toBeVisible();
   await tile(page, 1).click();
   await tile(page, 2).click();
@@ -164,7 +169,12 @@ test("least sharp first puts every day together", async ({ page, mac }) => {
   mac.change(5, { sharp: 0.001, taken: "2026-05-02T10:00:05" });
   await page.goto("/trips/1/grid?order=soft");
   await expect(page.getByRole("heading", { name: "Least sharp first" })).toBeVisible();
-  await expect(page.getByRole("listitem").getByRole("button", { name: /^Photo/ }).first()).toHaveAccessibleName(/P5\.jpg/);
+  await expect(
+    page
+      .getByRole("listitem")
+      .getByRole("button", { name: /^Photo/ })
+      .first(),
+  ).toHaveAccessibleName(/P5\.jpg/);
 });
 
 test("arrow keys move between photos", async ({ page, isMobile }) => {
@@ -209,7 +219,10 @@ test("going through the rotations to check takes one tap each", async ({ page, m
   await dialog.getByRole("button", { name: "Turn photo right" }).click();
   await expect(dialog.getByRole("button", { name: "Confirm rotation" })).toBeHidden();
   await expect(dialog.getByText("2 of 3")).toBeVisible();
-  expect(mac.sent("media/rotate")).toEqual([{ ids: [1], turns: 0 }, { ids: [2], turns: 1 }]);
+  expect(mac.sent("media/rotate")).toEqual([
+    { ids: [1], turns: 0 },
+    { ids: [2], turns: 1 },
+  ]);
 });
 
 test("files that couldn't be opened can be found", async ({ page, mac }) => {
@@ -253,6 +266,7 @@ test("what someone else would have chosen differently is one tap away", async ({
   mac.change(1, { votes: { 1: "album", 2: "reject" } });
   mac.change(2, { votes: { 1: "album", 2: "album" } });
   await page.goto("/trips/1");
-  await page.getByRole("link", { name: "Second opinions 1 differ" }).click();
+  await page.getByRole("link", { name: "We disagree, in the grid" }).click();
   await expect(page.getByText("1 item", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Photo P1.jpg, Album, Alex: No" })).toBeVisible();
 });

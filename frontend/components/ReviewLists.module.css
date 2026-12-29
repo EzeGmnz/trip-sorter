@@ -1,0 +1,50 @@
+.review {
+  grid-area: review;
+}
+
+.review h2 {
+  margin-bottom: 8px;
+}
+
+.review li {
+  display: flex;
+  align-items: stretch;
+}
+
+.review a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding: 0 16px;
+}
+
+.review a:first-child {
+  flex: 1;
+  min-width: 0;
+  font-weight: 550;
+}
+
+.review a:last-child {
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.review span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+@media (hover: hover) {
+  .review a:hover {
+    background: var(--raised);
+  }
+}
+
+@media (max-width: 759px) {
+  .review {
+    grid-area: auto;
+  }
+}

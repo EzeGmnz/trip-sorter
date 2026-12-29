@@ -13,8 +13,8 @@
   display: flex;
   align-items: center;
   gap: 4px 12px;
-  min-height: 52px;
-  padding: 0 12px 0 4px;
+  min-height: 64px;
+  padding: 0 12px;
 }
 
 .top h1 {
@@ -28,29 +28,6 @@
   line-height: 20px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.switch {
-  display: flex;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-}
-
-.switch button {
-  min-height: 42px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 20px;
-  cursor: pointer;
-}
-
-.switch button[aria-pressed="true"] {
-  background: var(--raised);
-  color: var(--text);
 }
 
 .stage {
@@ -75,7 +52,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 48px;
+  height: 60px;
   padding: 0 12px;
   font-size: 13px;
   line-height: 20px;
@@ -83,7 +60,6 @@
 
 .caption > .turn {
   margin: 0 -12px 0 auto;
-  color: var(--muted);
 }
 
 .caption kbd {
@@ -94,7 +70,8 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
+  min-width: 72px;
+  min-height: 48px;
   padding: 0;
   border: 0;
   background: none;
@@ -114,7 +91,7 @@
 .box svg {
   width: 20px;
   height: 20px;
-  }
+}
 
 .keep[aria-pressed="true"] .box {
   border-color: var(--album);
@@ -142,16 +119,90 @@
   border-color: var(--album);
 }
 
-.single {
+.stage[data-single] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.solo {
+  min-height: 0;
+}
+
+.result {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(46%, 220px), 1fr));
+  align-content: safe center;
+  gap: 8px;
+  min-height: 0;
+  padding: 0 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tile {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background: none;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.tile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+
+.result li[data-kept="true"] .tile {
+  border-color: var(--album);
+}
+
+.result li[data-kept="false"] .tile img {
+  opacity: 0.4;
+}
+
+.under {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 8px;
+}
+
+.actions {
   display: flex;
-  flex-direction: column;
-  height: 100%;
+  align-items: center;
+  gap: 8px;
+}
+
+.actions > :global(.button) {
+  flex: 1;
+  min-height: 48px;
+}
+
+.actions > .keep {
+  flex: 1;
+  min-height: 48px;
+}
+
+.compared {
+  flex: 1;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.locked {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .strip {
   display: flex;
-  gap: 8px;
-  padding: 4px 12px 8px;
+  gap: 4px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -160,20 +211,22 @@
 .strip button {
   position: relative;
   display: block;
-  width: 72px;
-  height: 72px;
+  width: 52px;
+  height: 52px;
   padding: 0;
   border: 2px solid transparent;
-  border-radius: 4px;
+  border-radius: 6px;
   background: none;
   overflow: hidden;
-  opacity: 0.65;
   cursor: pointer;
 }
 
 .strip button[aria-current] {
   border-color: var(--text);
-  opacity: 1;
+}
+
+.strip button[data-kept="false"] img {
+  opacity: 0.4;
 }
 
 .strip img {
@@ -185,21 +238,26 @@
 
 .mark {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
+  right: 2px;
+  bottom: 2px;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   border-radius: 4px;
+  background: var(--stage);
+  color: var(--reject);
+}
+
+.strip button[data-kept="true"] .mark {
   background: var(--album);
   color: var(--stage);
 }
 
 .mark svg {
-  width: 20px;
-  height: 20px;
-  }
+  width: 16px;
+  height: 16px;
+}
 
 .bottom {
   display: flex;
@@ -207,9 +265,29 @@
   justify-content: space-between;
   gap: 8px 16px;
   width: 100%;
-  max-width: 1000px;
   margin: 0 auto;
   padding: 8px 12px 12px;
+}
+
+.bottom > :global(.button) {
+  min-height: 48px;
+}
+
+/* Two rows: moving around, then what to do with the set. */
+@media (max-width: 759px) and (orientation: portrait) {
+  .bottom {
+    flex-wrap: wrap;
+  }
+
+  .bottom::after {
+    content: "";
+    flex-basis: 100%;
+  }
+
+  .bottom > .none,
+  .bottom > .confirm {
+    order: 1;
+  }
 }
 
 .tools {
@@ -218,66 +296,94 @@
   gap: 8px;
 }
 
-.tools :global(.text-button) {
-  font-size: 13px;
-  line-height: 20px;
-  white-space: nowrap;
-}
-
-.tools > :global(.icon[aria-pressed="true"]) {
-  background: var(--raised);
-}
-
 .confirm {
+  flex: 1;
   min-width: 200px;
   min-height: 48px;
   white-space: nowrap;
 }
 
-@media (max-width: 700px) {
-  .bottom {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .tools {
-    justify-content: space-between;
-  }
+.result .caption {
+  height: 48px;
+  padding: 0 4px;
 }
 
-@media (max-width: 360px) {
-  .tools {
-    gap: 0;
-  }
-
-  .tools .switch button {
-    padding: 0 8px;
-  }
+.under .confirm {
+  min-width: 0;
+  min-height: 52px;
 }
 
 @media (orientation: landscape) and (max-height: 560px) {
-  .single {
+  .screen {
     display: grid;
-    grid-template: "photo caption" auto "photo strip" minmax(0, 1fr) / minmax(0, 1fr) 192px;
+    grid-template: "stage top" auto "stage under" minmax(0, 1fr) / minmax(0, 1fr) 216px;
   }
 
-  .single .photo {
-    grid-area: photo;
+  .stage {
+    grid-area: stage;
   }
 
-  .when {
-    display: none;
-  }
-
-  .single .strip {
+  .top {
+    grid-area: top;
     flex-wrap: wrap;
-    align-content: flex-start;
-    overflow-y: auto;
+    gap: 0 8px;
+  }
+
+  .top h1 {
+    font-size: 13px;
+  }
+
+  .under {
+    grid-area: under;
+    align-content: end;
+    gap: 4px;
+    padding: 0 8px 4px;
+  }
+
+  .actions {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .actions > :global(.button) {
+    padding: 4px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .compared {
+    white-space: nowrap;
+  }
+
+  .under .tools {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .under .confirm {
+    flex: 1 0 100%;
+    order: 1;
+    min-height: 48px;
+  }
+
+  .strip {
+    height: 48px;
+  }
+
+  .strip button {
+    width: 44px;
+    height: 44px;
   }
 
   .bottom {
-    flex-direction: row;
-    align-items: center;
-    padding: 0 12px 4px;
+    grid-area: under;
+    flex-wrap: wrap;
+    align-content: flex-end;
+    padding: 0 8px 4px;
+  }
+
+  .result {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   }
 }

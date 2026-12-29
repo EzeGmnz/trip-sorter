@@ -1,67 +1,71 @@
 .bar {
+  composes: glass from global;
   display: flex;
   justify-content: center;
-  gap: 4px;
   width: 100%;
   max-width: 560px;
   margin: 0 auto;
+  padding: 6px;
+  border-radius: 28px;
 }
 
 .choice {
   flex: 1 1 0;
   min-width: 0;
-  min-height: 60px;
+  min-height: 64px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 22px;
   background: none;
-  color: var(--choice, var(--text));
+  color: var(--text);
   font-size: 13px;
   line-height: 20px;
   white-space: nowrap;
   cursor: pointer;
-}
-
-.choice span {
-  color: var(--text);
+  transition:
+    transform 90ms var(--ease),
+    background-color 90ms var(--ease);
 }
 
 .choice:active:not(:disabled) {
-  background: var(--raised);
+  background: var(--glass-on);
+  transform: scale(0.95);
 }
 
-.choice[aria-pressed="true"] {
-  background: var(--raised);
-  box-shadow: inset 0 0 0 2px var(--choice);
+/* Filled with its color, so what was chosen reads at a glance. */
+.choice[aria-pressed="true"],
+.choice[aria-pressed="true"]:active:not(:disabled) {
+  background: var(--choice);
+  color: var(--on-light);
+}
+
+.choice[aria-pressed="true"] span {
+  font-weight: 600;
 }
 
 .choice:disabled {
-  opacity: 0.35;
+  opacity: 0.4;
   cursor: default;
 }
 
 .undo {
-  color: var(--muted);
-}
-
-.undo span {
-  color: var(--muted);
+  flex: 0.8 1 0;
 }
 
 .key {
   display: none;
   margin-left: 4px;
-  color: var(--muted);
   font: inherit;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .choice:hover:not(:disabled) {
-    background: var(--raised);
+  .choice:hover:not(:disabled, [aria-pressed="true"]) {
+    background: var(--glass-on);
   }
 
   .key {

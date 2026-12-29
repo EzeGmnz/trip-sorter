@@ -8,7 +8,7 @@ export type Loaded<T> = { data?: T; error?: ApiError };
 export class Store<T> {
   private snapshot: Loaded<T> = {};
   private listeners = new Set<() => void>();
-  private request = 0;
+  private requests = 0;
   private loading: Promise<void> | null = null;
   private loadedAt = 0;
 
@@ -38,18 +38,18 @@ export class Store<T> {
   }
 
   load = (): Promise<void> => {
-    const request = ++this.request;
+    const request = ++this.requests;
     const loading = this.fetcher()
       .then(
         (after) => {
-          if (request !== this.request) return;
+          if (request !== this.requests) return;
           this.loadedAt = Date.now();
           const { data: before, error } = this.snapshot;
           const data = before ? this.merge(before, after) : after;
           if (data !== before || error) this.set({ data });
         },
         (e) => {
-          if (request === this.request) this.set({ data: this.snapshot.data, error: e as ApiError });
+          if (request === this.requests) this.set({ data: this.snapshot.data, error: e as ApiError });
         },
       )
       .finally(() => {

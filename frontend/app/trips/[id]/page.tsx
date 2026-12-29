@@ -4,15 +4,19 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { useSession } from "@/components/App";
 import { ContactStrip } from "@/components/ContactStrip";
-import { ChoiceIcon } from "@/components/Icons";
+import { ChoiceIcon, NextIcon, PlaceIcon, PlusIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
-import { PhotoSheet } from "@/components/PhotoSheet";
+import { ReviewLists } from "@/components/ReviewLists";
+import { ReviewMode } from "@/components/ReviewMode";
+import { Picture } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import type { Item } from "@/lib/api";
+import { ButtonLink, IconLink } from "@/components/ui";
+import { fileUrl, type Item } from "@/lib/api";
 import { count, number, shortDay } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useTrip, useTripId } from "@/lib/hooks";
-import { byDay, changedSince, CHOICES, countChoices, disagree, groupsOf, highlights, swipesSaved } from "@/lib/media";
+import { byDay, changedSince, CHOICES, countChoices, groupsOf, highlights, swipesSaved } from "@/lib/media";
+import { pictureOf } from "@/lib/picture";
 import styles from "./home.module.css";
 
 const SHOWN = ["share", "album", "maybe", "reject"] as const;
@@ -23,12 +27,12 @@ export default function TripPage() {
   const id = useTripId();
   const { me, owner } = useSession();
   const { trip, error, busy, reload } = useTrip(id);
-  const { items, groups, error: mediaError, reload: reloadMedia } = useMedia(id);
+  const { items, groups, split, error: mediaError, reload: reloadMedia } = useMedia(id);
   useReloadAfterJobs(trip, reloadMedia);
 
   const readable = useMemo(() => (items ?? NOTHING).filter((m) => !m.error), [items]);
   const days = useMemo(() => byDay(readable), [readable]);
-  const photos = useMemo(() => highlights(readable, me.id, 6), [readable, me.id]);
+  const best = useMemo(() => highlights(readable, me.id, 1)[0] ?? readable[0], [readable, me.id]);
 
   const failed = (!trip && error) || (!items && mediaError);
   if (failed)
@@ -50,8 +54,8 @@ export default function TripPage() {
   const saved = swipesSaved(sets, me.id);
   const base = `/trips/${id}`;
   const guesses = readable.filter((m) => m.unsure).length;
-  const apart = owner ? readable.filter((m) => disagree(m, me.id)).length : 0;
   const changed = owner ? changedSince(readable, trip.sources, me.id).length : 0;
+  const unsure = split ? (owner ? readable.filter((m) => m.stuck).length : 0) : counts.maybe;
   const longest = Math.max(...days.map((d) => d.items.length), 1);
 
   if (!counts.total)
@@ -59,42 +63,48 @@ export default function TripPage() {
       <Page title={trip.name} back={back}>
         <JobProgress jobs={trip.jobs} />
         <Empty title={busy ? "Getting your photos ready" : "No photos yet"}>
-          <p className="muted">
-            {busy ? "You can start sorting in a moment, while the rest are made." : owner ? "Bring in photos from a camera, card, folder or Google Takeout." : "Photos show up here once the owner adds them."}
-          </p>
+          <p className="muted">{busy ? "You can start sorting in a moment, while the rest are made." : owner ? "Bring in photos from a camera, card, folder or Google Takeout." : "Photos show up here once the owner adds them."}</p>
           {owner && !busy && (
-            <Link className="button primary" href={`${base}/add`}>
+            <ButtonLink kind="primary" href={`${base}/add`}>
               Add photos
-            </Link>
+            </ButtonLink>
           )}
         </Empty>
       </Page>
     );
 
+  const add = owner && (
+    <IconLink className="glass" href={`${base}/add`} aria-label="Add photos">
+      <PlusIcon />
+    </IconLink>
+  );
+  const parts = trip.parts.map((p) => ({ ...p, shots: readable.filter((m) => m.part === p.id) })).filter((p) => p.shots.length);
   return (
-    <Page title={trip.name} back={back} wide="medium">
-      <JobProgress jobs={trip.jobs} />
-      <div className={styles.home}>
-        <Link className={styles.sheet} href={`${base}/grid`} aria-label="See all photos">
-          <PhotoSheet photos={photos} />
+    <Page
+      title={trip.name}
+      back={back}
+      nav={{ trip: id, on: "Trip" }}
+      action={add}
+      cover={
+        <Link className={styles.cover} href={`${base}/grid`} aria-label="See all photos">
+          {best && <Picture {...pictureOf(best)} alt="" />}
         </Link>
-
+      }
+    >
+      <div className={styles.sheet}>
         <section className={styles.start}>
-          <p>{counts.todo ? `${number(counts.todo)} of ${number(counts.total)} left to sort` : `All ${number(counts.total)} sorted`}</p>
-          <Link className="button primary big" href={`${base}/sort${counts.todo ? "" : "?choice=all"}`}>
+          <h1>{trip.name}</h1>
+          <JobProgress jobs={trip.jobs} />
+          <ContactStrip className={styles.strip} items={readable} me={me.id} />
+          <p className="muted">{counts.todo ? `${number(counts.todo)} of ${number(counts.total)} left to sort` : `All ${number(counts.total)} sorted`}</p>
+          <ButtonLink kind="primary" big href={`${base}/sort${counts.todo ? "" : "?choice=all"}`}>
             {counts.todo === counts.total ? "Start sorting" : counts.todo ? "Keep sorting" : "Look through your choices"}
-          </Link>
+          </ButtonLink>
           {saved > 1 && counts.todo > counts.total / 2 && (
-            <p className="muted">
+            <p className="muted small">
               <Link href={`${base}/duplicates`}>Choose between similar shots first</Link>, it saves about {number(saved)} swipes
             </p>
           )}
-        </section>
-
-        <section className={styles.days} aria-labelledby="days">
-          <h2 id="days" className="visually-hidden">
-            Days
-          </h2>
           <ul className={styles.choices}>
             {SHOWN.map((choice) => (
               <li key={choice} data-choice={choice}>
@@ -105,7 +115,47 @@ export default function TripPage() {
               </li>
             ))}
           </ul>
-          <ul>
+        </section>
+
+        {(parts.length > 0 || owner) && (
+          <section className={styles.parts} aria-labelledby="parts">
+            <header>
+              <h2 id="parts">Parts of the trip</h2>
+              {owner && parts.length > 0 && <Link href={`${base}/parts`}>Edit parts</Link>}
+            </header>
+            {parts.length > 0 ? (
+              <ul>
+                {parts.map(({ id: part, name, shots }) => {
+                  const left = countChoices(shots, me.id).todo;
+                  const shown = highlights(shots, me.id, 1)[0] ?? shots[0];
+                  return (
+                    <li key={part}>
+                      <Link href={`${base}/${left ? "sort" : "grid"}?part=${part}`}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={fileUrl(shown, "thumb")} alt="" loading="lazy" draggable={false} />
+                        <strong>{name}</strong>
+                        <span className="muted small">{left ? `${number(left)} left` : `${count(shots.length, "item")}, sorted`}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <Link className={styles.find} href={`${base}/parts`}>
+                <PlaceIcon />
+                <span>
+                  <strong>Find the places and activities</strong>
+                  <span className="muted small">Sort, filter and upload by part, like Sintra</span>
+                </span>
+                <NextIcon />
+              </Link>
+            )}
+          </section>
+        )}
+
+        <section className={styles.days} aria-labelledby="days">
+          <h2 id="days">Days</h2>
+          <ul className="list">
             {days.map(({ day, items: shots }, i) => {
               const left = countChoices(shots, me.id).todo;
               return (
@@ -128,29 +178,23 @@ export default function TripPage() {
           </ul>
         </section>
 
-        <nav className={styles.links} aria-label="Trip">
+        <nav className={`list ${styles.links}`} aria-label="Trip">
           <Link href={`${base}/duplicates`}>
-            Duplicates <span>{open ? `${count(open, "set")} to choose from` : "Nothing left to choose"}</span>
+            Similar shots <span>{open ? `${count(open, "set")} to choose from` : "Nothing left to choose"}</span>
           </Link>
-          <Link href={`${base}/compare`}>
-            Compare <span>{counts.maybe ? `${number(counts.maybe)} not sure` : "Nothing marked not sure"}</span>
-          </Link>
-          <Link href={`${base}/grid`}>
-            Grid <span>{count(items.length, "item")}</span>
-          </Link>
+          {(!split || owner) && (
+            <Link href={`${base}/compare`}>
+              Compare <span>{unsure ? `${number(unsure)} not sure` : split ? "Nothing nobody was sure of" : "Nothing marked not sure"}</span>
+            </Link>
+          )}
           {guesses > 0 && (
             <Link href={`${base}/grid?unsure=1`}>
               Rotation <span>{number(guesses)} to check</span>
             </Link>
           )}
-          {apart > 0 && (
-            <Link href={`${base}/grid?disagree=1`}>
-              Second opinions <span>{number(apart)} differ from yours</span>
-            </Link>
-          )}
           {owner && (
-            <Link href={`${base}/add`}>
-              Add photos <span>{count(trip.sources.length, "source")}</span>
+            <Link href={`${base}/who`}>
+              People in photos <span>{trip.who.length ? count(trip.who.length, "person", "people") : "Filter by who's in them"}</span>
             </Link>
           )}
           {owner && (
@@ -159,6 +203,8 @@ export default function TripPage() {
             </Link>
           )}
         </nav>
+        <ReviewLists trip={id} items={readable} me={me.id} split={split} people={trip.people} />
+        <ReviewMode trip={id} mode={split ? "split" : "everyone"} reload={() => Promise.all([reload(), reloadMedia()])} />
         {counts.unreadable > 0 && (
           <p className="muted small">
             {count(counts.unreadable, "file")} couldn&apos;t be opened. <Link href={`${base}/grid?broken=1`}>See {counts.unreadable === 1 ? "why" : "which"}</Link>

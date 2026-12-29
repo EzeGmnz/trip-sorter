@@ -6,6 +6,7 @@ import { useSession } from "@/components/App";
 import { Confirm, Dialog } from "@/components/Dialog";
 import { Page } from "@/components/Page";
 import { ErrorNote, Loading } from "@/components/States";
+import { Button } from "@/components/ui";
 import { api, type Person, type PersonRow } from "@/lib/api";
 import { count, showCode } from "@/lib/format";
 import { useAction, useLoadWhenVisible, useStore } from "@/lib/hooks";
@@ -53,9 +54,9 @@ export default function PeoplePage() {
           Add a person
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Their name" maxLength={60} autoComplete="off" />
         </label>
-        <button className="button primary" disabled={busy || !name.trim()}>
+        <Button kind="primary" disabled={busy || !name.trim()}>
           Get a code
-        </button>
+        </Button>
       </form>
 
       <section className="section" style={{ marginTop: 24 }}>
@@ -70,13 +71,13 @@ export default function PeoplePage() {
                 <span className="muted small">{p.devices ? count(p.devices, "device") : "Not connected yet"}</span>
               </span>
               <span className="actions">
-                <button className="button" disabled={busy} onClick={() => void connect(p.name)} aria-label={`Connect a device for ${p.name}`}>
+                <Button disabled={busy} onClick={() => void connect(p.name)} aria-label={`Connect a device for ${p.name}`}>
                   Connect a device
-                </button>
+                </Button>
                 {p.devices > 0 && (
-                  <button className="button" onClick={() => setLeaving(p)} aria-label={`Sign out devices for ${p.name}`}>
+                  <Button onClick={() => setLeaving(p)} aria-label={`Sign out devices for ${p.name}`}>
                     Sign out devices
-                  </button>
+                  </Button>
                 )}
               </span>
             </li>
@@ -141,9 +142,9 @@ function InviteDialog({ invite, onClose }: { invite: Invite; onClose: () => void
         </div>
       )}
       <div className="dialog-actions">
-        <button className="button" onClick={onClose} data-autofocus>
+        <Button onClick={onClose} data-autofocus>
           Done
-        </button>
+        </Button>
       </div>
     </Dialog>
   );

@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { ApiError } from "@/lib/api";
+import { Button } from "./ui";
 
 export const Loading = ({ label = "Loading" }: { label?: string }) => (
   <div className="state" role="status">
@@ -12,9 +13,7 @@ export const Loading = ({ label = "Loading" }: { label?: string }) => (
 export const ErrorNote = ({ error, retry }: { error: ApiError; retry: () => void }) => (
   <div className="state" role="alert">
     <p>{error.message}</p>
-    <button className="button" onClick={retry}>
-      Try again
-    </button>
+    <Button onClick={retry}>Try again</Button>
   </div>
 );
 

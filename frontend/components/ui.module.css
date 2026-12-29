@@ -1,0 +1,122 @@
+.segmented {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 24px;
+  background: var(--glass-on);
+}
+
+.segmented button {
+  position: relative;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.segmented button[aria-pressed="true"] {
+  color: var(--on-light);
+  font-weight: 600;
+}
+
+.segmented button > span:last-child {
+  position: relative;
+}
+
+.thumb {
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+  background: var(--text);
+}
+
+.message {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  border-radius: var(--round);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.toast {
+  position: fixed;
+  z-index: 20;
+  top: calc(8px + var(--safe-top));
+  right: calc(12px + var(--safe-right));
+  left: calc(12px + var(--safe-left));
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+
+.toast p {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 560px;
+  padding: 4px 4px 4px 20px;
+  border-radius: 28px;
+  background: var(--raised);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+  pointer-events: auto;
+}
+
+.sheet {
+  position: fixed;
+  z-index: 10;
+  inset: 0 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: calc(var(--panel) + var(--safe-right));
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
+  background: var(--surface);
+  outline: none;
+  touch-action: pan-y;
+}
+
+.sheetTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 4px 20px;
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  .sheet {
+    inset: auto 0 0;
+    width: auto;
+    height: var(--sheet);
+    padding: 0 0 var(--safe-bottom);
+    border-radius: 28px 28px 0 0;
+  }
+
+  /* The grip says it can be pulled down. */
+  .sheetTop {
+    position: relative;
+    padding-top: 12px;
+    touch-action: none;
+  }
+
+  .sheetTop::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: var(--edge);
+  }
+}

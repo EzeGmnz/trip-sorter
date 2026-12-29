@@ -1,0 +1,29 @@
+.inline {
+  display: flex;
+}
+
+.inline button,
+.corners button {
+  width: 48px;
+  height: 48px;
+}
+
+.floating {
+  display: flex;
+  gap: 8px;
+}
+
+.corners {
+  position: absolute;
+  z-index: 4;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.corners button {
+  pointer-events: auto;
+}

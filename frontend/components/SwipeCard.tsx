@@ -1,23 +1,36 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { animate, motion, useMotionValue, useMotionValueEvent, useTransform, type Transition, type ValueAnimationTransition } from "motion/react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { fileUrl, type Choice, type Item } from "@/lib/api";
+import { finger } from "@/lib/live";
+import { GLIDE, reducedMotion } from "@/lib/motion";
+import { poster } from "@/lib/picture";
 import { decide, EXIT, type Vector } from "@/lib/swipe";
-import { isZoomed, type View } from "@/lib/zoom";
+import { useSpin } from "@/lib/turns";
+import { useZoomed, type LiveView } from "@/lib/view";
+import { filled, place, type Insets } from "@/lib/zoom";
 import { PlayIcon } from "./Icons";
-import { Picture, poster, useGestures, ZoomLayers } from "./Photo";
+import { ItemPicture, useGestures, ZoomLayers } from "./Photo";
 import styles from "./SwipeCard.module.css";
 
-export const EXIT_TIME = 200;
+/** Long enough for a card to be gone. The next one never waits for it. */
+export const EXIT_TIME = 320;
 const STILL = { x: 0, y: 0 };
+/** Where cards went, so an undo brings each back from there. */
+const exits = new Map<number, Vector>();
 
 type Props = {
   item: Item;
   role: "current" | "next" | "leaving";
   /** Where the card is going, or where it comes back from after an undo. */
   toward?: Choice;
-  view: View;
-  onView: (view: View) => void;
+  view: LiveView;
+  /** The size of the screen, and the room its controls take. */
+  stage: { w: number; h: number };
+  insets: Insets;
+  /** Covers the screen instead of showing whole. */
+  fill: boolean;
   sound: boolean;
   onSound: (on: boolean) => void;
   onChoose: (choice: Choice) => void;
@@ -25,43 +38,75 @@ type Props = {
   onZoom: () => void;
 };
 
-function move(card: HTMLElement, { x, y }: Vector, animated: boolean) {
-  card.style.transition = animated ? `transform ${EXIT_TIME}ms var(--ease)` : "none";
-  card.style.transform = x || y ? `translate3d(${x}px, ${y}px, 0) rotate(${(x / card.offsetWidth) * 9}deg)` : "";
-  // The next photo shows through as this one moves away.
-  const away = Math.min(1, Math.hypot(x, y) / 260);
-  card.parentElement?.style.setProperty("--away", String(away));
-}
-
 const sizeOf = (card: HTMLElement) => ({ w: card.offsetWidth, h: card.offsetHeight });
-const offscreen = (card: HTMLElement, choice: Choice) => ({ x: EXIT[choice].x * card.offsetWidth * 1.15, y: EXIT[choice].y * card.offsetHeight * 1.15 });
+
+/** Straight on from where the finger let go, until it's off the screen. */
+function wayOut(card: HTMLElement, choice: Choice, from: Vector): Vector {
+  const to = { x: EXIT[choice].x * card.offsetWidth * 1.15, y: EXIT[choice].y * card.offsetHeight * 1.15 };
+  const along = to.x ? from.x / to.x : from.y / to.y;
+  const drift = along > 0.05 ? Math.min(1 / along, 4) : 1;
+  return to.x ? { x: to.x, y: from.y * drift } : { x: from.x * drift, y: to.y };
+}
 
 export function togglePlay(player: HTMLVideoElement | null | undefined) {
   if (player?.paused) player.play().catch(() => {});
   else player?.pause();
 }
 
-export function SwipeCard({ item, role, toward, view, onView, sound, onSound, onChoose, onHint, onZoom }: Props) {
+export function SwipeCard({ item, role, toward, view, stage, insets, fill, sound, onSound, onChoose, onHint, onZoom }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [paused, setPaused] = useState(false);
   const mounted = useRef(false);
   const hint = useRef<Choice | null>(null);
+  // These move the card without React drawing anything again.
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const rotate = useTransform(x, (now) => (ref.current ? (now / ref.current.offsetWidth) * 9 : 0));
+  /** Where the card was when the finger landed, and how fast it went when it let go. */
+  const held = useRef<Vector>(undefined);
+  const released = useRef<Vector>(STILL);
+  const zoomed = useZoomed(view);
+  const spin = useSpin(item.id);
+
+  // The next photo shows through as this one moves away.
+  const reveal = () => {
+    if (role === "current") ref.current?.parentElement?.style.setProperty("--away", String(Math.min(1, Math.hypot(x.get(), y.get()) / 260)));
+  };
+  useMotionValueEvent(x, "change", reveal);
+  useMotionValueEvent(y, "change", reveal);
+
+  const go = useCallback(
+    (to: Vector, transition: Transition, speed: Vector = STILL) => {
+      if (reducedMotion()) {
+        x.jump(to.x);
+        y.jump(to.y);
+        return;
+      }
+      animate(x, to.x, { ...transition, velocity: speed.x * 1000 } as ValueAnimationTransition);
+      animate(y, to.y, { ...transition, velocity: speed.y * 1000 } as ValueAnimationTransition);
+    },
+    [x, y],
+  );
 
   useLayoutEffect(() => {
     const card = ref.current!;
     if (role === "leaving" && toward) {
-      move(card, offscreen(card, toward), true);
+      const to = wayOut(card, toward, { x: x.get(), y: y.get() });
+      exits.set(item.id, to);
+      go(to, { type: "spring", bounce: 0, visualDuration: 0.2 }, released.current);
       card.parentElement?.style.setProperty("--away", "0");
     } else if (role === "current") {
       if (toward && !mounted.current) {
-        move(card, offscreen(card, toward), false);
-        card.getBoundingClientRect();
+        const from = exits.get(item.id) ?? wayOut(card, toward, STILL);
+        x.jump(from.x);
+        y.jump(from.y);
       }
-      move(card, STILL, true);
+      go(STILL, GLIDE);
     }
+    released.current = STILL;
     mounted.current = true;
-  }, [role, toward]);
+  }, [role, toward, item.id, go, x, y]);
 
   const playing = role === "current" && item.kind === "video";
   useEffect(() => {
@@ -81,63 +126,62 @@ export function SwipeCard({ item, role, toward, view, onView, sound, onSound, on
     onHint(next);
   }
 
+  const at = (by: Vector) => ({ x: held.current!.x + by.x, y: held.current!.y + by.y });
+
   const gestures = useGestures(ref, {
     item,
     view,
-    onView,
+    insets,
+    fill,
     onTap: () => (item.kind === "photo" ? onZoom() : togglePlay(video.current)),
     swipe: {
       move: (by) => {
-        move(ref.current!, by, false);
-        show(decide(by, STILL, sizeOf(ref.current!)));
+        // A card that's still springing back is caught where it is.
+        held.current ??= { x: x.get(), y: y.get() };
+        finger.down = true;
+        const now = at(by);
+        x.set(now.x);
+        y.set(now.y);
+        show(decide(now, STILL, sizeOf(ref.current!)));
       },
       end: (by, speed) => {
+        const now = held.current ? at(by) : by;
+        held.current = undefined;
+        finger.down = false;
         show(null);
-        const choice = decide(by, speed, sizeOf(ref.current!));
+        const choice = decide(now, speed, sizeOf(ref.current!));
+        released.current = choice ? speed : STILL;
         if (choice) onChoose(choice);
-        else move(ref.current!, STILL, true);
+        else go(STILL, GLIDE, speed);
       },
       cancel: () => {
+        held.current = undefined;
+        finger.down = false;
         show(null);
-        move(ref.current!, STILL, true);
+        go(STILL, GLIDE);
       },
     },
   });
 
   const name = item.kind === "video" ? `Video ${item.file}` : `Photo ${item.file}`;
+  // While it turns it shows whole, because the other way up it may not fill anything.
+  const covers = fill && !spin;
+  const crop = covers && stage.w ? place(item, stage, filled(item, stage)) : undefined;
+  const frame = covers ? { inset: 0, "--fit": "cover", "--at": crop && `${crop.x}px ${crop.y}px` } : insets;
   return (
-    <div
-      ref={ref}
-      className={`${styles.card} ${styles[role]}`}
-      aria-hidden={role !== "current"}
-      data-testid={role === "current" ? "card" : undefined}
-      data-id={item.id}
-      {...(role === "current" && gestures)}
-    >
-      <Picture src={poster(item)} alt={name} className={styles.photo} />
-      {playing && (
-        <>
-          <video
-            ref={video}
-            className={styles.photo}
-            src={fileUrl(item, "play")}
-            poster={poster(item)}
-            aria-label={name}
-            muted
-            playsInline
-            loop
-            preload="auto"
-            onPlay={() => setPaused(false)}
-            onPause={() => setPaused(true)}
-          />
-          {paused && (
-            <span className={styles.paused}>
-              <PlayIcon />
-            </span>
-          )}
-        </>
+    <motion.div ref={ref} style={{ x, y, rotate }} className={`${styles.card} ${styles[role]}`} aria-hidden={role !== "current"} data-testid={role === "current" ? "card" : undefined} data-id={item.id} {...(role === "current" && gestures)}>
+      <div className={styles.frame} style={frame as CSSProperties}>
+        <ItemPicture item={item} name="view" alt={name} className={styles.photo} />
+        {playing && (
+          <video ref={video} className={styles.photo} src={fileUrl(item, "play")} poster={poster(item)} aria-label={name} muted playsInline loop preload="auto" onPlay={() => setPaused(false)} onPause={() => setPaused(true)} />
+        )}
+      </div>
+      {playing && paused && (
+        <span className={styles.paused}>
+          <PlayIcon />
+        </span>
       )}
-      {role === "current" && item.kind === "photo" && isZoomed(view) && <ZoomLayers item={item} view={view} />}
-    </div>
+      {role === "current" && item.kind === "photo" && zoomed && <ZoomLayers item={item} view={view} insets={insets} />}
+    </motion.div>
   );
 }

@@ -194,6 +194,12 @@ def sideways(orientation):
     return orientation in (5, 6, 7, 8)
 
 
+def with_exif(jpeg, exif):
+    """The same JPEG with these details in it. The picture itself isn't encoded again."""
+    detail = exif.tobytes()
+    return jpeg[:2] + b"\xff\xe1" + (len(detail) + 2).to_bytes(2, "big") + detail + jpeg[2:]
+
+
 def to_srgb(im):
     from PIL import ImageCms
     icc = im.info.get("icc_profile")

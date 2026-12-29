@@ -1,4 +1,5 @@
-import { ApiError, type Choice, type Votes } from "./api";
+import { ApiError, type Decided, type SavedVote } from "./api";
+import type { Change } from "./media";
 
 export type Storage = {
   get(key: string): string | null;
@@ -33,27 +34,34 @@ export function deviceStorage(): Storage {
 
 type Options = {
   person: number;
-  send: (id: number, choice: Choice | null) => Promise<Votes>;
+  send: (id: number, change: Change) => Promise<SavedVote>;
   /** Saves several votes in one request. Items that no longer exist are missing from the answer. */
-  sendMany?: (votes: { id: number; choice: Choice | null }[]) => Promise<Record<string, Votes>>;
+  sendMany?: (votes: ({ id: number } & Change)[]) => Promise<Record<string, SavedVote>>;
   storage: Storage;
   wait?: (failures: number) => number;
 };
 
 export type QueueState = { pending: number; failing: boolean };
-type Saved = { choice: Choice | null; at: number };
+type Saved = Change & { at: number };
+/** A choice that came after somebody else's decision, which stood. */
+export type Stood = { id: number; change: Change; decided: Decided };
 type Entry = { id: number; key: string; raw: string; saved: Saved };
 const TOGETHER = 200;
+
+/** What the Mac needs to know of a change. */
+const wire = ({ choice, tag, seen, undo }: Change): Change => ({ choice, ...(tag && { tag }), ...(seen?.length && { seen }), ...(undo && { undo }) });
 
 /**
  * Sends votes in order and keeps each in storage until the Mac confirms it. Several waiting votes go together.
  * Storage is read again before and after each request, so a newer vote on the same item always wins.
  */
 export class VoteQueue {
-  onSaved: (id: number, votes: Votes) => void = () => {};
+  onSaved: (id: number, answer: SavedVote) => void = () => {};
+  /** Every choice that came too late since the queue was last empty, told together. */
+  onStood: (stood: Stood[]) => void = () => {};
   onRefused: (id: number, message: string) => void = () => {};
   /** A vote made in another tab. */
-  onOther: (id: number, choice: Choice | null) => void = () => {};
+  onOther: (id: number, change: Change) => void = () => {};
 
   private snapshot: QueueState = { pending: 0, failing: false };
   private listeners = new Set<() => void>();
@@ -65,6 +73,7 @@ export class VoteQueue {
   /** After the Mac fails on several votes at once, they go one at a time to find the one it can't handle. */
   private single = false;
   private stopped = false;
+  private stood: Stood[] = [];
   private clock = 0;
   private prefix: string;
 
@@ -81,8 +90,8 @@ export class VoteQueue {
 
   state = () => this.snapshot;
 
-  pending(): Map<number, Choice | null> {
-    return new Map(this.entries().map(({ id, saved }) => [id, saved.choice]));
+  pending(): Map<number, Change> {
+    return new Map(this.entries().map(({ id, saved }) => [id, saved]));
   }
 
   has(id: number) {
@@ -90,19 +99,19 @@ export class VoteQueue {
   }
 
   /** Votes a list requested at `since` may be missing: still waiting, or confirmed while it loaded. */
-  newerThan(since: number): Map<number, Choice | null> {
-    const result = new Map<number, Choice | null>();
-    for (const [id, saved] of this.confirmed) if (saved.at >= since) result.set(id, saved.choice);
-    for (const [id, choice] of this.pending()) result.set(id, choice);
+  newerThan(since: number): Map<number, Change> {
+    const result = new Map<number, Change>();
+    for (const [id, saved] of this.confirmed) if (saved.at >= since) result.set(id, saved);
+    for (const [id, change] of this.pending()) result.set(id, change);
     return result;
   }
 
-  push(id: number, choice: Choice | null) {
-    this.pushAll([{ id, choice }]);
+  push(id: number, change: Change) {
+    this.pushAll([{ id, change }]);
   }
 
-  pushAll(votes: { id: number; choice: Choice | null }[]) {
-    votes.forEach((v) => this.write(v.id, v.choice));
+  pushAll(votes: { id: number; change: Change }[]) {
+    votes.forEach(({ id, change }) => this.write(id, this.onto(id, change)));
     this.update();
     if (!this.snapshot.failing) this.kick();
   }
@@ -114,7 +123,7 @@ export class VoteQueue {
     if (!value) this.waiting.delete(id);
     else {
       this.waiting.add(id);
-      this.onOther(id, (JSON.parse(value) as Saved).choice);
+      this.onOther(id, JSON.parse(value) as Saved);
     }
     this.update();
   };
@@ -140,9 +149,18 @@ export class VoteQueue {
     clearTimeout(this.timer);
   }
 
-  private write(id: number, choice: Choice | null) {
+  /** A change that takes the place of one still waiting may also replace what that one did or was going to. */
+  private onto(id: number, change: Change): Change {
+    const raw = this.waiting.has(id) && this.options.storage.get(this.prefix + id);
+    if (!raw) return change;
+    const waiting = JSON.parse(raw) as Saved;
+    const seen = [...(waiting.seen ?? []), ...(waiting.tag ? [waiting.tag] : []), ...(change.seen ?? [])];
+    return seen.length ? { ...change, seen: [...new Set(seen)] } : change;
+  }
+
+  private write(id: number, change: Change) {
     this.clock = Math.max(Date.now(), this.clock + 1);
-    this.options.storage.set(this.prefix + id, JSON.stringify({ choice, at: this.clock } satisfies Saved));
+    this.options.storage.set(this.prefix + id, JSON.stringify({ ...change, at: this.clock } satisfies Saved));
     this.waiting.add(id);
   }
 
@@ -186,15 +204,16 @@ export class VoteQueue {
         // Changed or already sent by another tab since the batch was read.
         if (storage.get(key) !== raw) continue;
         try {
-          const votes = await send(id, saved.choice);
+          const answer = await send(id, wire(saved));
           this.failures = 0;
+          this.weigh(id, saved, answer);
           const latest = storage.get(key) === raw;
           if (latest) {
             this.clear(id);
-            this.confirmed.set(id, { choice: saved.choice, at: Date.now() });
+            this.confirmed.set(id, { ...saved, at: Date.now() });
           }
           this.update(false);
-          if (latest) this.onSaved(id, votes);
+          if (latest) this.onSaved(id, answer);
         } catch (e) {
           const status = e instanceof ApiError ? e.status : 0;
           if (status === 401) return;
@@ -205,7 +224,7 @@ export class VoteQueue {
             continue;
           }
           // Move it to the back, so one item the Mac can't handle doesn't hold up the rest.
-          if (status >= 500 && storage.get(key) === raw) this.write(id, saved.choice);
+          if (status >= 500 && storage.get(key) === raw) this.write(id, saved);
           this.failures += 1;
           this.update(true);
           this.timer = setTimeout(this.kick, wait(this.failures));
@@ -215,21 +234,27 @@ export class VoteQueue {
     }
     this.single = false;
     this.update(false);
+    if (this.stood.length) this.onStood(this.stood.splice(0));
+  }
+
+  private weigh(id: number, change: Change, { split }: SavedVote) {
+    if (split?.kept && split.decided && (change.undo || split.decided.choice !== change.choice)) this.stood.push({ id, change, decided: split.decided });
   }
 
   /** Returns false when it has to stop and try again later. */
   private async runMany(batch: Entry[], wait: (failures: number) => number) {
     const { storage, sendMany } = this.options;
     try {
-      const votes = await sendMany!(batch.map(({ id, saved }) => ({ id, choice: saved.choice })));
+      const answers = await sendMany!(batch.map(({ id, saved }) => ({ id, ...wire(saved) })));
       this.failures = 0;
+      for (const { id, saved } of batch) if (answers[id]) this.weigh(id, saved, answers[id]);
       const done = batch.filter(({ key, raw }) => storage.get(key) === raw);
       for (const { id, saved } of done) {
         this.clear(id);
-        this.confirmed.set(id, { choice: saved.choice, at: Date.now() });
+        this.confirmed.set(id, { ...saved, at: Date.now() });
       }
       this.update(false);
-      for (const { id } of done) if (votes[id]) this.onSaved(id, votes[id]);
+      for (const { id } of done) if (answers[id]) this.onSaved(id, answers[id]);
       return true;
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0;

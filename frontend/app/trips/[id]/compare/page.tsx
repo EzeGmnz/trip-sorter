@@ -1,34 +1,40 @@
 "use client";
 
-import Link from "next/link";
 import { useLayoutEffect, useState } from "react";
-import { useSession } from "@/components/App";
-import { pressed, release } from "@/components/ChoiceBar";
-import { CheckIcon, RotateIcon, UndoIcon, ZoomIcon } from "@/components/Icons";
-import { Page } from "@/components/Page";
-import { nextZoom, Shot } from "@/components/Photo";
+import { SaveStatus, useSession } from "@/components/App";
+import { pressed } from "@/components/ChoiceBar";
+import { BackIcon, NextIcon, UndoIcon, ZoomIcon } from "@/components/Icons";
+import { PairView } from "@/components/PairView";
+import { toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
+import { Button, ButtonLink, IconButton, IconLink } from "@/components/ui";
+import type { Item } from "@/lib/api";
 import { makePairs, settle, type Outcome } from "@/lib/compare";
-import { clock, number } from "@/lib/format";
+import { number } from "@/lib/format";
 import { hasModifier, isUndo, useKeys, useMedia, useTripId, useTurn } from "@/lib/hooks";
-import { ownVote } from "@/lib/media";
-import { isZoomed, WHOLE } from "@/lib/zoom";
+import { ownVote, undoing, untouched, type Step } from "@/lib/media";
+import { useLiveView, useZoomed } from "@/lib/view";
+import { WHOLE } from "@/lib/zoom";
 import styles from "./compare.module.css";
 
 const KEYS: Record<string, Outcome> = { ArrowLeft: "first", ArrowRight: "second", ArrowUp: "both", ArrowDown: "neither" };
 
 export default function ComparePage() {
   const id = useTripId();
-  const { me } = useSession();
-  const { items, byId, error, reload, voteAll } = useMedia(id);
+  const { me, owner } = useSession();
+  const { items, byId, split, error, reload, changeAll, chooseAll } = useMedia(id);
   const { turn } = useTurn(id, null);
   const [pairs, setPairs] = useState<number[][]>();
   const [at, setAt] = useState(0);
-  const [view, setView] = useState(WHOLE);
+  const [done, setDone] = useState<Record<number, Step[]>>({});
+  const view = useLiveView();
 
+  // In a split deck only the ones nobody was sure of are left to the owner. The rest are still going round.
+  const waiting = (m: Item) => !m.error && (split ? owner && !!m.stuck : ownVote(m, me.id) === "maybe");
   const start = () => {
-    setPairs(makePairs((items ?? []).filter((m) => !m.error && ownVote(m, me.id) === "maybe")));
+    setPairs(makePairs((items ?? []).filter(waiting)));
     setAt(0);
+    setDone({});
   };
   useLayoutEffect(() => () => setPairs(undefined), []);
   if (items && !pairs) start();
@@ -39,137 +45,109 @@ export default function ComparePage() {
 
   function go(to: number) {
     setAt(to);
-    setView(WHOLE);
+    view.set(WHOLE);
   }
 
   function decide(outcome: Outcome) {
     if (!pair) return;
-    voteAll(
+    const steps = chooseAll(
       settle(
         pair.map((m) => m.id),
         outcome,
-      ),
+      ).map(({ id: mediaId, choice }) => ({ item: byId.get(mediaId)!, choice })),
     );
+    setDone((all) => ({ ...all, [at]: steps }));
     go(at + 1);
   }
 
   function undo() {
     if (!pairs || at === 0) return;
     // One that was skipped, or changed again elsewhere, has nothing to put back.
-    voteAll(pairs[at - 1].filter((mediaId) => ownVote(byId.get(mediaId)!, me.id) !== "maybe").map((mediaId) => ({ id: mediaId, choice: "maybe" })));
+    const steps = (done[at - 1] ?? []).filter((s) => byId.has(s.id) && ownVote(byId.get(s.id)!, me.id) === s.choice && untouched(byId.get(s.id)!, s));
+    changeAll(steps.map((s) => ({ id: s.id, change: undoing(s) })));
+    setDone((all) => ({ ...all, [at - 1]: [] }));
     go(at - 1);
   }
 
   /** The one under the pointer or reached with Tab, or the only one. */
-  function turnThis() {
+  function turnThis(turns: 1 | 3) {
     const figure = document.querySelector<HTMLElement>("figure[data-shot]:hover, figure[data-shot]:focus-within");
     const mediaId = alone ? pair[0].id : Number(figure?.dataset.shot);
-    if (mediaId && byId.get(mediaId)?.kind === "photo") void turn([mediaId], 1);
+    if (mediaId && byId.get(mediaId)?.kind === "photo") turnOne(mediaId, turns);
   }
 
-  const zoomed = isZoomed(view);
-  const zoom = () => setView(nextZoom(view));
+  function turnOne(mediaId: number, turns: 1 | 3) {
+    view.set(WHOLE);
+    void turn([mediaId], turns);
+  }
+
+  const zoomed = useZoomed(view);
+  const zoom = () => toggleZoom(view);
 
   useKeys((e) => {
     if (isUndo(e)) undo();
     else if (hasModifier(e) || e.repeat) return;
     else if (KEYS[e.key]) decide(alone ? (e.key === "ArrowRight" || e.key === "ArrowUp" ? "first" : "neither") : KEYS[e.key]);
     else if (e.key === " ") zoom();
-    else if (e.key.toLowerCase() === "r") turnThis();
-    else if (e.key === "Escape") setView(WHOLE);
+    else if (e.key.toLowerCase() === "r") turnThis(e.shiftKey ? 3 : 1);
+    else if (e.key === "Escape") view.set(WHOLE);
     else return;
     e.preventDefault();
   });
 
-  const left = items?.filter((m) => !m.error && ownVote(m, me.id) === "maybe").length ?? 0;
-  const undoButton = (
-    <button className="icon" onClick={undo} disabled={at === 0} aria-label="Undo" aria-keyshortcuts="z">
-      <UndoIcon />
-    </button>
-  );
-
+  const left = items?.filter(waiting).length ?? 0;
   return (
-    <Page title="Compare" back={{ href: `/trips/${id}`, label: "trip" }} wide>
-      {!items && (error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading photos" />)}
-      {pairs && !pair?.length && (
-        <Empty title={pairs.length ? "That was the last pair" : "Nothing to compare"}>
-          <p className="muted">{pairs.length ? "Your picks are in the album." : "Mark photos as Not sure while sorting, then settle them here two at a time."}</p>
-          <div className="actions">
-            {at > 0 && (
-              <button className="button" onClick={undo}>
-                Undo the last pair
-              </button>
-            )}
-            {left > 0 && (
-              <button className="button" onClick={start}>
-                Go through the {number(left)} left
-              </button>
-            )}
-            <Link className="button primary" href={`/trips/${id}`}>
-              Back to trip
-            </Link>
+    <main className={styles.screen}>
+      <header className={styles.top}>
+        <IconLink href={`/trips/${id}`} aria-label="Back to trip">
+          <BackIcon />
+        </IconLink>
+        <h1>Compare</h1>
+        <SaveStatus />
+        {!!pair?.length && (
+          <span className={styles.progress}>
+            {number(at + 1)} of {number(pairs!.length)}
+          </span>
+        )}
+      </header>
+      <div className={styles.stage}>
+        {!items && (error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading photos" />)}
+        {pairs && !pair?.length && (
+          <Empty title={pairs.length ? "That was the last pair" : "Nothing to compare"}>
+            <p className="muted">
+              {pairs.length ? "Your picks are in the album." : split ? "Photos that nobody was sure about end up here for the owner to settle, two at a time." : "Mark photos as Not sure while sorting, then settle them here two at a time."}
+            </p>
+            <div className="actions">
+              {at > 0 && <Button onClick={undo}>Undo the last pair</Button>}
+              {left > 0 && <Button onClick={start}>Go through the {number(left)} left</Button>}
+              <ButtonLink kind="primary" href={`/trips/${id}`}>
+                Back to trip
+              </ButtonLink>
+            </div>
+          </Empty>
+        )}
+        {!!pair?.length && <PairView items={pair} view={view} onPick={decide} onTurn={(item, turns) => turnOne(item.id, turns)} keepLabel={alone ? "Album" : "Keep"} />}
+      </div>
+      {!!pair?.length && (
+        <footer className={styles.bottom}>
+          <div>
+            {!alone && <Button onClick={pressed(() => decide("both"))}>Keep both</Button>}
+            <Button onClick={pressed(() => decide("neither"))}>{alone ? "No" : "Reject both"}</Button>
           </div>
-        </Empty>
-      )}
-      {pairs && !!pair?.length && (
-        <div className={styles.compare}>
-          <p className={styles.help}>
-            <span>{alone ? "One left on its own. Does it go in the album?" : "Pick one. The other is a No."}</span>
-            <span className={styles.place}>
-              <span className="muted">
-                {number(at + 1)} of {number(pairs.length)}
-              </span>
-              <button className="text-button" onClick={pressed(() => go(at + 1))}>
-                Skip
-              </button>
-            </span>
-          </p>
-          <div className={alone ? `${styles.pair} ${styles.alone}` : styles.pair}>
-            {pair.map((item, i) => (
-              <figure key={item.id} data-shot={item.id}>
-                <div className={styles.photo}>
-                  <Shot item={item} like={pair[0]} view={view} onView={setView} onTap={zoom} />
-                </div>
-                <figcaption>
-                  <button
-                    className="button"
-                    onClick={(e) => {
-                      release(e);
-                      decide(i ? "second" : "first");
-                    }}
-                  >
-                    <CheckIcon />
-                    {alone ? "Album" : "Pick this one"}
-                  </button>
-                  <span className="muted">
-                    {item.kind === "video" && "Video, "}
-                    {clock(item.taken)}
-                  </span>
-                  {item.kind === "photo" && (
-                    <button className="icon" aria-label={`Turn ${item.file} right`} aria-keyshortcuts="r" onClick={pressed(() => void turn([item.id], 1))}>
-                      <RotateIcon />
-                    </button>
-                  )}
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-          <div className={styles.bottom}>
-            {undoButton}
-            {!alone && (
-              <button className="button" onClick={() => decide("both")}>
-                Keep both
-              </button>
-            )}
-            <button className="button" onClick={() => decide("neither")}>
-              {alone ? "No" : "Neither"}
-            </button>
-            <button className="icon" onClick={zoom} aria-pressed={zoomed} aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}>
+          <div>
+            <IconButton onClick={pressed(undo)} disabled={at === 0} aria-label="Undo" aria-keyshortcuts="z">
+              <UndoIcon />
+            </IconButton>
+            <p className="muted small">{alone ? "One left on its own. Does it go in the album?" : "Pick one. The other is a No."}</p>
+            <IconButton onClick={pressed(zoom)} aria-pressed={zoomed} aria-label={zoomed ? "Zoom out" : "Zoom in on the subject"}>
               <ZoomIcon />
-            </button>
+            </IconButton>
+            <IconButton onClick={pressed(() => go(at + 1))} aria-label="Skip">
+              <NextIcon />
+            </IconButton>
           </div>
-        </div>
+        </footer>
       )}
-    </Page>
+    </main>
   );
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyFilter, describeFilter, EVERYTHING, facetCounts, filterParts, filterQuery, isNarrowed, parseFilter, similarGroups, TO_SORT, type Filter } from "@/lib/filter";
+import { applyFilter, describeFilter, EVERYTHING, facetCounts, filterParts, filterQuery, FLAGS, isNarrowed, parseFilter, similarGroups, TO_SORT, type Filter, inReview, type ReviewFlag } from "@/lib/filter";
+import type { Item } from "@/lib/api";
 import { make } from "./make";
 
 const items = [
@@ -69,7 +70,7 @@ describe("counts beside the options", () => {
     expect(Object.fromEntries(counts.type)).toEqual({ photo: 2, video: 1 });
     expect(Object.fromEntries(counts.day)).toEqual({ "2026-05-01": 0, "2026-05-02": 1 });
     expect(Object.fromEntries(counts.source)).toEqual({ 1: 1, 2: 0 });
-    expect(counts.flags).toEqual({ blurry: 0, unsure: 0, similar: 0, people: 0, disagree: 0, broken: 0 });
+    expect(counts.flags).toEqual({ ...Object.fromEntries(Object.keys(FLAGS).map((f) => [f, 0])), blurry: 0, unsure: 0, similar: 0, people: 0, disagree: 0, broken: 0 });
   });
 
   it("match what choosing the option gives", () => {
@@ -107,7 +108,12 @@ describe("address", () => {
 
 it("drops one part and keeps the rest", () => {
   const filter: Filter = { ...EVERYTHING, type: ["video"], choice: ["maybe", "album"], day: ["2026-05-05", "2026-05-06", "2026-05-07"], blurry: true };
-  const without = (label: string) => ({ ...filter, ...filterParts(filter).find((p) => p.label === label)!.without(filter) });
+  const without = (label: string) => ({
+    ...filter,
+    ...filterParts(filter)
+      .find((p) => p.label === label)!
+      .without(filter),
+  });
   expect(filterParts(filter).map((p) => p.label)).toEqual(["Videos", "Not sure", "Album", "May be blurry", "3 days"]);
   expect(without("Album")).toEqual({ ...filter, choice: ["maybe"] });
   expect(without("3 days")).toEqual({ ...filter, day: [] });
@@ -129,4 +135,70 @@ describe("files that couldn't be opened", () => {
     expect(parseFilter("broken=1", EVERYTHING).broken).toBe(true);
     expect(facetCounts(items, EVERYTHING, viewer).flags.broken).toBe(1);
   });
+});
+
+describe("looking at each other's choices", () => {
+  const listed = (items: Item[], flag: ReviewFlag, me = 1) => items.filter((m) => inReview(flag, m, me)).map((m) => m.id);
+
+  it("compares votes when everyone reviews everything", () => {
+    const items = [
+      make(1, { votes: { 1: "reject", 2: "album" } }),
+      make(2, { votes: { 1: "share", 2: "maybe" } }),
+      make(3, { votes: { 1: "album", 2: "share" } }),
+      make(4, { votes: { 1: "album", 2: "album" } }),
+      make(5, { votes: { 2: "share" } }),
+      make(6, { votes: { 1: "maybe" } }),
+    ];
+    expect(listed(items, "theypicked")).toEqual([1]);
+    expect(listed(items, "ipicked")).toEqual([2]);
+    expect(listed(items, "theypicked", 2)).toEqual([2]);
+    expect(listed(items, "notsure")).toEqual([2, 6]);
+    expect(listed(items, "disagree")).toEqual([1, 2, 3]);
+    expect(listed(items, "picks")).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("lists what a split deck leaves to look at", () => {
+    const by = (person: number, choice: "album" | "reject") => ({ choice, by: person, tag: "t" });
+    const items = [
+      make(1, { decided: by(2, "reject"), stuck: false }),
+      make(2, { decided: by(2, "reject"), stuck: false, votes: { 1: "reject", 2: "reject" } }),
+      make(3, { decided: by(1, "reject"), stuck: false }),
+      make(4, { decided: null, stuck: true }),
+      make(5, { decided: by(2, "album"), stuck: false, votes: { 1: "maybe" } }),
+    ];
+    expect([listed(items, "theirno"), listed(items, "theirno", 2)]).toEqual([[1], [3]]);
+    expect(listed(items, "notsure")).toEqual([4]);
+    expect(listed(items, "picks")).toEqual([5]);
+  });
+
+  it("opens in Sort with every choice, and stays in the address", () => {
+    const query = filterQuery({ ...EVERYTHING, theypicked: true }, TO_SORT);
+    expect(query).toBe("choice=all&theypicked=1");
+    expect(parseFilter(query, TO_SORT)).toEqual({ ...EVERYTHING, theypicked: true });
+  });
+});
+
+it("narrows by who is in the photos, next to every other filter", () => {
+  const items = [make(1, { who: [7], soft: true }), make(2, { who: [7, 8] }), make(3, { who: [8] }), make(4)];
+  const viewer = { me: 1, similar: new Set<number>() };
+  const ids = (filter: Partial<Filter>) => applyFilter(items, { ...EVERYTHING, ...filter }, viewer).map((m) => m.id);
+  expect(ids({ who: [7] })).toEqual([1, 2]);
+  expect(ids({ who: [7, 8] })).toEqual([1, 2, 3]);
+  expect(ids({ who: [7], blurry: true })).toEqual([1]);
+  expect(Object.fromEntries(facetCounts(items, { ...EVERYTHING, who: [7] }, viewer).who)).toEqual({ 7: 2, 8: 2 });
+  const query = filterQuery({ ...EVERYTHING, who: [7, 8] }, EVERYTHING);
+  expect(query).toBe("who=7,8");
+  expect(parseFilter(query, EVERYTHING).who).toEqual([7, 8]);
+  expect(describeFilter({ ...EVERYTHING, blurry: true, who: [7] }, [], [{ id: 7, name: "Ana" }])).toBe("May be blurry, Ana");
+});
+
+it("filters by part, or by being in none", () => {
+  const items = [make(1, { part: 3 }), make(2, { part: 4 }), make(3)];
+  const viewer = { me: 1, similar: new Set<number>() };
+  const shown = (part: number[]) => applyFilter(items, { ...EVERYTHING, part }, viewer).map((m) => m.id);
+  expect([shown([3]), shown([3, 0]), shown([])]).toEqual([[1], [1, 3], [1, 2, 3]]);
+  expect(facetCounts(items, { ...EVERYTHING, part: [3] }, viewer).part).toEqual(new Map([[3, 1], [4, 1], [0, 1]]));
+  expect(filterQuery({ ...EVERYTHING, part: [3, 0] }, EVERYTHING)).toBe("part=3,0");
+  expect(parseFilter("part=0,3,x", EVERYTHING).part).toEqual([0, 3]);
+  expect(describeFilter({ ...EVERYTHING, blurry: true, part: [3, 0] }, [], [], [{ id: 3, name: "Sintra" }])).toBe("May be blurry, Sintra, Not in a part");
 });

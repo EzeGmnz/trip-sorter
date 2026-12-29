@@ -8,7 +8,7 @@ from django.conf import settings
 
 from media import files, finish, google, space
 from media.auth import UserError
-from media.models import Media, Upload
+from media.models import Media, Part, Upload
 
 from .base import SorterTest, quiet
 
@@ -16,7 +16,7 @@ from .base import SorterTest, quiet
 class FakeGoogle:
     """Stands in for Google's servers at the level of single requests."""
     def __init__(self):
-        self.items, self.albums, self.bytes, self.calls, self.fail = {}, {}, {}, [], []
+        self.items, self.albums, self.bytes, self.calls, self.fail, self.titles = {}, {}, {}, [], [], {}
 
     def __call__(self, request, timeout=0):
         url, body, h = request.full_url, request.data, {k.lower(): v for k, v in request.header_items()}
@@ -41,8 +41,9 @@ class FakeGoogle:
 
     def answer(self, method, path, data):
         if path == "albums":
-            self.albums["A1"] = []
-            return {"id": "A1", "productUrl": "https://photos.google.com/a"}
+            new = f"A{len(self.titles) + 1}" if self.albums else "A1"
+            self.albums[new], self.titles[new] = [], data["album"]["title"]
+            return {"id": new, "productUrl": "https://photos.google.com/a"}
         if path == "mediaItems:search":
             ids = self.albums.get(data["albumId"], [])
             start = int(data.get("pageToken") or 0)
@@ -58,17 +59,24 @@ class FakeGoogle:
                 content = self.bytes[item["uploadToken"]]
                 found = next((i for i, c in self.items.items() if c == content), None) or f"m{len(self.items)}"
                 self.items[found] = content
-                if found not in self.albums["A1"]:
-                    self.albums["A1"].append(found)
+                if found not in self.albums[data["albumId"]]:
+                    self.albums[data["albumId"]].append(found)
                 out.append({"status": {"message": "Success"}, "mediaItem": {"id": found}})
             return {"newMediaItemResults": out}
+        album = re.split(r"[/:?]", path)[1]
         if path.endswith(":batchRemoveMediaItems"):
-            self.albums["A1"] = [i for i in self.albums["A1"] if i not in data["mediaItemIds"]]
+            self.albums[album] = [i for i in self.albums[album] if i not in data["mediaItemIds"]]
             return {}
-        if re.fullmatch(r"albums/\w+", path):
-            if path.split("/")[1] not in self.albums:
+        if path.endswith(":batchAddMediaItems"):
+            assert set(data["mediaItemIds"]) <= self.items.keys() and len(data["mediaItemIds"]) <= 50
+            self.albums[album] += data["mediaItemIds"]
+            return {}
+        if re.fullmatch(r"albums/\w+(\?updateMask=title)?", path):
+            if album not in self.albums:
                 raise google.GoogleError("Google Photos said: not found", 404)
-            return {"id": path.split("/")[1]}
+            if method == "PATCH":
+                self.titles[album] = data["title"]
+            return {"id": album, "title": self.titles[album]}
         raise AssertionError(path)
 
 
@@ -184,6 +192,63 @@ class GoogleTest(SorterTest):
         with self.assertRaisesMessage(UserError, "expired"):
             self.upload()
         self.assertFalse(google.status()["connected"])
+
+    def split(self, **parts):
+        """Put photos in parts by their number."""
+        for name, numbers in parts.items():
+            part = Part.objects.get_or_create(trip=self.trip, name=name)[0]
+            self.trip.media.filter(filename__in=[f"DSC_{n:04}.NEF" for n in numbers]).update(part=part)
+
+    def albums(self):
+        """{title: numbers of the photos in it, in order}"""
+        numbers = {u.google_id: int(u.name[4:8]) for u in Upload.objects.all()}
+        return {self.google.titles[a]: [numbers.get(i) for i in ids] for a, ids in self.google.albums.items()}
+
+    def test_each_part_gets_an_album_of_what_was_uploaded(self):
+        self.finished()
+        self.split(Sintra=[2, 0, 3], Belém=[1], Porto=[3])
+        r = self.upload()
+        self.assertEqual((r["uploaded"], r["problems"]), (3, []))
+        # The one that was rejected is in no album, and a part with nothing kept gets none.
+        self.assertEqual(self.albums(), {"Lisbon": [0, 1, 2], "Sintra (Lisbon)": [0, 2], "Belém (Lisbon)": [1]})
+        self.assertEqual((len(self.google.items), Part.objects.get(name="Porto").google_album_id), (3, ""))
+        self.assertTrue(self.verified())
+
+    def test_part_albums_follow_later_changes_without_sending_photos_again(self):
+        self.finished()
+        self.split(Sintra=[0], Belém=[1, 2])
+        self.upload()
+        sent = len(self.google.bytes)
+        self.split(Sintra=[1])
+        Part.objects.filter(name="Belém").update(name="Tower")
+        self.assertEqual(self.upload()["problems"], [])
+        self.assertEqual(self.albums(), {"Lisbon": [0, 1, 2], "Sintra (Lisbon)": [0, 1], "Tower (Lisbon)": [2]})
+        self.assertEqual(len(self.google.bytes), sent)
+        # One that was deleted in Google Photos is made again.
+        del self.google.albums["A2"]
+        self.upload()
+        self.assertEqual(self.albums()["Sintra (Lisbon)"], [0, 1])
+
+    def test_a_problem_with_a_part_never_changes_what_is_confirmed(self):
+        self.finished()
+        self.split(Sintra=[0], Belém=[1])
+        self.google.fail = [(":batchAddMediaItems", 403)]
+        r = self.upload()
+        self.assertEqual([p["file"] for p in r["problems"]], ["Sintra"])
+        self.assertEqual(self.albums()["Belém (Lisbon)"], [1])
+        self.assertTrue(self.verified())
+        self.assertTrue(self.trip.parts_changed)
+        self.assertEqual(self.upload()["problems"], [])
+        self.trip.refresh_from_db()
+        self.assertEqual((self.albums()["Sintra (Lisbon)"], self.trip.parts_changed), ([0], False))
+
+    def test_part_albums_dont_stand_in_for_the_trip_album(self):
+        self.finished()
+        self.split(Sintra=[0, 1, 2])
+        self.upload()
+        self.google.albums["A1"].pop()
+        with self.assertRaisesMessage(UserError, "missing from the Google Photos album"):
+            space.check(self.trip, quiet)
 
     def test_sign_in(self):
         google.store("google-login.json", None)

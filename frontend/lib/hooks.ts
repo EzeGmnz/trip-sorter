@@ -3,42 +3,32 @@
 import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useSession, type Session } from "@/components/App";
-import { api, type Choice, type MediaList, type Trip, type Turned } from "./api";
+import { api, messageOf, type Choice, type Item, type PartsAnswer, type Trip, type Turned } from "./api";
 import { filterQuery, parseFilter, type Filter } from "./filter";
-import { byTime, reuseItems, withVote } from "./media";
+import { EVERY, finger, LiveList } from "./live";
+import { choosing, withChange, type Change, type Step } from "./media";
 import { Store } from "./store";
+import { settleSpin, spin } from "./turns";
 
 const trips = new Map<number, Store<Trip>>();
-const lists = new Map<number, Store<MediaList>>();
+const lists = new Map<number, LiveList>();
 
-const once = <T>(map: Map<number, Store<T>>, id: number, create: () => Store<T>) => {
+const once = <S>(map: Map<number, S>, id: number, create: () => S) => {
   if (!map.has(id)) map.set(id, create());
   return map.get(id)!;
 };
 
 const tripStore = (id: number) => once(trips, id, () => new Store(() => api<Trip>(`trips/${id}`)));
 
-const mergeLists = (before: MediaList, after: MediaList): MediaList => {
-  const media = reuseItems(before.media, after.media);
-  const groups = JSON.stringify(before.groups) === JSON.stringify(after.groups) ? before.groups : after.groups;
-  return media === before.media && groups === before.groups ? before : { ...after, media, groups };
-};
+export const mediaStore = (id: number, session: Session) => once(lists, id, () => new LiveList(id, session));
 
-export const mediaStore = (id: number, { me, owner, queue }: Session) =>
-  once(
-    lists,
-    id,
-    () =>
-      new Store(async () => {
-        const since = Date.now();
-        const list = await api<MediaList>(`trips/${id}/media`);
-        const newer = queue.newerThan(since);
-        const media = list.media.map((item) => (newer.has(item.id) ? withVote(item, me.id, newer.get(item.id)!, owner) : item));
-        return { ...list, media: media.sort(byTime) };
-      }, mergeLists),
-  );
+/** Someone's name, from whichever trip has loaded. */
+export function nameOf(person: number) {
+  for (const store of trips.values()) for (const p of store.state().data?.people ?? []) if (p.id === person) return p.name;
+  return "Someone else";
+}
 
-export function eachList(action: (store: Store<MediaList>) => void) {
+export function eachList(action: (store: LiveList) => void) {
   lists.forEach(action);
 }
 
@@ -71,7 +61,8 @@ export function useLoadWhenVisible(load: () => void) {
   }, [load]);
 }
 
-export const isActive = (job: { state: string }) => job.state === "queued" || job.state === "running";
+/** Finding people runs beside everything else, so nothing waits for it. */
+export const isActive = (job: { state: string; kind?: string }) => job.kind !== "faces" && (job.state === "queued" || job.state === "running");
 
 export function useTrip(id: number) {
   const store = tripStore(id);
@@ -93,32 +84,67 @@ export function useTrip(id: number) {
   return { trip: data, error, busy, reload: store.load };
 }
 
-export type Vote = { id: number; choice: Choice | null };
+export type Vote = { id: number; change: Change };
 
-export function useMedia(id: number) {
+/** `hold` are the photos this person is on, which a split deck then keeps from others. */
+export function useMedia(id: number, hold?: number[]) {
   const session = useSession();
   const store = mediaStore(id, session);
   const { data, error } = useStore(store);
-  useLoadWhenVisible(store.refresh);
+  const holding = useRef(hold);
+  useEffect(() => {
+    holding.current = hold;
+  });
+  const ask = useCallback(() => store.ask(holding.current), [store]);
+  useLoadWhenVisible(ask);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const again = () => {
+      timer = setTimeout(async () => {
+        const list = store.state().data;
+        // Someone's own choice from another device would take the photo away. What others decide in a split deck never does.
+        const wait = document.hidden || !list || (finger.down && list.mode === "everyone");
+        if (!wait) await ask();
+        again();
+      }, EVERY);
+    };
+    again();
+    return () => clearTimeout(timer);
+  }, [store, ask]);
+  // Someone who was just dealt photos says so at once.
+  const holds = !!hold?.length;
+  useEffect(() => {
+    // Not ask(), because the one that let them be dealt may still be finishing.
+    if (holds) void store.catchUp(holding.current);
+  }, [holds, store]);
   const { me, owner, queue } = session;
-  const voteAll = useCallback(
+  const changeAll = useCallback(
     (votes: Vote[]) => {
-      const choices = new Map(votes.map((v) => [v.id, v.choice]));
-      store.update((list) => ({ ...list, media: list.media.map((m) => (choices.has(m.id) ? withVote(m, me.id, choices.get(m.id)!, owner) : m)) }));
+      const changes = new Map(votes.map((v) => [v.id, v.change]));
+      store.update((list) => ({ ...list, media: list.media.map((m) => (changes.has(m.id) ? withChange(m, me.id, changes.get(m.id)!, owner) : m)) }));
       queue.pushAll(votes);
     },
     [store, me.id, owner, queue],
   );
-  const vote = useCallback((itemId: number, choice: Choice | null) => voteAll([{ id: itemId, choice }]), [voteAll]);
-  const byId = useMemo(() => new Map(data?.media.map((m) => [m.id, m])), [data]);
-  return { items: data?.media, groups: data?.groups, byId, error, reload: store.load, vote, voteAll };
+  /** Chooses for photos on purpose, over whatever was decided. Returns what undoes it. */
+  const chooseAll = useCallback(
+    (votes: { item: Item; choice: Choice | null }[]): Step[] => {
+      const made = votes.map(({ item, choice }) => choosing(item, me.id, choice, item.decided?.tag));
+      changeAll(made.map(({ step, change }) => ({ id: step.id, change })));
+      return made.map(({ step }) => step);
+    },
+    [changeAll, me.id],
+  );
+  const media = data?.media;
+  const byId = useMemo(() => new Map(media?.map((m) => [m.id, m])), [media]);
+  return { items: media, groups: data?.groups, split: data?.mode === "split", others: store.others, byId, error, reload: store.catchUp, changeAll, chooseAll };
 }
 
 const NONE: ReadonlySet<number> = new Set();
 const AT_ONCE = 40;
 
 /**
- * Turns photos. Presses wait their turn, so each one counts. `checking` names the filter while it shows
+ * Turns photos. Each press shows at once, and they're saved one after another, so each one counts. `checking` names the filter while it shows
  * photos to check, and turned ones are held in it until that filter changes.
  */
 export function useTurn(id: number, checking: string | null) {
@@ -131,16 +157,28 @@ export function useTurn(id: number, checking: string | null) {
 
   /** Resolves to how many photos changed, or to nothing if it failed. */
   const send = useCallback(
-    (path: string, body: object) => {
+    (path: string, body: { turns: number; ids?: number[]; earlier?: boolean }) => {
+      const { ids = [], turns } = body;
+      const known = new Map(store.state().data?.media.map((m) => [m.id, m]));
+      const shown = turns ? ids.flatMap((i) => known.get(i) ?? []).filter((m) => m.kind === "photo") : [];
+      spin(shown, turns);
+      const answered = (saved: boolean) =>
+        settleSpin(
+          shown.map((m) => m.id),
+          turns,
+          saved,
+        );
       setWaiting((n) => n + 1);
       const sent = line.current.then(async () => {
         try {
-          const { media } = await api<{ media: Turned[] }>(path, body);
+          const { media } = await api<{ media: Turned[] }>(path, body, { timeout: 30000 });
           const changes = new Map(media.map((m) => [m.id, m]));
           store.update((list) => ({ ...list, media: list.media.map((m) => (changes.has(m.id) ? { ...m, ...changes.get(m.id) } : m)) }));
+          answered(true);
           return media.length;
         } catch (e) {
-          notify(e);
+          answered(false);
+          notify(shown.length ? `${shown.length > 1 ? "Those turns weren't" : "That turn wasn't"} saved. ${messageOf(e)}` : e);
         } finally {
           setWaiting((n) => n - 1);
         }
@@ -184,6 +222,19 @@ export function useFrame(id: number) {
   return { pick, busy };
 }
 
+/** Changes the parts of a trip. The photos and the filters follow. */
+export function useParts(id: number) {
+  const store = mediaStore(id, useSession());
+  const { busy, run } = useAction();
+  const change = (action: "find" | "name" | "merge" | "remove" | "put" | "take", data: object = {}) =>
+    run(async () => {
+      const answer = await api<PartsAnswer>(`trips/${id}/parts`, { action, ...data });
+      await Promise.all([tripStore(id).load(), store.catchUp()]);
+      return answer;
+    });
+  return { change, busy };
+}
+
 type Query = { shown: string; seen: string; written: string[]; here: boolean };
 
 const readAddress = () => decodeURIComponent(new URLSearchParams(window.location.search).toString());
@@ -219,12 +270,9 @@ export function useQuery(path: string) {
 }
 
 /** The filter lives in the address, so refresh, Back and links keep it. */
-export function useFilter(path: string, usual: Filter, owner: boolean) {
+export function useFilter(path: string, usual: Filter) {
   const [query, write] = useQuery(path);
-  const filter = useMemo(() => {
-    const parsed = parseFilter(query, usual);
-    return owner ? parsed : { ...parsed, disagree: false };
-  }, [query, usual, owner]);
+  const filter = useMemo(() => parseFilter(query, usual), [query, usual]);
   const change = useCallback(
     // Reads the address again, so two quick changes build on each other.
     (changes: (now: Filter) => Partial<Filter>) => {
@@ -282,7 +330,7 @@ export function useSize(ref: RefObject<HTMLElement | null>) {
 export function useAction() {
   const { notify } = useSession();
   const [busy, setBusy] = useState(false);
-  const run = async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+  const run = async <T>(action: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true);
     try {
       return await action();

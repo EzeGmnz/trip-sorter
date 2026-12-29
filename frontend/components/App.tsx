@@ -1,14 +1,16 @@
 "use client";
 
+import { MotionConfig } from "motion/react";
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { api, ApiError, messageOf, type Item, type Person, type Votes } from "@/lib/api";
+import { api, ApiError, messageOf, type Item, type Person, type SavedVote, type Votes } from "@/lib/api";
 import { number } from "@/lib/format";
-import { eachList } from "@/lib/hooks";
-import { ownVote, withVote } from "@/lib/media";
-import { deviceStorage, VoteQueue } from "@/lib/votes";
+import { eachList, nameOf } from "@/lib/hooks";
+import { CHOICES, ownVote, withChange } from "@/lib/media";
+import { deviceStorage, VoteQueue, type Stood } from "@/lib/votes";
 import { CloseIcon } from "./Icons";
 import { ErrorNote, Loading } from "./States";
+import { Toast } from "./ui";
 
 export type Session = { me: Person; owner: boolean; queue: VoteQueue; notify: (message: unknown) => void };
 
@@ -29,8 +31,11 @@ function startQueue(me: Person) {
   const queue = new VoteQueue({
     person: me.id,
     storage: deviceStorage(),
-    send: async (id, choice) => (await api<{ votes: Votes }>(`media/${id}/vote`, { choice }, { timeout: 10000 })).votes,
-    sendMany: async (votes) => (await api<{ votes: Record<string, Votes> }>("votes", { votes }, { timeout: 20000 })).votes,
+    send: (id, change) => api<SavedVote>(`media/${id}/vote`, change, { timeout: 10000 }),
+    sendMany: async (all) => {
+      const { votes, split = {} } = await api<{ votes: Record<string, Votes>; split?: Record<string, SavedVote["split"]> }>("votes", { votes: all }, { timeout: 20000 });
+      return Object.fromEntries(Object.entries(votes).map(([id, v]) => [id, { votes: v, split: split[id] }]));
+    },
   });
   const owner = me.role === "owner";
   const change = (id: number, next: (item: Item) => Item) =>
@@ -42,12 +47,24 @@ function startQueue(me: Person) {
         return item === list.media[at] ? list : { ...list, media: list.media.with(at, item) };
       }),
     );
-  queue.onSaved = (id, votes) => {
+  queue.onSaved = (id, { votes, split }) => {
     const seen = owner || votes[me.id] ? votes : {};
-    change(id, (m) => (sameVotes(m.votes, seen) ? m : { ...m, votes: seen }));
+    change(id, (m) => {
+      const same = !split || (m.decided?.tag === split.decided?.tag && m.stuck === split.stuck);
+      return same && sameVotes(m.votes, seen) ? m : { ...m, votes: seen, ...(split && m.decided !== undefined && { decided: split.decided, stuck: split.stuck }) };
+    });
   };
-  queue.onOther = (id, choice) => change(id, (m) => (ownVote(m, me.id) === choice ? m : withVote(m, me.id, choice, owner)));
+  queue.onOther = (id, made) => change(id, (m) => (ownVote(m, me.id) === made.choice ? m : withChange(m, me.id, made, owner)));
   return queue;
+}
+
+/** What to say when an earlier decision stood. One message, however many choices came too late. */
+export function tellStood(stood: Stood[]) {
+  if (stood.length > 1) return `${number(stood.length)} photos were already decided by someone else, so they stay as they were.`;
+  const [{ change, decided }] = stood;
+  const who = nameOf(decided.by);
+  const what = CHOICES[decided.choice].label;
+  return change.undo ? `${who} chose ${what} for that one, so it stays.` : `${who} had already chosen ${what} for that one, so it stays.`;
 }
 
 export function App({ children }: { children: ReactNode }) {
@@ -83,6 +100,7 @@ export function App({ children }: { children: ReactNode }) {
           notify(`A choice wasn't saved. ${message}`);
           eachList((store) => void store.load());
         };
+        queue.onStood = (stood) => notify(tellStood(stood));
         queue.kick();
         setError(undefined);
         setSignedIn({ me, queue });
@@ -110,17 +128,10 @@ export function App({ children }: { children: ReactNode }) {
   }
   return (
     <Context value={session}>
-      {children}
-      <div className="notice" role="alert">
-        {notice && (
-          <p>
-            <span>{notice}</span>
-            <button className="icon" onClick={() => setNotice("")} aria-label="Close message">
-              <CloseIcon />
-            </button>
-          </p>
-        )}
-      </div>
+      <MotionConfig reducedMotion="user">
+        {children}
+        <Toast text={notice} onClose={() => setNotice("")} close={<CloseIcon />} />
+      </MotionConfig>
     </Context>
   );
 }

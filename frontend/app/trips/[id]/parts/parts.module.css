@@ -1,0 +1,88 @@
+.page {
+  display: grid;
+  gap: 32px;
+}
+
+.page h2 {
+  margin-bottom: 8px;
+}
+
+.page img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: var(--raised);
+  object-fit: cover;
+}
+
+.part {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 12px 8px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.part img {
+  width: 56px;
+}
+
+.part > span:first-of-type {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.part > span:last-of-type {
+  white-space: nowrap;
+}
+
+.part svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.suggested {
+  display: grid;
+  gap: 12px;
+}
+
+.card {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 20px;
+  background: var(--surface);
+}
+
+.shots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.name {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.name input {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (hover: hover) {
+  .part:hover {
+    background: var(--raised);
+  }
+}

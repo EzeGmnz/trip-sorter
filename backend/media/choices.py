@@ -1,0 +1,200 @@
+"""What was decided for each photo, in both ways of reviewing a trip. Nothing else works that out for itself."""
+import re
+import secrets
+from datetime import datetime
+from types import SimpleNamespace
+
+from django.db import transaction
+from django.db.models import F
+
+from .auth import UserError
+from .models import Decision, Media, Person, Trip, Vote
+
+KEPT = (Vote.SHARE, Vote.ALBUM)
+FIRM = (*KEPT, Vote.REJECT)
+PERSON, CHOICE, TAG = range(3)
+# How many changes of mind about one photo can be undone.
+REMEMBERED = 20
+
+
+def decided(trip):
+    """The choice that makes the folders, for each photo that has one."""
+    if trip.mode == Trip.SPLIT:
+        return dict(Decision.objects.filter(media__trip=trip).exclude(choice="").values_list("media_id", "choice"))
+    return dict(Vote.objects.filter(media__trip=trip, person__role=Person.OWNER).values_list("media_id", "choice"))
+
+
+def confirmed_rejects(trip):
+    """Photos that were decided against and that the owner said no to as well. Only these may ever go to the Trash."""
+    no = Vote.objects.filter(media__trip=trip, person__role=Person.OWNER, choice=Vote.REJECT)
+    if trip.mode == Trip.SPLIT:
+        return no.filter(media__decision__choice=Vote.REJECT).values("media")
+    # One that somebody rescued from a split deck stays safe until the owner looks at it again.
+    return no.exclude(media__in=rescued(trip).values("media")).values("media")
+
+
+def rescued(trip):
+    return Decision.objects.filter(media__trip=trip, choice__in=KEPT).exclude(person__role=Person.OWNER)
+
+
+def touch(trip_id, ids=None):
+    """Tell every phone that these photos changed, or the whole trip. Call it after the change, or together with it."""
+    with transaction.atomic():
+        Trip.objects.filter(id=trip_id).update(revision=F("revision") + 1)
+        now = Trip.objects.values_list("revision", flat=True).get(id=trip_id)
+        if ids is None:
+            Trip.objects.filter(id=trip_id).update(reset=now)
+        else:
+            Media.objects.filter(trip=trip_id, id__in=ids).update(changed=now)
+
+
+def new_tag():
+    return secrets.token_urlsafe(9)
+
+
+def read_change(data):
+    """One choice as it was sent: the choice, a name for it, the decisions it may replace, and whether it's an undo."""
+    choice, tag, seen = data["choice"], data.get("tag"), data.get("seen") or []
+    if choice is not None and choice not in Vote.CHOICES:
+        raise UserError("Unknown choice")
+    if not isinstance(seen, list) or not all(isinstance(t, str) and re.fullmatch(r"[\w-]{1,40}", t) for t in [*seen, *([tag] if tag else [])]):
+        raise UserError("Unknown decision")
+    undo = bool(data.get("undo"))
+    return SimpleNamespace(choice=choice, tag=tag or (None if undo else new_tag()), seen=set(seen), undo=undo)
+
+
+def steps_of(decision):
+    return [*decision.earlier, [decision.person_id, decision.choice, decision.tag, decision.decided_at.isoformat()]] if decision else []
+
+
+def resolve(steps, change, me):
+    """The decisions a photo has after one person's change, newest last. None means the one it has stands."""
+    now = steps[-1] if steps else None
+    if change.undo:
+        while steps and steps[-1][TAG] != change.tag and (change.tag or steps[-1][CHOICE]):
+            if steps[-1][PERSON] != me:
+                return None
+            steps = steps[:-1]
+        if change.tag and not steps:
+            # Their own earlier choice never got here, because the next one replaced it while it waited to be sent.
+            return [step(me, change)] if change.choice in FIRM else None
+        return steps
+    if any(s[TAG] == change.tag for s in steps):
+        # Sent twice, because the answer got lost.
+        return steps
+    open_ = not now or not now[CHOICE]
+    if not open_ and now[TAG] not in change.seen:
+        return None
+    if change.choice in FIRM:
+        return steps if now and now[CHOICE] == change.choice else [*steps, step(me, change)]
+    # Not being sure isn't a decision, and clearing someone else's only takes back agreeing with it.
+    if open_ or (change.choice is None and now[PERSON] != me):
+        return steps
+    return [*steps, step(me, change)]
+
+
+def step(me, change):
+    return [me, change.choice if change.choice in FIRM else "", change.tag, datetime.now().isoformat()]
+
+
+def save(person, wanted):
+    """Save one person's choices, given as {photo: change}. Returns the ids of photos where an earlier decision stood.
+
+    Every write in SQLite waits for the one before it, so of two people deciding at once the second sees the first.
+    """
+    kept, touched = [], {}
+    with transaction.atomic():
+        found = list(Media.objects.exclude(state=Media.TRASHED).filter(id__in=wanted).values_list("id", "trip_id", "trip__mode"))
+        shared = [i for i, _, mode in found if mode == Trip.SPLIT]
+        before = {d.media_id: steps_of(d) for d in Decision.objects.filter(media__in=shared)}
+        votes, decisions, open_ = {}, [], []
+        for i, trip_id, mode in found:
+            change = wanted[i]
+            touched.setdefault(trip_id, []).append(i)
+            if mode == Trip.SPLIT:
+                old = before.get(i, [])
+                steps = resolve(old, change, person.id)
+                if steps is None:
+                    # It came too late to count, but their vote is still their own, to make or to take back.
+                    kept.append(i)
+                elif steps and steps != old:
+                    decisions.append(row(i, steps))
+                elif not steps and old:
+                    open_.append(i)
+            votes[i] = change.choice
+        Decision.objects.filter(media__in=open_).delete()
+        Decision.objects.bulk_create(decisions, update_conflicts=True, unique_fields=["media"], update_fields=["person", "choice", "tag", "decided_at", "earlier"])
+        write_votes(person, votes)
+        # Once the owner looks again and says no, or whoever rescued it does, a rescue from a split deck no longer protects it.
+        again = [i for i, c in votes.items() if i not in shared and c == Vote.REJECT and not wanted[i].undo]
+        rescues = Decision.objects.filter(media__in=again)
+        (rescues if person.role == Person.OWNER else rescues.filter(person=person)).delete()
+        for trip_id, ids in touched.items():
+            touch(trip_id, ids)
+    return kept
+
+
+def row(media_id, steps):
+    who, choice, tag, at = steps[-1]
+    return Decision(media_id=media_id, person_id=who, choice=choice, tag=tag, decided_at=datetime.fromisoformat(at), earlier=steps[-1 - REMEMBERED:-1])
+
+
+def write_votes(person, votes):
+    Vote.objects.filter(person=person, media__in=[i for i, c in votes.items() if c is None]).delete()
+    Vote.objects.bulk_create([Vote(person=person, media_id=i, choice=c, updated_at=datetime.now()) for i, c in votes.items() if c],
+                             update_conflicts=True, unique_fields=["person", "media"], update_fields=["choice", "updated_at"])
+
+
+def shown(person, media):
+    """What this person may know about who chose what: {photo: {"votes", and in a split deck "decided" and "stuck"}}.
+
+    Votes stay hidden from everyone but the owner until they've made their own choice. A split deck's decisions are shared.
+    """
+    ids = {i: mode for i, mode in media.values_list("id", "trip__mode")}
+    votes, out = {}, {}
+    # Not by a list of ids, which gets slow for a whole trip.
+    for media_id, person_id, choice in Vote.objects.filter(media__in=media.order_by().values("id")).values_list("media_id", "person_id", "choice"):
+        votes.setdefault(media_id, {})[person_id] = choice
+    made = {}
+    if Trip.SPLIT in ids.values():
+        made = {i: {"choice": c, "by": p, "tag": t} for i, c, p, t in
+                Decision.objects.filter(media__in=media.order_by().values("id")).exclude(choice="").values_list("media_id", "choice", "person_id", "tag")}
+    enough = min(2, Person.objects.count())
+    for i, mode in ids.items():
+        v = votes.get(i, {})
+        out[i] = {"votes": v if person.role == Person.OWNER or person.id in v else {}}
+        if mode == Trip.SPLIT:
+            # Two people weren't sure, so it waits for the owner instead of going round again.
+            out[i].update(decided=made.get(i), stuck=i not in made and sum(c == Vote.MAYBE for c in v.values()) >= enough)
+    return out
+
+
+def split_plan(trip):
+    """The decisions a split deck would start with, as {photo: (person, choice)}: the owner's, then others' where the owner has none."""
+    owners, others = {}, {}
+    # In the order people first chose, so the first of several stands.
+    for media_id, person_id, role, choice in Vote.objects.filter(media__trip=trip).order_by("id").values_list("media_id", "person_id", "person__role", "choice"):
+        if role == Person.OWNER:
+            owners[media_id] = person_id, choice
+        elif choice in FIRM:
+            others.setdefault(media_id, (person_id, choice))
+    plan = {**others, **owners}
+    # A photo somebody rescued in an earlier split deck stays rescued until the owner looks at it again.
+    plan.update((d.media_id, (d.person_id, d.choice)) for d in rescued(trip) if plan.get(d.media_id, (0, ""))[1] == Vote.REJECT)
+    return {i: (p, c) for i, (p, c) in plan.items() if c in FIRM}
+
+
+def switch(trip, mode):
+    """Change how a trip is reviewed. Votes are only read, never changed."""
+    if mode not in (Trip.EVERYONE, Trip.SPLIT):
+        raise UserError("Unknown way to review")
+    with transaction.atomic():
+        if Trip.objects.filter(id=trip.id, mode=mode).exists():
+            return
+        if mode == Trip.SPLIT:
+            plan = split_plan(trip)
+            Decision.objects.filter(media__trip=trip).delete()
+            Decision.objects.bulk_create([Decision(media_id=i, person_id=p, choice=c, tag=new_tag(), decided_at=datetime.now()) for i, (p, c) in plan.items()])
+        Trip.objects.filter(id=trip.id).update(mode=mode)
+        touch(trip.id)
+    trip.refresh_from_db()

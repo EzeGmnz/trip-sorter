@@ -7,6 +7,7 @@ import { SaveStatus, useSession } from "@/components/App";
 import { Dialog } from "@/components/Dialog";
 import { Picture } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
+import { Button, ButtonLink } from "@/components/ui";
 import { api, type TripRow } from "@/lib/api";
 import { count } from "@/lib/format";
 import { useAction, useLoadWhenVisible, useStore } from "@/lib/hooks";
@@ -21,22 +22,14 @@ export default function TripsPage() {
   const [adding, setAdding] = useState(false);
   useLoadWhenVisible(store.load);
 
-  const add = owner && (
-    <button className="button" onClick={() => setAdding(true)}>
-      Add a trip
-    </button>
-  );
+  const add = owner && <Button onClick={() => setAdding(true)}>Add a trip</Button>;
 
   return (
     <main className="page wide">
       <header className="page-header">
         <h1>Trips</h1>
         <SaveStatus />
-        {owner && (
-          <Link className="button" href="/people">
-            People
-          </Link>
-        )}
+        {owner && <ButtonLink href="/people">People</ButtonLink>}
         {!!data?.trips.length && add}
       </header>
       {!data && error && <ErrorNote error={error} retry={store.load} />}
@@ -91,12 +84,12 @@ function AddTrip({ onClose }: { onClose: () => void }) {
         </label>
         <p className="muted small">This is also the name of its folder on the Mac.</p>
         <div className="dialog-actions">
-          <button type="button" className="button" onClick={onClose}>
+          <Button type="button" onClick={onClose}>
             Cancel
-          </button>
-          <button className="button primary" disabled={busy || !name.trim()}>
+          </Button>
+          <Button kind="primary" disabled={busy || !name.trim()}>
             Add trip
-          </button>
+          </Button>
         </div>
       </form>
     </Dialog>

@@ -1,6 +1,7 @@
 // Gives the Python backend access to Apple's Vision, AVFoundation and ImageCaptureCore.
 import AVFoundation
 import AppKit
+import CoreLocation
 import ImageCaptureCore
 import Vision
 
@@ -252,6 +253,20 @@ func trash() {
     }
 }
 
+// MARK: places: "latitude<tab>longitude" on stdin, one JSON line each with what Apple calls the place.
+
+func places() async {
+    var line = 0
+    while let text = readLine() {
+        let at = text.split(separator: "\t").compactMap { Double($0) }
+        // No name is fine: the owner can write one. Asked one at a time, because Apple refuses many at once.
+        let found = at.count == 2 ? try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: at[0], longitude: at[1])).first : nil
+        let name = found?.locality ?? found?.areasOfInterest?.first ?? found?.subAdministrativeArea ?? found?.administrativeArea ?? found?.inlandWater ?? found?.ocean ?? ""
+        emit(["key": line, "name": name])
+        line += 1
+    }
+}
+
 let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
 case "vision": vision()
@@ -259,6 +274,7 @@ case "video": do { try await video(a[2], a[3], Int(a[4])!) } catch { fail(error.
 case "video-share": do { try await videoShare(a[2], a[3]) } catch { fail(error.localizedDescription) }
 case "moments": do { try await moments(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "moment": do { try await moment(a[2], a[3], Double(a[4])!) } catch { fail(error.localizedDescription) }
+case "places": await places()
 case "trash": trash()
 case "camera-list": cameraList()
 case "camera-fetch": let skip = lines(); cameraFetch(a[2], a[3], only: nil, skip: skip)

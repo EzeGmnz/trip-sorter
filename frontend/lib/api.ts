@@ -2,6 +2,13 @@ export type Choice = "share" | "album" | "maybe" | "reject";
 export type Votes = Record<string, Choice>;
 export type Box = [number, number, number, number];
 
+/** One decision for a photo. `tag` names it, so a change can say which one it replaces. */
+export type Decided = { choice: Choice; by: number; tag: string };
+/** Everyone reviews everything and the owner decides, or the deck is split and the first decision stands. */
+export type Mode = "everyone" | "split";
+/** What the Mac answers for a choice. `kept` means an earlier decision stood. */
+export type SavedVote = { votes: Votes; split?: { decided: Decided | null; stuck: boolean; kept: boolean } };
+
 export type Person = { id: number; name: string; role: "owner" | "voter" };
 export type PersonRow = Person & { devices: number };
 
@@ -27,7 +34,15 @@ export type Item = {
   state: "active" | "rejected";
   place: boolean;
   source: number;
+  /** The part of the trip it belongs to, once that has a name. */
+  part: number | null;
+  /** People the owner named who are in it. */
+  who: number[];
   votes: Votes;
+  /** In a split deck only: the decision everyone shares, or null while there isn't one. */
+  decided?: Decided | null;
+  /** In a split deck only: two people weren't sure, so it waits for the owner. */
+  stuck?: boolean;
   /** The rotation, as cameras number it. */
   o: number;
   /** A Live Photo, so one of its frames can stand for it. */
@@ -44,9 +59,11 @@ export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "faces" 
 export type Frames = { at: number[]; size: [number, number]; main: [number, number]; frame: number | null };
 
 /** What it takes to undo settling a set of similar shots. Only the Mac reads it. */
-export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; resolved: boolean };
+export type SetUndo = { votes: Record<string, [Choice, Choice | null]>; tags: Record<string, string | null>; resolved: boolean };
 
-export type MediaList = { media: Item[]; groups: Record<string, boolean>; me: number };
+export type MediaList = { media: Item[]; groups: Record<string, boolean>; me: number; mode: Mode; revision: number };
+/** What changed since a revision. `full` means the whole list has to be loaded again. `others` are photos someone else is on. */
+export type Changes = { revision: number; full?: boolean; media?: Item[]; gone?: number[]; groups?: Record<string, boolean>; others?: number[] };
 export type Problem = { file: string; problem: string };
 
 export type JobResult = {
@@ -77,7 +94,7 @@ export type JobResult = {
 
 export type Job = {
   id: number;
-  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase";
+  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "parts";
   state: "queued" | "running" | "done" | "failed";
   done: number;
   total: number;
@@ -89,7 +106,28 @@ export type Job = {
 export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google";
 export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[] };
 export type TripRow = { id: number; name: string; total: number; cover: number | null; cover_v: number; finished: boolean };
-export type Trip = { id: number; name: string; finished: boolean; album_url: string; album_verified: boolean; /** Photos and videos that can be sorted by now. */ ready: number; jobs: Job[]; people: Person[]; sources: Source[] };
+export type Trip = {
+  id: number;
+  name: string;
+  mode: Mode;
+  finished: boolean;
+  album_url: string;
+  album_verified: boolean;
+  /** Photos and videos that can be sorted by now. */ ready: number;
+  jobs: Job[];
+  people: Person[];
+  /** People found in the photos, not users of the app. */ who: Named[];
+  /** Places and activities, in the order they were visited. */ parts: Named[];
+  /** The parts changed since their albums were last uploaded. */ parts_changed: boolean;
+  sources: Source[];
+};
+export type Named = { id: number; name: string };
+/** Someone found in the photos. Without a name it's only a suggestion. `faces` are a few to show. */
+export type Found = Named & { media: number; faces: number[] };
+export type WhoAnswer = { on: boolean; people: Found[]; left: number; job: Pick<Job, "state" | "done" | "total" | "error"> | null };
+/** A place or an activity in the trip. Without a name it's only a suggestion. `photos` are a few to show. */
+export type TripPart = Named & { count: number; days: string[]; from: string | null; to: string | null; album: string; photos: { id: number; v: number }[] };
+export type PartsAnswer = { on: boolean; parts: TripPart[]; /** Photos in none of them. */ left: number; /** Whether any photo says where it was taken. */ places: boolean; job: Pick<Job, "state" | "error"> | null };
 export type Device = { kind: "card" | "camera"; id: string; name: string };
 
 export type Space = {
@@ -105,6 +143,8 @@ export type Space = {
   /** Rejects that would go to the Trash. */
   rejected_count: number;
   rejected_size: number;
+  /** Rejects that wait for the owner to say no too. */
+  rejected_unconfirmed: number;
   removable: number;
   album_verified: boolean;
 };
@@ -148,5 +188,5 @@ export async function api<T>(path: string, body?: object, options: { method?: st
   throw new ApiError(response.status, data?.error ?? NOT_RUNNING);
 }
 
-type FileName = "thumb" | "view" | "full" | "still" | "play" | `moment-${number}` | `frame${0 | 1 | 2 | 3 | 4 | 5}`;
+type FileName = "thumb" | "view" | "phone" | "full" | "still" | "play" | "download" | `moment-${number}` | `spot-${number}-${number}` | `frame${0 | 1 | 2 | 3 | 4 | 5}`;
 export const fileUrl = (item: { id: number; v: number }, name: FileName) => `/files/${item.id}/${name}?v=${item.v}`;

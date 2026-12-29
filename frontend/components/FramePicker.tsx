@@ -7,6 +7,7 @@ import { pressed } from "./ChoiceBar";
 import { Dialog } from "./Dialog";
 import { CloseIcon } from "./Icons";
 import { ErrorNote, Loading } from "./States";
+import { Button, IconButton } from "./ui";
 import styles from "./FramePicker.module.css";
 
 const size = ([w, h]: [number, number]) => `${w} × ${h}`;
@@ -75,9 +76,9 @@ export function FramePicker({ trip, item, onClose }: { trip: number; item: Item;
     <Dialog title="Choose a frame" onClose={onClose} full>
       <div className={styles.picker}>
         <header>
-          <button className="icon" onClick={onClose} aria-label="Close without changing">
+          <IconButton onClick={onClose} aria-label="Close without changing">
             <CloseIcon />
-          </button>
+          </IconButton>
           {frames && (
             <p role="status">
               {at === undefined ? "Main photo" : `Frame ${at + 1} of ${total}`} <span className="muted">{size(at === undefined ? frames.main : frames.size)}</span>
@@ -121,12 +122,12 @@ export function FramePicker({ trip, item, onClose }: { trip: number; item: Item;
               {at !== undefined && <span className={styles.marker} style={{ left: `${((at + 0.5) / total) * 100}%` }} />}
             </div>
             <div className={styles.bottom}>
-              <button className="button" disabled={at === undefined || busy} onClick={pressed(() => setAt(undefined))}>
+              <Button disabled={at === undefined || busy} onClick={pressed(() => setAt(undefined))}>
                 Main photo
-              </button>
-              <button className="button primary" disabled={same || busy} onClick={() => void use()}>
+              </Button>
+              <Button kind="primary" disabled={same || busy} onClick={() => void use()}>
                 {at === undefined ? "Use main photo" : "Use this frame"}
-              </button>
+              </Button>
             </div>
           </>
         )}

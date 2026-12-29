@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { CLOSE, closeZoom, panBy, place, settle, WHOLE, zoomAt } from "@/lib/zoom";
+import { describe, expect, it, test } from "vitest";
+import { canFill, CLOSE, closeZoom, filled, panBy, place, settle, stageOf, WHOLE, zoomAt } from "@/lib/zoom";
 
 const stage = { w: 400, h: 600 };
 const photo = { w: 4000, h: 6000, face: [0.4, 0.2, 0.05, 0.05] as [number, number, number, number] };
@@ -47,5 +47,40 @@ describe("zoom", () => {
     const wide = { w: 6000, h: 4000, face: null };
     const scale = (p: typeof wide, w: number) => w / p.w;
     expect(scale(wide, place(wide, stage, CLOSE, photo).w)).toBeCloseTo(place(photo, stage, CLOSE).w / photo.w);
+  });
+});
+
+describe("controls over the photo", () => {
+  const screen = { w: 390, h: 800 };
+  const stage = stageOf(screen, { top: 60, right: 0, bottom: 100, left: 0 });
+  const tall = { w: 2000, h: 3000, face: null };
+
+  test("a whole photo stays clear of them", () => {
+    const at = place(tall, stage, WHOLE);
+    expect(at.y).toBeGreaterThanOrEqual(60);
+    expect(at.y + at.h).toBeLessThanOrEqual(700);
+    expect(at.w).toBeCloseTo(390);
+  });
+
+  test("filling leaves no gap, and keeps the subject in view", () => {
+    const aside = { ...tall, face: [0.8, 0.4, 0.1, 0.1] as [number, number, number, number] };
+    const at = place(aside, stage, filled(aside, stage));
+    expect(at.x).toBeLessThanOrEqual(0);
+    expect(at.x + at.w).toBeGreaterThanOrEqual(390 - 0.01);
+    expect(at.h).toBeCloseTo(800);
+    expect(at.x + 0.85 * at.w).toBeLessThan(390);
+  });
+
+  test("zooming out of the free room never jumps", () => {
+    let last = place(tall, stage, WHOLE);
+    for (let z = 1; z < 3; z += 0.01) {
+      const at = place(tall, stage, { z, x: 0, y: 0 });
+      expect(Math.abs(at.y - last.y)).toBeLessThan(12);
+      last = at;
+    }
+  });
+
+  test("only a tall photo fills a tall screen", () => {
+    expect([canFill(tall, screen), canFill({ w: 3000, h: 2000 }, screen), canFill(tall, { w: 1200, h: 800 })]).toEqual([true, false, false]);
   });
 });

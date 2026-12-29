@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from unittest import mock
 
-from media import auth, files
+from media import auth, choices, files
 from media.models import Device, Group, Media, PairCode, Vote
 
 from .base import SorterTest
@@ -232,12 +232,12 @@ class ApiTest(SorterTest):
         g = Group.objects.create(trip=self.trip)
         Media.objects.update(group=g)
         self.sign_in()
-        real = Vote.objects.update_or_create
+        real = choices.write_votes
 
-        def replaced(**k):
+        def replaced(*a):
             Group.objects.filter(id=g.id).delete()
-            return real(**k)
-        with mock.patch("media.views.Vote.objects.update_or_create", replaced):
+            return real(*a)
+        with mock.patch("media.choices.write_votes", replaced):
             self.post(f"/api/trips/{self.trip.id}/groups/{g.id}", {"keep": [self.ids[0]]})
         self.assertFalse(Group.objects.exists())
 

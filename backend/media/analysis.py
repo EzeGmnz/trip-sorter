@@ -16,11 +16,13 @@ from django.conf import settings
 from django.db import transaction
 from PIL import Image, UnidentifiedImageError
 
-from . import files, helper
+from . import choices, files, helper
 from .auth import UserError
 from .models import Group, Media
 
 TILES = 24
+# The longest side of a phone's view. A third of the bytes of the large one, and still over two pixels for each point.
+PHONE = 1440
 BURST_GAP, SCENE_GAP = timedelta(seconds=10), timedelta(minutes=3)
 BURST_DISTANCE, SCENE_DISTANCE = 0.62, 0.42
 SOFT, DARK = 0.006, 40
@@ -37,6 +39,8 @@ TURNING = threading.Lock()
 # A Live Photo is about 3 seconds long, so this many frames are a tenth of a second apart.
 MOMENTS = 30
 LISTING = threading.Lock()
+# How much of a photo's longest side the loupe shows. `lib/loupe.ts` draws it, so it has the same number.
+SPOT = .12
 
 
 def folder(media_id):
@@ -119,6 +123,20 @@ def write_views(m):
     save_whole(view, folder(m.id) / "view.jpg", 88)
     view.thumbnail((520, 520), Image.Resampling.LANCZOS)
     save_whole(view, folder(m.id) / "thumb.jpg", 82)
+
+
+def phone_view(m):
+    """A smaller screen-size view for phones, made from the large one when first needed. Its name says which version it shows."""
+    home = folder(m.id)
+    out = home / f"phone-{m.version}.jpg"
+    if not out.exists() and (home / "view.jpg").exists():
+        with Image.open(home / "view.jpg") as im:
+            im.thumbnail((PHONE, PHONE), Image.Resampling.LANCZOS)
+            save_whole(im, out, 80)
+        for old in home.glob("phone-*.jpg"):
+            if old != out:
+                old.unlink(missing_ok=True)
+    return out
 
 
 def prepare(m):
@@ -228,7 +246,7 @@ def distance(a, b):
 
 
 def regroup(trip):
-    """Group shots of the same moment. A group you settled stays settled unless it gains a photo."""
+    """Group shots of the same moment. A group you settled stays settled unless it gains a photo. Returns the photos whose group changed."""
     items = [m for m in trip.media.filter(kind=Media.PHOTO).exclude(state=Media.TRASHED).exclude(fingerprint=None) if m.taken_at]
     before = {frozenset(g.media.values_list("id", flat=True)): g for g in trip.groups.all()}
     settled = [ids for ids, g in before.items() if g.resolved]
@@ -244,7 +262,7 @@ def regroup(trip):
             if d < (BURST_DISTANCE if gap <= BURST_GAP else SCENE_DISTANCE) and (not best or d < best[0]):
                 best = d, members
         best[1].append(m) if best else sets.append([m])
-    kept = []
+    kept, moved = [], set()
     for members in sets:
         if len(members) > 1:
             ids = frozenset(m.id for m in members)
@@ -253,9 +271,13 @@ def regroup(trip):
             if not g:
                 g = Group.objects.create(trip=trip, resolved=any(old.issuperset(ids) for old in settled))
                 Media.objects.filter(id__in=ids).update(group=g)
+                moved |= ids
             kept.append(g.id)
-    trip.media.exclude(group=None).exclude(group__in=kept).update(group=None)
+    alone = trip.media.exclude(group=None).exclude(group__in=kept)
+    moved.update(alone.values_list("id", flat=True))
+    alone.update(group=None)
     trip.groups.exclude(id__in=kept).delete()
+    return moved
 
 
 def pair_live(trip):
@@ -357,6 +379,7 @@ def analyze(trip, progress):
                     if error:
                         m.analyzed = True
                         m.save()
+                        choices.touch(trip.id, [m.id])
                         step(m)
                         continue
                     photos.append(m)
@@ -409,7 +432,8 @@ def show(trip, photos, unsure, run, step):
     with transaction.atomic():
         for m in done:
             m.save()
-        regroup(trip)
+        # A clip that just joined its photo leaves the list.
+        choices.touch(trip.id, {m.id for m in done} | pairs.keys() | regroup(trip))
     return len(pairs)
 
 
@@ -434,6 +458,8 @@ def rotate(photos, turns):
             m.orientation_source = "manual"
             # Only these: a task may have moved the file meanwhile, and its new path must stay.
             m.save(update_fields=["orientation", "orientation_source", "faces", "focus", "version"])
+    if photos:
+        choices.touch(photos[0].trip_id, [m.id for m in photos])
 
 
 def moments(m):
@@ -477,8 +503,17 @@ def pick_frame(m, seconds):
     write_views(m)
     m.version += 1
     m.save(update_fields=["frame", "width", "height", "faces", "focus", "version"])
+    choices.touch(m.trip_id, [m.id])
     if old is not None and old != seconds:
         (folder(m.id) / f"frame-{round(old * 1000)}.png").unlink(missing_ok=True)
+
+
+def spot(m, x, y):
+    """A small square of the photo at full size around a place in it, given as shares. One near an edge moves inward."""
+    with Image.open(full_image(m)) as im:
+        side = max(1, round(SPOT * max(im.size)))
+        left, top = (round(min(max(at * length - side / 2, 0), max(0, length - side))) for at, length in zip((x, y), im.size))
+        return im.crop((left, top, min(left + side, im.width), min(top + side, im.height))).convert("RGB")
 
 
 def full_image(m):

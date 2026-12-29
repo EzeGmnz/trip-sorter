@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byDay, byTime, changedSince, countChoices, finishPlan, groupsOf, highlights, reuseItems, sharpest, swipesSaved, withVote } from "@/lib/media";
+import { byDay, byTime, changedSince, countChoices, finishPlan, groupsOf, highlights, reuseItems, sharpest, swipesSaved, withChange } from "@/lib/media";
 import type { Source } from "@/lib/api";
 import { make } from "./make";
 
@@ -41,9 +41,9 @@ it("picks photos that stand for the trip", () => {
 
 it("hides others' votes again when someone other than the owner takes theirs back", () => {
   const item = make(1, { votes: { 1: "album", 2: "reject" } });
-  expect(withVote(item, 2, null, false).votes).toEqual({});
-  expect(withVote(item, 1, null, true).votes).toEqual({ 2: "reject" });
-  expect(withVote(item, 2, "share", false).votes).toEqual({ 1: "album", 2: "share" });
+  expect(withChange(item, 2, { choice: null }, false).votes).toEqual({});
+  expect(withChange(item, 1, { choice: null }, true).votes).toEqual({ 2: "reject" });
+  expect(withChange(item, 2, { choice: "share" }, false).votes).toEqual({ 1: "album", 2: "share" });
 });
 
 it("sorts by capture time, then name", () => {
@@ -59,9 +59,16 @@ describe("similar shots", () => {
   });
 
   it("follows the Mac for the owner and own votes for anyone else", () => {
-    const voted = items.map((m) => withVote(m, 2, "album", false));
+    const voted = items.map((m) => withChange(m, 2, { choice: "album" }, false));
     expect(groupsOf(voted, { 9: false }, 2, false)[0].resolved).toBe(true);
-    expect(groupsOf(items.map((m) => withVote(m, 2, "maybe", false)), { 9: true }, 2, false)[0].resolved).toBe(false);
+    expect(
+      groupsOf(
+        items.map((m) => withChange(m, 2, { choice: "maybe" }, false)),
+        { 9: true },
+        2,
+        false,
+      )[0].resolved,
+    ).toBe(false);
     expect(groupsOf(items, { 9: true }, ME, true)[0].resolved).toBe(true);
   });
 
@@ -86,7 +93,11 @@ it("doesn't turn a photo back when an older list arrives late", () => {
 
 it("splits the grid by day", () => {
   const items = [make(1, { error: "Damaged", taken: "1970-01-01T00:00:00" }), make(2), make(3), make(12)];
-  expect(byDay(items).map((d) => [d.day, d.items.length])).toEqual([["", 1], ["2026-05-01", 2], ["2026-05-02", 1]]);
+  expect(byDay(items).map((d) => [d.day, d.items.length])).toEqual([
+    ["", 1],
+    ["2026-05-01", 2],
+    ["2026-05-02", 1],
+  ]);
 });
 
 it("plans the finish: linked files stay, Takeout photos aren't copied twice", () => {
@@ -109,7 +120,10 @@ it("plans the finish: linked files stay, Takeout photos aren't copied twice", ()
 });
 
 describe("folders that are out of date", () => {
-  const sources: Source[] = [{ id: 1, kind: "card", label: "Card", managed: true, count: 1, problems: [] }, { id: 2, kind: "folder", label: "Linked", managed: false, count: 1, problems: [] }];
+  const sources: Source[] = [
+    { id: 1, kind: "card", label: "Card", managed: true, count: 1, problems: [] },
+    { id: 2, kind: "folder", label: "Linked", managed: false, count: 1, problems: [] },
+  ];
   const changed = (...items: Parameters<typeof changedSince>[0]) => changedSince(items, sources, ME).map((m) => m.id);
 
   it("counts choices and rotations that differ from what the folders were made from", () => {

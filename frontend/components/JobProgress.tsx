@@ -11,6 +11,8 @@ const DOING: Record<Job["kind"], string> = {
   upload: "Uploading the album",
   check: "Comparing the camera with this Mac",
   erase: "Deleting from the camera or card",
+  faces: "Finding people",
+  parts: "Finding the parts of the trip",
 };
 
 const FAILED: Record<Job["kind"], string> = {
@@ -20,11 +22,14 @@ const FAILED: Record<Job["kind"], string> = {
   upload: "The upload stopped",
   check: "The check stopped",
   erase: "Deleting stopped",
+  faces: "Finding people stopped",
+  parts: "Finding the parts of the trip stopped",
 };
 
 /** Tasks that are running, plus the latest of each kind if it failed. */
 export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][] }) {
-  const shown = jobs.filter((j) => (!kinds || kinds.includes(j.kind)) && (isActive(j) || (j.state === "failed" && jobs.find((k) => k.kind === j.kind) === j)));
+  // Finding people has its own page.
+  const shown = jobs.filter((j) => j.kind !== "faces" && (!kinds || kinds.includes(j.kind)) && (isActive(j) || (j.state === "failed" && jobs.find((k) => k.kind === j.kind) === j)));
   if (!shown.length) return null;
   return (
     <ul className="stack" style={{ justifyItems: "stretch", marginBottom: 24 }}>

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { useSession } from "@/components/App";
 import { Dialog } from "@/components/Dialog";
@@ -8,6 +7,7 @@ import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
 import { Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
+import { Button, ButtonLink } from "@/components/ui";
 import { api, type Device, type JobResult, type SourceKind } from "@/lib/api";
 import { count } from "@/lib/format";
 import { isActive, useAction, useTrip, useTripId } from "@/lib/hooks";
@@ -34,7 +34,12 @@ export default function AddPage() {
         <p>Only the trip owner can add photos.</p>
       </Page>
     );
-  if (!trip) return <Page title="Add photos" back={back}>{error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading trip" />}</Page>;
+  if (!trip)
+    return (
+      <Page title="Add photos" back={back}>
+        {error ? <ErrorNote error={error} retry={reload} /> : <Loading label="Loading trip" />}
+      </Page>
+    );
 
   const start = (source: Import) =>
     run(async () => {
@@ -79,9 +84,9 @@ export default function AddPage() {
       <section className={styles.way}>
         <h2>Camera or card</h2>
         <p className="muted">Plug it into the Mac and turn it on. Files are copied into this trip and checked.</p>
-        <button className="button" onClick={() => void look()} disabled={looking}>
+        <Button onClick={() => void look()} disabled={looking}>
           {looking ? "Looking" : "Look for a camera or card"}
-        </button>
+        </Button>
         <div role="status">
           {looking && <p className="muted small">This takes a few seconds.</p>}
           {devices?.length === 0 && <p>Nothing found. Check the cable, turn the camera on, then look again.</p>}
@@ -93,9 +98,9 @@ export default function AddPage() {
                 <span>
                   {d.name} <span className="muted small">{KIND[d.kind]}</span>
                 </span>
-                <button className="button" disabled={blocked} onClick={() => void start({ kind: d.kind, location: d.id, label: d.name })} aria-label={`Import from ${d.name}`}>
+                <Button disabled={blocked} onClick={() => void start({ kind: d.kind, location: d.id, label: d.name })} aria-label={`Import from ${d.name}`}>
                   Import
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
@@ -105,9 +110,9 @@ export default function AddPage() {
       <section className={styles.way}>
         <h2>Folder on this Mac</h2>
         <p className="muted">You can copy the photos into the trip, or use them where they are.</p>
-        <button className="button" onClick={() => void choose("folder")} disabled={blocked}>
+        <Button onClick={() => void choose("folder")} disabled={blocked}>
           Choose a folder
-        </button>
+        </Button>
       </section>
 
       <section className={styles.way}>
@@ -120,12 +125,12 @@ export default function AddPage() {
           first.
         </p>
         <div className="actions">
-          <button className="button" onClick={() => void choose("zip")} disabled={blocked}>
+          <Button onClick={() => void choose("zip")} disabled={blocked}>
             Choose a zip
-          </button>
-          <button className="button" onClick={() => void choose("takeout-folder")} disabled={blocked}>
+          </Button>
+          <Button onClick={() => void choose("takeout-folder")} disabled={blocked}>
             Choose a folder of zips
-          </button>
+          </Button>
         </div>
       </section>
 
@@ -171,9 +176,7 @@ export default function AddPage() {
             </button>
           ))}
           <div className="dialog-actions">
-            <button className="button" onClick={() => setFolder(undefined)}>
-              Cancel
-            </button>
+            <Button onClick={() => setFolder(undefined)}>Cancel</Button>
           </div>
         </Dialog>
       )}
@@ -190,9 +193,9 @@ function Result({ result, live, tripId }: { result: JobResult; live: number; tri
         {!!result.problems?.length && ` ${count(result.problems.length, "file")} had a problem.`}
         {live > 0 && ` ${count(live, "Live Photo counts", "Live Photos count")} as one each, though ${live === 1 ? "it has" : "they have"} two files.`}
       </p>
-      <Link className="button primary" href={`/trips/${tripId}/sort`}>
+      <ButtonLink kind="primary" href={`/trips/${tripId}/sort`}>
         Start sorting
-      </Link>
+      </ButtonLink>
     </div>
   );
 }

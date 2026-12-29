@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, type Google, type Space, type Trip } from "@/lib/api";
 import { count, formatSize, number } from "@/lib/format";
@@ -8,6 +9,7 @@ import { Store } from "@/lib/store";
 import { JobProgress } from "./JobProgress";
 import { Problems } from "./Problems";
 import { ErrorNote, Loading } from "./States";
+import { Button } from "./ui";
 import styles from "./GooglePhotos.module.css";
 
 const POLL = 2000;
@@ -84,9 +86,9 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
             </li>
             <li>
               Come back here and pick that file
-              <button className="button primary" onClick={() => void setup()} disabled={busy}>
+              <Button kind="primary" onClick={() => void setup()} disabled={busy}>
                 Choose the downloaded file
-              </button>
+              </Button>
               {choosing && (
                 <p role="status" className="muted small">
                   A window opened on your Mac. Choose the file there to continue.
@@ -99,9 +101,9 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
       {data?.configured && !data.connected && (
         <>
           <p>Sign in on this Mac to upload the album. Trip Sorter can only see albums it made itself, not the rest of your library.</p>
-          <button className="button primary" onClick={() => void connect()} disabled={busy || waiting}>
+          <Button kind="primary" onClick={() => void connect()} disabled={busy || waiting}>
             {waiting ? "Waiting for Google" : "Sign in to Google"}
-          </button>
+          </Button>
           <p role="status" className="muted small">
             {waiting ? "Finish signing in on your Mac, in the browser window that opened." : gaveUp ? "Google hasn't confirmed the sign-in. Try again when you're at the Mac." : ""}
           </p>
@@ -111,9 +113,9 @@ export function GooglePhotos({ trip, space, reload }: { trip: Trip; space: Space
       {data?.connected && (
         <p className={styles.account}>
           <span className="muted small">{data.account ? `Signed in as ${data.account}` : "Signed in to Google"}</span>
-          <button className="text-button small" onClick={() => void act("disconnect")} disabled={busy}>
+          <Button kind="text" className="small" onClick={() => void act("disconnect")} disabled={busy}>
             Disconnect
-          </button>
+          </Button>
         </p>
       )}
     </section>
@@ -160,7 +162,11 @@ function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: 
             {number(there)} of {count(total, "file")} are in Google Photos. The album isn&apos;t confirmed until all of them are.
           </p>
         )}
-        {!!result?.removed && <p className="muted">{count(result.removed, "file")} no longer in the album {result.removed === 1 ? "was" : "were"} taken out of it.</p>}
+        {!!result?.removed && (
+          <p className="muted">
+            {count(result.removed, "file")} no longer in the album {result.removed === 1 ? "was" : "were"} taken out of it.
+          </p>
+        )}
         {!!result?.problems?.length && <Problems problems={result.problems} />}
       </div>
       {!settled && (
@@ -168,11 +174,21 @@ function Album({ trip, space, busy, upload }: { trip: Trip; space: Space; busy: 
           {count(space.album_files, "file")}, {formatSize(space.album)}. They upload in full quality, which counts toward your Google storage.
         </p>
       )}
+      {trip.parts.length > 0 ? (
+        <p className="muted">
+          Each part of the trip gets its own album too: {trip.parts.map((p) => p.name).join(", ")}. The photos are only stored once. <Link href={`/trips/${trip.id}/parts`}>Edit parts</Link>
+        </p>
+      ) : (
+        <p className="muted">
+          To also have an album for each place or activity, <Link href={`/trips/${trip.id}/parts`}>split the trip into parts</Link>.
+        </p>
+      )}
+      {settled && trip.parts_changed && <p role="status">The parts changed since the last upload.</p>}
       <div className="actions">
-        {!settled && (
-          <button className="button primary" onClick={upload} disabled={busy || active || !space.album_files}>
-            {trip.album_url || result ? "Upload again" : "Upload album"}
-          </button>
+        {(!settled || trip.parts_changed) && (
+          <Button kind="primary" onClick={upload} disabled={busy || active || !space.album_files}>
+            {settled ? "Update the albums" : trip.album_url || result ? "Upload again" : "Upload album"}
+          </Button>
         )}
         {trip.album_url && (
           <a className="button" href={trip.album_url} target="_blank" rel="noreferrer">

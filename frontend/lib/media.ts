@@ -1,4 +1,4 @@
-import { type Choice, type Item, type Trip } from "./api";
+import type { Choice, Decided, Item, Trip } from "./api";
 
 export const CHOICES: Record<Choice, { label: string; hint: string }> = {
   reject: { label: "No", hint: "left" },
@@ -25,6 +25,26 @@ export const dayOf = (item: Item) => (item.error || !item.taken ? "" : item.take
 
 export const ownVote = (item: Item, me: number): Choice | null => item.votes[me] ?? null;
 
+/** Two people not being sure is as far as a split deck goes on its own. */
+const ENOUGH = 2;
+
+/**
+ * What was decided for this photo, as far as this person is concerned. Everything that shows, counts or filters choices
+ * asks this. In a split deck that's the shared decision, or their own Not sure while it waits for someone else.
+ */
+export function decision(item: Item, me: number): Choice | null {
+  if (item.decided === undefined) return ownVote(item, me);
+  return item.decided?.choice ?? (item.stuck || ownVote(item, me) === "maybe" ? "maybe" : null);
+}
+
+export const isKept = (choice: Choice | null | undefined) => choice === "album" || choice === "share";
+
+/** What others chose, to show next to this person's choice. */
+export function opinions(item: Item, me: number): [person: number, choice: Choice][] {
+  if (item.decided) return item.decided.by === me ? [] : [[item.decided.by, item.decided.choice]];
+  return otherVotes(item, me).map(([person, choice]) => [Number(person), choice]);
+}
+
 export const otherVotes = (item: Item, me: number) => Object.entries(item.votes).filter(([person]) => Number(person) !== me);
 
 export function disagree(item: Item, me: number) {
@@ -40,21 +60,74 @@ export function countChoices(items: Item[], me: number): Counts {
     if (item.error) counts.unreadable += 1;
     else {
       counts.total += 1;
-      counts[ownVote(item, me) ?? "todo"] += 1;
+      counts[decision(item, me) ?? "todo"] += 1;
     }
   }
   return counts;
 }
 
+/** A choice on its way to the Mac. */
+export type Change = {
+  choice: Choice | null;
+  /** Names this decision. For an undo, the decision it goes back to. */
+  tag?: string | null;
+  /** The decisions it may replace, because whoever made it saw them. */
+  seen?: string[];
+  undo?: true;
+  /** What was decided before. Only shown until the Mac answers. */
+  back?: Decided | null;
+};
+/** A choice that was made, with what it takes to undo it. */
+export type Step = { id: number; choice: Choice | null; previous: Choice | null; tag: string; back?: Decided | null };
+
+// Phones open the app over plain HTTP, where randomUUID doesn't exist.
+const newTag = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (n) => n.toString(16).padStart(2, "0")).join("");
+
+/** Chooses for a photo. `seen` names the decision this replaces on purpose. Without it, one that's there stands. */
+export function choosing(item: Item, me: number, choice: Choice | null, seen?: string): { step: Step; change: Change } {
+  const tag = newTag();
+  return {
+    step: { id: item.id, choice, previous: ownVote(item, me), tag, back: item.decided },
+    change: { choice, tag, ...(seen && { seen: [seen] }), back: item.decided },
+  };
+}
+
+export const undoing = ({ previous, tag, back }: Step): Change => ({ choice: previous, tag: back?.tag ?? null, seen: [tag], undo: true, back });
+
+/** Whether nobody else changed a photo's decision since this step. */
+export function untouched(item: Item, { tag, back }: Step) {
+  if (item.decided === undefined) return true;
+  const now = item.decided?.tag ?? null;
+  return now === tag || now === (back?.tag ?? null);
+}
+
+/** Whether choosing this would change anything. Agreeing with someone else's decision does, because it's a vote. */
+export const differs = (item: Item, me: number, choice: Choice | null) => decision(item, me) !== choice || (!!item.decided && item.decided.by !== me && ownVote(item, me) !== choice);
+
+/** What the Mac will make of a change. It follows the same rules there. */
+function decidedAfter(now: Decided | null, me: number, { choice, tag, seen = [], undo, back }: Change): Decided | null {
+  if (undo) return now && now.by !== me ? now : (back ?? null);
+  if (now && now.tag !== tag && !seen.includes(now.tag)) return now;
+  if (choice && choice !== "maybe") return now?.choice === choice ? now : { choice, by: me, tag: tag ?? "" };
+  return now && choice === null && now.by !== me ? now : null;
+}
+
 /** Without a vote of their own, only the owner may see what others chose. */
-export function withVote(item: Item, me: number, choice: Choice | null, owner: boolean): Item {
-  if (choice) return { ...item, votes: { ...item.votes, [me]: choice } };
-  return { ...item, votes: owner ? Object.fromEntries(otherVotes(item, me)) : {} };
+export function withChange(item: Item, me: number, change: Change, owner: boolean): Item {
+  const { choice } = change;
+  const votes = choice ? { ...item.votes, [me]: choice } : owner ? Object.fromEntries(otherVotes(item, me)) : {};
+  if (item.decided === undefined) return { ...item, votes };
+  const decided = decidedAfter(item.decided, me, change);
+  const unsure = Object.values(votes).filter((c) => c === "maybe").length;
+  return { ...item, votes, decided, stuck: !decided && choice === "maybe" && (item.stuck || unsure >= ENOUGH) };
 }
 
 export type Group = { id: number; items: Item[]; resolved: boolean };
 
-/** The owner settles a group for the trip. For anyone else it's settled once they've said yes or no to every shot. */
+/**
+ * The owner settles a group for the trip. For anyone else it's settled once they've said yes or no to every shot.
+ * In a split deck it's settled once every shot is decided, whoever did it.
+ */
 export function groupsOf(items: Item[], settled: Record<string, boolean>, me: number, owner: boolean): Group[] {
   const groups = new Map<number, Item[]>();
   for (const item of items) {
@@ -63,19 +136,18 @@ export function groupsOf(items: Item[], settled: Record<string, boolean>, me: nu
   }
   return [...groups]
     .filter(([, members]) => members.length > 1)
-    .map(([id, members]) => ({ id, items: members, resolved: owner ? !!settled[id] : members.every((m) => ![null, "maybe"].includes(ownVote(m, me))) }));
+    .map(([id, members]) => ({ id, items: members, resolved: owner && members[0].decided === undefined ? !!settled[id] : members.every((m) => ![null, "maybe"].includes(decision(m, me))) }));
 }
 
 /** Settling a set of similar shots takes one step instead of a swipe for each. */
-export const swipesSaved = (groups: Group[], me: number) =>
-  groups.filter((g) => !g.resolved).reduce((sum, g) => sum + Math.max(0, g.items.filter((m) => ownVote(m, me) === null).length - 1), 0);
+export const swipesSaved = (groups: Group[], me: number) => groups.filter((g) => !g.resolved).reduce((sum, g) => sum + Math.max(0, g.items.filter((m) => decision(m, me) === null).length - 1), 0);
 
 const sameValue = (a: unknown, b: unknown) => a === b || (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b));
-const sameItem = (a: Item, b: Item) => (Object.keys(b) as (keyof Item)[]).every((key) => sameValue(a[key], b[key]));
+// Both ways, because going back from a split deck takes details away.
+const sameItem = (a: Item, b: Item) => (Object.keys({ ...a, ...b }) as (keyof Item)[]).every((key) => sameValue(a[key], b[key]));
 
 /** A list asked for before a photo was turned can arrive after it, and must not turn it back. */
-const newest = (old: Item, m: Item): Item =>
-  old.v > m.v ? { ...m, v: old.v, w: old.w, h: old.h, o: old.o, face: old.face, faces: old.faces, soft: old.soft, guessed: old.guessed, unsure: old.unsure, frame: old.frame } : m;
+const newest = (old: Item, m: Item): Item => (old.v > m.v ? { ...m, v: old.v, w: old.w, h: old.h, o: old.o, face: old.face, faces: old.faces, soft: old.soft, guessed: old.guessed, unsure: old.unsure, frame: old.frame } : m);
 
 /** Keeps the items that didn't change, so a refresh only redraws what did. */
 export function reuseItems(before: Item[], after: Item[]): Item[] {
@@ -93,7 +165,7 @@ export function reuseItems(before: Item[], after: Item[]): Item[] {
 export function highlights(items: Item[], me: number, wanted: number): Item[] {
   const seen = new Set<number>();
   const usable = items.filter((m) => {
-    if (m.kind !== "photo" || m.error || !m.w || !m.h || ownVote(m, me) === "reject") return false;
+    if (m.kind !== "photo" || m.error || !m.w || !m.h || decision(m, me) === "reject") return false;
     if (m.group === null) return true;
     if (seen.has(m.group)) return false;
     seen.add(m.group);
@@ -101,7 +173,7 @@ export function highlights(items: Item[], me: number, wanted: number): Item[] {
   });
   const chosen: Item[] = [];
   for (const choice of ["share", "album", null, "maybe"] as const) {
-    const pool = usable.filter((m) => ownVote(m, me) === choice);
+    const pool = usable.filter((m) => decision(m, me) === choice);
     const take = Math.min(wanted - chosen.length, pool.length);
     for (let i = 0; i < take; i++) chosen.push(pool[Math.floor(((i + 0.5) * pool.length) / take)]);
   }
@@ -129,8 +201,8 @@ export function changedSince(items: Item[], sources: Trip["sources"], me: number
   const managed = new Set(sources.filter((s) => s.managed).map((s) => s.id));
   return items.filter((item) => {
     if (!item.made || item.error) return false;
-    const vote = ownVote(item, me);
-    const kept = vote === "share" || vote === "album";
+    const vote = decision(item, me);
+    const kept = isKept(vote);
     const now = kept || (vote === "reject" && managed.has(item.source)) ? vote : "";
     return now !== item.made[0] || (kept && (item.o !== item.made[1] || item.frame !== item.made[2]));
   });
@@ -138,15 +210,15 @@ export function changedSince(items: Item[], sources: Trip["sources"], me: number
 
 export type FinishPlan = { album: number; feedAndStories: number; shareVideos: number; inGoogle: number; rejectsMoved: number; rejectsLeft: number };
 
-/** What the Mac does with the owner's choices when the trip is finished. */
+/** What the Mac does with what was decided when the trip is finished. */
 export function finishPlan(items: Item[], sources: Trip["sources"], me: number): FinishPlan {
   const plan: FinishPlan = { album: 0, feedAndStories: 0, shareVideos: 0, inGoogle: 0, rejectsMoved: 0, rejectsLeft: 0 };
   const byId = new Map(sources.map((s) => [s.id, s]));
   for (const item of items) {
-    const vote = ownVote(item, me);
+    const vote = decision(item, me);
     const source = byId.get(item.source);
     if (vote === "reject") plan[source?.managed ? "rejectsMoved" : "rejectsLeft"] += 1;
-    if (item.error || (vote !== "share" && vote !== "album")) continue;
+    if (item.error || !isKept(vote)) continue;
     if (vote === "album" && item.frame === null && (source?.kind === "takeout" || source?.kind === "google")) plan.inGoogle += 1;
     else plan.album += 1;
     if (vote === "share") plan[item.kind === "video" ? "shareVideos" : "feedAndStories"] += 1;

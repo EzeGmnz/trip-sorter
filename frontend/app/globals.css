@@ -1,28 +1,46 @@
 :root {
   color-scheme: dark;
-  --stage: #0e0e0e;
-  --background: #141414;
-  --raised: #242424;
-  --line: rgb(237 237 237 / 0.1);
-  --edge: rgb(237 237 237 / 0.24);
-  --text: #ededed;
-  --muted: #a6a6a6;
+  --stage: #0b0b0c;
+  --background: #0b0b0c;
+  --surface: #1c1c1e;
+  --raised: #2c2c2f;
+  --line: rgb(245 245 246 / 0.1);
+  --edge: rgb(245 245 246 / 0.24);
+  --text: #f5f5f6;
+  --muted: #a5a6ab;
+  /* Controls over photos. The tint is what keeps white readable over a bright sky, so it can't go lower than this. */
+  --glass: rgb(20 21 23 / 0.6);
+  --glass-blur: blur(24px) saturate(1.6);
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  /* The selected one. Solid, because a lighter tint would take white below 4.5:1. */
+  --glass-on: #48484c;
   --accent: #a9c8f0;
   --on-light: #141414;
-  --danger: #ef8f82;
-  --reject: #ef8f82;
-  --maybe: #c4c4c4;
-  --share: #eac05c;
-  --album: #8ccb95;
+  --danger: #ff9b8a;
+  --reject: #ff9b8a;
+  --maybe: #d6d8db;
+  --share: #ffcf66;
+  --album: #8fe0ac;
   --unsorted: #4a4a4a;
   --quick: 160ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  --round: 16px;
   --panel: 0px;
   --sheet: 0px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+}
+
+/* Someone who asked for less transparency or more contrast gets solid controls. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --glass: #1c1c1e;
+    --glass-blur: none;
+    --rim: inset 0 0 0 1px rgb(255 255 255 / 0.4);
+    --glass-on: #4a4a4e;
+  }
 }
 
 /* Room for the filters, beside the photos or below them. */
@@ -101,10 +119,10 @@ ol {
 }
 
 h1 {
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
 }
 
 h2 {
@@ -168,6 +186,53 @@ button {
   margin-left: -12px;
 }
 
+/* A page of a trip. Its title and controls float, and what's under them scrolls by. */
+.page.trip {
+  padding-top: calc(80px + var(--safe-top));
+  padding-bottom: calc(112px + var(--safe-bottom));
+}
+
+.page.trip > .page-header {
+  position: fixed;
+  z-index: 6;
+  top: calc(12px + var(--safe-top));
+  right: calc(12px + var(--safe-right) + var(--panel));
+  left: calc(12px + var(--safe-left));
+  min-height: 48px;
+  margin: 0;
+  pointer-events: none;
+}
+
+.page.trip > .page-header > * {
+  pointer-events: auto;
+}
+
+.page.trip > .page-header > a.icon {
+  margin: 0;
+}
+
+.page.trip > .page-header > h1 {
+  flex: 0 1 auto;
+  margin-right: auto;
+  overflow: hidden;
+  letter-spacing: 0;
+}
+
+.page.trip.covered {
+  max-width: none;
+  padding: 0;
+}
+
+.page.trip.covered > .page-header {
+  justify-content: space-between;
+}
+
+@media (min-width: 900px) {
+  .page.trip {
+    padding-bottom: calc(40px + var(--safe-bottom));
+  }
+}
+
 .icon {
   flex: none;
   display: inline-grid;
@@ -176,10 +241,75 @@ button {
   height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--round);
   background: none;
   color: var(--text);
   cursor: pointer;
+}
+
+/* Only for what floats over photos. Text on it is always white, and color is for a choice that was made. */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--rim);
+  color: #fff;
+}
+
+.glass.button,
+.glass.icon,
+.glass.text-button {
+  background: var(--glass);
+  color: #fff;
+}
+
+.icon.glass {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+}
+
+/* Its symbol fades and the glass stays, so it never looks like a hole in the photo. */
+.icon.glass:disabled {
+  opacity: 1;
+}
+
+.icon.glass:disabled > svg {
+  opacity: 0.4;
+}
+
+.icon.glass[aria-pressed="true"],
+.icon.glass[aria-expanded="true"] {
+  background: var(--text);
+  color: var(--on-light);
+}
+
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 24px;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* Every control answers a press the same way. */
+.icon,
+.button {
+  transition:
+    transform 90ms var(--ease),
+    background-color 90ms var(--ease);
+}
+
+.icon:active:not(:disabled),
+.button:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .icon:disabled {
@@ -192,27 +322,26 @@ button {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 8px 16px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: none;
+  min-height: 48px;
+  padding: 8px 20px;
+  border: 0;
+  border-radius: 28px;
+  background: var(--raised);
   color: var(--text);
-  font-weight: 500;
+  font-weight: 550;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
 }
 
 .button.primary {
-  border-color: var(--text);
   background: var(--text);
   color: var(--on-light);
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .button.danger {
-  border-color: var(--danger);
+  background: #3a2320;
   color: var(--danger);
 }
 
@@ -223,14 +352,41 @@ button {
 
 .button.big {
   width: 100%;
-  min-height: 52px;
+  min-height: 56px;
+  font-size: 17px;
 }
 
 @media (hover: hover) {
-  .icon:hover:not(:disabled),
-  .button:not(.primary):hover:not(:disabled) {
+  .icon:not(.glass):hover:not(:disabled) {
     background: var(--raised);
   }
+
+  .icon.glass:not([aria-pressed="true"], [aria-expanded="true"]):hover:not(:disabled) {
+    background: rgb(44 44 47 / 0.8);
+  }
+
+  .button:not(.primary, .danger):hover:not(:disabled) {
+    background: #3a3a3e;
+  }
+
+  .button.primary:hover:not(:disabled) {
+    background: #ffffff;
+  }
+}
+
+/* A group of rows that each lead somewhere. */
+.list {
+  overflow: hidden;
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.list > * + * {
+  border-top: 1px solid var(--line);
+}
+
+.list a {
+  text-decoration: none;
 }
 
 .text-button {
@@ -292,15 +448,12 @@ button {
   border-top: 0;
 }
 
-.rows dd {
-}
-
 .input {
   width: 100%;
   min-height: 48px;
   padding: 8px 12px;
-  border: 1px solid #757575;
-  border-radius: 8px;
+  border: 1px solid #7a7a80;
+  border-radius: 14px;
   background: var(--stage);
 }
 
@@ -321,13 +474,37 @@ button {
   text-align: center;
 }
 
+.state h2 {
+  font-size: 20px;
+  line-height: 28px;
+}
+
 .state p {
   max-width: 40ch;
 }
 
 .loading {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
   color: var(--muted);
   animation: appear var(--quick) var(--ease) 350ms backwards;
+}
+
+.loading::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--edge);
+  border-top-color: var(--text);
+  border-radius: 50%;
+  animation: spin 800ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 @keyframes appear {
@@ -346,36 +523,15 @@ button {
   display: none;
 }
 
-.notice {
-  position: fixed;
-  z-index: 20;
-  left: calc(12px + var(--safe-left));
-  right: calc(12px + var(--safe-right));
-  top: calc(8px + var(--safe-top));
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.notice p {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 560px;
-  padding: 4px 4px 4px 16px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: var(--raised);
-  pointer-events: auto;
-}
-
 dialog {
+  /* One opened from controls that float would let touches through, like the bar they're in. */
+  pointer-events: auto;
   width: min(480px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #1c1c1c;
+  border: 0;
+  border-radius: 28px;
+  background: var(--surface);
   color: var(--text);
   overscroll-behavior: contain;
 }
@@ -388,6 +544,11 @@ dialog::backdrop {
   display: grid;
   gap: 16px;
   padding: 24px;
+}
+
+.dialog-body > h2 {
+  font-size: 20px;
+  line-height: 28px;
 }
 
 .dialog-actions {
@@ -420,8 +581,7 @@ dialog.full .dialog-body {
     width: 100%;
     max-width: none;
     margin: auto 0 0;
-    border-width: 1px 0 0;
-    border-radius: 12px 12px 0 0;
+    border-radius: 28px 28px 0 0;
   }
 
   dialog:not(.full) .dialog-body {

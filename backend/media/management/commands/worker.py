@@ -3,7 +3,7 @@ import traceback
 
 from django.core.management.base import BaseCommand
 
-from media import analysis, files, finish, google, helper, importer, space
+from media import analysis, faces, files, finish, google, helper, importer, parts, space
 from media.auth import UserError
 from media.models import Job, Source
 
@@ -26,9 +26,25 @@ def run(job):
         result = importer.run(source, progress)
         Job.objects.create(trip=job.trip, kind="analyze")
         return result
+    if job.kind == "analyze":
+        result = analysis.analyze(job.trip, progress)
+        parts.later(job.trip)
+        faces.later(job.trip)
+        return result
     if job.kind == "erase":
         return space.erase(job.trip, job.params["ids"], progress)
-    return {"analyze": analysis.analyze, "finish": finish.finish, "upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
+    return {"finish": finish.finish, "upload": google.upload, Job.PARTS: parts.find, "check": space.check}[job.kind](job.trip, progress)
+
+
+def next_job():
+    waiting = Job.objects.filter(state=Job.QUEUED).order_by("id")
+    return waiting.exclude(kind=Job.FACES).first() or waiting.first()
+
+
+def find_people(job):
+    """Runs beside everything else: it only reads previews, and it goes back in line when another task shows up."""
+    done = faces.find(job.trip, progress_for(job), lambda: Job.objects.filter(state=Job.QUEUED).exclude(kind=Job.FACES).exists())
+    return (Job.DONE, done) if done else (Job.QUEUED, {})
 
 
 class Command(BaseCommand):
@@ -39,9 +55,11 @@ class Command(BaseCommand):
 
     def handle(self, once=False, **options):
         helper.build()
+        # Nothing is lost when finding people is interrupted, so it just goes on.
+        Job.objects.filter(state=Job.RUNNING, kind=Job.FACES).update(state=Job.QUEUED)
         Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")
         while True:
-            job = Job.objects.filter(state=Job.QUEUED).order_by("id").first()
+            job = next_job()
             if not job:
                 if once:
                     return
@@ -49,9 +67,12 @@ class Command(BaseCommand):
                 continue
             Job.objects.filter(id=job.id).update(state=Job.RUNNING)
             try:
-                with files.exclusive(wait=True):
-                    result = run(job)
-                Job.objects.filter(id=job.id).update(state=Job.DONE, result=result, message="")
+                if job.kind == Job.FACES:
+                    state, result = find_people(job)
+                else:
+                    with files.exclusive(wait=True):
+                        state, result = Job.DONE, run(job)
+                Job.objects.filter(id=job.id).update(state=state, result=result, message="")
             except UserError as e:
                 Job.objects.filter(id=job.id).update(state=Job.FAILED, error=str(e))
             except Exception as e:
