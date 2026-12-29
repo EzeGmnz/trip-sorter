@@ -4,7 +4,7 @@
 
     python -m media.ffmpeg video <path> <folder> <how many frames>
     python -m media.ffmpeg convert <path> <out> <options as JSON: what to say "about" it, and a "look" with its path, what it takes and its strength>
-    python -m media.ffmpeg smaller <path> <out> <the longest side it may have>
+    python -m media.ffmpeg smaller <path> <out> <how many bytes it may have>
     python -m media.ffmpeg frame <path> <out> <where, as a share of its length>
 """
 import json
@@ -137,7 +137,7 @@ class Video:
         self.file.seek(0)
         return out
 
-    def write(self, out, most, quality, temp, smooth=None, about=None, look=None):
+    def write(self, out, most, quality, temp, smooth=None, about=None, look=None, bits=None):
         """An H.264 copy with normal colors that plays everywhere."""
         size = self.fit(most)
         graph = self.shown(size, temp, "yuv420p", look)
@@ -148,7 +148,7 @@ class Video:
             rate = min(self.stream.average_rate or 30, smooth or 1000)
             picture = made.add_stream("libx264", rate=Fraction(rate).limit_denominator(1001))
             c = picture.codec_context
-            c.width, c.height, c.pix_fmt, c.time_base, c.options = *size, "yuv420p", CLOCK, {"crf": str(quality), "preset": "veryfast" if most else "fast"}
+            c.width, c.height, c.pix_fmt, c.time_base, c.options = *size, "yuv420p", CLOCK, {"crf": str(quality), "preset": "veryfast" if most else "fast", **({"maxrate": str(bits), "bufsize": str(2 * bits)} if bits else {})}
             c.color_primaries = c.color_trc = c.colorspace = c.color_range = 1
             voice = made.add_stream("aac", rate=RATE) if len(streams) > 1 else None
             if voice:
@@ -223,10 +223,12 @@ def convert(path, out, options):
     return {"ok": True}
 
 
-def smaller(path, out, most):
-    """A copy with fewer pixels, for a page that somebody sends."""
+def smaller(path, out, most_bytes):
+    """A copy for a page that somebody sends, which stays under this size however long it is. A long one gets fewer pixels, so they don't fall apart."""
+    v = Video(path)
+    bits = int(most_bytes * 8 * .9 / max(1, v.seconds))
     with tempfile.TemporaryDirectory() as temp:
-        Video(path).write(out, most, 24, temp)
+        v.write(out, 1280 if bits > 900_000 else 854, 24, temp, bits=bits)
     return {"ok": True}
 
 

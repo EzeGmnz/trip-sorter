@@ -12,7 +12,7 @@ import numpy as np
 from django.core.management import call_command
 from PIL import Image
 
-from media import analysis, finish, helper, importer, parts, stop, system
+from media import analysis, finish, parts, stop, system
 from media.auth import UserError
 from media.google import store
 from media.journey import land, make, paint, story, tones

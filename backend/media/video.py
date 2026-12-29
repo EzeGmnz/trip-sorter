@@ -60,9 +60,9 @@ def convert(path, out, private, created=None, look=None, place=None):
     ffmpeg("convert", path, out, json.dumps({"about": about, "look": look}))
 
 
-def smaller(path, out, most):
-    """A copy of a video the app made itself, with its longest side at most this many pixels."""
-    ffmpeg("smaller", path, out, most)
+def smaller(path, out, most_bytes):
+    """A copy of a video the app made itself, of at most about this size."""
+    ffmpeg("smaller", path, out, most_bytes)
 
 
 def frame(path, out, share):

@@ -228,6 +228,11 @@ function titled(g, w, h, m) {
   const s = STOPS[m.i], l = lines(g, s.name, w - 40, 36, 2), y = h - 58 - (l.made.length - 1) * l.size;
   return { ...l, y, x0: 12, y0: y - l.size * .6, x1: 28 + Math.max(...l.made.map((t) => long(g, t, l.size, 700)), long(g, s.when, 18, 600)), y1: h - 16, see: clamp(m.sec / .4) * clamp((m.long - m.sec) / .35) };
 }
+/** The room that the words at the start and at the end of the video take. */
+function headed(g, w, h, m) {
+  const y = h * (h < 420 ? .17 : .13), end = m.is === 'end', l = lines(g, end ? COUNT : TITLE, w - 44, end ? 36 : 46, end ? 1 : 3);
+  return { x0: 12, y0: y - l.size * .6, x1: 30 + Math.max(...l.made.map((t) => long(g, t, l.size, 700)), end ? 0 : long(g, DATES, 19, 600)), y1: y + (l.made.length - .3) * l.size + (end ? 0 : 14), see: end ? clamp((m.u - .4) * 5) : m.is === 'go' ? 1 - clamp(m.u * 4) : clamp(m.u * 5) };
+}
 function mover(g, x, y, s, turn, alpha) {
   const mark = MARKS[s.how];
   g.save(); g.globalAlpha = alpha; g.translate(x, y); g.beginPath(); g.arc(0, 0, mark ? 20 : 8, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 2.5; g.strokeStyle = DARK; g.stroke();
@@ -244,7 +249,7 @@ function draw(g, w, h, t, { cam, view = 'journey', film = false, dots = 2 } = {}
   const all = view === 'heat', count = Math.round(taken(m)), spots = STOPS.map((s) => to(s.x, s.y));
   // Where the photos, the title and the credit are, before anything else, so names and lines stay clear of them.
   const panels = m.is === 'stay' && !all && cam.z > STOPS[m.i].z - 2 ? plan(m, spots[m.i], w, h, dots) : [], title = film && m.is === 'stay' ? titled(g, w, h, m) : null;
-  const clear = [...panels.map((p) => ({ x0: p.left - 4, y0: p.top - 4, x1: p.left + p.l.w + 4, y1: p.top + p.l.h + 6, see: p.see })), ...(title ? [title] : []), { x0: w - (film ? 78 : 104), y0: h - (film ? 22 : 24), x1: w, y1: h, see: 1 }];
+  const clear = [...panels.map((p) => ({ x0: p.left - 4, y0: p.top - 4, x1: p.left + p.l.w + 4, y1: p.top + p.l.h + 6, see: p.see })), ...(title ? [title] : []), ...(film && (m.is === 'end' || m.i < 1) && m.is !== 'stay' ? [headed(g, w, h, m)] : []), { x0: w - (film ? 78 : 104), y0: h - (film ? 22 : 24), x1: w, y1: h, see: 1 }];
   towns(g, w, h, to, cam, clear);
   heat(g, w, h, to, cam, count, all ? 1 : m.is === 'end' ? mix(.6, .95, clamp(m.u * 2)) : .6);
   // The way so far, and who's moving on it.

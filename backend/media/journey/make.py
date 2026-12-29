@@ -32,8 +32,8 @@ MAKING, EARLIER = ".making", ".earlier "
 HERE = Path(__file__).parent
 # The longest side of the photos and how much detail they keep. In a video they can be a little better, because nobody has to send them.
 LARGE, SMALL, BETTER = (1280, 76), (520, 66), (1600, 88)
-# The video in the page has this many pixels on its long side.
-FILM = 1280
+# How large the video in the page may be, in bytes, so the page can be sent however long the trip was.
+FILM = 14_000_000
 # Goes up when the same journey is made into something else.
 METHOD = 1
 # A page that shows itself and nothing else: it can't load or send anything.
