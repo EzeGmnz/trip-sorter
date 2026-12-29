@@ -387,8 +387,10 @@ def share(path, out, job):
             for frame in got:
                 if packet.stream is not v.stream:
                     frame.pts = round(frame.pts - start / track.time_base) if frame.pts is not None else None
-                    sound.push(frame)
-                    say()
+                    # Past the end it takes no more.
+                    with contextlib.suppress(av.error.EOFError):
+                        sound.push(frame)
+                        say()
                     continue
                 at = round((float(frame.time) - start) * times * rate) if frame.time is not None else shown
                 show(held, at)
@@ -404,7 +406,8 @@ def share(path, out, job):
                 break
         show(held, last)
         if track:
-            sound.push(None)
+            with contextlib.suppress(av.error.EOFError):
+                sound.push(None)
             say()
             made.mux(voice.encode())
         made.mux(picture.encode())

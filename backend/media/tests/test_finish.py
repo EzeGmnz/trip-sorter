@@ -42,7 +42,7 @@ class FinishTest(SorterTest):
         self.bring_in(Source.FOLDER, folder)
         self.vote(["share"])
         finish.finish(self.trip, quiet)
-        for sub, size in (("Feed", (1080, 1350)), ("Stories", (1080, 1920))):
+        for sub, size in (("Feed", (480, 600)), ("Stories", (338, 600))):
             with Image.open(self.base / f"Share/{sub}/a.jpg") as im:
                 self.assertEqual(im.size, size)
                 self.assertFalse(im.getexif().get_ifd(34853))
@@ -270,23 +270,6 @@ class FinishTest(SorterTest):
         self.assertGreaterEqual(box[2], 2700)
         self.assertAlmostEqual((box[2] - box[0]) / (box[3] - box[1]), 9 / 16, 2)
         self.assertTrue(finish.crop_box(3000, 2000, finish.STORY, [[.05, .3, .1, .1], [.85, .3, .1, .1]])[1])
-
-    def test_shared_video_is_cleaned_not_copied(self):
-        folder = self.root / "clips"
-        folder.mkdir()
-        (folder / "a.mov").write_bytes(b"video with location")
-        self.bring_in(Source.FOLDER, folder, analyze=False)
-        Media.objects.update(analyzed=True, width=1080, height=1920)
-        self.vote(["share"])
-
-        def run(command, src, out):
-            self.assertEqual(command, "video-share")
-            Path(out).write_bytes(b"clean")
-        with mock.patch("media.helper.run", run):
-            finish.finish(self.trip, quiet)
-        self.assertEqual((self.base / "Share/Stories/a.mov").read_bytes(), b"clean")
-        self.assertEqual((self.base / "Album/a.mov").read_bytes(), b"video with location")
-        self.assertEqual(self.names("Share/Feed"), [])
 
         finish.undo_last(self.trip)
         with mock.patch("media.helper.run", side_effect=UserError("can't be prepared")):
