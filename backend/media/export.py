@@ -25,9 +25,8 @@ def resized(image, crop, size):
     x, y = math.floor(left + .001), math.floor(top + .001)
     part = image.convert("RGB").crop((x, y, math.ceil(right - .001), math.ceil(bottom - .001)))
     box = max(left - x, 0), max(top - y, 0), min(right - x, part.width), min(bottom - y, part.height)
-    light = LIGHT[np.asarray(part)]
-    # Not Lanczos: in light it puts dark rings around stars and lamps.
-    light = np.stack([np.asarray(Image.fromarray(light[..., c]).resize(size, Image.Resampling.HAMMING, box=box)) for c in range(3)], -1)
+    # Not Lanczos: in light it puts dark rings around stars and lamps. One color at a time, because all of a photo as light takes 300 MB and four are drawn at once.
+    light = np.stack([np.asarray(Image.fromarray(LIGHT[np.asarray(c)]).resize(size, Image.Resampling.HAMMING, box=box)) for c in part.split()], -1)
     v = color.encode(np.clip(light, 0, 1)).astype(np.float32)
     if size[0] < right - left:
         v = sharpened(v)
