@@ -1,5 +1,6 @@
 """File operations. Every write goes to a new file and is checked before it counts."""
 import ctypes
+import errno
 import fcntl
 import hashlib
 import io
@@ -78,6 +79,19 @@ def free_path(folder, name):
         # Names have at most 255 letters, so a very long one makes room for the number.
         out, n = folder / f"{stem[:240]}-{n}{ext}", n + 1
     return out
+
+
+def give_name(temp, path):
+    """Rename a finished file, but never over another one: an editor can save there at any moment. Raises FileExistsError if something has the name."""
+    try:
+        system.rename_new(temp, path)
+    except OSError as e:
+        if e.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOSYS):
+            raise
+        # A disk that can't do it in one step, like exFAT. Looking first is the best there is.
+        if os.path.lexists(path):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path)) from None
+        os.rename(temp, path)
 
 
 def hash_file(path):
@@ -253,7 +267,9 @@ def srgb_profile():
     global SRGB
     if SRGB is None:
         from PIL import ImageCms
-        SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        made = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        # It says when it was made. With that left in, the same photo would be another file each time, and go to Google Photos again.
+        SRGB = made[:24] + bytes.fromhex("07ea00010001000000000000") + made[36:]
     return SRGB
 
 

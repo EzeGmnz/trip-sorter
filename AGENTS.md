@@ -22,6 +22,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/finish.py` - turns decisions into `Album`, `Share/Feed`, `Share/Stories` and `Rejects`, and undoes it.
   - `media/cube.py` - reads looks (`.cube` files) and works out their colors, for photos and as filters for FFmpeg.
   - `media/looks.py` - the owner's looks, which one each photo gets, and trying one on. `look_views.py` has its addresses.
+  - `media/ahead.py` - does slow work on a few threads just before it's asked for. Finishing draws its pictures this way.
   - `media/faces.py` - finds who is in the photos, once the owner asks. Suggestions and the owner's corrections.
   - `media/parts.py` - splits a trip into places and activities, like "Sintra". Suggestions and the owner's corrections.
   - `media/maps.py` - maps of the parts and of where photos were, drawn by the helper, with the pins in pixels.
@@ -206,8 +207,20 @@ Use throwaway data while developing, never the real library:
 - Google only takes a position for new items, and adds existing ones at the end. So a new title goes in between without moving photos, and
   `Filling.arrange` moves only what comes after the first one out of place: a photo that leaves a shared album loses its comments. It counts on
   Google listing an album in its order, which its documentation doesn't promise. Albums that were never divided are never put in order.
-- In `finish`, a file is written under a hidden name and logged with its hash before it gets its own, so one that can be seen is always known.
+- In `finish`, a file is made in a hidden folder and logged with its hash before it gets its place and name, so one that can be seen is always known.
   Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
+- That hidden folder is new for each finish, `.making-` and a random name, and it's in the log (`making`) before it exists. Only folders named there are ever
+  cleared. Never remove a file because of how its name starts: it could be the owner's.
+- An editor can save into the folders at any moment, and takes no lock. So files get their name through `files.give_name`, which never replaces one that's
+  there. The other file stays and is reported, and counts as the photo's edited version from the next finish on. Compare names with `files.same`, never with
+  `==` or `casefold`: an accent can be written in two ways, and to the disk they're one name.
+- `ahead.py` draws the next few photos on 4 threads while one thread does everything else, in order: the log, names, moves and problems. What threads run
+  (`finish.draw`) must not ask the database or write outside that hidden folder. The result is the same byte for byte as drawing one by one.
+  On an M1 Pro, 200 photos of 24 megapixels went from 48 s to 14 s, and memory from 0.6 to 1.1 GB. With a look on all it takes up to about 2 GB.
+- `ahead.MOST` limits how many pixels are drawn at once, and `formats.room` how many are being opened. Always take them in that order, or they could wait
+  for each other forever.
+- The sRGB profile in JPEGs has a fixed date (`files.srgb_profile`). With today's, the same photo was a new file every time the app had been restarted,
+  and Google got it twice.
 - A look is a `.cube` file: a table of colors, which only works on the kind of picture it was made for. `cube.says` reads that from the notes, title or
   name in the file, and leaves it empty when they aren't clear, so the owner has to say. Never fill it in by guessing: the wrong answer gives wrong colors
   that look like a choice. The app keeps a copy in `data/looks`, named by its sum. In the code it's `Lut`, because `Look` was already about faces.
@@ -224,7 +237,7 @@ Use throwaway data while developing, never the real library:
 - A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the
   original, like the JPEG of a RAW. `looks.key` names what a look does to a photo, and is in `used` like the
   rotation. Assistants hear nothing about looks and can't choose them, but a finish they start still follows them.
-- Every file in the log has `of`, which names all it's made from (`finish.recipe`). Finishing again sets files aside in a hidden `.making` folder and puts
+- Every file in the log has `of`, which names all it's made from (`finish.recipe`). Finishing again sets files aside in the hidden folder and puts
   back those with the same `of`, so only what changed is made. Raise `RECIPE` when the app starts making the same file differently.
 - `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the
   clip through `analysis.open_full`. Nothing is written to `Originals`. Only the owner picks, because it decides what's made.

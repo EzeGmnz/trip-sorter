@@ -243,11 +243,11 @@ class FinishTest(LooksTest):
         looks.choose(self.trip, looks.add(self.cube()), 100, [self.trip.media.first().id])
         with mock.patch("media.finish.save_jpeg", side_effect=KeyboardInterrupt), mock.patch("media.finish.shutil.rmtree"), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.fresh(), quiet)
-        self.assertTrue((self.base / finish.MAKING).exists())
+        self.assertTrue(list(self.base.glob(f"{finish.MAKING}*/*")))
         looks.choose(self.trip, None, 100, [self.trip.media.first().id])
         self.assertEqual(self.finish(), before)
         self.assertTrue(all(Path(p).exists() for p in originals))
-        self.assertFalse((self.base / finish.MAKING).exists())
+        self.assertEqual(list(self.base.glob(".*")), [])
 
     def test_a_missing_look_stops_it_before_anything_changes(self):
         self.album(2)
