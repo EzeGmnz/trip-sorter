@@ -30,6 +30,28 @@ class SecretTest(SorterTest):
             self.assertFalse((self.root / "secret.key").exists())
 
 
+class DamagedDatabaseTest(SorterTest):
+    def test_the_app_only_starts_with_a_whole_one(self):
+        env, db = {**os.environ, "SORTER_DATA": str(self.root / "d"), "SORTER_WORKSPACE": str(self.root / "w")}, self.root / "d/sorter.sqlite3"
+
+        def manage(*args):
+            return subprocess.run([sys.executable, "manage.py", *args], cwd=settings.BASE_DIR, env=env, capture_output=True, text=True)
+        self.assertEqual(manage("check_database").returncode, 0, "The first start has none yet")
+        self.assertEqual(manage("migrate", "-v", "0").returncode, 0)
+        whole = db.read_bytes()
+        self.assertEqual(manage("check_database").returncode, 0)
+        # The first of them still opens.
+        for damaged in (whole[:40960] + bytes(4096) + whole[45056:], whole[:len(whole) // 2], bytes(100) + whole[100:]):
+            for p in db.parent.glob("sorter.sqlite3-*"):
+                p.unlink()
+            db.write_bytes(damaged)
+            out = manage("check_database")
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("is damaged", out.stderr)
+            self.assertIn(str(db), out.stderr)
+            self.assertEqual(len(db.read_bytes()), len(damaged))
+
+
 class ApiTest(SorterTest):
     def setUp(self):
         super().setUp()
