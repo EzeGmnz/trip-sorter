@@ -23,7 +23,12 @@ def run(job):
     progress = progress_for(job)
     if job.kind == "import":
         source = Source.objects.select_related("trip").get(id=job.params["source"])
-        result = importer.run(source, progress)
+        try:
+            result = importer.run(source, progress)
+        except importer.Lost:
+            # What arrived before the connection was lost can be sorted already.
+            Job.objects.create(trip=job.trip, kind="analyze")
+            raise
         Job.objects.create(trip=job.trip, kind="analyze")
         return result
     if job.kind == "analyze":
