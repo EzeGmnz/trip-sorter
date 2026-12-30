@@ -10,11 +10,12 @@ from unittest import mock
 
 from django.db import connection
 
-from media import files, finish, trash, undo
+from media import away, files, finish, trash, undo
 from media.management.commands import worker
 from media.models import Media, Source, Vote
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
+from .test_away import AwayCase
 
 
 class PowerCut(BaseException):
@@ -26,6 +27,8 @@ class Forgetful:
 
     def __init__(self, test):
         self.moves, self.left, self.off, self.limbo = [], None, False, test.root / "limbo"
+        # How many of the moves it forgets, or nothing for all: the disk can have got halfway.
+        self.only = None
         self.limbo.mkdir()
         real, unlink = files.system.rename_new, Path.unlink
 
@@ -77,17 +80,19 @@ class Forgetful:
             self.left, self.off = None, False
             connection.needs_rollback = False
         if went:
-            for src, dst in reversed(self.moves):
+            for src, dst in reversed(self.moves[-self.only:] if self.only else self.moves):
                 Path(src).parent.mkdir(parents=True, exist_ok=True)
                 os.rename(dst, src)
         self.moves.clear()
 
 
-def every(run):
-    """Calls `run` with 1, 2, 3 and so on until the power didn't go anymore. Returns how often it went."""
-    at = 1
-    while run(at):
-        at += 1
+def every(disk, run):
+    """Calls `run` with 1, 2, 3 and so on until the power didn't go anymore, for a disk that forgets all it can and one that forgets the last move. Returns how
+    often it went."""
+    for disk.only in (None, 1):
+        at = 1
+        while run(at):
+            at += 1
     return at - 1
 
 
@@ -137,7 +142,7 @@ class PowerTest(SorterTest):
         return undo.undo_last(self.trip)
 
     def known(self):
-        """Every photo is where the app says, whole, and with all that belongs to it in the same state."""
+        """Every photo is where the app says and whole. Halfway back from Rejects its clip can still be there, but both are in the Trash or neither."""
         for m in self.trip.media.all():
             if m.state == Media.TRASHED:
                 self.assertEqual(files.hash_file(self.bin / Path(m.path).name), m.sha256)
@@ -149,14 +154,14 @@ class PowerTest(SorterTest):
                 self.assertEqual(files.hash_file(c), m.beside[Path(c).suffix.lower()]["sha"])
         self.m.refresh_from_db()
         self.clip.refresh_from_db()
-        self.assertEqual(self.m.state, self.clip.state)
+        self.assertEqual(self.m.state == Media.TRASHED, self.clip.state == Media.TRASHED)
 
     def album(self):
         return sorted(p.name for p in (files.photo_dir(self.trip) / "Album").glob("*"))
 
     def test_while_finishing(self):
         def run(at):
-            with self.subTest(at=at):
+            with self.subTest(at=at, only=self.disk.only):
                 self.choose("reject", "album")
                 self.finish()
                 with self.disk.cut(at) as went:
@@ -168,11 +173,11 @@ class PowerTest(SorterTest):
                 self.known()
                 self.assertEqual((self.m.state, self.album()), (Media.ACTIVE, ["DSC_1.jpg"]))
                 return went
-        self.assertGreater(every(run), 10)
+        self.assertGreater(every(self.disk, run), 10)
 
     def test_while_undoing(self):
         def run(at):
-            with self.subTest(at=at):
+            with self.subTest(at=at, only=self.disk.only):
                 self.choose("reject", "album")
                 self.finish()
                 with self.disk.cut(at) as went:
@@ -186,11 +191,11 @@ class PowerTest(SorterTest):
                 self.undo()
                 self.assertEqual(self.album(), [])
                 return went
-        self.assertGreater(every(run), 5)
+        self.assertGreater(every(self.disk, run), 5)
 
     def trashing(self, at, before=lambda: None, act=None):
         """Finish with a reject, cut the power while it goes to the Trash, and see that all of it went or none of it."""
-        with self.subTest(at=at):
+        with self.subTest(at=at, only=self.disk.only):
             self.choose("reject", "album")
             self.assertEqual(self.finish()["problems"], [])
             before()
@@ -212,12 +217,12 @@ class PowerTest(SorterTest):
             return went
 
     def test_while_rejects_go_to_the_trash(self):
-        self.assertGreater(every(self.trashing), 2)
+        self.assertGreater(every(self.disk, self.trashing), 2)
 
     def test_while_a_photo_comes_back_because_its_clip_could_not_go(self):
         def fails():
             self.fails = {"DSC_1.MOV"}
-        self.assertGreater(every(lambda at: self.trashing(at, fails)), 2)
+        self.assertGreater(every(self.disk, lambda at: self.trashing(at, fails)), 2)
 
     def test_while_a_photo_that_was_chosen_comes_back_after_an_interruption(self):
         """The app closed when all of it was in the Trash, and someone chose the photo before it was opened again."""
@@ -226,13 +231,13 @@ class PowerTest(SorterTest):
                 trash.trash_rejects(self.trip)
             self.assertEqual(len(list(self.bin.iterdir())), 3)
             self.choose("album", "album")
-        self.assertGreater(every(lambda at: self.trashing(at, closed, lambda: trash.recover(self.trip))), 1)
+        self.assertGreater(every(self.disk, lambda at: self.trashing(at, closed, lambda: trash.recover(self.trip))), 1)
 
     def test_while_importing(self):
         n = iter(range(10, 100))
 
         def run(at):
-            with self.subTest(at=at):
+            with self.subTest(at=at, only=self.disk.only):
                 i = next(n)
                 write_nef(self.card / f"DCIM/DSC_{i}.NEF", i)
                 write_jpeg(self.card / f"DCIM/DSC_{i}.JPG", i)
@@ -244,7 +249,7 @@ class PowerTest(SorterTest):
                 self.assertTrue(self.trip.media.filter(filename=f"DSC_{i}.NEF").exists())
                 self.known()
                 return went
-        self.assertGreater(every(run), 1)
+        self.assertGreater(every(self.disk, run), 1)
 
 
 class FoundAgainTest(PowerTest):
@@ -316,3 +321,69 @@ class FoundAgainTest(PowerTest):
         jpeg.symlink_to(kept)
         self.lost()
         self.assertTrue(all(os.path.lexists(p) for p in self.moved.values()))
+
+
+class DrivePowerTest(AwayCase):
+    """The same while photos go from the Mac to a drive's keeping, and back."""
+
+    def setUp(self):
+        super().setUp()
+        self.disk_here = Forgetful(self)
+        self.a = self.archive()
+        self.keys = self.check(self.a)[1]
+        self.before = self.here()
+
+    def trash(self, command, *args, lines=()):
+        for out in super().trash(command, *args, lines=lines):
+            self.disk_here.moves.append((out["trashed"], out["to"]))
+            yield out
+
+    def cut(self, at, act):
+        self.trashed = [p for p in self.trashed if not Path(p).exists()]
+        with self.disk_here.cut(at) as went:
+            act()
+        self.meanwhile = lambda path: None
+        worker.recover()
+        self.nothing_lost(self.before)
+        return went
+
+    def test_while_they_go(self):
+        def run(at):
+            with self.subTest(at=at, only=self.disk_here.only):
+                went = self.cut(at, lambda: away.remove(self.trip, quiet, self.a, self.keys))
+                away.bring_back(self.trip, quiet, self.a)
+                self.assertEqual(self.here(), self.before)
+                return went
+        self.assertGreater(every(self.disk_here, run), 5)
+
+    def test_while_they_come_back_from_the_trash(self):
+        """The JPEG next to a RAW can't go, so the RAW comes back."""
+        def refuse(path):
+            if path.endswith("DSC_0000.JPG"):
+                raise OSError("It's locked")
+
+        def refuses(command, *args, lines=()):
+            for path in lines:
+                try:
+                    yield from self.trash(command, *args, lines=[path])
+                except OSError:
+                    yield {"key": path, "error": "It's locked"}
+
+        def run(at):
+            with self.subTest(at=at, only=self.disk_here.only), mock.patch("media.helper.stream", refuses):
+                self.meanwhile = refuse
+                went = self.cut(at, lambda: away.remove(self.trip, quiet, self.a, {k: v for k, v in self.keys.items() if any("DSC_0000.JPG" in p for p in v)}))
+                self.assertEqual(self.here(), self.before)
+                return went
+        self.assertGreater(every(self.disk_here, run), 1)
+
+    def test_while_they_come_back_from_the_drive(self):
+        def run(at):
+            with self.subTest(at=at, only=self.disk_here.only):
+                away.remove(self.trip, quiet, self.a, self.keys)
+                went = self.cut(at, lambda: away.bring_back(self.trip, quiet, self.a))
+                self.assertEqual(away.bring_back(self.trip, quiet, self.a)["problems"], [])
+                self.assertEqual(self.here(), self.before)
+                self.nothing_lost(self.before)
+                return went
+        self.assertGreater(every(self.disk_here, run), 5)
