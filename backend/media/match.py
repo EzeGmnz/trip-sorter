@@ -160,11 +160,11 @@ def feel(im, faces=()):
     shares = at_shares(light, seen, SHARES)
     ends = tuple(float(v) for v in np.percentile(light, (.4, 99.7)))
     in_zone, chroma = zones(light), np.hypot(a, b)
-    gray = np.exp(-(chroma / .045) ** 2)
+    gray = np.exp(-(chroma / .04) ** 2)
     much, some = in_zone.T @ gray, in_zone.sum(0)
     found = np.stack([in_zone.T @ (gray * a), in_zone.T @ (gray * b)], 1) / np.maximum(much, 1e-3)[:, None]
     # Only as far as there's enough that's nearly gray, of the picture and of what's this light.
-    sure = between(.002, .02, much / len(light)) * between(.03, .25, much / np.maximum(some, 1e-3))
+    sure = between(.002, .02, much / len(light)) * between(.06, .45, much / np.maximum(some, 1e-3))
     cast = found * sure[:, None]
     ta, tb = (np.interp(light, ZONES, c) for c in cast.T)
     a, b = a - ta, b - tb
@@ -239,12 +239,15 @@ def change(photo, wanted):
     became = np.interp(ZONES, LEVELS, tone)
     # The photo's own balance, where its tones are after the change.
     own = np.stack([np.interp(ZONES, became, c) for c in photo.cast.T], 1)
+    # Only so much of it is taken out. More than that is rarely the light: it's a red dune or a yellow wall.
+    size = np.hypot(*own.T)[:, None]
+    own = own * far(size, .02) / np.maximum(size, 1e-6)
     move = wanted.cast - own * (1 - gray)
     size = np.hypot(*move.T)[:, None]
     move = move * far(size, CAST) / np.maximum(size, 1e-6) * (1 - .6 * plain)
     tint = np.stack([smooth(np.interp(LEVELS, [0, *ZONES, 1], [move[0, i] * .3, *move[:, i], move[-1, i] * .5]), .05 * STEPS) for i in (0, 1)], 1)
     # By how colorful all of it is and how colorful the strongest colors are. One of them alone mostly says what somebody took a picture of.
-    strength = np.clip(((wanted.strength + .03) / (photo.strength + .03)) ** .35 * ((wanted.vivid + .05) / (photo.vivid + .05)) ** .35, .6, 1.35)
+    strength = np.clip(((wanted.strength + .03) / (photo.strength + .03)) ** .22 * ((wanted.vivid + .05) / (photo.vivid + .05)) ** .3, .65, 1.35)
     # Hues that both have come closer to each other. By how much depends on how much of them there is.
     both = np.minimum(photo.hues[:, 0], wanted.hues[:, 0])
     sure = between(.01, .10, both)
@@ -297,25 +300,34 @@ def light_of(small):
     Only light is added and nothing is blurred, so a face keeps every detail. It's wide and has no edge of its own, so no line goes around a roof."""
     h, w = small.shape[:2]
     side = max(h, w)
-    bright = small * between(.7, .97, cv2.transform(small, np.float32([[.2126, .7152, .0722]])))[..., None]
+    level = cv2.transform(small, np.float32([[.2126, .7152, .0722]]))[..., None]
+    # Lamps far away at night aren't white anymore in a small copy.
+    level = level / np.clip(np.percentile(level, 99.9), .55, 1)
+    bright = small * between(.7, .97, level)
     # A lamp glows. A white sky is no lamp: all of it together would only turn the rest gray.
     lamp = 1 / (1 + float(bright.mean()) / .06)
+    # What's burnt out was a lot brighter than a screen's white.
+    bright = bright * (1 + 7 * lamp * between(.9, 1, level))
     spread = sum(share * cv2.GaussianBlur(bright, (0, 0), side * wide, borderType=cv2.BORDER_REPLICATE) for share, wide in ((.35, .012), (.35, .035), (.3, .09)))
-    return np.clip(spread * 1.5 * (.35 + .65 * lamp), 0, .8)
+    # Close to a lamp it gets less with every step, instead of being cut off at one level.
+    return .8 * (1 - np.exp(-spread * 3 * (.2 + .8 * lamp)))
 
 
 def glow_of(small):
-    """How much light bright parts of a picture spread already, from 0 to 1, by how gently it gets darker right next to them."""
-    light = lab_of(small)[..., 0]
-    bright = np.float32(light > max(.75, .93 * float(np.percentile(light, 99.5))))
-    if not .0005 < bright.mean() < .6:
+    """How much lighter dark things are right next to something bright than further away, which is what glow does. 0 when nothing dark is there to tell by.
+
+    A scene can be like that on its own, so this is only good for where the control starts."""
+    v = cv2.transform(small.astype(np.float32) / 255, np.float32([[.2126, .7152, .0722]]))
+    # A single light pixel is a reflection.
+    bright = cv2.morphologyEx((v > max(.78, .95 * float(np.percentile(v, 99.5)))).astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    if not .0008 < bright.mean() < .6:
         return 0.
-    far_off = cv2.distanceTransform(1 - bright.astype(np.uint8), cv2.DIST_L2, 5) / max(light.shape)
-    near, away = light[(far_off > .012) & (far_off < .03)], light[(far_off > .08) & (far_off < .16)]
-    if min(len(near), len(away)) < 40:
+    apart = cv2.distanceTransform(1 - bright, cv2.DIST_L2, 5) / max(v.shape)
+    near, away = v[(apart > .012) & (apart < .03)], v[(apart > .1) & (apart < .2)]
+    if min(len(near), len(away)) < 60:
         return 0.
-    near, away, top = (float(np.median(v)) for v in (near, away, light[bright > 0]))
-    return (near - away) / max(top - away, .1)
+    near, away = (float(np.percentile(x, 8)) for x in (near, away))
+    return max(0., near - away) if near < .45 else 0.
 
 
 # Grain
@@ -402,13 +414,13 @@ GRAIN_AT, WORTH = 2048, .24
 # All of it
 
 def start_glow(reference):
-    """Where the control for glow starts, from 0 to 100."""
-    return round(20 * between(.3, .8, reference.glow) * min(1, reference.glow)) * 5
+    """Where the control for glow starts, from 0 to 100. Never high, because what it goes by can also be a soft sky."""
+    return round(8 * float(between(.1, .35, reference.glow))) * 5
 
 
 def start_grain(reference):
-    """The same for grain. What any camera has isn't a look."""
-    return round(20 * min(1, reference.grain)) * 5 if reference.grain > .09 else 0
+    """The same for grain. What any camera has isn't a look. Real grain is finer than what's put on, so it takes a little more to look the same."""
+    return round(20 * min(1, 1.3 * reference.grain)) * 5 if reference.grain > .09 else 0
 
 
 def spread_over(light, size, box):

@@ -930,10 +930,15 @@
   }
 
   .amounts {
-    flex: 0 0 clamp(300px, 28vw, 360px);
+    flex: 0 0 clamp(332px, 28vw, 360px);
     align-content: start;
-    gap: 8px;
     overflow-y: auto;
+  }
+}
+
+@media (min-width: 900px) and (min-height: 561px) {
+  .amounts {
+    gap: 8px;
   }
 
   .like {

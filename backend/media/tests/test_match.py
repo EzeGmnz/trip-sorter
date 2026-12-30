@@ -149,6 +149,20 @@ class LayersTest(SimpleTestCase):
         # It gets less with every step, so nothing goes around it like a ring.
         self.assertLess(np.diff(more[200, 330:].mean(-1)).max() * 255, .1)
 
+    def test_the_controls_start_where_the_reference_is(self):
+        a = np.full((600, 900, 3), .12, np.float32)
+        cv2.circle(a, (450, 300), 60, (1, 1, 1), -1)
+        im = match.as_picture(a).resize((1800, 1200))
+        starts = [match.start_glow(match.feel(match.as_picture(put_on(im, im, 0, g)))) for g in (0, .4, .6)]
+        self.assertEqual(starts[0], 0)
+        self.assertGreater(starts[2], starts[1])
+        self.assertGreater(starts[1], 0)
+        plain = Image.new("RGB", (1800, 1200), (120,) * 3)
+        starts = [match.start_grain(match.feel(match.as_picture(put_on(plain, plain, 0, 0, g)))) for g in (0, .3, .6)]
+        self.assertEqual(starts[0], 0)
+        self.assertLess(starts[1], starts[2])
+        self.assertGreater(starts[1], 20)
+
     def test_grain_is_in_the_middle_tones_and_the_same_each_time(self):
         def rough(level, amount=1.):
             im = Image.new("RGB", (1440, 1800), (level,) * 3)

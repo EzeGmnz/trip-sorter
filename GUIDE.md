@@ -110,6 +110,7 @@ on it, so don't use the one with your trips.
 - **People**: let someone else sort too.
 - **Look**: give the copies the colors of a `.cube` file, or a Lightroom preset if you have Photoshop.
 - **Edit**, on an open photo in the grid or in Stories and feed: brightness, contrast, a curve, cropping and straightening. The copies get it, and you can take it back at any time.
+- **Match a picture**, in Stories and feed: pick a photo of the trip or any picture, and the feed or the stories get its light and colors. See it on your photos, set **Strength**, **Glow** and **Grain**, then press **Use it for the feed** or **Use it for the stories**. To leave one photo as it is, open it and press **Match**. Album and Google Photos stay as they are, and so do videos.
 - **Open in**, next to it: a copy opens in Lightroom or Photoshop. What you do there doesn't come back by itself. Finish the trip, then save it as a JPEG over the photo in `Album`.
 - **Find the places and activities**: an album for each part of the trip, and search by them in **Grid**.
 - **People in photos**: find photos by who's in them.

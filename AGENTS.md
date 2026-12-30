@@ -21,6 +21,7 @@ Put new facts there too, and here only what someone has to know wherever they wo
 | `Album`, `Share` and `Rejects` | `finish.py` puts it all together, `making.py` makes each file (with `ahead.py` and `titles.py`), `folders.py` knows what's in them and in which order, `undo.py` takes it back |
 | What of Share goes in the feed and the stories, and how it looks | `platforms.py` (every size and limit of Instagram: nothing else may name one), `instagram.py`, `arrange.py`, `export.py`, `clips.py` |
 | Looks from `.cube` files and Lightroom presets | `looks.py` for both, `cube.py`, and `adobe.py` with `preset.py`, which let Photoshop put a preset on a copy |
+| The feed or the stories like one picture: light, color, glow and grain | `match.py` has the sums, `reference.py` keeps the picture and puts it on. `frontend/lib/match.ts` only asks for what they made |
 | Brightness, contrast, curves, cropping and straightening | `tone.py` and `trim.py`. `frontend/lib/tone.ts` and `trim.ts` do the same sums for the screen, and `tests/tones.json` and `trims.json` hold both to it |
 | Opening a photo in Lightroom, Photoshop or Finder | `editors.py`: always a copy, and Finder only shows the original |
 | Google Photos | `google.py` uploads and confirms, `sources/picker.py` imports |
