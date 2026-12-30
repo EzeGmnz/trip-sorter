@@ -466,7 +466,8 @@ Use throwaway data while developing, never the real library:
 - Google only shows an app what that app uploaded. Its Library API can take photos out of an album but not delete them.
 - One filter model (`frontend/lib/filter.ts`) drives both Sort and Grid, and lives in the page address. A photo that
   was just turned is held in "Rotation to check" until the filter changes, so it can be turned again.
-- Image URLs are cached forever. Change `Media.version` whenever a preview changes.
+- Image URLs are cached forever. Change `Media.version` whenever a preview changes. No photo ever gets a number that another had, also not after an
+  older copy of the database was put back (`copies.skip_used_numbers`).
 - `Media.color` is what a photo is remembered by: [lightness, strength, hue] in OKLCH. `analysis.main_color` works it out from the thumbnail while that's
   in memory, in under 1 ms, and never touches an original. It takes the hue most of the color belongs to, because the average of a sea and a
   sunset is gray. It's nothing until it's known and `[]` if there's no preview to see it in. Photos from before there were colors get theirs from their
