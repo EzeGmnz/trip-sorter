@@ -646,6 +646,8 @@ def copy_back(row, home, held, users):
         else:
             path = files.save_stream(stream, home_here.parent, home_here.name, known=exact, used=Names(users, row))[0]
     os.utime(path, ns=(row.changed, row.changed))
+    # It's another file with the same contents, and without this it would look as if the drive didn't have it.
+    Archived.objects.filter(id=row.copy_id).update(source=archive.look_here(path))
     return path
 
 

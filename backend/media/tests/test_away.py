@@ -147,6 +147,8 @@ class AwayTest(AwayCase):
         self.assertEqual({p: os.stat(p).st_mtime_ns for p in times}, times)
         self.nothing_lost(before)
         self.assertEqual(self.disk.files(), there)
+        # The drive has all of it, so nothing has to be archived again.
+        self.assertEqual(next(d["left"] for d in archive.overview(self.trip)["drives"] if not d["why"]), {"album": 0, "originals": 0})
         # It's as if nothing happened: finishing knows its own files again.
         self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
         self.assertEqual(len([n for n in self.here() if n.startswith("Album")]), 2)
