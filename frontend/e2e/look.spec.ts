@@ -236,3 +236,34 @@ test("only the owner sees looks", async ({ page, mac }) => {
   await page.goto("/trips/1/look");
   await expect(page.getByText("Only the trip owner chooses looks.")).toBeVisible();
 });
+
+test("before is one press away, and a trip without a look has only one way to have none", async ({ page, mac }) => {
+  mac.addLook({ name: "Meadow" });
+  await page.goto("/trips/1/grid?photo=2");
+  await page.getByRole("button", { name: "Look", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "No look" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Like the trip" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Before" })).toHaveCount(0);
+  await page.getByRole("radio", { name: "Meadow" }).click();
+  const before = page.getByRole("button", { name: "Before" });
+  await before.click();
+  await expect(before).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Without the look")).toBeVisible();
+  await before.click();
+  await expect(page.getByText("Without the look")).toBeHidden();
+  // Choosing one shows it.
+  await before.click();
+  await page.getByRole("radio", { name: "Meadow" }).click();
+  await expect(before).toHaveAttribute("aria-pressed", "false");
+});
+
+test("without any looks it says what they are, and adding one leads back to the photos", async ({ page }) => {
+  await page.goto("/trips/1/grid?photo=2");
+  await page.getByRole("button", { name: "Look", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "No looks yet" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Use/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "Add a look" }).click();
+  await expect(page).toHaveURL(/look\?from=grid$/);
+  await page.getByRole("link", { name: /Back to the grid|grid/ }).first().click();
+  await expect(page).toHaveURL(/trips\/1\/grid$/);
+});

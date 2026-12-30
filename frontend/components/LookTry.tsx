@@ -127,7 +127,7 @@ export function LookTry({ items, looks, value, onChange: tell, trip, children }:
             Like the trip
           </Option>
         )}
-        <Option on={!value.follow && value.id === null} src={tryUrl(item, null, "small")} onPick={() => pick(null)}>
+        <Option on={(!value.follow || !trip) && value.id === null} src={tryUrl(item, null, "small")} onPick={() => pick(null)}>
           No look
         </Option>
         {ordered.map((l) => (
