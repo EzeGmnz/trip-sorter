@@ -96,7 +96,8 @@ def job(facts, target, crop, piece=None, slow=None, hdr=True, look=None, around=
 
 
 def small(facts, look=None, match=None):
-    """All of a clip as it was shot, only smaller, to show it in the preview: in HDR, or the way its copies look."""
+    """All of a clip as it was shot, only smaller, to show it in the preview: in HDR, or the way its copies look. It's made ahead for each video there, so it leaves the
+    processor to whatever someone is waiting for."""
     w, h = facts["size"]
     scale = min(1, 1280 / max(w, h))
-    return job(facts, "reel", (0, 0, w, h), slow=False, look=look, match=match) | {"size": [max(2, round(n * scale / 2) * 2) for n in (w, h)], "bits": 8_000_000}
+    return job(facts, "reel", (0, 0, w, h), slow=False, look=look, match=match) | {"size": [max(2, round(n * scale / 2) * 2) for n in (w, h)], "bits": 8_000_000, "gives_way": True}

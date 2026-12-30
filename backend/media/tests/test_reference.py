@@ -575,6 +575,8 @@ class ClipTest(SorterTest):
                 self.assertEqual((answer.status_code, answer["Content-Type"]), (206, "video/mp4"))
             # Glow isn't in a video, so it's the same one.
             self.assertEqual(shared.call_count, 1)
+        # It's made ahead, so pictures on the screen go first.
+        self.assertTrue(shared.call_args.args[2]["gives_way"])
         clip = next(analysis.folder(m.id).glob("matched-*.mov"))
         self.assertLess(np.abs(middles(self.picture(clip)) - middles(values(Image.open(io.BytesIO(self.client.get(address).content))))).max(), 3)
         self.assertEqual(self.client.get(address.replace("strength=100", "strength=0") + "&play=1").status_code, 404)

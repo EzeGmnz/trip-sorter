@@ -474,6 +474,8 @@ if __name__ == "__main__":
         # Its decoders report damage from threads of their own. Through Python, they and the main thread can wait for each other forever.
         av.logging.restore_default_callback()
         av.logging.set_libav_level(av.logging.PANIC)
+        if command == "share" and json.loads(last).get("gives_way"):
+            os.nice(10)
         answer = {"video": lambda: video(path, target, int(last)), "about": lambda: Video(path).about(), "share": lambda: share(path, target, json.loads(last)),
                   "smaller": lambda: smaller(path, target, int(last)),
                   "convert": lambda: convert(path, target, json.loads(last)), "frame": lambda: frame(path, target, [float(share) for share in last.split(",")])}[command]()
