@@ -35,8 +35,8 @@ the network, allow it.
 
 ## 3. Free the card
 
-> **This can't be undone.** What's deleted from the card isn't in any Trash. The photos you said no to are only on the Mac after this, because the drive has just the ones
-> you kept.
+> **This can't be undone.** What's deleted from the card isn't in any Trash. After this, the photos you said no to or weren't sure of are only on the Mac, because the
+> drive has just the ones you kept.
 
 1. Under _Google Photos_ press **Upload album**. The first time, it shows how to set up Google, in about 5 minutes. *Check:* it says _Album confirmed in Google Photos_,
    with all of the files. Press **Open the album** and look.
@@ -49,8 +49,8 @@ the network, allow it.
 
 ## 4. Remove from the Mac
 
-> **This can't be undone once you empty the Trash.** Until then everything is still in there. After that the drive has the only originals, because Google only gets JPEGs of
-> your RAW files. For a trip that matters, first copy its folder to a second drive.
+> **This can't be undone once you empty the Trash.** Until then everything is still in there. After that, the photos you said no to are gone everywhere, and
+> the drive has the only originals of the others: Google only gets JPEGs of your RAW files. For a trip that matters, first copy its folder to a second drive.
 
 1. Look through `Rejects` once more. Then, under _Space_, press **Move rejects to Trash**. The app won't add them to this trip again. Never do this before the card is free:
    what's only in the Trash stays on the card.
@@ -70,8 +70,8 @@ The app was only tested with made-up photos, disk images, and stand-ins for the 
 | iPhone over Wi-Fi | Photos are upright and have their date and place | |
 | iPhone with AirDrop | The same, and a Live Photo still moves and is one item | |
 | iPhone with a cable | The same. Unlock it and tap Trust first | |
-| Your drive. Its format is in Finder, Get Info: | **Check the archive** finds every file. APFS and exFAT are fine, FAT32 takes no file over 4 GB, NTFS doesn't work | |
-| The Mac's Trash | You can put a file back in Finder with Put Back, and it's in its old folder | |
+| Your drive. Its format is in Finder, Get Info | **Check the archive** finds every file. APFS and exFAT are fine, FAT32 takes no file over 4 GB, NTFS doesn't work | |
+| The Mac's Trash | Put Back in Finder brings a photo you said no to back to `Rejects` | |
 | Google Photos | The album has every photo, and the video plays | |
 | Instagram | AirDrop a file from `Share/Feed` and one from `Share/Stories` to the phone. In Instagram's preview nothing is cut off. You don't have to post them | |
 | Camera with a USB cable, last | It comes in like the card, and can be freed the same way | |
