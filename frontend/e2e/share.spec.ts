@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test, touches } from "./mac";
 
 const PAGE = "/trips/1/share";
@@ -426,4 +426,23 @@ test("a photo that's edited after finishing says to finish again", async ({ page
   await page.getByRole("button", { name: "Save" }).click();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByText("1 item changed since you finished. Finish again to update them.")).toBeVisible();
+});
+
+test("a look is as sharp as the photo under it, wherever that's shown", async ({ page, mac }) => {
+  mac.addLook({ name: "Gold" });
+  mac.items.forEach((m) => mac.change(m.id, { look: { id: 1, strength: 100, own: true, key: "k1", tone: null, trim: null } }));
+  await page.goto(PAGE);
+  await page.getByText(/^Feed 6/).click();
+  const wide = (picture: Locator) => picture.evaluate((e: HTMLImageElement) => ({ is: e.currentSrc, least: e.getBoundingClientRect().width * Math.min(devicePixelRatio, 2), all: e.srcset.split(", ").map((one) => ({ src: new URL(one.split(" ")[0], location.href).href, w: parseInt(one.split(" ")[1]) })) }));
+  const enough = async (picture: Locator) => {
+    await expect(picture).toBeVisible();
+    const { is, least, all } = await wide(picture);
+    const { w } = all.find((one) => one.src === is)!;
+    // A phone takes a little less than each of its pixels, and nothing is larger than the largest.
+    expect(w).toBeGreaterThanOrEqual(Math.min(0.69 * least, all.at(-1)!.w));
+    return is;
+  };
+  await enough(tile(page, 0).getByTestId("look"));
+  await page.getByRole("button", { name: "See the feed" }).click();
+  expect(await enough(dialog(page).getByTestId("look").first())).not.toContain("-small");
 });

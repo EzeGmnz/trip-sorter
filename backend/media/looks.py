@@ -414,14 +414,14 @@ def stored_frame(m):
 def try_on(m, lut, size=""):
     """A JPEG of a photo, or of a frame of a video, with a look at full strength. Without a look it's the same picture as it is.
 
-    `size` is "small", "whole" for all of a photo that's cropped, or nothing.
+    `size` is "small", "large" for one that's as large as the preview, "whole" for all of a photo that's cropped, or nothing.
 
     A preset has to be on it already (`adobe.develop`)."""
     look = None if lut and by_adobe(lut) else lut and open_look(lut)
     if m.kind == Media.PHOTO:
         # A preset is made for all of the photo.
-        preset_on, longest = lut and by_adobe(lut), SMALL if size == "small" else analysis.PHONE
-        with Image.open(analysis.whole_view(m) if size == "whole" or preset_on else analysis.folder(m.id) / "thumb.jpg" if size == "small" else analysis.phone_view(m)) as im:
+        preset_on, longest = lut and by_adobe(lut), {"small": SMALL, "large": analysis.LARGE}.get(size, analysis.PHONE)
+        with Image.open(analysis.whole_view(m) if size == "whole" or preset_on else analysis.folder(m.id) / "view.jpg" if size == "large" else analysis.folder(m.id) / "thumb.jpg" if size == "small" else analysis.phone_view(m)) as im:
             im = im.convert("RGB")
         if preset_on:
             im = adobe.on_photo(im if m.trim else files.shrunk(im, longest), m, lut, 100, full=False)

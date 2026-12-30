@@ -69,6 +69,7 @@ urlpatterns = [
     path("files/<int:media_id>/look-<int:look_id>", k.picture, {"size": ""}),
     path("files/<int:media_id>/look-<int:look_id>-small", k.picture, {"size": "small"}),
     path("files/<int:media_id>/look-<int:look_id>-whole", k.picture, {"size": "whole"}),
+    path("files/<int:media_id>/look-<int:look_id>-large", k.picture, {"size": "large"}),
     path("api/votes", v.votes),
     path("api/media/<int:media_id>/vote", v.vote),
     path("api/media/rotate", v.rotate),

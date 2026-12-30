@@ -86,6 +86,7 @@ ADDRESSES = {
     "files/<int:media_id>/look-<int:look_id>": dict.fromkeys(READS, OWNER),
     "files/<int:media_id>/look-<int:look_id>-small": dict.fromkeys(READS, OWNER),
     "files/<int:media_id>/look-<int:look_id>-whole": dict.fromkeys(READS, OWNER),
+    "files/<int:media_id>/look-<int:look_id>-large": dict.fromkeys(READS, OWNER),
     "api/media/<int:media_id>/open": {"POST": OWNER},
     "api/votes": {"POST": PEOPLE},
     "api/media/<int:media_id>/vote": {"POST": PEOPLE},

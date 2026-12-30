@@ -5,7 +5,7 @@ import { fileUrl, type InstagramPlan, type Item, type Look } from "@/lib/api";
 import { useLit } from "@/lib/lit";
 import { byAdobe, lookOf, tryUrl } from "@/lib/looks";
 import type { Presets } from "@/lib/presets";
-import { sourceAt } from "@/lib/picture";
+import { lookAt, sourceAt } from "@/lib/picture";
 import { framesOf, isWhole, spotOf, type Crop, type Share, type Shot, type Size, type Spot, type Story, type Where } from "@/lib/share";
 import { Picture } from "../Photo";
 import styles from "./share.module.css";
@@ -61,11 +61,12 @@ export function Frame({ item, target, crop, width, lazy, alt = "", layer, play, 
   // Ready once it shows the way its copy will be, or when that isn't there yet.
   const waiting = useRef(look ? 2 : 1);
   const part = () => void ((waiting.current -= 1) || onReady?.());
+  const drawn = `calc(${width} * ${spot.width.toFixed(3)})`;
   return (
     <span className={styles.frame} style={{ background: isWhole(crop) ? about?.around : undefined }}>
       <span ref={layer} className={styles.layer} style={{ ...placeAt(spot), ...lit }}>
-        <Picture {...sourceAt(item, `calc(${width} * ${spot.width.toFixed(3)})`)} alt={alt} lazy={lazy} onReady={onReady && part} />
-        {look && <WithLook key={tryUrl(item, look)} item={item} look={look} lazy={lazy} onReady={onReady && part} />}
+        <Picture {...sourceAt(item, drawn)} alt={alt} lazy={lazy} onReady={onReady && part} />
+        {look && <WithLook key={tryUrl(item, look)} item={item} look={look} width={drawn} lazy={lazy} onReady={onReady && part} />}
         {play && item.kind === "video" && <Clip item={item} {...play} />}
       </span>
     </span>
@@ -73,12 +74,14 @@ export function Frame({ item, target, crop, width, lazy, alt = "", layer, play, 
 }
 
 /** The same picture with its look, over the one without. A preset that isn't on it yet is asked for, and shows once Photoshop is done. */
-function WithLook({ item, look, lazy, onReady }: { item: Item; look: Look; lazy?: boolean; onReady?: () => void }) {
+function WithLook({ item, look, width, lazy, onReady }: { item: Item; look: Look; width: string; lazy?: boolean; onReady?: () => void }) {
   const { presets } = useShown();
   const [failed, setFailed] = useState<string>();
-  const first = tryUrl(item, look, lazy && "small");
+  // As large as the photo under it, or it would cover that with a blurry one.
+  const first = tryUrl(item, look);
   // Asked for again under another address, because a browser remembers that there was nothing.
-  const src = presets?.has(item, look) ? `${first}&made=1` : first;
+  const source = lookAt(item, look, width, presets?.has(item, look) ? "&made=1" : "");
+  const { src } = source;
   const settled = useRef(false);
   const settle = () => {
     if (!settled.current) onReady?.();
@@ -88,7 +91,7 @@ function WithLook({ item, look, lazy, onReady }: { item: Item; look: Look; lazy?
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={src}
+      {...source}
       alt=""
       draggable={false}
       loading={lazy ? "lazy" : undefined}

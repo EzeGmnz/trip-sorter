@@ -31,7 +31,7 @@ export function whyNot(look: Look, item: Item): string {
 }
 
 /** A photo, or a frame of a video, with a look at full strength. Without one it's the same picture as it is, so both line up. A "whole" one isn't cropped. */
-export const tryUrl = (item: Item, look: Look | null, size?: "small" | "whole" | false) => `/files/${item.id}/look-${look?.id ?? 0}${size ? `-${size}` : ""}?v=${item.v}${look ? `&of=${look.key}-${look.takes}` : ""}`;
+export const tryUrl = (item: Item, look: Look | null, size?: "small" | "large" | "whole" | false) => `/files/${item.id}/look-${look?.id ?? 0}${size ? `-${size}` : ""}?v=${item.v}${look ? `&of=${look.key}-${look.takes}` : ""}`;
 
 /** The look a photo's copies get, if there's a picture of it. A video has it on one frame only, so there it would stop as soon as it plays. */
 export function lookOf(item: Item, looks?: Look[]) {

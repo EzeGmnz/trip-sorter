@@ -52,6 +52,8 @@ logger = logging.getLogger(__name__)
 TILES = 24
 # The longest side of a phone's view. A third of the bytes of the large one, and still over two pixels for each point.
 PHONE = 1440
+# And of the large one.
+LARGE = 2048
 BURST_GAP, SCENE_GAP = timedelta(seconds=10), timedelta(minutes=3)
 BURST_DISTANCE, SCENE_DISTANCE = 0.62, 0.42
 SOFT, DARK = 0.006, 40
@@ -270,10 +272,10 @@ def whole_view(m):
 def write_views(m):
     """Make the rotated thumbnail and screen-size view from the stored base image, and see what color it is."""
     with Image.open(base_path(m)) as base:
-        view = files.rotated(files.shrunk(files.to_srgb(base), 2048), m.orientation)
+        view = files.rotated(files.shrunk(files.to_srgb(base), LARGE), m.orientation)
     if m.trim:
         save_whole(view, folder(m.id) / "whole.jpg", 88)
-        view = files.shrunk(trimmed_full(m) or trim.on_photo(view, m.trim), 2048)
+        view = files.shrunk(trimmed_full(m) or trim.on_photo(view, m.trim), LARGE)
     save_whole(view, folder(m.id) / "view.jpg", 88)
     if not m.trim:
         (folder(m.id) / "whole.jpg").unlink(missing_ok=True)
@@ -327,7 +329,7 @@ def prepare(m):
         im = files.to_srgb(im)
     im.thumbnail((3000, 3000), Image.Resampling.BOX)
     np.save(d / "tiles.npy", tile_sharpness(im))
-    files.shrunk(im, 2048).save(d / "base.jpg", quality=92)
+    files.shrunk(im, LARGE).save(d / "base.jpg", quality=92)
     return m.orientation_source in ("", "sidecar") and m.orientation in (1, 6, 8)
 
 
