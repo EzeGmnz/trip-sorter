@@ -902,7 +902,9 @@ class Life:
                     continue
                 if media[i]["filename"] not in said and plain(name) not in edited and not any(e.endswith(plain(name)) for e in edited):
                     bad.append(f"{media[i]['filename']} ({i}) is chosen and not in {folder}")
-            for i in made.keys() - chosen:
+            # A copy stays if its original went bad, because it may be the last good one, and the owner hears that.
+            stays = {p["file"] for p in out["result"]["problems"] if "the copies the app made of it stay" in p["problem"]}
+            for i in (i for i in made.keys() - chosen if not (folder == "Share" and i in self.bad and media[i]["filename"] in stays)):
                 bad.append(f"{media[i]['filename']} ({i}) is {votes.get(i)} and in {folder}: {made[i]}")
         rejects = [m for i, m in media.items() if votes.get(m["still_id"] or i) == "reject" and m["managed"] and m["state"] == "active"]
         uses = collections.Counter(plain(m["path"]) for m in self.rows("select path from media_media"))

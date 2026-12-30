@@ -963,6 +963,21 @@ class AwayTest(AwayCase):
                 self.assertEqual((self.trip.away.count(), raw.state, path.read_bytes()), (0, Media.ACTIVE, b"the owner's edit"))
                 path.write_bytes(was)
 
+    def test_nothing_hidden_is_left_when_the_app_closes_while_bringing_back(self):
+        a = self.archive()
+        self.remove(a, self.check(a)[1])
+        album = files.photo_dir(self.trip) / "Album"
+        # Another file that's hidden isn't the app's to remove.
+        (album / ".note.part").write_bytes(b"mine")
+        with mock.patch.object(files, "give_free_name", side_effect=Closed), mock.patch.object(Path, "unlink"), self.assertRaises(Closed):
+            away.bring_back(self.trip, quiet, a)
+        left = {p.name for p in files.photo_dir(self.trip).rglob(".*.part")}
+        self.assertEqual(len(left), 2)
+        away.recover(self.trip)
+        self.assertEqual({p.name for p in files.photo_dir(self.trip).rglob(".*.part")}, {".note.part"})
+        out = away.bring_back(self.trip, quiet, a)
+        self.assertEqual((out["back"], out["problems"]), (5, []))
+
     def test_put_back_from_the_trash_by_hand(self):
         before, a = self.here(), self.archive()
         self.remove(a)
