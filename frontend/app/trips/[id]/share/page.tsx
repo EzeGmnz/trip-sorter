@@ -50,16 +50,16 @@ export default function SharePage() {
   useEffect(() => {
     if (videos) void making.refresh();
   }, [videos, making]);
-  const bright = useBright(clips?.filter((c) => c.hdr).flatMap((c) => byId.get(c.id) ?? []) ?? []);
-  const { found: copies, first } = useCopies(
-    (["story", "feed"] as const).flatMap((there) =>
-      (share?.match[there] ? (there === "story" ? share.stories.flatMap((s) => s.photos) : share.posts.flat()) : []).flatMap((one) => {
-        const item = byId.get(one);
-        const how = item?.kind === "video" && matchOf(share!, item, there);
-        return how ? playAt(item, how) : [];
-      }),
-    ),
+  /** Each video in the stories or the feed, with how it's matched there. */
+  const played = (["story", "feed"] as const).flatMap((there) =>
+    (!share ? [] : there === "story" ? share.stories.flatMap((s) => s.photos) : share.posts.flat()).flatMap((one) => {
+      const item = byId.get(one);
+      return item?.kind === "video" ? { item, how: matchOf(share!, item, there) } : [];
+    }),
   );
+  // A matched one never plays in HDR, and the Mac makes these copies one after another.
+  const bright = useBright(clips?.filter((c) => c.hdr && played.some(({ item, how }) => item.id === c.id && !how)).flatMap((c) => byId.get(c.id) ?? []) ?? []);
+  const { found: copies, first } = useCopies(played.flatMap(({ item, how }) => (how ? playAt(item, how) : [])));
   useReloadAfterJobs(trip, () => void Promise.all([reloadMedia(), reloadShare(), videos && making.load()]));
   const looked = owner && !!items?.some((m) => m.look?.key);
   useEffect(() => {
@@ -309,13 +309,15 @@ function useBright(items: Item[]): ReadonlySet<number> {
 
 /**
  * Asks for each of these small copies, one after another, and says whether they're there. The Mac makes them the first time, which takes seconds, so `first` lets one that someone
- * is looking at go before the others. One that's being made only stops for that, or once it isn't one of these anymore.
+ * is looking at go next. One that's being made is finished before that, because it's needed too, and only stops once it isn't one of these anymore.
  */
 function useCopies(urls: string[]) {
   const [found, setFound] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [seen, first] = useState<string>();
   const left = urls.filter((url) => !found.has(url));
-  const next = seen && left.includes(seen) ? seen : left[0];
+  const [now, setNow] = useState<string>();
+  const next = [now, seen].find((url) => url && left.includes(url)) ?? left[0];
+  if (next !== now) setNow(next);
   useEffect(() => {
     if (!next) return;
     const stop = new AbortController();

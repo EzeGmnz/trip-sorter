@@ -489,20 +489,27 @@ test("the feed gets closer to a picture, on its real photos before it's used, an
   expect(bodies(mac).at(-1)).toMatchObject({ action: "match", where: "feed", match: null });
 });
 
-test("the copy of the video that's open is made first", async ({ page, mac }) => {
+test("the copy of the video that's open is made next", async ({ page, mac }) => {
   for (const id of [1, 2, 3]) mac.change(id, { kind: "video", w: 1080, h: 1920, seconds: 60 });
   mac.references = [{ ref: "2".padStart(24, "0"), glow: 0, grain: 0, gone: false, made: 1 }];
-  mac.matches = { story: { ref: mac.references[0].ref, strength: 80, glow: 0, grain: 0, out: [] } };
+  const match = { ref: mac.references[0].ref, strength: 80, glow: 0, grain: 0, out: [] };
+  mac.matches = { story: match, feed: match };
+  // It's HDR, but never plays that way here, so the Mac doesn't make that copy before the others.
+  mac.instagram.clips = [{ id: 1, file: "P1.jpg", seconds: 60, size: [1080, 1920], hdr: true, can_hdr: true, fast: false, slow: false, stories: 1, says: [] }];
+  const hdr: string[] = [];
+  page.on("request", (r) => r.url().includes("/hdr") && hdr.push(r.url()));
   mac.copies = "being made";
   await page.goto(PAGE);
   await expect.poll(() => mac.played).toEqual(["1 80 0 0"]);
   await page.getByRole("button", { name: "Play the stories" }).click();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
-  await expect.poll(() => mac.played.at(-1)).toBe("3 80 0 0");
+  await expect(dialog(page).getByText("Story 3 of")).toBeAttached();
   mac.copies = "made";
   await expect(dialog(page).locator("video")).toHaveCount(1);
-  await expect.poll(() => new Set(mac.played).size).toBe(3);
+  // The first one was needed too, so it was finished. A video asks once more to play it.
+  await expect.poll(() => [...new Set(mac.played)]).toEqual(["1 80 0 0", "3 80 0 0", "2 80 0 0"]);
+  expect(hdr).toEqual([]);
 });
 
 test("a matched video plays once its copy is there, says so when there's none, and can stay as it is", async ({ page, mac }) => {
