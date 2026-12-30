@@ -21,11 +21,13 @@ Put new facts there too, and here only what someone has to know wherever they wo
 | `Album`, `Share` and `Rejects` | `finish.py` puts it all together, `making.py` makes each file (with `ahead.py` and `titles.py`), `folders.py` knows what's in them and in which order, `undo.py` takes it back |
 | How Share looks | `platforms.py` (every size and limit of Instagram: nothing else may name one), `instagram.py`, `arrange.py`, `export.py`, `clips.py` |
 | Looks from `.cube` files and Lightroom presets | `looks.py` for both, `cube.py`, and `adobe.py` with `preset.py`, which let Photoshop put a preset on a copy |
+| Brightness, contrast, curves, cropping and straightening | `tone.py` and `trim.py`. `frontend/lib/tone.ts` and `trim.ts` do the same sums for the screen, and `tests/tones.json` and `trims.json` hold both to it |
+| Opening a photo in Lightroom, Photoshop or Finder | `editors.py`: always a copy, and Finder only shows the original |
 | Google Photos | `google.py` uploads and confirms, `sources/picker.py` imports |
 | The Trash and freeing a camera | `trash.py` with `linked.py`, and `camera.py`. `space.py` only counts |
 | External drives | `drives.py`, `archive.py`, and `away.py` to free the Mac |
 | People, search, collections, parts, maps | `faces.py`, `search.py`, `collect.py`, `parts.py`, `maps.py` |
-| The moving map | `journey/` |
+| The moving map | `journey/`, where `places.py` finds a place by its name |
 | AI assistants | `assistant/`, and `mcp-server/`, a project of its own that only passes questions on |
 | What the computer does | `system/` (`mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program), `helper.py` and `helper/helper.swift` |
 | Tasks in the background | `management/commands/worker.py` runs them one at a time |
@@ -236,6 +238,7 @@ Use throwaway data while developing, never the real library:
   ordinary video, and hiding that could lose it.
 - A photo can be only on a drive (`Media.AWAY`). Leave out `TRASHED` to get what the owner sees, ask for `ACTIVE` only to open files, and call `away.needed`
   before anything that needs an original.
+- What a photo's crop changes is baked into its previews, but `faces` and `focus` stay about the whole photo. Use `analysis.subjects` to know where they are in what's left.
 - Save only the fields you changed (`update_fields`). A task can move a file while someone turns or votes on it.
 - Call `choices.touch` after changing anything the photo list shows, or phones don't hear of it. Change `Media.version` whenever a preview changes, because
   browsers keep pictures forever.

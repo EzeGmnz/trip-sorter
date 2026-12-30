@@ -2,7 +2,8 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { fileUrl, type InstagramPlan, type Item, type Look } from "@/lib/api";
-import { tryUrl, whyNot } from "@/lib/looks";
+import { useLit } from "@/lib/lit";
+import { lookOf, tryUrl } from "@/lib/looks";
 import { sourceAt } from "@/lib/picture";
 import { framesOf, isWhole, spotOf, type Crop, type Share, type Shot, type Size, type Spot, type Story, type Where } from "@/lib/share";
 import { Picture } from "../Photo";
@@ -21,12 +22,6 @@ export const shotOf = ({ share, itemOf }: Shown, id: number): Shot => {
 
 const percent = (v: number) => `${100 * v}%`;
 export const placeAt = ({ left, top, width, height }: Spot) => ({ left: percent(left), top: percent(top), width: percent(width), height: percent(height) });
-
-/** The look a photo's copies get, if there's a picture of it. A video has it on one frame only, so there it would stop as soon as it plays. */
-export function lookOf(item: Item, looks?: Look[]) {
-  const look = item.look?.key && item.kind === "photo" ? looks?.find((l) => l.id === item.look!.id) : undefined;
-  return look && !whyNot(look, item) ? look : undefined;
-}
 
 /** What's different about a video's copy, or can't be shown here. */
 export function clipSays({ clips, bright }: Shown, item: Item) {
@@ -61,12 +56,13 @@ export function Frame({ item, target, crop, width, lazy, alt = "", layer, play, 
   const about = share.about[item.id];
   const spot = spotOf([item.w || 1, item.h || 1], target, about?.subject ?? null, crop);
   const look = lookOf(item, looks);
+  const lit = useLit(item.look?.tone);
   return (
     <span className={styles.frame} style={{ background: isWhole(crop) ? about?.around : undefined }}>
-      <span ref={layer} className={styles.layer} style={placeAt(spot)}>
+      <span ref={layer} className={styles.layer} style={{ ...placeAt(spot), ...lit }}>
         <Picture {...sourceAt(item, `calc(${width} * ${spot.width.toFixed(3)})`)} alt={alt} lazy={lazy} onReady={onReady} />
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {look && <img src={tryUrl(item, look, lazy)} alt="" draggable={false} loading={lazy ? "lazy" : undefined} data-testid="look" style={{ opacity: item.look!.strength / 100 }} onError={(e) => (e.currentTarget.hidden = true)} />}
+        {look && <img src={tryUrl(item, look, lazy && "small")} alt="" draggable={false} loading={lazy ? "lazy" : undefined} data-testid="look" style={{ opacity: item.look!.strength / 100 }} onError={(e) => (e.currentTarget.hidden = true)} />}
         {play && item.kind === "video" && <Clip item={item} {...play} />}
       </span>
     </span>

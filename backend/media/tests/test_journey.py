@@ -3,6 +3,7 @@ import io
 import json
 import re
 import threading
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock, skipUnless
@@ -14,7 +15,7 @@ from PIL import Image
 
 from media import analysis, files, finish, folders, parts, stop, system, tell, undo
 from media.auth import UserError
-from media.journey import land, make, paint, story, tones
+from media.journey import land, make, paint, places, story, tones
 from media.management.commands import worker
 from media.models import Group, Job, Media, Source, Trip, Vote
 
@@ -306,7 +307,7 @@ class LandTest(JourneyTest):
         Image.new("RGB", (256, 256), (128, 50, 0)).save(out, "PNG")
         for t in land.heights_for(3, 4, 3)[1]:
             land.save(land.path("heights", t), out.getvalue())
-        paint.layers.cache_clear()
+        paint.layers_here.cache_clear()
         a = np.asarray(Image.open(paint.square(3, 4, 3)).convert("RGB")).astype(int)
         self.assertEqual(a.shape, (512, 512, 3))
         left, right = a[200:300, 50:200].mean((0, 1)), a[200:300, 320:480].mean((0, 1))
@@ -314,17 +315,109 @@ class LandTest(JourneyTest):
         self.assertGreater(right[2], right[0] + 30)
         self.assertEqual([n[2] for n in paint.named({(3, 4, 3)})], ["Town"])
 
+    def test_what_arrives_later_is_drawn(self):
+        """Drawing a square asks for what's under the ones next to it, which may only be fetched with the next few."""
+        t = 5, 7, 9
+        self.assertIsNone(paint.heights(*t))
+        self.assertEqual(paint.layers(t), {})
+        out = io.BytesIO()
+        Image.new("RGB", (256, 256), (130, 0, 0)).save(out, "PNG")
+        land.save(land.path("heights", t), out.getvalue())
+        land.save(land.path("map", t), gzip.compress(field(3, field(1, b"earth") + field(5, 4096))))
+        self.assertEqual(paint.heights(*t).max(), 512)
+        self.assertEqual(paint.layers(t), {"earth": []})
+
+    def test_a_few_squares_come_with_the_heights_next_to_them(self):
+        """Or a line would show where they meet the next few, and stay."""
+        def fetched(few):
+            got = []
+            with mock.patch.object(land, "planet"), mock.patch.object(land, "height", lambda *t: got.append(t)):
+                land.collect([(9, 100, 200)], lambda *_: None, few=few)
+            return {t[1:] for t in got if t[0] == 9}
+        self.assertEqual(fetched(False), {(100, 200)})
+        self.assertEqual(fetched(True), {(x, y) for x in (99, 100, 101) for y in (199, 200, 201)})
+        self.assertIn((3, 7, 0), land.beside([(3, 0, 0)]))
+
+    def lists(self, **more):
+        """What GeoNames would answer, and what it was asked."""
+        def row(name, others="", lat=0., lon=0., kind="P", what="PPL", country="", people=0):
+            return "\t".join(["1", name, name, others, str(lat), str(lon), kind, what, country, "", "", "", "", "", str(people), "", "", "", ""])
+        towns = [row("Porto", "Oporto,Porto", 41.1, -8.6, country="PT", people=230000), row("Porto", "", -3.9, -42.7, country="BR", people=9000), row("Portoferraio", "", 42.8, 10.3, country="IT", people=11000),
+                 row("Assouria", "Asuria,Port Asu", 31.5, -9.76, country="IS", people=69000), row("Tarmona", "", 31.3, -4.3, country="IS", people=20000), row("Oslo", "", 59.9, 10.7, country="NO", people=700000)]
+        iceland = [row("Tarquena", "Tarquena,Torquena,Torquenna,Торкена,a,b,c", 31.099, -4.013, people=500), row("Torquena", "", 31.33, -4.28), row("Mount Chalden", "Mount Chalden", 31.15, -3.97, "T", "ERG"),
+                   row("Torquena Hotel", "Hotel Torquena", 31.1, -4., "S", "HTL"), row("Rio Torquena", "", 31.1, -4., "H", "WAD"), row("Cöl Dan Marreddo", "Col Danmarreddo", 31.05, -7.13)]
+        def zipped(name, rows):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as z:
+                z.writestr(name, "\n".join(rows))
+            return out.getvalue()
+        have = {"cities500.zip": zipped("cities500.txt", towns), "IS.zip": zipped("IS.txt", iceland), "countryInfo.txt": b"#ISO\nIS\tISL\t354\tIC\tIceland\nBR\tBRA\t1\tBR\tBrazil\nPT\tPRT\t1\tPO\tPortugal\n", **more}
+        asked = []
+        def get(url, start=None, length=None):
+            asked.append(url.rsplit("/", 1)[1])
+            if asked[-1] not in have:
+                raise UserError(land.OFFLINE)
+            return have[asked[-1]]
+        p = mock.patch.object(land, "get", get)
+        p.start()
+        self.addCleanup(p.stop)
+        for cache in (places.lines, places.grid):
+            cache.cache_clear()
+            self.addCleanup(cache.cache_clear)
+        return asked
+
     def test_towns_are_looked_up_here(self):
-        rows = [["1", "Porto", "Porto", "Oporto,Porto", "41.1", "-8.6", "P", "PPL", "PT", "", "", "", "", "", "230000"], ["2", "Porto", "Porto", "", "-3.9", "-42.7", "P", "PPL", "BR", "", "", "", "", "", "9000"],
-                ["3", "Portoferraio", "Portoferraio", "", "42.8", "10.3", "P", "PPL", "IT", "", "", "", "", "", "11000"]]
-        land.save(land.path("towns", "all"), "\n".join("\t".join(r + [""] * 4) for r in rows).encode())
-        land.listed.cache_clear()
-        self.addCleanup(land.listed.cache_clear)
-        self.assertEqual([t["country"] for t in land.search("porto")], ["PT", "BR", "IT"])
-        self.assertEqual([t["country"] for t in land.search("Oporto")], ["PT"])
-        self.assertEqual([t["country"] for t in land.search("Porto, BR")], ["BR"])
-        self.assertEqual(land.search("x"), [])
-        OFFLINE.assert_not_called()
+        asked = self.lists()
+        self.assertEqual([t["country"] for t in places.search("porto")], ["PT", "BR", "IT"])
+        self.assertEqual(places.search("Oporto")[0]["country"], "PT")
+        self.assertEqual([t["country"] for t in places.search("Porto, BR")], ["BR"])
+        self.assertEqual([t["country"] for t in places.search("Porto, Brazil")], ["BR"])
+        self.assertEqual(places.search("x"), [])
+        # Each list is fetched once, except for Brazil's, which wasn't there.
+        self.assertEqual({n: asked.count(n) for n in asked}, {"cities500.zip": 1, "countryInfo.txt": 1, "BR.zip": 2})
+
+    def test_small_places_and_other_spellings_are_found_in_the_country_of_the_trip(self):
+        self.lists()
+        first = lambda name: next(((p["name"], p["near"]) for p in places.search(name, countries=["IS"])), None)
+        for name in ("Torquena", "torquena desert", "Torkena", "TORQUENA DUNES"):
+            self.assertEqual(places.search(name, countries=["IS"])[0]["spot"], [31.099, -4.013], name)
+        self.assertEqual(first("Torquena"), ("Torquena (Tarquena)", "Tarmona"))
+        self.assertEqual(first("mount shalden")[0], "Mount Chalden")
+        self.assertEqual(first("Aisouria"), ("Assouria", ""))
+        self.assertEqual(first("col dan maredu")[0], "Cöl Dan Marreddo")
+        self.assertIsNone(first("Nowhere at all"))
+        self.assertNotIn("Torquena Hotel", [p["name"] for p in places.search("Torquena", countries=["IS"])])
+
+    def test_which_country_a_trip_was_in(self):
+        self.lists()
+        self.assertEqual(places.countries_of("Iceland 2026"), ["IS"])
+        self.assertEqual(places.countries_of("Holiday", [[31.4, -9.7], [31.2, -4.2]]), ["IS"])
+        # "ASL" sounds like Oslo, which is no reason to look in Norway.
+        self.assertEqual(places.countries_of("Holiday", [], ["Assouria", "ASL"]), ["IS"])
+        self.assertEqual(places.countries_of("Holiday"), [])
+
+    def test_a_list_that_cant_be_fetched_is_left_out(self):
+        self.lists(**{"IS.zip": None})
+        self.assertEqual(places.search("Assouria", countries=["IS"])[0]["name"], "Assouria")
+        with mock.patch.object(land, "get", side_effect=UserError(land.OFFLINE)):
+            self.assertEqual(places.countries_of("Holiday"), [])
+
+    def test_the_owner_searches_and_nobody_hears_the_name(self):
+        asked = self.lists()
+        self.trip.name = "Iceland"
+        self.trip.save()
+        found = self.ask(action="search", name="Torkena")["towns"][0]
+        self.assertEqual((found["name"], found["near"], found["country"]), ("Torquena (Tarquena)", "Tarmona", "Iceland"))
+        self.assertEqual(sorted(set(asked)), ["IS.zip", "cities500.zip", "countryInfo.txt"])
+
+    def test_the_planet_is_only_opened_once_an_hour(self):
+        with mock.patch.object(land, "Planet") as planet:
+            self.assertIs(land.planet(), land.planet())
+            self.assertEqual(planet.call_count, 1)
+            with mock.patch.object(land.time, "time", return_value=land.time.time() + 3700):
+                land.planet()
+            self.assertEqual(planet.call_count, 2)
+        land.KNOWN.clear()
 
 
 class MakeTest(JourneyTest):

@@ -147,6 +147,10 @@ class Media(models.Model):
     lut_own = models.BooleanField(default=False)
     lut = models.ForeignKey(Lut, models.SET_NULL, null=True, blank=True, related_name="media")
     lut_strength = models.IntegerField(default=100)
+    # What's left of it after cropping and straightening, as `trim.py` says, or nothing for all of it.
+    trim = models.JSONField(null=True, blank=True)
+    # Brightness, contrast and a curve for its copies, as `tone.clean` gives them, or nothing.
+    tone = models.JSONField(null=True, blank=True)
     # The kind of log a video is in, as `formats.video_look` says. Nothing when nobody looked yet.
     log = models.CharField(max_length=10, null=True, blank=True)
     # What `video.about` says of a video, once someone needed it. And whether the owner wants a fast one as slow motion, or nothing to go by the phone.

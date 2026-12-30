@@ -76,8 +76,8 @@ def division(trip):
 
 
 def copied(m, choice):
-    """Whether a photo gets a file in Album. One that came from Google Photos is already there, unless it's shared or has another frame or a look."""
-    return choice == Vote.SHARE or m.source.kind not in (Source.TAKEOUT, Source.GOOGLE) or m.frame is not None or looks.used(m) is not None
+    """Whether a photo gets a file in Album. One that came from Google Photos is already there, unless it's shared or has another frame, a look or adjustments."""
+    return choice == Vote.SHARE or m.source.kind not in (Source.TAKEOUT, Source.GOOGLE) or m.frame is not None or looks.changed(m)
 
 
 def sections(trip, photos, by):

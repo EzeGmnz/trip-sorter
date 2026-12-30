@@ -258,6 +258,7 @@ export default function FinishPage() {
                       <li>
                         <strong>Album</strong> has copies for Google Photos.{own > 0 && ` There, ${own === 1 ? (trip.parts.length ? "one part of the trip" : "one collection") : `each of the ${number(own)} parts and collections`} also gets its own album.`}
                         {plan.looks > 0 && ` ${count(plan.looks, "of them gets", "of them get")} a look.`}
+                        {plan.edited > 0 && ` ${count(plan.edited, "of them is", "of them are")} cropped or adjusted.`}
                       </li>
                       <li>
                         <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16, as you see and arrange them in Stories and feed.

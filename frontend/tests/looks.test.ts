@@ -27,7 +27,7 @@ describe("where a look can go", () => {
 });
 
 it("asks for another picture when the photo, the file or what it's made for changes", () => {
-  const urls = [tryUrl(photo, look("rec709")), tryUrl(photo, look("srgb")), tryUrl({ ...photo, v: 2 }, look("srgb")), tryUrl(photo, { ...look("srgb"), key: "def" }), tryUrl(photo, null), tryUrl(photo, null, true)];
+  const urls = [tryUrl(photo, look("rec709")), tryUrl(photo, look("srgb")), tryUrl({ ...photo, v: 2 }, look("srgb")), tryUrl(photo, { ...look("srgb"), key: "def" }), tryUrl(photo, null), tryUrl(photo, null, "small"), tryUrl(photo, null, "whole")];
   expect(new Set(urls).size).toBe(urls.length);
 });
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { api, messageOf, type Developed, type Item, type Look } from "@/lib/api";
+import { useLit } from "@/lib/lit";
 import { byAdobe, isWhole, tryUrl, whatsLost, whyNot } from "@/lib/looks";
 import { pressed } from "./ChoiceBar";
 import { BackIcon, NextIcon } from "./Icons";
@@ -51,9 +52,10 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
   const src = preset.wanted && (!preset.made || preset.made.plain) ? undefined : url;
   // The ones that can't go on any of these come last.
   const ordered = [...looks].sort((a, b) => Number(items.every((m) => whyNot(a, m))) - Number(items.every((m) => whyNot(b, m))));
+  const lit = useLit(item.look?.tone);
   const it = item.kind === "video" ? "video" : "photo";
   // Asked for again once Photoshop has made it, which takes another address.
-  const small = (l?: Look) => (l && !whyNot(l, item) ? tryUrl(item, l, true) + (preset.has(tryUrl(item, l)) ? "&made=1" : "") : tryUrl(item, null, true));
+  const small = (l?: Look) => (l && !whyNot(l, item) ? tryUrl(item, l, "small") + (preset.has(tryUrl(item, l)) ? "&made=1" : "") : tryUrl(item, null, "small"));
   const pick = (id: number | null) => onChange({ id, strength: looks.some((l) => l.id === id && isWhole(l)) ? 100 : value.strength || 100 });
   const said = failed && [src, tryUrl(item, null)].includes(failed) ? "This one can't be shown now. If its original is on a drive, connect it and try again." : reason || preset.said || (src && ready !== src ? "Putting the look on" : held && src ? "Without the look" : "");
 
@@ -62,6 +64,7 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
       <div className={styles.stage}>
         <button
           className={styles.picture}
+          style={lit}
           aria-label={`Hold to see the ${it} without the look`}
           disabled={!src}
           onPointerDown={(e) => {
@@ -106,15 +109,15 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
 
       <div className={styles.looks} role="radiogroup" aria-label="Look">
         {trip && (
-          <Option on={!!value.follow} src={small(trip.look)} plain={tryUrl(item, null, true)} onPick={() => onChange({ ...value, follow: true })}>
+          <Option on={!!value.follow} src={small(trip.look)} plain={tryUrl(item, null, "small")} onPick={() => onChange({ ...value, follow: true })}>
             Like the trip
           </Option>
         )}
-        <Option on={!value.follow && value.id === null} src={tryUrl(item, null, true)} onPick={() => pick(null)}>
+        <Option on={!value.follow && value.id === null} src={tryUrl(item, null, "small")} onPick={() => pick(null)}>
           No look
         </Option>
         {ordered.map((l) => (
-          <Option key={l.id} on={!value.follow && value.id === l.id} src={small(l)} plain={tryUrl(item, null, true)} faint={!!whyNot(l, item)} onPick={() => pick(l.id)}>
+          <Option key={l.id} on={!value.follow && value.id === l.id} src={small(l)} plain={tryUrl(item, null, "small")} faint={!!whyNot(l, item)} onPick={() => pick(l.id)}>
             {l.name}
           </Option>
         ))}

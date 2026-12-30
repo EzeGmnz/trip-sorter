@@ -24,6 +24,7 @@ Good to know:
   (`add_colors`) while the worker has nothing else to do.
 """
 import base64
+import hashlib
 import json
 import logging
 import math
@@ -43,7 +44,7 @@ from django.conf import settings
 from django.db import connection, transaction
 from PIL import Image
 
-from . import choices, files, formats, helper, video
+from . import choices, files, formats, helper, trim, video
 from .auth import UserError
 from .models import Group, Media, Source
 
@@ -245,14 +246,49 @@ def forget_places():
                 f.write(b"free" + bytes(stop - start))
 
 
+def size_of(m):
+    """How large a photo or video is the way it stands now, before cropping."""
+    return (m.height, m.width) if files.sideways(m.orientation) else (m.width, m.height)
+
+
+def shown_size(m):
+    return trim.size_of(size_of(m), m.trim)
+
+
+def subjects(m):
+    """(the faces, what stands out) in what's left of a photo."""
+    def left(boxes):
+        return [b for b in (trim.inside(box, m.trim, size_of(m)) for box in boxes) if b]
+    return left(m.faces), (left([m.focus]) or [[]])[0] if m.focus else []
+
+
+def whole_view(m):
+    """The screen-size view of all of a photo, also when it's cropped."""
+    return folder(m.id) / ("whole.jpg" if m.trim else "view.jpg")
+
+
 def write_views(m):
     """Make the rotated thumbnail and screen-size view from the stored base image, and see what color it is."""
     with Image.open(base_path(m)) as base:
         view = files.rotated(files.shrunk(files.to_srgb(base), 2048), m.orientation)
+    if m.trim:
+        save_whole(view, folder(m.id) / "whole.jpg", 88)
+        view = files.shrunk(trimmed_full(m) or trim.on_photo(view, m.trim), 2048)
     save_whole(view, folder(m.id) / "view.jpg", 88)
+    if not m.trim:
+        (folder(m.id) / "whole.jpg").unlink(missing_ok=True)
     thumb = files.shrunk(view, 520)
     save_whole(thumb, folder(m.id) / "thumb.jpg", 82)
     m.color = main_color(thumb)
+
+
+def trimmed_full(m):
+    """What's left of a photo at full size, because a small part of a preview would look soft. Nothing if its original can't be opened now."""
+    try:
+        with open_full(m) as im:
+            return trim.on_photo(files.rotated(files.to_srgb(im), m.orientation), m.trim)
+    except Exception:
+        return None
 
 
 def phone_view(m):
@@ -691,6 +727,8 @@ def rotate(photos, turns):
         old, m.orientation = m.orientation, turned(m.orientation, turns)
         m.faces = [turn_box(unturn_box(f, old), m.orientation) for f in m.faces]
         m.focus = turn_box(unturn_box(m.focus, old), m.orientation) if m.focus else []
+        if m.trim:
+            m.trim = {**m.trim, "box": [round(v, 5) for v in turn_box(unturn_box(m.trim["box"], old), m.orientation)]}
         write_views(m)
         m.version += 1
         return m
@@ -699,9 +737,18 @@ def rotate(photos, turns):
         for m in pool.map(turn, photos) if turns else photos:
             m.orientation_source = "manual"
             # Only these: a task may have moved the file meanwhile, and its new path must stay.
-            m.save(update_fields=["orientation", "orientation_source", "faces", "focus", "color", "version"])
+            m.save(update_fields=["orientation", "orientation_source", "faces", "focus", "trim", "color", "version"])
     if photos:
         choices.touch(photos[0].trip_id, [m.id for m in photos])
+
+
+def cut(m, to):
+    """Crop and straighten a photo, or show all of it again with None. The original doesn't change."""
+    m.trim = to
+    write_views(m)
+    m.version += 1
+    m.save(update_fields=["trim", "color", "version"])
+    choices.touch(m.trip_id, [m.id])
 
 
 NEWEST, COUNTING = {}, threading.Lock()
@@ -762,13 +809,14 @@ def moments(m):
 
 def pick_frame(m, seconds):
     """Let a frame of its clip stand for a Live Photo, or the photo itself again with None. No original changes."""
-    old, m.frame = m.frame, seconds
+    # The clip is cut closer than the photo, so a crop of one means nothing on the other.
+    old, m.frame, m.trim = m.frame, seconds, None
     with open_full(m) as im:
         m.width, m.height = im.size
     describe(m, helper.run("vision", lines=[f"{m.orientation}\t{base_path(m)}"])[0])
     write_views(m)
     m.version += 1
-    m.save(update_fields=["frame", "width", "height", "faces", "focus", "color", "version"])
+    m.save(update_fields=["frame", "width", "height", "faces", "focus", "trim", "color", "version"])
     choices.touch(m.trip_id, [m.id])
     if old is not None and old != seconds:
         (folder(m.id) / f"frame-{round(old * 1000)}.png").unlink(missing_ok=True)
@@ -784,10 +832,10 @@ def spot(m, x, y):
 
 def full_image(m):
     """Full-size upright JPEG for zooming, made when first needed."""
-    out = folder(m.id) / f"full-{m.orientation}{'' if m.frame is None else f'-{round(m.frame * 1000)}'}.jpg"
+    out = folder(m.id) / f"full-{m.orientation}{'' if m.frame is None else f'-{round(m.frame * 1000)}'}{m.trim and '-' + hashlib.sha256(trim.key(m.trim).encode()).hexdigest()[:12] or ''}.jpg"
     if not out.exists():
         with open_full(m) as im:
-            im = files.rotated(files.to_srgb(im), m.orientation)
+            im = trim.on_photo(files.rotated(files.to_srgb(im), m.orientation), m.trim)
         save_whole(im, out, 90)
         for p in too_old(out, "full-*.jpg", 150):
             p.unlink(missing_ok=True)

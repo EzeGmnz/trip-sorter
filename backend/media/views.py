@@ -221,11 +221,11 @@ def start_import(request, trip_id):
 
 def view_json(m):
     """What turning a photo or picking a frame can change."""
-    w, h = (m.height, m.width) if files.sideways(m.orientation) else (m.width, m.height)
-    return {"id": m.id, "v": m.version, "w": w, "h": h, "o": m.orientation, "face": m.faces[0] if m.faces else m.focus or None,
+    (w, h), (faces, focus) = analysis.shown_size(m), analysis.subjects(m)
+    return {"id": m.id, "v": m.version, "w": w, "h": h, "o": m.orientation, "face": faces[0] if faces else focus or None,
             "guessed": m.orientation_source in ("guessed", "likely"), "unsure": m.orientation_source == "guessed", "frame": m.frame,
             # Measured on the photo itself, so it says nothing about a frame.
-            "soft": m.soft and m.frame is None, "faces": len(m.faces), "color": m.color or None}
+            "soft": m.soft and m.frame is None, "faces": len(faces), "color": m.color or None}
 
 
 def list_json(trip, person, media):

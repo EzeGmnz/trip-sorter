@@ -21,7 +21,7 @@ QUALITY = 66
 # How soft the shapes of the sea are, in pixels of its heights.
 SOFT = 5
 # It goes up when squares are drawn differently, so old ones aren't used again.
-METHOD = 1
+METHOD = 2
 # Colors by meters above the sea, and for the bottom of it.
 LAND = [(0, "#4f7d62"), (250, "#5f8a63"), (700, "#87966c"), (1200, "#a39a80"), (1800, "#b8a99a"), (2400, "#e4dcd2"), (4500, "#f0ece8")]
 SEA = [(-3500, "#0c2f3f"), (-1500, "#11404f"), (-300, "#175565"), (0, "#1f6474")]
@@ -96,10 +96,23 @@ WANTED = {"earth", "landcover", "landuse", "water", "roads", "boundaries", "plac
 TOLD = {"kind", "kind_detail", "name", "name:en", "min_zoom", "population_rank", "is_tunnel"}
 
 
-@lru_cache(12)
+class Missing(Exception):
+    """It isn't here yet. Raised, because what a function returns is remembered, and it may arrive any moment."""
+
+
 def layers(tile):
     """{layer: [(what kind of shape, what's said about it, its pieces)]} of a square of the map, in shares of its width."""
+    try:
+        return layers_here(tile)
+    except Missing:
+        return {}
+
+
+@lru_cache(12)
+def layers_here(tile):
     data, out = land.read("map", tile), {}
+    if data is None:
+        raise Missing
     if not data:
         return out
     for n, layer in fields(gzip.decompress(data)):
@@ -152,11 +165,20 @@ def features(found, keys, values, extent):
 
 # Heights
 
-@lru_cache(64)
 def heights(z, x, y):
     """Meters in a square of 256 by 256, or None if it isn't here."""
     n = 1 << z
-    data = land.read("heights", (z, x % n, y)) if 0 <= y < n else None
+    try:
+        return heights_here(z, x % n, y) if 0 <= y < n else None
+    except Missing:
+        return None
+
+
+@lru_cache(64)
+def heights_here(z, x, y):
+    data = land.read("heights", (z, x, y))
+    if data is None:
+        raise Missing
     if not data:
         return None
     p = np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).astype(np.float32)

@@ -12,7 +12,7 @@ import threading
 
 from PIL import Image
 
-from . import analysis, arrange, away, clips, export, files, formats, instagram, looks, platforms, video
+from . import analysis, arrange, away, clips, export, files, formats, instagram, looks, platforms, trim, video
 from .auth import UserError
 from .instagram import FEED, STORY, crop_box
 from .models import Media
@@ -192,7 +192,7 @@ def draw(m, folder, wanted):
         image = upright(m)
     except Exception as e:
         return dict.fromkeys((*wanted, "size"), e)
-    out = {"size": image.size}
+    out = {"size": trim.size_of(image.size, m.trim)}
     try:
         image = looks.on_photo(image, m) if wanted else image
     except Exception as e:

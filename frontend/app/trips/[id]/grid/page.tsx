@@ -13,6 +13,7 @@ import { ChoiceTabs, FilterParts } from "@/components/FilterBar";
 import { Facet, FilterPanel } from "@/components/FilterPanel";
 import { FramePicker } from "@/components/FramePicker";
 import { LookPicker } from "@/components/LookPicker";
+import { OpenIn } from "@/components/OpenIn";
 import { PartPicker } from "@/components/PartPicker";
 import { PhotoMap } from "@/components/PhotoMap";
 import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SearchIcon, SelectIcon, SmallerIcon, UndoIcon } from "@/components/Icons";
@@ -20,6 +21,7 @@ import { Page } from "@/components/Page";
 import { Slides } from "@/components/Slides";
 import { Search } from "@/components/Search";
 import { ItemPicture, toggleZoom } from "@/components/Photo";
+import { PhotoEdit } from "@/components/PhotoEdit";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { TurnButtons } from "@/components/TurnButtons";
 import { ContactStrip } from "@/components/ContactStrip";
@@ -210,6 +212,7 @@ export default function GridPage() {
   /** Choosing a part of the trip for the selected ones. */
   const [placing, setPlacing] = useState(false);
   const [dressing, setDressing] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const [searching, setSearching] = useState(false);
   /** Putting the selected ones together under a name. */
   const [collecting, setCollecting] = useState(false);
@@ -224,6 +227,7 @@ export default function GridPage() {
   const width = useWidth(list, `.${styles.grid}`, days.length > 0);
   const focusId = drawn.some((m) => m.id === focused) ? focused : drawn[0]?.id;
   const picked = useMemo(() => (selecting ? visible.filter((m) => selected.has(m.id)) : NOTHING), [selecting, visible, selected]);
+  const photosPicked = useMemo(() => picked.filter((m) => m.kind === "photo" && !m.error), [picked]);
 
   // The open photo is part of the address, so Back closes it instead of leaving the grid.
   const photo = Number(new URLSearchParams(query).get("photo")) || undefined;
@@ -574,6 +578,7 @@ export default function GridPage() {
         </section>
       )}
       {dressing && picked.length > 0 && <LookPicker trip={id} items={picked} usual={trip?.look ?? null} onClose={() => setDressing(false)} onDone={() => setSelected(new Set())} />}
+      {adjusting && photosPicked.length > 0 && <PhotoEdit trip={id} items={photosPicked} onClose={() => setAdjusting(false)} onDone={() => setSelected(new Set())} />}
       {collecting && <CollectionPicker trip={id} items={picked} collections={trip?.collections ?? []} usual={filter.find} onClose={() => setCollecting(false)} onDone={() => setSelected(new Set())} />}
       {editing && collection && <CollectionEdit trip={id} collection={collection.id} onClose={() => setEditing(false)} onRemoved={() => change(() => ({ set: [] }))} />}
       {searching && trip && items && <Search trip={trip} items={items} filter={filter} change={change} reload={() => Promise.all([reloadTrip(), reload()])} onClose={() => setSearching(false)} />}
@@ -611,6 +616,11 @@ export default function GridPage() {
                 {owner && (
                   <Button kind="text" onClick={() => setDressing(true)}>
                     Look
+                  </Button>
+                )}
+                {owner && photosPicked.length > 0 && (
+                  <Button kind="text" onClick={() => setAdjusting(true)}>
+                    Edit
                   </Button>
                 )}
                 {picked.some((m) => decision(m, me.id)) && (
@@ -736,6 +746,8 @@ function Detail({ trip, look, owner, mappable, item, name, choice, others, place
   const [framing, setFraming] = useState(false);
   const [mapping, setMapping] = useState(false);
   const [looking, setLooking] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [opening, setOpening] = useState(false);
   useLayoutEffect(() => view.set(WHOLE), [item.id, view]);
   const told = useRef(item.id);
   const tell = useEffectEvent(() => say([name, choice ? CHOICES[choice].label : "not sorted", place].filter(Boolean).join(", ")));
@@ -753,7 +765,7 @@ function Detail({ trip, look, owner, mappable, item, name, choice, others, place
   const turnable = item.kind === "photo" && !item.error;
 
   useKeys((e) => {
-    if (framing || mapping || looking) return;
+    if (framing || mapping || looking || editing || opening) return;
     if (isUndo(e)) {
       if (canUndo) onUndo();
     } else if (hasModifier(e)) return;
@@ -768,6 +780,8 @@ function Detail({ trip, look, owner, mappable, item, name, choice, others, place
 
   if (framing) return <FramePicker trip={trip} item={item} onClose={() => setFraming(false)} />;
   if (looking) return <LookPicker trip={trip} items={[item]} usual={look} onClose={() => setLooking(false)} />;
+  if (editing) return <PhotoEdit trip={trip} items={[item]} onClose={() => setEditing(false)} />;
+  if (opening) return <OpenIn item={item} onClose={() => setOpening(false)} />;
   if (mapping) return <PhotoMap trip={trip} item={item} onClose={() => setMapping(false)} />;
   return (
     <Dialog title={item.file} onClose={onClose} full color={item.color}>
@@ -805,6 +819,16 @@ function Detail({ trip, look, owner, mappable, item, name, choice, others, place
           {owner && !item.error && (
             <Button kind="text" onClick={() => setLooking(true)}>
               Look
+            </Button>
+          )}{" "}
+          {owner && turnable && (
+            <Button kind="text" onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+          )}{" "}
+          {owner && (
+            <Button kind="text" onClick={() => setOpening(true)}>
+              {item.kind === "photo" ? "Open in" : "Show in Finder"}
             </Button>
           )}{" "}
           {mappable && !item.error && (

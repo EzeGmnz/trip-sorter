@@ -3,7 +3,7 @@ import { searchPage, searchText } from "@/lib/googleSearch";
 
 test("days, words or both", () => {
   expect(searchText("", "2026-09-12", "2026-09-20")).toBe("after:2026-09-11 before:2026-09-21");
-  expect(searchText("  Merzouga   camels ", "", "")).toBe("Merzouga camels");
+  expect(searchText("  Torquena   camels ", "", "")).toBe("Torquena camels");
   expect(searchText("camels", "2026-03-01", "")).toBe("camels after:2026-02-28");
   expect(searchText("", "", "2026-12-31")).toBe("before:2027-01-01");
 });

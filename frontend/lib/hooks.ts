@@ -9,6 +9,8 @@ import { EVERY, finger, LiveList } from "./live";
 import { choosing, withChange, type Change, type Step } from "./media";
 import { Store } from "./store";
 import { useAway, useTaken } from "./taken";
+import type { Tone } from "./tone";
+import type { Trim } from "./trim";
 import { settleSpin, spin } from "./turns";
 import { hold, land } from "./focus";
 
@@ -309,6 +311,19 @@ export function useLook(id: number) {
 }
 
 type Query = { shown: string; seen: string; written: string[]; here: boolean };
+
+/** Saves brightness, contrast and a curve for some photos, and a crop for one. */
+export function useEdit(id: number) {
+  const store = mediaStore(id, useSession());
+  const { busy, run } = useAction();
+  const edit = (data: { ids: number[]; tone?: Tone | null; trim?: Trim | null }) =>
+    run(async () => {
+      const answer = await api<{ left: number }>(`trips/${id}/adjust`, data, { timeout: 60000 });
+      await store.catchUp();
+      return answer;
+    });
+  return { edit, busy };
+}
 
 const readAddress = () => decodeURIComponent(new URLSearchParams(window.location.search).toString());
 

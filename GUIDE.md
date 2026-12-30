@@ -109,6 +109,8 @@ on it, so don't use the one with your trips.
 - **In Google Photos**: add older photos from there. They aren't uploaded again. After uploading the album, the Finish page shows which ones to add to it yourself.
 - **People**: let someone else sort too.
 - **Look**: give the copies the colors of a `.cube` file, or a Lightroom preset if you have Photoshop.
+- **Edit**, on an open photo in the grid: brightness, contrast, a curve, cropping and straightening. The copies get it, and you can take it back at any time.
+- **Open in**, next to it: a copy opens in Lightroom or Photoshop. What you do there doesn't come back by itself. Finish the trip, then save it as a JPEG over the photo in `Album`.
 - **Find the places and activities**: an album for each part of the trip, and search by them in **Grid**.
 - **People in photos**: find photos by who's in them.
 - **Journey**: a moving map of the trip.

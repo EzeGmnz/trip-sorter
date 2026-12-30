@@ -98,7 +98,7 @@ class Finder:
     def look(self, photos):
         """Yield each photo with its faces, as [(box as shares of the picture as shown, 128 numbers, quality)], or None if it can't be read."""
         for start in range(0, len(photos), BATCH):
-            by_path = {str(analysis.folder(m.id) / "view.jpg"): m for m in photos[start:start + BATCH]}
+            by_path = {str(analysis.whole_view(m)): m for m in photos[start:start + BATCH]}
             for out in helper.stream("faces", lines=by_path):
                 try:
                     found = self.faces(out["path"], out["faces"])
@@ -432,7 +432,7 @@ def picture(face):
     """A face cut out of its photo. Made when it's asked for and never stored."""
     m = face.media
     x, y, w, h = analysis.turn_box(face.box, m.orientation)
-    with Image.open(analysis.folder(m.id) / "view.jpg") as im:
+    with Image.open(analysis.whole_view(m)) as im:
         side = 1.7 * max(w * im.width, h * im.height)
         cx, cy = (x + w / 2) * im.width, (y + h / 2) * im.height
         return im.convert("RGB").crop((round(cx - side / 2), round(cy - side / 2), round(cx + side / 2), round(cy + side / 2))).resize((224, 224), Image.Resampling.LANCZOS)

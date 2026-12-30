@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from "react";
 import { fileUrl, type Item } from "@/lib/api";
 import { useSize } from "@/lib/hooks";
+import { useLit } from "@/lib/lit";
 import { PHONE, pictureOf, type Source } from "@/lib/picture";
 import { speedOf, type Vector } from "@/lib/swipe";
 import { endSpin, TURN_TIME, turnedScale, useSpin } from "@/lib/turns";
@@ -75,9 +76,11 @@ export function ItemPicture({ item, name, alt, className, lazy }: { item: Item; 
   const next = shown.v === item.v || spin?.pending ? undefined : item;
   const turned = spin && spin.item.v === shown.v ? spin : undefined;
   const style: CSSProperties | undefined = turned && { transition: `transform ${TURN_TIME}ms var(--ease)`, transform: `rotate(${turned.turns * 90}deg) scale(${turnedScale(turned.item, room, turned.turns)})` };
+  // How bright it is isn't in the picture, so that changes without a new version.
+  const lit = useLit((shown.v === item.v ? item : shown).look?.tone);
   const sourceOf = (m: Item): Source => (large ? pictureOf(m) : { src: fileUrl(m, name) });
   return (
-    <span ref={box} className={styles.item}>
+    <span ref={box} className={styles.item} style={lit}>
       {large && !ready && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={fileUrl(shown, "thumb")} alt="" aria-hidden className={className} style={style} draggable={false} onError={(e) => (e.currentTarget.hidden = true)} />
@@ -118,8 +121,9 @@ export function ZoomLayers({ item, like = item, view, insets }: { item: Item; li
   // Each only loads when it would look sharper, over the one that's already there.
   const sharper = [...(longest > PHONE ? [fileUrl(item, "view")] : []), ...(longest > VIEW_SIZE || loaded.has(full) ? [full] : [])];
 
+  const lit = useLit(item.look?.tone);
   return (
-    <div ref={ref} className={styles.zoomed} data-testid="zoomed">
+    <div ref={ref} className={styles.zoomed} style={lit} data-testid="zoomed">
       {stage.w > 0 && (
         <>
           {/* eslint-disable-next-line @next/next/no-img-element */}

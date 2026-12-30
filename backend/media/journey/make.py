@@ -86,7 +86,7 @@ def size_of(m):
         # The frame that stands for it can have another shape than the photo.
         with Image.open(analysis.folder(m.id) / "view.jpg") as im:
             return im.size
-    return (m.height, m.width) if files.sideways(m.orientation) else (m.width, m.height)
+    return analysis.shown_size(m)
 
 
 def compose(told, squares, photos, film=None, policy=SHUT):
@@ -112,10 +112,10 @@ def compose(told, squares, photos, film=None, policy=SHUT):
 
 def copy_of(m, longest, quality):
     """A small JPEG of a photo, or of a video's cover, with its look. It's drawn again from the preview, so nothing written in the file comes along."""
-    with Image.open(analysis.folder(m.id) / "view.jpg") as im:
-        im = files.shrunk(im.convert("RGB"), longest)
+    with Image.open(analysis.whole_view(m)) as im:
+        im = im.convert("RGB") if m.trim else files.shrunk(im.convert("RGB"), longest)
     if m.kind == Media.PHOTO:
-        im = looks.on_photo(im, m, full=False)
+        im = files.shrunk(looks.on_photo(im, m, full=False), longest)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=quality, optimize=True)
     return out.getvalue()

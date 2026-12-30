@@ -10,7 +10,7 @@ from .. import parts, system, titles
 from ..auth import UserError, api
 from ..models import Job, Trip
 from ..views import alone, queue, ranged
-from . import land, make, paint, story
+from . import land, make, paint, places, story
 
 
 def answer(trip):
@@ -58,13 +58,23 @@ def journey(request, trip_id):
         elif action == "remove":
             alone(lambda t: make.remove(t, request.data.get("what")), trip)
         elif action == "search":
-            return {"towns": [{"name": t["name"], "country": t["country"], "at": list(story.world(t["spot"]))} for t in land.search(str(request.data.get("name", ""))[:80])]}
+            return {"towns": [{"name": t["name"], "country": places.country_name(t["country"]), "near": t["near"], "at": list(story.world(t["spot"]))} for t in found(trip, str(request.data.get("name", ""))[:80])]}
         elif action == "squares":
             return look(trip, request.data.get("squares", []))
         else:
             raise UserError("Unknown action")
         trip.refresh_from_db()
     return answer(trip)
+
+
+def found(trip, name):
+    """Places with a name, first of all in the countries this trip was in."""
+    spots = [s for s in trip.parts.values_list("spot", flat=True) if s]
+    # A few of the photos are enough to tell.
+    seen = list(trip.media.exclude(latitude=None).values_list("latitude", "longitude"))
+    spots += seen[::max(1, len(seen) // 12)]
+    names = [n for n in parts.named(trip).values()]
+    return places.search(name, countries=places.countries_of(trip.name, spots, names))
 
 
 def agree(trip):
@@ -83,9 +93,10 @@ def look(trip, wanted):
     tiles = [t for t in tiles if not paint.path(*t).exists()]
     if tiles:
         agree(trip)
-        land.collect(tiles, lambda *_: None)
+        land.collect(tiles, lambda *_: None, few=True)
         paint.squares(tiles, lambda *_: None)
-    return {"ok": True}
+    # Browsers keep a square forever, so its address has to change with how it's drawn.
+    return {"drawn": paint.METHOD}
 
 
 @api("GET", owner=True)

@@ -329,7 +329,7 @@ class FinishTest(LooksTest):
         for m in self.trip.media.all():
             lut, shot = shots[Path(m.filename).stem]
             for picked, want in ((lut, looks.open_look(lut).on_frame(color, shot)), (None, None)):
-                with Image.open(io.BytesIO(looks.try_on(m, picked, small=not picked))) as im:
+                with Image.open(io.BytesIO(looks.try_on(m, picked, "" if picked else "small"))) as im:
                     if want is not None:
                         np.testing.assert_allclose(im.getpixel((100, 100)), want[0] * 255, atol=3)
 

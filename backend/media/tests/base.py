@@ -71,7 +71,7 @@ class SorterTest(TestCase):
         o.enable()
         self.addCleanup(o.disable)
         # No test opens the real Photoshop. Those about presets put a stand-in there.
-        for name in ("photoshop", "photoshop_runs", "close_photoshop"):
+        for name in ("photoshop", "photoshop_runs", "close_photoshop", "edit", "reveal"):
             p = mock.patch(f"media.system.{name}", side_effect=AssertionError("A test asked for Photoshop"))
             p.start()
             self.addCleanup(p.stop)

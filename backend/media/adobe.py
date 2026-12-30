@@ -203,9 +203,14 @@ def rest():
         ours.unlink(missing_ok=True)
 
 
+def leave_open():
+    """The owner is going to use Photoshop, so it isn't this app's to close anymore."""
+    (home() / "opened").unlink(missing_ok=True)
+
+
 def find_person(m, work):
     """The people in a photo as a mask the way the sensor lies, or None when nobody is in it."""
-    source, found = analysis.folder(m.id) / "view.jpg", work / "found"
+    source, found = analysis.whole_view(m), work / "found"
     found.mkdir()
     things = helper.run("person", source, found)[0]["things"]
     if things < 0:

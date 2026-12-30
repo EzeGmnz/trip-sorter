@@ -205,6 +205,17 @@ def reveal(path):
     subprocess.run(["open", "-R", str(path)], check=True)
 
 
+# In the order they're tried. The first Lightroom is the one that reads folders by itself, and Classic asks to import.
+EDITORS = {"lightroom": ("com.adobe.lightroomCC", "com.adobe.LightroomClassicCC7"), "photoshop": ("com.adobe.Photoshop",)}
+
+
+def edit(app, path):
+    for name in EDITORS[app]:
+        if not subprocess.run(["open", "-b", name, str(path)], capture_output=True).returncode:
+            return
+    raise UserError(f"{app.capitalize()} isn't on this Mac.")
+
+
 def past_cache(f):
     # From now on macOS doesn't remember what's read here. What it remembered before, it would still answer with.
     fcntl.fcntl(f, fcntl.F_NOCACHE, 1)

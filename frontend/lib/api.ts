@@ -1,3 +1,5 @@
+import type { Tone } from "./tone";
+import type { Trim } from "./trim";
 import type { Color } from "./color";
 import { AWAY, forget, fromPhone, isAway, leaving, lost, taken } from "./taken";
 
@@ -78,7 +80,7 @@ export type Look = { id: number; key: string; name: string; file: string; takes:
 export type Looks = { looks: Look[]; /** On the Mac, not loaded yet. */ nearby: { path: string; file: string; folder: string }[]; problems: Problem[]; added: number | null };
 export type PickedLook = { id: number | null; strength: number };
 /** `own` was picked for this one, whatever the trip has. `key` is what the look does to its copies, or nothing when they get none. */
-export type ItemLook = PickedLook & { own: boolean; key: string };
+export type ItemLook = PickedLook & { own: boolean; /** What its copies get, with the look, the crop and the light. Empty when they're as it was taken. */ key: string; tone: Tone | null; trim: Trim | null };
 
 /** What turning a photo or picking a frame can change. */
 export type Turned = Pick<Item, "id" | "v" | "w" | "h" | "o" | "face" | "faces" | "soft" | "guessed" | "unsure" | "frame" | "color">;
@@ -180,7 +182,7 @@ export type Journey = {
   job: (Pick<Job, "id" | "state" | "done" | "total" | "message" | "error"> & { kind: "land" | "journey"; what: JourneyFile | null }) | null;
 };
 /** A town and where it is, as shares of the world's width and height on a web map. */
-export type Town = { name: string; country: string; at: [number, number] };
+export type Town = { name: string; country: string; /** A larger town, to tell places with the same name apart. */ near: string; at: [number, number] };
 
 export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google" | "dropbox" | "phone" | "airdrop";
 /** Several files can come from one message, which is seen as a whole. */

@@ -100,7 +100,7 @@ def merged(saved, media):
 
 
 def size(m):
-    return (m.height, m.width) if files.sideways(m.orientation) else (m.width, m.height)
+    return analysis.shown_size(m)
 
 
 def as_posts(photos):
@@ -195,7 +195,8 @@ def as_json(trip):
 
 
 def subject(m):
-    return m.faces or ([m.focus] if m.focus else [])
+    faces, focus = analysis.subjects(m)
+    return faces or ([focus] if focus else [])
 
 
 def around_subject(m):
@@ -234,7 +235,7 @@ def crop(trip, media_id, where, sent):
 
 
 def forget(m):
-    """Back to the automatic crops, because another frame of a Live Photo was picked and the owner's were made on the one before."""
+    """Back to the automatic crops, because the photo was cropped, or another frame of it was picked, and the owner's were made on what it was before."""
     found = Arrangement.objects.filter(trip=m.trip_id).first()
     if found and any(str(m.id) in crops for crops in found.crops.values()):
         def change(now):

@@ -116,6 +116,10 @@ def reveal(path):
     raise UserError("This server has no screen to show it on.")
 
 
+def edit(app, path):
+    raise UserError("This server has no apps to edit photos with.")
+
+
 def past_cache(f):
     if hasattr(os, "posix_fadvise"):
         # Only what's on the disk already is let go of.

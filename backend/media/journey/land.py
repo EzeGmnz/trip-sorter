@@ -9,8 +9,9 @@ Good to know:
   need their credit: "OpenStreetMap" in a corner all the time, its address in the page and at the end of the video, and the list of height sources in the
   page.
 - Nothing is fetched before `Trip.journey["land"]`, and never less than a square of level 11 (`AREA`), so nobody learns a spot.
-- The towns to look up a name in are a list from GeoNames that's searched here. Some of its places are far off, so the owner always confirms on the map.
-  Don't use Nominatim for names, its rules don't allow it here.
+- `places.py` looks up names in lists from GeoNames. Some of their places are far off, so the owner always confirms on the map. Don't use Nominatim for names, its
+  rules don't allow it here.
+- Finding where the squares are in that file takes 1 to 2 seconds, so what's known of it is kept for an hour (`planet`).
 """
 import gzip
 import hmac
@@ -18,16 +19,14 @@ import http.client
 import json
 import threading
 import time
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
-from io import BytesIO
 from urllib.parse import urlsplit
 
 import numpy as np
 from django.conf import settings
 
-from .. import files, stop
+from .. import stop
 from ..auth import UserError
 
 BUILDS, PLANET = "https://build-metadata.protomaps.dev/builds.json", "https://build.protomaps.com/"
@@ -224,6 +223,19 @@ class Planet:
         fetch([(read, *r) for r in runs], done)
 
 
+KNOWN, OPENING = {}, threading.Lock()
+
+
+def planet():
+    """The planet, opened once an hour. Its server takes builds away after some days, so one that's older may be gone."""
+    with OPENING:
+        found = KNOWN.get(ask)
+        if not found or time.time() - found[0] > 3600:
+            KNOWN.clear()
+            found = KNOWN[ask] = time.time(), Planet()
+        return found[1]
+
+
 def height(z, x, y):
     data = get(f"{HEIGHTS}{z}/{x}/{y}.png")
     save(path("heights", (z, x, y)), data or b"")
@@ -257,10 +269,16 @@ def depths_for(z, x, y):
     return [(DEEP, (i + a) % n, j + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if 0 <= j + b < n]
 
 
-def collect(tiles, progress):
-    """Fetch what these squares of the map are drawn from, unless it's here already."""
+def beside(tiles):
+    """These squares and the ones next to them."""
+    return {(z, (x + a) % (1 << z), y + b) for z, x, y in tiles for a in (-1, 0, 1) for b in (-1, 0, 1) if 0 <= y + b < 1 << z}
+
+
+def collect(tiles, progress, few=False):
+    """Fetch what these squares of the map are drawn from, unless it's here already.
+    If they're only a `few` of what will be drawn, the heights next to them come along. Slopes go on into the next square, or a line would show between them."""
     maps = {t for z, x, y in tiles for t in around(z, x, y, CLOSEST)}
-    heights = {t for tile in tiles for t in (*heights_for(*tile)[1], *depths_for(*tile))}
+    heights = {t for tile in (beside(tiles) if few else tiles) for t in (*heights_for(*tile)[1], *depths_for(*tile))}
     maps, heights = ([t for t in sorted(some) if not path(kind, t).exists()] for kind, some in (("map", maps), ("heights", heights)))
     total, count = len(maps) + len(heights), 0
 
@@ -271,8 +289,8 @@ def collect(tiles, progress):
     progress(0, total)
     if maps:
         with stop.Cut():
-            planet = Planet()
-        planet.squares(maps, done)
+            world = planet()
+        world.squares(maps, done)
     fetch([(height, *t) for t in heights], done)
     progress(total, total)
 
@@ -288,44 +306,6 @@ def read(kind, tile):
         # Used again, so it stays.
         p.touch()
     return data
-
-
-# Towns, to say where a place was by its name. The whole list is fetched, so nobody hears what's looked for.
-
-def towns():
-    p = path("towns", "all")
-    if not p.exists():
-        data = get(TOWNS)
-        if not data:
-            raise UserError("The list of towns couldn't be fetched. You can still move the map to the place.")
-        with zipfile.ZipFile(BytesIO(data)) as z:
-            save(p, z.read("cities500.txt"))
-    p.touch()
-    return listed(p)
-
-
-@lru_cache(1)
-def listed(p):
-    """[(name to compare, other names, name, country, how many live there, latitude, longitude)]"""
-    rows = (line.split("\t") for line in p.read_text().splitlines())
-    return [(files.same(r[1]), files.same(f",{r[2]},{r[3]},"), r[1], r[8], int(r[14] or 0), float(r[4]), float(r[5])) for r in rows if len(r) > 14]
-
-
-def search(name, most=6):
-    """Towns with this name, the best first."""
-    wanted = " ".join(files.same(name).split())
-    if len(wanted) < 2:
-        return []
-    town, _, land = (part.strip() for part in wanted.partition(","))
-    found = []
-    for own, others, shown, country, people, lat, lon in towns():
-        if land and files.same(country) != land:
-            continue
-        rank = 0 if own == town else 1 if f",{town}," in others else 2 if own.startswith(town) else 3 if f" {town}" in own else None
-        if rank is not None:
-            # A large town that nearly has the name is meant more often than a hamlet that has it.
-            found.append((rank - min(6, len(str(people))) * .45, -people, shown, country, lat, lon))
-    return [{"name": shown, "country": country, "spot": [lat, lon]} for _, _, shown, country, lat, lon in sorted(found)[:most]]
 
 
 # The world as a square from 0 to 1, as web maps see it

@@ -8,7 +8,8 @@ Good to know:
 - Sort, Grid and downloads show photos without them, so they cost nothing there. The page to try them lays the picture with the look over the one without,
   so its strength changes without asking the Mac.
 - A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the original, like the
-  JPEG of a RAW. `key` names what a look does to a photo, and is in `used` like the rotation.
+  JPEG of a RAW. `key` names what a look and the photo's own adjustments (`tone.py`) do to it, and is in `used` like the rotation.
+- A photo can have adjustments without a look, so ask `changed` whether its copies differ from the original, and `used` only for the look.
 - `on_photo` never asks Photoshop for one at full size, because it runs on several threads. `develop` has to come before it.
 """
 import hashlib
@@ -26,7 +27,7 @@ from django.db import transaction
 from django.db.models import Count
 from PIL import Image
 
-from . import adobe, analysis, away, choices, cube, files, formats, preset, stop, system, video
+from . import adobe, analysis, arrange, away, choices, cube, files, formats, preset, stop, system, tone, trim, video
 from .auth import UserError
 from .models import Lut, Media, Trip
 
@@ -234,20 +235,69 @@ def used(m):
 
 
 def key(m):
-    """Names exactly what a look does to this one, to tell whether a copy that was made still matches."""
+    """Names exactly what a look and adjustments do to this one, to tell whether a copy that was made still matches."""
     found = used(m)
+    return "+".join(filter(None, (look_key(found), trim.key(trim_of(m)), tone.key(tone_of(m)))))
+
+
+def tone_of(m):
+    return m.tone if m.kind == Media.PHOTO and not m.still_id else None
+
+
+def trim_of(m):
+    return m.trim if m.kind == Media.PHOTO and not m.still_id else None
+
+
+def changed(m):
+    """Whether the copies of this one look different from its original."""
+    return bool(used(m) or trim_of(m) or tone_of(m))
+
+
+def look_key(found):
     return f"{found[0].sha256[:16]}:{found[0].takes}:{found[1]}{f':{adobe.VERSION}' if by_adobe(found[0]) else ''}" if found else ""
 
 
 def as_json(m):
     """What the owner chose for this one, and what that does to its copies, or nothing."""
     lut, strength = chosen(m)
-    return {"id": lut and lut.id, "strength": strength, "own": m.lut_own, "key": key(m)}
+    return {"id": lut and lut.id, "strength": strength, "own": m.lut_own, "key": key(m), "tone": tone_of(m), "trim": trim_of(m)}
 
 
 def in_words(m):
-    found = used(m)
-    return f"{found[0].name}, {found[1]}%" if found else ""
+    found, how, cut = used(m), tone_of(m), trim_of(m)
+    return ", ".join(filter(None, (found and f"{found[0].name}, {found[1]}%", cut and "cropped", how and tone.in_words(how))))
+
+
+def cut(trip, sent, media_id):
+    """Crop and straighten a photo, or show all of it again."""
+    with analysis.TURNING:
+        m = trip.media.exclude(state=Media.TRASHED).filter(id=media_id, still=None, kind=Media.PHOTO, analyzed=True, error="").select_related("trip", "clip").first()
+        if not m:
+            raise UserError("Only photos can be cropped")
+        try:
+            to = trim.clean(sent, analysis.size_of(m))
+        except ValueError as e:
+            raise UserError(str(e)) from None
+        if to != m.trim:
+            analysis.cut(m, to)
+            arrange.forget(m)
+
+
+def adjust(trip, sent, ids):
+    """Give photos a brightness, contrast and curve, or none. Returns how many were left out: only photos can have them."""
+    try:
+        found = tone.clean(sent)
+    except ValueError as e:
+        raise UserError(str(e)) from None
+    with transaction.atomic():
+        media = trip.media.exclude(state=Media.TRASHED).filter(id__in=ids, still=None)
+        able = list(media.filter(kind=Media.PHOTO).values_list("id", flat=True))
+        left = media.count() - len(able)
+        if left and not able:
+            raise UserError("Only photos can be adjusted")
+        Media.objects.filter(id__in=able).update(tone=found)
+        choices.touch(trip.id, able)
+    return left
 
 
 def level(strength):
@@ -304,7 +354,11 @@ def nobody_in(media):
 
 
 def on_photo(im, m, full=True):
-    """A photo in normal colors with its look, at full size or as its preview. Photoshop is only asked for a preview."""
+    """All of a photo in normal colors, given its look, cropped and then adjusted, at full size or as its preview. Photoshop is only asked for a preview."""
+    return tone.on_photo(trim.on_photo(with_look(im, m, full), trim_of(m)), tone_of(m))
+
+
+def with_look(im, m, full):
     found = used(m)
     if not found:
         return im
@@ -353,21 +407,27 @@ def stored_frame(m):
         return found["frame"], cube.Shot(*(int(n) for n in found["about"]), str(found["log"]))
 
 
-def try_on(m, lut, small):
+def try_on(m, lut, size=""):
     """A JPEG of a photo, or of a frame of a video, with a look at full strength. Without a look it's the same picture as it is.
+
+    `size` is "small", "whole" for all of a photo that's cropped, or nothing.
 
     A preset has to be on it already (`adobe.develop`)."""
     look = None if lut and by_adobe(lut) else lut and open_look(lut)
     if m.kind == Media.PHOTO:
-        with Image.open(analysis.folder(m.id) / "thumb.jpg" if small else analysis.phone_view(m)) as im:
-            im = files.shrunk(im.convert("RGB"), SMALL) if small else im.convert("RGB")
-        if lut and by_adobe(lut):
-            im = adobe.on_photo(im, m, lut, 100, full=False)
+        # A preset is made for all of the photo.
+        preset_on, longest = lut and by_adobe(lut), SMALL if size == "small" else analysis.PHONE
+        with Image.open(analysis.whole_view(m) if size == "whole" or preset_on else analysis.folder(m.id) / "thumb.jpg" if size == "small" else analysis.phone_view(m)) as im:
+            im = im.convert("RGB")
+        if preset_on:
+            im = adobe.on_photo(im if m.trim else files.shrunk(im, longest), m, lut, 100, full=False)
+            im = im if size == "whole" else trim.on_photo(im, m.trim)
+        im = files.shrunk(im, longest)
         v = np.asarray(im, np.float32) / 255
         v = look.on_photo(v) if look else v
     else:
         frame, shot = stored_frame(m)
-        if small:
+        if size == "small":
             frame = frame[::(step := max(1, max(frame.shape) // SMALL)), ::step]
         v = frame.astype(np.float32) / 65535
         v = look.on_frame(v, shot) if look else shot.back(cube.coded(shot.light(v), cube.REC709), cube.REC709)

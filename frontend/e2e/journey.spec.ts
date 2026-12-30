@@ -68,6 +68,16 @@ test("a place nobody knows the spot of is found by its name", async ({ page, mac
   await page.getByRole("button", { name: "Find" }).click();
   const map = page.getByRole("group", { name: /^Map/ });
   await expect(map.locator("img").first()).toBeVisible();
+  // While the next level is on its way, the squares that are here stand in for it, and it says that it's loading.
+  let go = () => {};
+  const held = new Promise<void>((done) => (go = done));
+  await page.route("**/api/trips/1/journey", async (route) => (await held, route.fallback()));
+  await expect(page.getByText("Move the map until the pin is on the place.")).toBeVisible();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(page.getByText("Loading the map")).toBeVisible();
+  await expect(map.locator("img").first()).toBeVisible();
+  go();
+  await expect(page.getByText("Move the map until the pin is on the place.")).toBeVisible();
   await map.press("ArrowRight");
   await page.getByRole("button", { name: "Put it here" }).click();
   await expect(page.getByRole("button", { name: "Get the map" })).toBeVisible();

@@ -9,6 +9,7 @@ It also says what to do if something goes wrong.
 2. Swipe right for the album, up for the best, down if unsure, left for no.
 3. Choose between similar shots.
 4. If you like, give the copies a look from a `.cube` file, such as one for DaVinci Resolve, or from a Lightroom preset. It's under **Look** in the trip.
+   For one photo, open it in the grid and press **Edit** to make it brighter, crop it or straighten it, or **Open in** for Lightroom, Photoshop or Finder. Originals never change.
    Presets go on RAW photos from a Nikon, and need Photoshop on the Mac. The app opens it, and gives it copies only.
 5. If you like, search in the grid for people, places, days or what photos show, like "tiles", and put what you find together. It gets an album of its own.
 6. See what you share as Instagram will show it, in Stories and feed. Move a photo or video in its frame, put several photos in one story or post, and change the order.
@@ -25,8 +26,9 @@ Your photos stay on your Mac, except the album you choose to upload and what an 
 your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that. For the map of a
 Journey it asks Protomaps and Amazon for areas of about 15 km or more, once you say so.
 
-The app downloads three things, each once and only when you first ask for what needs it: the model for searching from Hugging Face (659 MB), the files for finding people
-from GitHub, and a list of towns for the Journey from GeoNames. No photo, place or word you search for goes with that.
+The app downloads three kinds of things, each once and only when you first ask for what needs it: the model for searching from Hugging Face (659 MB), the files for finding people
+from GitHub, and lists of places for the Journey from GeoNames: one of the world's towns, and one of each country your trip was in. GeoNames can tell which country that is.
+No photo, spot or word you search for goes with that.
 
 The app copies its list of photos and choices to `data/copies` once a day and before an update.
 

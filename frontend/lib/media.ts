@@ -257,10 +257,10 @@ export function changedSince(items: Item[], sources: Trip["sources"], me: number
   });
 }
 
-/** Copies in Album that a look gave other colors, as the folders were last made. Google Photos has those and not the originals. */
+/** Copies in Album that a look or an edit made different, as the folders were last made. Google Photos has those and not the originals. */
 export const changedCopies = (items: Item[]) => items.filter((m) => isKept(m.made?.[0] || null) && m.made?.[3]).length;
 
-export type FinishPlan = { album: number; feedAndStories: number; shareVideos: number; /** Copies that get a look. */ looks: number; /** Copies that Photoshop has to make first. */ presets: number; inGoogle: number; rejectsMoved: number; rejectsLeft: number };
+export type FinishPlan = { album: number; feedAndStories: number; shareVideos: number; /** Copies that get a look. */ looks: number; /** Copies that are cropped or adjusted. */ edited: number; /** Copies that Photoshop has to make first. */ presets: number; inGoogle: number; rejectsMoved: number; rejectsLeft: number };
 
 /** What's chosen for the album but was in Google Photos before, so it gets no copy. Like `copied` in `folders.py`. */
 export function hadBefore(items: Item[], sources: Trip["sources"], me: number): Item[] {
@@ -270,7 +270,7 @@ export function hadBefore(items: Item[], sources: Trip["sources"], me: number): 
 
 /** What the Mac does with what was decided when the trip is finished. */
 export function finishPlan(items: Item[], sources: Trip["sources"], me: number): FinishPlan {
-  const plan: FinishPlan = { album: 0, feedAndStories: 0, shareVideos: 0, looks: 0, presets: 0, inGoogle: 0, rejectsMoved: 0, rejectsLeft: 0 };
+  const plan: FinishPlan = { album: 0, feedAndStories: 0, shareVideos: 0, looks: 0, edited: 0, presets: 0, inGoogle: 0, rejectsMoved: 0, rejectsLeft: 0 };
   const byId = new Map(sources.map((s) => [s.id, s]));
   const before = new Set(hadBefore(items, sources, me));
   for (const item of items) {
@@ -280,7 +280,9 @@ export function finishPlan(items: Item[], sources: Trip["sources"], me: number):
     if (item.error || !isKept(vote)) continue;
     if (before.has(item)) plan.inGoogle += 1;
     else plan.album += 1;
-    if (item.look?.key) plan.looks += 1;
+    // It names the look first, then the crop and what was adjusted.
+    if (item.look?.key && !/^(trim|tone)/.test(item.look.key)) plan.looks += 1;
+    if (item.look?.trim || item.look?.tone) plan.edited += 1;
     if (item.look?.key.includes(":adobe") && !(isKept(item.made?.[0] || null) && item.made?.[3] === item.look.key)) plan.presets += 1;
     if (vote === "share") plan[item.kind === "video" ? "shareVideos" : "feedAndStories"] += 1;
   }

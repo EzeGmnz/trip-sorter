@@ -123,7 +123,7 @@ it("plans the finish: linked files stay, and what Google has isn't copied unless
   const sources = [source(1, "card"), source(2, "folder", false), source(3, "takeout"), source(4, "google")];
   // Each on its own, so one that's counted wrong can't make up for another.
   const plan = (...item: Parameters<typeof make>) => Object.entries(finishPlan([make(...item)], sources, ME)).flatMap(([k, n]) => Array<string>(n).fill(k));
-  const look = { id: 1, strength: 70, own: true, key: "a:rec709:70" };
+  const look = { id: 1, strength: 70, own: true, key: "a:rec709:70", tone: null, trim: null };
   expect(plan(1, { votes: { 1: "share" } })).toEqual(["album", "feedAndStories"]);
   expect(plan(1, { votes: { 1: "share" }, kind: "video" })).toEqual(["album", "shareVideos"]);
   expect(plan(1, { votes: { 1: "album" } })).toEqual(["album"]);
@@ -151,7 +151,7 @@ describe("folders that are out of date", () => {
   ];
   const changed = (...items: Parameters<typeof changedSince>[0]) => changedSince(items, sources, ME).map((m) => m.id);
 
-  const look = (key: string) => ({ id: 1, strength: 70, own: false, key });
+  const look = (key: string) => ({ id: 1, strength: 70, own: false, key, tone: null, trim: null });
 
   it("counts choices, rotations and looks that differ from what the folders were made from", () => {
     expect(

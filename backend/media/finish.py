@@ -29,7 +29,7 @@ from datetime import datetime
 from functools import cache
 from pathlib import Path
 
-from . import adobe, arrange, away, choices, clips, files, folders, formats, instagram, looks, making, platforms, titles, undo
+from . import adobe, analysis, arrange, away, choices, clips, files, folders, formats, instagram, looks, making, platforms, titles, undo
 from .ahead import Ahead
 from .auth import UserError
 from .files import same
@@ -282,7 +282,7 @@ def finish(trip, progress, by=None, hdr=None):
     def way(m):
         """The ending an exact copy would have, its look, and whether it can be one."""
         ext, look = formats.travels(m.path, m.kind), looks.used(m)
-        return ext, look, bool(ext) and not look and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
+        return ext, look, bool(ext) and not looks.changed(m) and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
 
     def missing(m):
         """What still has to be drawn of a photo for Share, because it isn't set aside."""
@@ -355,7 +355,7 @@ def finish(trip, progress, by=None, hdr=None):
                         reel = reel or (job, path)
                         row[key] = row[key] or path
                     row["note"] = ", ".join(f"check {where} crop" for what, where in ((making.POST, "reel"), (making.ALONE, "story"))
-                                            if instagram.cuts_a_face(*making.facts_of(m)["size"], STORY, m.faces, frames[m.id][what][1]))
+                                            if instagram.cuts_a_face(*making.facts_of(m)["size"], STORY, analysis.subjects(m)[0], frames[m.id][what][1]))
                 elif is_shared:
                     notes = []
                     if making.PLACE in missing(m):
@@ -366,7 +366,7 @@ def finish(trip, progress, by=None, hdr=None):
                         if what not in frames[m.id]:
                             continue
                         of, (size, crop) = making.crop_recipe(m, what, *frames[m.id][what]), frames[m.id][what]
-                        cut = aside[of]["cut"] if of in aside else instagram.cuts_a_face(*drawn("size"), size, m.faces, crop)
+                        cut = aside[of]["cut"] if of in aside else instagram.cuts_a_face(*drawn("size"), size, analysis.subjects(m)[0], crop)
                         if cut:
                             notes.append(f"check {where} crop")
                         row[what] = put_shared(folder / f"{called[m.id]}.jpg", f"{where}:{m.id}", ready(what), of=of, cut=cut, media=making.sources_of(m))
@@ -385,7 +385,7 @@ def finish(trip, progress, by=None, hdr=None):
             try:
                 if of not in aside and (gone := [m.filename for m in story.photos if m.id not in sizes]):
                     raise UserError(f"This story wasn't made, because {gone[0]} couldn't be drawn")
-                cut = aside[of]["cut"] if of in aside else [m.id for m in story.photos if instagram.cuts_a_face(*sizes[m.id], frames[m.id][making.PLACE][0], m.faces, frames[m.id][making.PLACE][1])]
+                cut = aside[of]["cut"] if of in aside else [m.id for m in story.photos if instagram.cuts_a_face(*sizes[m.id], frames[m.id][making.PLACE][0], analysis.subjects(m)[0], frames[m.id][making.PLACE][1])]
                 path = put_shared(stories / f"{name}.jpg", story.key, lambda p: making.put_together(story, work, p), of=of, cut=cut, media=[i for m in story.photos for i in making.sources_of(m)])
             except Exception as e:
                 problems.append({"file": f"Story {name}", "problem": str(e) or type(e).__name__})

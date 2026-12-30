@@ -651,6 +651,13 @@ class Life:
         if status == 200 and answer["added"] and (some := self.shown(trip)):
             self.ask("POST", f"/api/trips/{trip}/look", {"look": self.dice.choice([answer["added"], None]), "ids": [self.dice.choice(some)["id"]]})
 
+    def adjust(self, trip):
+        if some := self.shown(trip):
+            angle, part = self.dice.choice([0, 1.5, -8]), self.dice.choice([.5, .8, 1])
+            edit = self.dice.choice([{"tone": {"brightness": self.dice.choice([-30, 40]), "contrast": 10, "curve": self.dice.choice(["", "soft", "faded"])}}, {"tone": None},
+                                     {"trim": {"angle": angle, "box": [(1 - part) / 2, (1 - part) / 2, part, part]}}, {"trim": None}])
+            self.ask("POST", f"/api/trips/{trip}/adjust", {"ids": [self.dice.choice(some)["id"]], **edit})
+
     def mode(self, trip):
         self.ask("POST", f"/api/trips/{trip}/mode", {"mode": self.dice.choice(["everyone", "split"])})
 
@@ -879,7 +886,7 @@ class Life:
         return bad
 
 
-ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2}
+ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2}
 FAULTS = {"": 5, "kill worker": 4, "kill server": 1, "kill both": 2, "power": 1.5, "full": 2, "locked": 2, "pull card": 1, "pull drive": 1.5, "swap drive": .5, "busy": 4, "crowd": 3}
 # Which of them can matter while it runs.
 ONLY = {"pull card": ("bring_in", "free"), "pull drive": ("archive", "remove", "back"), "swap drive": ("archive", "remove", "back")}
@@ -1069,7 +1076,7 @@ class WholeLifeTest(TestCase):
             self.step(act, trip, "")
         while time.monotonic() < until:
             act, trip = pick(dice, ACTS), dice.choice([1, 1, 2])
-            fault = pick(dice, {f: w for f, w in FAULTS.items() if act in ONLY.get(f, (act,))}) if act not in ("shoot", "look", "mode") else ""
+            fault = pick(dice, {f: w for f, w in FAULTS.items() if act in ONLY.get(f, (act,))}) if act not in ("shoot", "look", "adjust", "mode") else ""
             if dice.random() < .5:
                 for before in FIRST.get(act, ()):
                     self.step(before, trip, "")

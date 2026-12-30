@@ -4,6 +4,8 @@ import type { AssistantSettings } from "../lib/assistant";
 import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
 import type { Crop, Share, ShareAnswer, Story, Where } from "../lib/share";
+import type { Tone } from "../lib/tone";
+import { wholeSize, type Trim } from "../lib/trim";
 
 const COLORS = ["#8a5a44", "#4f6d7a", "#7a7a3f", "#6b4f7a", "#3f7a5c", "#a0683f"];
 
@@ -222,7 +224,7 @@ export class Mac {
       live: false,
       frame: null,
       color: null,
-      look: { id: null, strength: 100, own: false, key: "" },
+      look: { id: null, strength: 100, own: false, key: "", tone: null, trim: null },
       log: "",
       ...changes,
     };
@@ -260,7 +262,10 @@ export class Mac {
   private dress(m: Item) {
     const picked = m.look!.own ? m.look! : this.look!;
     const look = this.looks.find((l) => l.id === picked.id);
-    m.look = { ...picked, own: m.look!.own, key: look && picked.strength && (look.takes === "applelog" ? m.log === "apple" : look.takes.startsWith("adobe") ? m.file.endsWith(".NEF") : look.takes) ? `${look.key}${look.takes.startsWith("adobe") ? `:${look.takes}` : ""}:${picked.strength}` : "" };
+    const { own, tone, trim } = m.look!;
+    const dressed = look && picked.strength && (look.takes === "applelog" ? m.log === "apple" : look.takes.startsWith("adobe") ? m.file.endsWith(".NEF") : look.takes) ? `${look.key}${look.takes.startsWith("adobe") ? `:${look.takes}` : ""}:${picked.strength}` : "";
+    const key = [dressed, trim && `trim1:${trim.angle}:${trim.box.join(":")}`, tone && `tone1:${tone.brightness}:${tone.contrast}:${tone.curve}`].filter(Boolean).join("+");
+    m.look = { ...picked, own, tone, trim, key };
   }
 
   private lookAnswer(body: Record<string, unknown>) {
@@ -460,7 +465,8 @@ export class Mac {
   private travel(method: string, body: Record<string, unknown>): object {
     const j = this.journey;
     if (method === "GET") return j;
-    if (body.action === "search") return { towns: body.name === "Sintra" ? [{ name: "Sintra", country: "PT", at: [0.474, 0.383] }] : [] };
+    if (body.action === "search") return { towns: body.name === "Sintra" ? [{ name: "Sintra", country: "Portugal", near: "", at: [0.474, 0.383] }] : [] };
+    if (body.action === "squares") return { drawn: 2 };
     if (body.action === "land") Object.assign(j, { land: true, job: { id: 9, kind: "land", what: null, state: "running", done: 1, total: 4, message: "Getting the map", error: "" } });
     if (body.action === "make") j.job = { id: 9, kind: "journey", what: body.what as "page", state: "running", done: 1, total: 4, message: "", error: "" };
     if (body.action === "remove") j.made = j.made.filter((m) => m.what !== body.what);
@@ -520,6 +526,21 @@ export class Mac {
     }
     if (path === "trips/1/collections") return this.collect(body as Parameters<Mac["collect"]>[0]);
     if (path === "looks") return this.lookAnswer(body);
+    if (path === "trips/1/adjust") {
+      const ids = body.ids as number[];
+      const photos = this.items.filter((m) => ids.includes(m.id) && m.kind === "photo");
+      for (const m of photos) {
+        if ("trim" in body) {
+          const [w, h] = wholeSize(m.w, m.h, m.look!.trim);
+          const trim = body.trim as Trim | null;
+          Object.assign(m, { v: m.v + 1, w: Math.round(w * (trim?.box[2] ?? 1)), h: Math.round(h * (trim?.box[3] ?? 1)) });
+          m.look = { ...m.look!, trim };
+        }
+        if ("tone" in body) m.look = { ...m.look!, tone: body.tone as Tone | null };
+        this.dress(m);
+      }
+      return { left: ids.length - photos.length };
+    }
     if (path === "trips/1/look") {
       const picked = { id: (body.look as number | null) ?? null, strength: (body.strength as number) ?? 100 };
       if (!body.ids) this.look = picked;
@@ -697,6 +718,10 @@ export class Mac {
       return { media: [this.turned(item)] };
     }
     if (path.startsWith("media/") && action === "prepare") return this.missing.has(Number(id)) ? "The original isn't available on the Mac. If it's on a drive, connect it and try again." : { ok: true };
+    if (path.startsWith("media/") && action === "open") {
+      const item = this.items.find((m) => m.id === Number(id))!;
+      return body.app === "files" ? { copy: null, folder: null } : { copy: item.file, folder: "Lisbon/Photos/Edited RAW" };
+    }
     if (path.startsWith("media/") && action === "develop") {
       if (this.photoshop) return this.photoshop;
       this.developed.add(`${id}-${body.look}`);

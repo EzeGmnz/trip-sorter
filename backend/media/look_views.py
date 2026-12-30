@@ -2,7 +2,7 @@
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 
-from . import adobe, looks, system
+from . import adobe, editors, looks, system
 from .auth import UserError, api
 from .models import Lut, Media, Trip
 
@@ -58,7 +58,27 @@ def develop(request, media_id):
     return adobe.develop(m, lut, looks.open_look(lut))
 
 
-def picture(request, media_id, look_id, small):
+@api("POST", owner=True)
+def adjust(request, trip_id):
+    """Brightness, contrast and a curve for the copies of some photos, and a crop for one. Null takes them off, and what isn't sent stays."""
+    t, data = get_object_or_404(Trip, id=trip_id), request.data
+    ids = [int(i) for i in data["ids"][:5000]]
+    if "trim" in data:
+        if len(ids) != 1:
+            raise UserError("Only one photo can be cropped at a time")
+        looks.cut(t, data["trim"], ids[0])
+    return {"left": looks.adjust(t, data["tone"], ids) if "tone" in data else 0}
+
+
+@api("POST", owner=True)
+def open_in(request, media_id):
+    """Show an original in the Finder, or open a copy of it in Lightroom or Photoshop, on the Mac."""
+    m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED).select_related("trip"), id=media_id)
+    copy = editors.open_in(m, request.data.get("app"))
+    return {"copy": copy and copy.name, "folder": copy and str(copy.parent.relative_to(copy.parents[3]))}
+
+
+def picture(request, media_id, look_id, size):
     """A photo with a look at full strength, for the owner to try. The app shows other strengths by laying it over the one without."""
     if not request.person:
         return HttpResponse(status=401)
@@ -69,7 +89,7 @@ def picture(request, media_id, look_id, small):
     if lut and looks.why_not(lut, m):
         return HttpResponse(status=404)
     try:
-        data = looks.try_on(m, lut, small)
+        data = looks.try_on(m, lut, size)
     except (OSError, UserError):
         # It may be there in a moment.
         return HttpResponse(status=404, headers={"Cache-Control": "no-store"})
