@@ -86,6 +86,10 @@
   font: inherit;
 }
 
+.caption > .best {
+  flex: none;
+}
+
 .keep {
   display: inline-flex;
   align-items: center;
