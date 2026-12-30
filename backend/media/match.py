@@ -58,7 +58,7 @@ BLUE, TEAL = 255, -24
 HUES = 36
 AROUND = np.arange(HUES) * 360 / HUES
 # Colors that are this near to each other, in degrees, count as the same kind of color, and how far one can be turned to another.
-KIND, TURN = 20, 14
+KIND, TURN = 20, 9
 # How far a sky can get closer to another one, in light and in color.
 SKY_LIGHT, SKY_COLOR = .13, .055
 # The hue of skin of every color, how wide that is, and how much of a change it's spared.
@@ -215,9 +215,9 @@ def sky_of(lab, faces=()):
     mean = cv2.blur(light, (5, 5))
     rough = np.sqrt(np.maximum(cv2.blur(light * light, (5, 5)) - mean * mean, 0))
     cool = (chroma < .03) | ((hue > 165) & (hue < 315))
-    could = (cool & (rough < .014) & (light > .33) & (light < .975)).astype(np.uint8)
+    could = (cool & (rough < .014) & (light > .33)).astype(np.uint8)
     n, parts, stats, _ = cv2.connectedComponentsWithStats(could, connectivity=4)
-    # What goes over somebody's face is a wall or the face itself.
+    # What goes over somebody's face is a wall, or the face itself.
     over = set()
     for x, y, wide, tall in faces:
         there = parts[int((y + .2 * tall) * h):int((y + .8 * tall) * h) + 1, int((x + .2 * wide) * w):int((x + .8 * wide) * w) + 1]
@@ -226,6 +226,8 @@ def sky_of(lab, faces=()):
         return None, None
     means = np.stack([np.bincount(parts.ravel(), c.ravel(), n) / np.maximum(stats[:, cv2.CC_STAT_AREA], 1) for c in (light, a, b)], 1)
     top = [i for i in range(1, n) if i not in over and stats[i, cv2.CC_STAT_TOP] <= max(3, .04 * h) and stats[i, cv2.CC_STAT_AREA] > .004 * h * w]
+    # A wall goes down to the ground.
+    top = [i for i in top if stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT] < .97 * h]
     if not top:
         return None, None
     main = max(top, key=lambda i: stats[i, cv2.CC_STAT_AREA])
@@ -313,7 +315,7 @@ def tone_for(photo, wanted, faces):
     night = 1 - between(.14, .36, photo.shares[3])
     up = 1 - .75 * night
     move = far(wanted.shares - photo.shares, reach)
-    move = np.where(move > 0, move * up, move)
+    move = np.where(move > 0, move * up, move * .85)
     # Black is only lifted, and white only toned down, if the reference has neither.
     low = .85 * max(0, wanted.ends[0] - max(.05, photo.ends[0]))
     high = -.8 * max(0, min(.95, photo.ends[1]) - wanted.ends[1])
@@ -382,12 +384,14 @@ def change(photo, wanted):
 
     def by_hue(v):
         return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*v, v[0]]), 8, around=True).astype(np.float32)
-    how = Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .8, .5 * (1 - .55 * float(between(.1, .35, photo.like_skin))))
+    how = Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .8, .5 * (1 - .4 * float(between(.1, .35, photo.like_skin))))
     if photo.sky is not None and wanted.sky is not None:
         now = lab_of(changed(rgb_of(np.float32(photo.sky_color)[None, None]), how))[0, 0]
         light, *colors = wanted.sky_color - now
         size = max(float(np.hypot(*colors)), 1e-6)
-        how.sky = np.float32([far(light, SKY_LIGHT), *(np.array(colors) * far(size, SKY_COLOR) / size * (1 - gray))])
+        # A burnt out sky has nothing in it to make darker. It only gets a little, so it can take on any color at all.
+        light = far(light, SKY_LIGHT) * (1 if light > 0 else 1 - .7 * float(between(.85, .96, now[0])))
+        how.sky = np.float32([light, *(np.array(colors) * far(size, SKY_COLOR) / size * (1 - gray))])
     return how
 
 
@@ -421,7 +425,9 @@ def some(rgb, how, sky=None, people=None):
     a, b = cv2.polarToCart(chroma * more, hue + how.turn[hue_at] * colorful * free, angleInDegrees=True)
     tint = how.tint[at] * (1 - .62 * skin * (1 - how.gray))[..., None]
     new = new + how.lift[hue_at] * colorful * free * (1 - how.gray)
-    a, b = a + tint[..., 0], b + tint[..., 1]
+    # The cyan of a reference's light would take the warmth out of sand and wood, and they'd turn olive.
+    warm = SKIN_HUE[hue_at] * between(.04, .09, chroma) * (1 - how.gray)
+    a, b = a + tint[..., 0] * np.where(tint[..., 0] < 0, 1 - .7 * warm, 1), b + tint[..., 1]
     if sky is not None:
         # What's near it and has its color is sky, so every branch and roof keeps its own.
         off = lab - sky[..., 1:]

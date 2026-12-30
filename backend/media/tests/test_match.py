@@ -251,9 +251,28 @@ class SkyTest(SimpleTestCase):
         rough = Image.fromarray(np.random.default_rng(1).integers(90, 200, (400, 600, 3), np.uint8))
         for im in (rough, outside((.9, .6, .3), (.95, .75, .45)), outside((.03, .04, .1), (.08, .09, .16))):
             self.assertIsNone(match.feel(im).sky)
-        wall = Image.new("RGB", (600, 400), (178, 180, 182))
+        self.assertIsNone(match.feel(Image.new("RGB", (600, 400), (178, 180, 182))).sky)
+        wall = outside((.7, .7, .71), (.72, .72, .73), branches=False)
         self.assertIsNotNone(match.feel(wall).sky)
-        self.assertIsNone(match.feel(wall, [[.4, .3, .2, .3]]).sky)
+        self.assertIsNone(match.feel(wall, [[.4, .2, .2, .3]]).sky)
+
+    def test_a_sky_thats_partly_burnt_out_has_no_patch(self):
+        a = values(outside((.86, .88, .9), (.9, .91, .92), branches=False)).copy()
+        a[:240] = np.minimum(1, a[:240] + np.linspace(0, .2, 600)[None, :, None])
+        im = match.as_picture(a)
+        photo = match.feel(im)
+        for goal in (self.PALE, outside((.35, .36, .4), (.4, .4, .42))):
+            row = match.finished(values(im), photo, match.change(photo, match.feel(goal)), 1, 0, 0)[100]
+            # The photo itself goes up by two levels at once in places.
+            self.assertLess(np.abs(np.diff(row, axis=0)).max() * 255, 4)
+
+    def test_sand_stays_warm_next_to_a_cyan_sky(self):
+        """The light parts of a reference are its sky, and that's no reason to take the red out of sand."""
+        wanted = outside((.75, .95, .95), (.85, .97, .96))
+        sand = match.as_picture(np.full((400, 600, 3), (.93, .68, .52), np.float32) * np.linspace(.8, 1.05, 400)[:, None, None].astype(np.float32))
+        light, a, b = lab_mean(put_on(sand, wanted))
+        self.assertGreater(a, .012)
+        self.assertGreater(b, .04)
 
     def test_a_sky_gets_closer_to_the_other_sky_and_what_is_in_front_of_it_doesnt(self):
         im, wanted = outside(), self.PALE
