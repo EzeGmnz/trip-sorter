@@ -2,6 +2,9 @@
 
 Sort trip photos and videos with someone else, from your Mac or phone.
 
+**The first time, follow [GUIDE.md](GUIDE.md)**, with a few photos you can lose. It says what to press, how to check that it worked, and what can't be undone.
+It also says what to do if something goes wrong.
+
 1. Import from a phone, camera, card, folder, Dropbox, Google Photos or Google Takeout. You can start sorting while the rest comes in.
 2. Swipe right for the album, up for the best, down if unsure, left for no.
 3. Choose between similar shots.
@@ -9,21 +12,13 @@ Sort trip photos and videos with someone else, from your Mac or phone.
 5. If you like, search in the grid for people, places, days or what photos show, like "tiles", and put what you find together. It gets an album of its own.
 6. See what you share as Instagram will show it, in Stories and feed. Move a photo or video in its frame, put several photos in one story or post, and change the order.
 7. Finish to create `Album`, and `Share` with `Feed`, `Reels` and `Stories`, as you saw them and in the sizes Instagram takes.
-8. Upload the album to Google Photos, then free up the camera.
-9. Archive the album and the originals on an external drive, and check them there whenever you like.
-10. To free up the Mac, move what's on the drive to the Trash. You can still look through the trip, and bring the photos back later, or import them from the card again.
+8. Archive the album and the originals on an external drive, upload the album to Google Photos, and then free up the card and the Mac.
 
 A trip with places can also become a **Journey**: a map that moves from place to place with the photos of each, as one page that opens without the app and as a
 video. It says where you were, so you choose which places and photos go in it and how exact they are.
 
-What gets removed, and only after you confirm it:
-
-- **Copies of rejects** go to the Trash on your Mac.
-- **Rejected originals in a folder you linked** can go to the Trash too, if they're on your Mac's own disk. The app lists them apart from the copies. This never touches the ones you kept or haven't decided on.
-- **Photos you archived with their originals** can go to the Trash once the app has read them again on the drive, after three confirmations. Originals in a folder you linked only go if you
-  turn that on. The drive then has the only original, so make a second backup first.
-- **The camera or card** is emptied of everything your Mac has an identical copy of, picks and rejects alike, with the JPEG and sidecar of each RAW. That needs a confirmed album in
-  Google Photos and three confirmations. Do it before you move rejects to the Trash, because what's only in the Trash stays on the camera.
+The app only removes something after you confirm it, and GUIDE.md goes through it step by step. One thing isn't in there: if you use a folder where it is instead of copying
+it, your rejected **originals** in it can go to the Trash too, and so can archived ones if you turn that on. The app always lists them apart from the copies.
 
 Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
 your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that. For the map of a
@@ -32,7 +27,7 @@ Journey it asks Protomaps and Amazon for areas of about 15 km or more, once you 
 The app downloads three things, each once and only when you first ask for what needs it: the model for searching from Hugging Face (659 MB), the files for finding people
 from GitHub, and a list of towns for the Journey from GeoNames. No photo, place or word you search for goes with that.
 
-The app copies its list of photos and choices to `data/copies` once a day and before an update, and says how to put a copy back if the list ever breaks.
+The app copies its list of photos and choices to `data/copies` once a day and before an update.
 
 Double-click `start.command` to run it. Phones must be on the same Wi-Fi.
 What goes to a phone isn't encrypted, so on Wi-Fi you share with strangers, like in a hotel, run `./start.command here` in Terminal. Then only this Mac can open it.

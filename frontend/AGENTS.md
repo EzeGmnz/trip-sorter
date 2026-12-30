@@ -23,6 +23,7 @@ Pages are in `app/`, what they share in `components/` (`ui.tsx` has the controls
 
 ## Good to know
 
+- `GUIDE.md` names buttons and messages, and the owner follows it with real photos. `tests/guide.test.ts` fails when one isn't called that anymore.
 - One filter model (`lib/filter.ts`) drives both Sort and Grid, and lives in the page address. A photo that was just turned is held in "Rotation to check" until
   the filter changes, so it can be turned again.
 - `lib/search.ts` takes names of people, parts, collections and days out of what someone types and makes them filters. Only what's left is `find`.
