@@ -445,6 +445,7 @@ button.chip {
 .actions:not(:has(> .primary)) > * {
   position: relative;
   flex: 1 0 auto;
+  max-width: 100%;
   border-radius: 0;
 }
 
@@ -621,6 +622,11 @@ select.input {
   gap: 16px;
   padding: 24px;
   text-align: center;
+}
+
+/* Where it's too low for all of it, it scrolls. A panel would hide its last buttons instead. */
+.state > * {
+  flex-shrink: 0;
 }
 
 .state h2 {
