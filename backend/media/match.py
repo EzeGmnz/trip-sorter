@@ -175,14 +175,14 @@ def zones(light):
 
 
 def turned(hue, other):
-    """How far one hue is from another, from -180 to 180."""
-    return (hue - other + 180) % 360 - 180
+    """How far one hue is from another, from -180 to 180. Both can be up to half a turn outside of 0 to 360. The same as with `% 360`, which is several times as slow."""
+    far = hue - other + 180
+    return np.where(far < 0, far + 360, np.where(far >= 360, far - 360, far)) - 180
 
 
-def around_hue(hue):
-    """The same for hues. They add up to 1."""
-    near = np.maximum(0, 1 - np.abs(turned(hue[:, None], AROUND)) / (360 / HUES))
-    return near
+def around_hue(turn):
+    """The same for hues, by how far each is from those of `AROUND`. They add up to 1."""
+    return np.maximum(0, 1 - np.abs(turn) / (360 / HUES))
 
 
 def face_light(lab, faces):
@@ -315,9 +315,9 @@ def measure(lab, middle, faces):
     counted = counted if counted.sum() > .01 * len(light) else middle
     strength = float((own * counted).sum() / counted.sum())
     vivid = float(at_shares(own, counted, [95])[0])
-    near = around_hue(hue) * (counted * between(.012, .035, own))[:, None]
-    much = near.sum(0)
     turn = turned(hue[:, None], AROUND)
+    near = around_hue(turn) * (counted * between(.012, .035, own))[:, None]
+    much = near.sum(0)
     hues = np.stack([much / counted.sum(), *((near * v).sum(0) / np.maximum(much, 1e-3) for v in (own[:, None], light[:, None], turn))], 1)
     return Feel(shares, ends, cast, mood, strength, vivid, hues, 0, 0, faces, like_skin=float((skin_of(chroma, hues_of) * middle).sum() / middle.sum()), black=float((light < .06).mean()), toned=toned, colorful=colors_in(lab))
 
