@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 from unittest import mock
 
-from media import choices, files, finish, folders, importer, tell, undo
+from media import files, finish, folders, importer, tell, undo
 from media.models import Media, Source
 
 from .base import SorterTest, quiet, write_jpeg, write_nef

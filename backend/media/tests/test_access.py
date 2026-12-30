@@ -1,5 +1,4 @@
 """Who may use each address. One that's added has to be listed here, or these tests fail."""
-from datetime import datetime
 from unittest import mock
 
 from django.db import transaction

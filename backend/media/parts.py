@@ -33,7 +33,7 @@ from django.db.models import Count
 
 from . import choices, helper
 from .auth import UserError
-from .models import Job, Media, Part, Trip
+from .models import Job, Media, Trip
 
 # Kilometers. Photos of one place are never this far apart, and never told apart when they're closer than NEAR.
 REACH, NEAR = 3, .3

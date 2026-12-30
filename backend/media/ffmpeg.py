@@ -39,7 +39,7 @@ FRAME = 1440
 # Previews play at most this many frames a second, so slow motion doesn't take four times as long to get ready.
 SMOOTH = 60
 CLOCK = Fraction(1, 90000)
-RATE = 48000
+RATE = platforms.HERTZ
 # What FFmpeg may take a file for, by its own names. It also knows lists that name other files, and would open and show those.
 ALONE = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,asf,asf_o,flv,ogg,mjpeg,dv"
 

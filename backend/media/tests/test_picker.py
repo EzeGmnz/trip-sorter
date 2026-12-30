@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.conf import settings
 from django.core.management import call_command
 
-from media import analysis, camera, files, finish, folders, google, importer
+from media import analysis, camera, files, finish, folders, google
 from media.google import load, store
 from media.models import Job, Media, Source
 from media.sources import get

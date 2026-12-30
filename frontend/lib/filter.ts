@@ -104,8 +104,6 @@ export function filterQuery(filter: Filter, usual: Filter): string {
   return parts.join("&");
 }
 
-export const isNarrowed = (filter: Filter) => filterQuery({ ...filter, order: usualOrder(filter.find) }, EVERYTHING) !== "";
-
 export function toggle<T extends string | number>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }

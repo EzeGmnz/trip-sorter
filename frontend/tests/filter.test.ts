@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFilter, describeFilter, EVERYTHING, facetCounts, filterParts, filterQuery, FLAGS, isNarrowed, parseFilter, similarGroups, TO_SORT, type Filter, inReview, type ReviewFlag } from "@/lib/filter";
+import { applyFilter, describeFilter, EVERYTHING, facetCounts, filterParts, filterQuery, FLAGS, parseFilter, similarGroups, TO_SORT, type Filter, inReview, type ReviewFlag } from "@/lib/filter";
 import type { Item } from "@/lib/api";
 import { differs, withChange } from "@/lib/media";
 import { make } from "./make";
@@ -133,7 +133,6 @@ it("reads as plain words", () => {
   expect(describeFilter({ ...EVERYTHING, type: ["video"], choice: ["maybe"], day: ["2026-05-05"] })).toBe("Videos, not sure, 5 May");
   expect(describeFilter({ ...EVERYTHING, blurry: true, day: ["2026-05-05", "2026-05-06", "2026-05-07"], source: [2] }, sources)).toBe("May be blurry, 3 days, iPhone");
   expect(describeFilter(EVERYTHING)).toBe("");
-  expect(isNarrowed({ ...EVERYTHING, order: "newest" })).toBe(false);
 });
 
 describe("files that couldn't be opened", () => {

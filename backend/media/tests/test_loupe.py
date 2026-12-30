@@ -8,7 +8,7 @@ from PIL import Image
 from media import analysis
 from media.models import Media
 
-from .base import SorterTest, write_jpeg, write_nef
+from .base import SorterTest, write_nef
 
 
 class LoupeTest(SorterTest):

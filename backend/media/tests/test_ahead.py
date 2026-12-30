@@ -216,3 +216,7 @@ class DrawTest(SorterTest):
         # What was half made stays hidden, and goes with the next undo.
         undo.undo_last(self.trip)
         self.assertEqual(self.hidden(), [])
+
+
+# Otherwise all of its tests run here once more.
+del Base
