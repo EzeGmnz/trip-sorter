@@ -76,7 +76,8 @@ export function ChooseFolder({ cloud, busy, start, onClose, onDisconnect }: Choo
   const [trail, setTrail] = useState<{ id: string; name: string }[]>([]);
   const here = trail.at(-1);
   // Some places in Google Drive only show what's in them.
-  const [whole, setWhole] = useState<string>();
+  const [found, setFound] = useState<{ at?: string; folder: Folder }>();
+  const whole = found && found.at === here?.id && found.folder.whole !== false ? found.folder : undefined;
   const drive = cloud.kind === "drive";
   return (
     <Dialog title={here?.name ?? cloud.name} onClose={onClose}>
@@ -85,7 +86,7 @@ export function ChooseFolder({ cloud, busy, start, onClose, onDisconnect }: Choo
           <BackIcon />
         </IconButton>
       )}
-      <Inside key={here?.id} cloud={cloud} at={here?.id ?? ""} open={(folder) => setTrail([...trail, folder])} onFound={(found) => setWhole(found.whole === false ? undefined : here?.id)} />
+      <Inside key={here?.id} cloud={cloud} at={here?.id ?? ""} open={(folder) => setTrail([...trail, folder])} onFound={(folder) => setFound({ at: here?.id, folder })} />
       {!here && drive && <PasteLink cloud={cloud} open={(folder) => setTrail([folder])} />}
       {!here && (
         <p className={styles.account}>
@@ -101,9 +102,10 @@ export function ChooseFolder({ cloud, busy, start, onClose, onDisconnect }: Choo
         <Button data-autofocus onClick={onClose}>
           Cancel
         </Button>
-        {here && whole === here.id && (
-          <Button kind="primary" disabled={busy} onClick={() => start({ kind: cloud.kind, location: here.id, label: here.name })}>
-            Import this folder
+        {here && whole && (
+          // Without photos right here, opening one of its folders is what most people came for. All of My Drive is rarely a trip.
+          <Button kind={whole.photos ? "primary" : "plain"} disabled={busy} onClick={() => start({ kind: cloud.kind, location: here.id, label: here.name })}>
+            {whole.photos || !whole.folders.length ? "Import this folder" : `Import all of ${here.name}`}
           </Button>
         )}
       </div>
