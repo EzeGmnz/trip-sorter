@@ -77,6 +77,14 @@
   overflow-wrap: anywhere;
 }
 
+/* On a surface it's a step lighter, and so are its buttons, or neither can be seen. */
+:root [data-ground="surface"] .message {
+  --control: var(--hover);
+  --control-over: var(--band);
+  --control-down: color-mix(in srgb, var(--band) 88%, var(--text));
+  background: var(--raised);
+}
+
 .toast {
   position: fixed;
   z-index: 20;
