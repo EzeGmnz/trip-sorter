@@ -16,8 +16,8 @@ Good to know:
 - What's burnt out in a reference, or black, isn't counted as light. Or a white sky behind somebody would burn out the next photo.
 - Skin keeps most of its own hue and strength (`SKIN`), all the more when somebody is in the photo. How light a face is moves by less than the rest.
 - A reference without color makes photos without color. In between there's no step: what's nearly gray takes nearly all of the color out.
-- Grain is one square of noise that's repeated, always as large in its frame, and starts at another spot for each photo. It's a little coarser than film would be at that size, because
-  Instagram makes pictures 1080 wide and compresses them, and finer grain turns to mud there.
+- Grain is one square of noise that's repeated, always as large in its frame, and starts at another spot for each photo. It's as fine as a real scan of 35 mm film is at that size:
+  a little coarser looked like dirt next to it, and finer turns to mud when Instagram compresses it.
 """
 import hashlib
 import math
@@ -370,7 +370,7 @@ def noise():
     a = np.frombuffer(hashlib.shake_256(b"grain").digest(TILE * TILE), np.uint8).reshape(TILE, TILE).astype(np.float32) - 127.5
     a = np.pad(a, 32, "wrap")
     # As coarse as what's left at the size Instagram shows, and without anything larger, which would show when it repeats.
-    a = (cv2.GaussianBlur(a, (0, 0), .95) - cv2.GaussianBlur(a, (0, 0), 3.2))[32:-32, 32:-32]
+    a = (cv2.GaussianBlur(a, (0, 0), .7) - cv2.GaussianBlur(a, (0, 0), 2.6))[32:-32, 32:-32]
     return np.clip(a / a.std() * MOST * 255 + 128, 0, 255).round().astype(np.uint8)
 
 
@@ -444,8 +444,8 @@ def start_glow(reference):
 
 
 def start_grain(reference):
-    """The same for grain. What any camera has isn't a look. Real grain is finer than what's put on, so it takes a little more to look the same."""
-    return round(20 * min(1, 1.3 * reference.grain)) * 5 if reference.grain > .09 else 0
+    """The same for grain. What any camera has isn't a look."""
+    return round(20 * min(1, reference.grain)) * 5 if reference.grain > .09 else 0
 
 
 def spread_over(light, size, box):
