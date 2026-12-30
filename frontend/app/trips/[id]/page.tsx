@@ -19,7 +19,7 @@ import { ButtonLink, IconLink, NextLink } from "@/components/ui";
 import type { Item } from "@/lib/api";
 import { toneStyle } from "@/lib/color";
 import { NO_PART, NO_PART_NAME } from "@/lib/filter";
-import { count, daysInShort, number, shortDay } from "@/lib/format";
+import { behind, count, daysInShort, number, shortDay } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTitle, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore, lookInWords } from "@/lib/looks";
 import { byDay, countChoices, coverOf, dayOf, groupsOf, swipesSaved } from "@/lib/media";
@@ -205,6 +205,11 @@ export default function TripPage() {
             )}
             <nav className="list" aria-label="Trip">
               {/* First what there's something to do about. */}
+              {trip.clock && (
+                <Row href={`${base}/clock`} name="Camera clock">
+                  {trip.clock.seconds === null ? `${trip.clock.name} has a wrong date` : `${trip.clock.name} looks ${behind(Math.round(trip.clock.seconds / 60))}`}
+                </Row>
+              )}
               {open > 0 && (
                 <Row href={`${base}/duplicates`} name="Similar shots">
                   {count(open, "set")} to choose from
@@ -243,6 +248,11 @@ export default function TripPage() {
               {owner && (
                 <Row href={`${base}/look`} name="Look">
                   {lookInWords(looks, trip.look) || "Colors for the copies, from a .cube file or a Lightroom preset"}
+                </Row>
+              )}
+              {owner && !trip.clock && (
+                <Row href={`${base}/clock`} name="Camera clock">
+                  Fix one that was wrong
                 </Row>
               )}
               {counts.share > 0 && (

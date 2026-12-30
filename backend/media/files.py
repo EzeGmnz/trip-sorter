@@ -381,6 +381,7 @@ def read_exif(path):
     out = {"orientation": tag if tag in ROTATE and not upright else 1, "live_id": live_id(detail.get(37500)), "camera": str(main.get(272, "")).strip("\x00 ")}
     # Phones always record how they were held, so what one says about its RAW files needs no check.
     out["phone"] = str(main.get(271, "")).strip("\x00 ").lower().startswith(PHONES)
+    out["serial"] = serial(main, detail)
     stamp = detail.get(36867) or main.get(36867) or main.get(306)
     try:
         out["taken_at"] = datetime.strptime(str(stamp)[:19], "%Y:%m:%d %H:%M:%S")
@@ -415,6 +416,17 @@ def still_tags(path, kind):
         return raw.of_exif(raw.of_block(data[4 + int.from_bytes(data[:4], "big"):])) if data else ({}, {}, {})
     with Image.open(path, formats=formats.PILLOW) as im:
         return raw.of_exif(im.getexif())
+
+
+def serial(main, detail):
+    """The camera's own number, where it says one. Older Nikons only have it in their private notes."""
+    found, note = detail.get(42033) or main.get(50735), detail.get(37500)
+    if not found and isinstance(note, bytes) and note.startswith(b"Nikon\0\x02"):
+        try:
+            found = dict(raw.of_block(note[10:])).get(29)
+        except Exception:
+            found = None
+    return "".join(c for c in str(found or "") if c.isprintable()).strip()[:60]
 
 
 def live_id(note):

@@ -1,6 +1,7 @@
 import { test as base, type Locator, type Page, type Route } from "@playwright/test";
 import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Developed, Division, Divisions, Downloads, Folder, Google, Https, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, TidyDrive, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
+import { correctedAt, saidAt, type Camera, type ClocksAnswer } from "../lib/clock";
 import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
 import type { Amounts, Reference } from "../lib/match";
@@ -271,6 +272,7 @@ export class Mac {
       votes: {},
       mine: "",
       o: 1,
+      shift: 0,
       made: null,
       live: false,
       frame: null,
@@ -492,6 +494,27 @@ export class Mac {
     return { on: this.splitting !== "off", parts, left: this.items.filter((m) => this.placed(m) === null).length, places: this.places, clocks: this.clocks, job: this.splitting === "off" ? null : this.splitting };
   }
 
+  private clockHint(): Trip["clock"] {
+    const it = this.cameras.find((c) => c.hint);
+    return it ? { photo: it.ids[0], name: it.name ?? "iPhone 16", seconds: it.hint!.seconds } : null;
+  }
+  /** The cameras, by who took what. Without any it's all one. */
+  cameras: (Pick<Camera, "ids"> & Partial<Camera>)[] = [];
+  private clocksAnswer({ photo, seconds, since = null, until = null }: { photo?: number; seconds?: number | null; since?: string | null; until?: string | null }): ClocksAnswer {
+    if (!this.cameras.length) this.cameras = [{ ids: this.items.map((m) => m.id) }];
+    const it = photo === undefined ? undefined : this.cameras.find((c) => c.ids.includes(photo));
+    if (it) Object.assign(it, { seconds, since: seconds ? since : null, until: seconds ? until : null, hint: null });
+    let moved = 0;
+    for (const m of this.items.filter((m) => it?.ids.includes(m.id))) {
+      const [said, taken] = [saidAt(m), correctedAt(m, { seconds: seconds ?? 0, since, until })];
+      if (taken === saidAt({ ...m, shift: 0 })) continue;
+      Object.assign(m, { taken, shift: taken === said ? 0 : seconds });
+      moved++;
+    }
+    this.items.sort((a, b) => (a.taken! < b.taken! ? -1 : a.taken! > b.taken! ? 1 : a.id - b.id));
+    return { cameras: this.cameras.map((c) => ({ photo: c.ids[0], name: "iPhone 16", number: "", source: "", seconds: null, since: null, until: null, hint: null, ...c })), moved };
+  }
+
   private collect({ action, collection, name = "", media = [], on }: { action?: string; collection?: number; name?: string; media?: number[]; on?: boolean }): CollectionsAnswer {
     let it = this.collections.find((c) => (collection ? c.id === collection : c.name === name.trim()));
     if (action === "put" && !it) this.collections.push((it = { id: 70 + this.collections.length, name: name.trim(), section: true }));
@@ -568,7 +591,7 @@ export class Mac {
     if (path === "trips") return { trips: [{ id: 1, name: this.trip.name, total: this.items.length, left: this.items.filter((m) => !this.vote(m.id)).length, cover: this.items[0] ? this.turned(this.items[0]) : null, finished: this.trip.finished, uploaded: this.trip.album_verified }] };
     if (path === "trips/1/journey/preview") return { page: "<!DOCTYPE html><p>The journey itself</p>" };
     if (path === "trips/1/journey") return this.travel(method, body);
-    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, shares_folder: owner ? this.sharesFolder : [], notices: owner ? this.notices : [], jobs: this.jobs, people: this.people, who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources.map((s) => ({ again: false, ...s, problems: owner ? s.problems : [] })), parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: owner ? this.look : null, share_changed: owner && this.shareChanged };
+    if (path === "trips/1") return { ...this.trip, color: this.items[0]?.color ?? null, mode: this.mode, ready: this.items.length, clock: owner ? this.clockHint() : null, shares_folder: owner ? this.sharesFolder : [], notices: owner ? this.notices : [], jobs: this.jobs, people: this.people, who: this.found.filter((p) => p.name).map(({ id, name }) => ({ id, name })), sources: this.sources.map((s) => ({ again: false, ...s, problems: owner ? s.problems : [] })), parts: this.parts.filter((p) => p.name), parts_changed: this.partsChanged, collections: this.collections.map(({ id, name }) => ({ id, name })), look: owner ? this.look : null, share_changed: owner && this.shareChanged };
     if (path === "trips/1/share") return this.shareAnswer(body);
     if (path === "trips/1/parts") {
       if (body.action) this.correctParts(body as Parameters<Mac["correctParts"]>[0]);
@@ -583,6 +606,7 @@ export class Mac {
       if (body.action === "off") this.search = { on: false, left: 0, size: 659, job: null };
       return this.search;
     }
+    if (path === "trips/1/clocks") return this.clocksAnswer(body as Parameters<Mac["clocksAnswer"]>[0]);
     if (path === "trips/1/collections") return this.collect(body as Parameters<Mac["collect"]>[0]);
     if (path === "references") return method === "POST" ? this.keep(body.media as number) : { references: this.references.filter((r) => !r.gone) };
     if (path === "looks") return this.lookAnswer(body);
@@ -882,7 +906,7 @@ export class Mac {
         const choice = decision(m, OWNER.id);
         // A rejected one stays where it is when the app doesn't manage its folder.
         const there = isKept(choice) ? !m.error : choice === "reject" && this.sources.find((s) => s.id === m.source)?.managed;
-        m.made = [there ? choice! : "", m.o, m.frame, m.look?.key ?? ""];
+        m.made = [there ? choice! : "", m.o, m.frame, m.look?.key ?? "", m.shift];
       }
       return { job: this.job("finish", { album: 2, share: 1, rejected: 1, check_crop: 1, in_google: ["G1.jpg"], problems: [], folder: "/Trips/Test trip" }) };
     }

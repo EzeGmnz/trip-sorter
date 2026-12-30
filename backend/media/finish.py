@@ -2,7 +2,7 @@
 order, and `undo.py` takes it all back.
 
 Good to know:
-- What was done is in an `Action`. `details["used"]` holds the choice, rotation, frame and look each photo had when the folders were made. The app compares
+- What was done is in an `Action`. `details["used"]` holds the choice, rotation, frame, look and shift of the clock each photo had when the folders were made. The app compares
   it with the choices now to say when the folders are out of date. `details["shared"]` says what each file in Share was made from, and `details["share"]`
   how they were arranged. Finish says it once when either is out of date.
 - Every file in the log has `of`, which names all it's made from (`recipe`). Finishing again sets files aside in the hidden folder and puts back those with
@@ -146,7 +146,7 @@ def finish(trip, progress, by=None, hdr=None):
     action = Action.objects.create(trip=trip, kind="finish", details={
         "by": by, "hdr": hdr, "shared": {}, "making": work.name, "sections": [{k: s[k] for k in ("key", "title", "folder", "picture", "ids")} for s in plan],
         "folders": [str(album / s["folder"]) for s in plan if not (album / s["folder"]).exists()], "carried": [],
-        "moves": [], "created": stayed, "share": share.says(), "names": {str(m.id): names[m.id] for m in chosen}, "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame, looks.key(m)] for m in live}})
+        "moves": [], "created": stayed, "share": share.says(), "names": {str(m.id): names[m.id] for m in chosen}, "used": {str(m.id): [outcome(m, votes.get(m.id)), m.orientation, m.frame, looks.key(m), m.shift] for m in live}})
     work.mkdir(parents=True, exist_ok=True)
     parts, given = dict(trip.parts.values_list("id", "name")), set()
     moves, created, rows, in_google, problems = action.details["moves"], action.details["created"], [], [], undone.get("stuck", [])
@@ -231,7 +231,7 @@ def finish(trip, progress, by=None, hdr=None):
                 if not isinstance(sha, str):
                     # `write_text` says how many letters it wrote.
                     sha = files.hash_file(temp)
-                if imported and sha != imported:
+                if imported and not imported():
                     # Not what it says it's made from, or it would be put back also once its original is good again.
                     del known["of"]
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -274,9 +274,14 @@ def finish(trip, progress, by=None, hdr=None):
         return make(path, write, share=key, **known)
 
     def put(m, name, write, of):
-        """Put a photo in the album, in its section if there are any. The first one brings the title picture."""
-        s = section_of.get(m.id)
-        out = make((album / s["folder"] if s else album) / name, write, of=making.recipe(m, of), media=making.sources_of(m), imported=m.sha256 if of == "copy" else None)
+        """Put a photo in the album, in its section if there are any. The first one brings the title picture. Without `write` it's an exact copy."""
+        s, whole = section_of.get(m.id), []
+
+        def copy(p):
+            sha, good = making.exact(m, p, problems)
+            whole.append(good)
+            return sha
+        out = make((album / s["folder"] if s else album) / name, write or copy, of=making.recipe(m, of), media=making.sources_of(m), imported=None if write else lambda: all(whole))
         if not s:
             return out
         if s["key"] not in titled:
@@ -348,7 +353,7 @@ def finish(trip, progress, by=None, hdr=None):
                     in_google.append(m.filename)
                     row["note"] = "Already in Google Photos"
                 elif as_is:
-                    row["album_file"] = put(m, name + ext, lambda p: making.exact(m, p, problems), "copy")
+                    row["album_file"] = put(m, name + ext, None, "copy")
                 elif m.kind == Media.VIDEO:
                     # In a MOV the place it was taken stays readable.
                     row["album_file"] = put(m, name + (".mov" if look else ".mp4"), lambda p: making.album_video(m, p), "album")

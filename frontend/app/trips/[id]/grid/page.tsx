@@ -25,11 +25,12 @@ import { PhotoEdit } from "@/components/PhotoEdit";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { TurnButtons } from "@/components/TurnButtons";
 import { ContactStrip } from "@/components/ContactStrip";
-import { Button, IconButton, Segmented } from "@/components/ui";
+import { Button, ButtonLink, IconButton, Segmented } from "@/components/ui";
 import { type Choice, type Item, type PickedLook } from "@/lib/api";
 import { applyFilter, describeFilter, EVERYTHING, filterQuery, hasMore, reviewFlags, similarGroups, TO_SORT, type ReviewFlag } from "@/lib/filter";
 import { toneStyle } from "@/lib/color";
 import { land } from "@/lib/focus";
+import { saidAt } from "@/lib/clock";
 import { clock, count, dayName, duration, number, shortDay } from "@/lib/format";
 import { ARROWS, neighbor, piecesOf, shapeOf, SIZES, useNear, useTiles, useWidth } from "@/lib/grid";
 import { GLIDE } from "@/lib/motion";
@@ -836,11 +837,17 @@ function Detail({ trip, look, owner, mappable, item, name, choice, others, place
               {item.place ? "Where it was" : "Where it may have been"}
             </Button>
           )}{" "}
+          {owner && !item.error && item.taken && (
+            <ButtonLink kind="text" href={`/trips/${trip}/clock?photo=${item.id}`}>
+              Wrong time
+            </ButtonLink>
+          )}{" "}
           {item.unsure && (
             <Button kind="text" onClick={pressed(onConfirmTurn)}>
               Confirm rotation
             </Button>
           )}{" "}
+          {!!item.shift && `Its camera said ${clock(saidAt(item))}. `}
           {item.state === "away" && "Its original is only on a drive now. The Finish page says which one. "}
           {item.state === "rejected"
             ? choice === "reject"

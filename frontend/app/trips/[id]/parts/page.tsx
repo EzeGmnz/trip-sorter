@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/App";
 import { Confirm, Dialog } from "@/components/Dialog";
@@ -117,7 +118,7 @@ export default function PartsPage() {
         )}
         {!finding && answer.clocks.length > 0 && (
           <p className="muted small">
-            {answer.clocks.map((c) => `The clock of ${c.camera} looks ${behind(c.minutes)}`).join(". ")}. That was taken into account here. The times of the photos stay as they are.
+            {answer.clocks.map((c) => `The clock of ${c.camera} looks ${behind(c.minutes)}`).join(". ")}. That was taken into account here. The times of the photos stay as they are, until you <Link href={`/trips/${id}/clock`}>fix the clock</Link>.
           </p>
         )}
 

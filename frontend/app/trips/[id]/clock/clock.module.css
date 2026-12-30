@@ -1,0 +1,265 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+}
+
+.page h2 {
+  margin-bottom: 12px;
+  font-family: var(--display);
+  font-size: 30px;
+  line-height: 32px;
+  font-weight: 800;
+}
+
+.camera {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 14px 20px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.camera span > strong,
+.camera span > span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.dot {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+
+.camera[aria-checked="true"] .dot {
+  border-width: 6px;
+  border-color: var(--soft);
+}
+
+.how {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 16px;
+}
+
+/* Side by side also on a phone, because that's how the same moment is found. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.side {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  margin: 0;
+  padding-bottom: 12px;
+  overflow: hidden;
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.side > button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  background: var(--control);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.side > button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Whole, or what shows the moment could be cut off. */
+.side > button img {
+  object-fit: contain;
+}
+
+@media (hover: hover) {
+  .side > button:hover {
+    background: var(--control-over);
+  }
+}
+
+.side > button:active {
+  background: var(--control-down);
+}
+
+.side figcaption {
+  display: grid;
+  padding: 0 12px;
+}
+
+.side > :global(.panel) {
+  margin: 0 12px;
+}
+
+.zone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.zone p {
+  min-width: 104px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.zone button {
+  min-width: 52px;
+  font-size: 20px;
+}
+
+.hand {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 120px));
+  gap: 12px;
+}
+
+.then {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.page .then h2 {
+  margin-bottom: -4px;
+}
+
+.ends {
+  overflow: hidden;
+  border-radius: var(--round);
+  background: var(--surface);
+}
+
+.ends > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  column-gap: 16px;
+  align-items: center;
+  padding-right: 16px;
+}
+
+.ends > div + div {
+  border-top: 1px solid var(--line);
+}
+
+.ends img {
+  grid-row: 1 / 3;
+  display: block;
+  width: 64px;
+  height: 76px;
+  object-fit: cover;
+}
+
+.ends dt {
+  align-self: end;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ends dd {
+  align-self: start;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+
+.near {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.near li {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.near img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  background: var(--raised);
+  object-fit: cover;
+}
+
+.near [data-own] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.near [data-own] img {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+.notes {
+  display: grid;
+  gap: 8px;
+}
+
+.choose {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 3px;
+  max-height: min(56dvh, 520px);
+  overflow-y: auto;
+}
+
+.choose button {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  background: var(--raised);
+  cursor: pointer;
+}
+
+.choose button:focus-visible,
+.choose button[aria-pressed="true"] {
+  z-index: 1;
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.choose button img {
+  object-fit: cover;
+}
+
+/* Solid, so it can be read on any photo. */
+.choose button > span:last-child {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  padding: 0 6px;
+  background: var(--background);
+  font-size: 13px;
+  line-height: 20px;
+}

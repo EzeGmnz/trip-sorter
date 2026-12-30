@@ -121,8 +121,12 @@ class Media(models.Model):
     frame = models.FloatField(null=True, blank=True)
     size = models.BigIntegerField(default=0)
     sha256 = models.CharField(max_length=64, db_index=True)
+    # When it was taken, which everything goes by. With a clock that was put right, `read_at` is what the file says, and otherwise nothing. Only `clock.py` sets that.
     taken_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    read_at = models.DateTimeField(null=True, blank=True)
     camera = models.CharField(max_length=120, blank=True)
+    # The camera's own number, which tells two of one model apart. Nothing when nobody looked yet, and empty if the file doesn't say.
+    serial = models.CharField(max_length=60, null=True, blank=True)
     iso = models.IntegerField(null=True, blank=True)
     latitude = models.FloatField(null=True, blank=True)
     longitude = models.FloatField(null=True, blank=True)
@@ -162,6 +166,30 @@ class Media(models.Model):
     class Meta:
         ordering = ["taken_at", "filename", "id"]
         constraints = [models.UniqueConstraint(fields=["trip", "sha256"], name="one_copy_per_trip")]
+
+    @property
+    def said_at(self):
+        """The time in the file, whatever the owner said about its camera's clock. This tells which file it is, and `taken_at` when it was taken."""
+        return self.read_at or self.taken_at
+
+    @property
+    def shift(self):
+        """How many seconds later it was taken than its file says."""
+        return round((self.taken_at - self.read_at).total_seconds()) if self.read_at else 0
+
+
+class Clock(models.Model):
+    """How far off the clock of one camera was in a trip, as the owner said. Only `clock.py` makes and uses these."""
+    trip = models.ForeignKey(Trip, models.CASCADE, related_name="clocks")
+    # The model, and the numbers of the camera, with an empty one for files of it that don't say theirs. Files that name no camera have no model here either,
+    # and the source they came from as their number.
+    camera = models.CharField(max_length=120, blank=True)
+    serials = models.JSONField(default=list)
+    # How much later its photos were taken than they say. With 0 the owner said that it was right.
+    seconds = models.BigIntegerField(default=0)
+    # Only for photos from this day on, or up to this day, by the camera's own clock.
+    since = models.DateField(null=True, blank=True)
+    until = models.DateField(null=True, blank=True)
 
 
 class DriveFile(models.Model):

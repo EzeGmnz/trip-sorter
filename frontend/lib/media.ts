@@ -253,7 +253,7 @@ export function changedSince(items: Item[], sources: Trip["sources"], me: number
     const vote = decision(item, me);
     const kept = isKept(vote);
     const now = kept || (vote === "reject" && managed.has(item.source)) ? vote : "";
-    return now !== item.made[0] || (kept && (item.o !== item.made[1] || item.frame !== item.made[2] || (item.look?.key ?? "") !== item.made[3]));
+    return now !== item.made[0] || (kept && (item.o !== item.made[1] || item.frame !== item.made[2] || (item.look?.key ?? "") !== item.made[3] || (item.shift || 0) !== (item.made[4] ?? 0)));
   });
 }
 

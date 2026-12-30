@@ -8,6 +8,7 @@ It also says what to do if something goes wrong.
 1. Import from a phone, camera, card, folder, Dropbox, Google Drive, Google Photos or Google Takeout. You can start sorting while the rest comes in.
 2. Swipe right for the album, up for the best, down if unsure, left for no.
 3. Choose between similar shots.
+   If a camera's clock was wrong, choose one photo of it and one from your phone of the same moment, under **Camera clock** in the trip. Its photos then sort where they belong, and the originals stay as they are.
 4. If you like, give the copies a look from a `.cube` file, such as one for DaVinci Resolve, or from a Lightroom preset. It's under **Look** in the trip.
    For one photo, open it in the grid or in Stories and feed, and press **Edit** to make it brighter, crop it or straighten it, or **Open in** for Lightroom, Photoshop or Finder. Originals never change.
    Presets go on RAW photos from a Nikon, and need Photoshop on the Mac. The app opens it, and gives it copies only.

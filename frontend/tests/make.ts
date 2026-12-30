@@ -20,6 +20,7 @@ export const make = (id: number, changes: Partial<Item> = {}): Item => ({
   state: "active",
   place: false,
   o: 1,
+  shift: 0,
   made: null,
   live: false,
   frame: null,

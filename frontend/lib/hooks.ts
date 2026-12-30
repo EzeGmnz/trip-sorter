@@ -4,6 +4,7 @@ import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useSession, type Session } from "@/components/App";
 import { api, messageOf, type Choice, type Item, type PartsAnswer, type CollectionsAnswer, type SearchAnswer, type Trip, type Turned } from "./api";
+import type { ClocksAnswer } from "./clock";
 import { filterQuery, parseFilter, type Filter, type Matches } from "./filter";
 import { EVERY, finger, LiveList } from "./live";
 import { looksStore } from "./looks";
@@ -267,6 +268,19 @@ export function useCollections(id: number) {
   const change = (action: "put" | "take" | "name" | "section" | "remove", data: object) =>
     run(async () => {
       const answer = await api<CollectionsAnswer>(`trips/${id}/collections`, { action, ...data });
+      await Promise.all([tripStore(id).load(), store.catchUp()]);
+      return answer;
+    });
+  return { change, busy };
+}
+
+/** Puts the clock of a camera right, or takes that off. The photos get their new times and order. */
+export function useClocks(id: number) {
+  const store = mediaStore(id, useSession());
+  const { busy, run } = useAction();
+  const change = (data: { photo: number; seconds: number | null; since?: string | null; until?: string | null }) =>
+    run(async () => {
+      const answer = await api<ClocksAnswer>(`trips/${id}/clocks`, data, { timeout: 120000 });
       await Promise.all([tripStore(id).load(), store.catchUp()]);
       return answer;
     });

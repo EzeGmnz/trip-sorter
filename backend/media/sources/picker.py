@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
+from django.db.models.functions import Coalesce
 
 from .. import files, formats, google, importer, system
 from ..auth import UserError
@@ -336,7 +337,7 @@ def alike(m, name, details):
     if not taken:
         return False
     second = taken.replace(microsecond=0)
-    others = m.trip.media.exclude(source__kind=Source.GOOGLE).exclude(state=Media.TRASHED).filter(kind=Media.PHOTO, camera=details["camera"], taken_at__gte=second, taken_at__lt=second + timedelta(seconds=1))
+    others = m.trip.media.exclude(source__kind=Source.GOOGLE).exclude(state=Media.TRASHED).annotate(said=Coalesce("read_at", "taken_at")).filter(kind=Media.PHOTO, camera=details["camera"], said__gte=second, said__lt=second + timedelta(seconds=1))
     return any(files.same(Path(other).stem) == files.same(Path(name).stem) for other in others.values_list("filename", flat=True))
 
 

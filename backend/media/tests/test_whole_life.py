@@ -143,7 +143,7 @@ class Life:
         self.hurt, self.touched = set(), set()
         # What the owner's things hold as far as nobody but the owner changed them, and what they held when they were last seen.
         self.on_card, self.on_camera, self.on_drive, self.last_seen = {}, {}, {}, {}
-        self.said, self.typical, self.did, self.before, self.bad = {}, {}, collections.Counter(), {}, set()
+        self.said, self.typical, self.did, self.before, self.bad, self.clocks = {}, {}, collections.Counter(), {}, set(), {}
         # What became of each photo in the app, step by step, and the ones something's wrong with.
         self.past, self.wrong = collections.defaultdict(list), set()
         helper = folder / "helper"
@@ -786,6 +786,13 @@ class Life:
                                      {"trim": {"angle": angle, "box": [(1 - part) / 2, (1 - part) / 2, part, part]}}, {"trim": None}])
             self.ask("POST", f"/api/trips/{trip}/adjust", {"ids": [self.dice.choice(some)["id"]], **edit})
 
+    def clock(self, trip):
+        """A camera's clock was wrong, or wasn't after all."""
+        if some := self.shown(trip):
+            seconds = self.dice.choice([None, 0, 3600, -90000, 7 * 86400 + 61])
+            since = f"2026-05-0{self.dice.randint(1, 3)}" if self.dice.random() < .3 else None
+            self.ask("POST", f"/api/trips/{trip}/clocks", {"photo": self.dice.choice(some)["id"], "seconds": seconds, "since": since})
+
     def choose(self, trip):
         status, share = self.ask("GET", f"/api/trips/{trip}/share")
         if status == 200 and share["shared"]:
@@ -990,6 +997,11 @@ class Life:
         here = {plain(p): sha for p, sha in self.last_seen["mac"].items()}
         drive = set(self.last_seen.get("drive", {}).values())
         for m in media:
+            # The time in the file, whatever was said about the camera's clock.
+            said = m["read_at"] or m["taken_at"]
+            if m["analyzed"] and not m["error"] and said and self.clocks.setdefault((m["id"], m["sha256"]), said) != said:
+                self.wrong.add(m["id"])
+                bad.append(f"TIME: {m['filename']} said {self.clocks[m['id'], m['sha256']]} and now it says {said}")
             name, sha = f"{m['filename']} of trip {m['trip_id']}", here.get(plain(m["path"]))
             if m["state"] in ("active", "rejected") and plain(m["path"]) not in self.touched and m["id"] not in self.bad and self.mac in Path(m["path"]).parents and sha != m["sha256"] and m["sha256"] not in self.hurt:
                 other = [p for p in there.get(m["sha256"], []) if self.mac in p.parents]
@@ -1058,6 +1070,9 @@ class Life:
                             if p.suffix.lower() in (".jpg", ".jpeg"):
                                 with Picture.open(p) as im:
                                     im.load()
+                                    when = im.getexif().get_ifd(34665).get(36867)
+                                if folder == "Album" and len(c["media"]) == 1 and (m := media[c["media"][0]])["filename"] not in said and when and when.replace(":", "-", 2) != m["taken_at"][:19]:
+                                    bad.append(f"{p.relative_to(self.ws)} says {when}, and it was taken at {m['taken_at']}")
                         except OSError as e:
                             if not any(media[i]["error"] for i in c["media"]):
                                 bad.append(f"{p.relative_to(self.ws)} was made and can't be opened: {e}. It's of {[media[i]['path'] for i in c['media']]}")
@@ -1086,7 +1101,7 @@ class Life:
         return bad
 
 
-ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "choose": 2, "match": 2, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2,
+ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "clock": 2, "choose": 2, "match": 2, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2,
         "from_drive": 2, "tidy": 3, "put_back": 1.5, "deliver": 2}
 FAULTS = {"": 5, "kill worker": 4, "kill server": 1, "kill both": 2, "power": 1.5, "full": 2, "locked": 2, "pull card": 1, "pull drive": 1.5, "swap drive": .5, "busy": 4, "crowd": 3, "bad cloud": 6}
 # Which of them can matter while it runs.
@@ -1094,7 +1109,7 @@ ONLY = {"pull card": ("bring_in", "free"), "pull drive": ("archive", "remove", "
 # What makes sure that there's something to do for the ones that remove files, because those matter most.
 FIRST = {"free": ("bring_in", "sort", "finish", "upload"), "to_trash": ("sort", "finish"), "remove": ("finish", "archive"), "back": ("archive", "remove"),
          "tidy": ("from_drive", "sort", "finish"), "put_back": ("tidy",), "deliver": ("finish",)}
-ON_SERVER = ("sort", "undo", "to_trash", "turn", "send")
+ON_SERVER = ("sort", "undo", "to_trash", "turn", "send", "clock")
 
 
 def pick(dice, weights):
@@ -1254,7 +1269,7 @@ class WholeLifeTest(TestCase):
         life, dice = self.life, self.dice
         some, asks = life.shown(trip), []
         for _ in range(dice.randint(2, 5)):
-            what = dice.choice(["vote", "vote", "vote", "undo", "finish", "trash", "import"])
+            what = dice.choice(["vote", "vote", "vote", "undo", "finish", "trash", "import", "clock"])
             if what == "vote" and some:
                 i, who = dice.choice(some)["id"], dice.choice(["Owner", "Owner", "Friend"])
                 asks.append(lambda i=i, who=who, c=dice.choice(["album", "share", "reject"]): life.vote(i, c, who))
@@ -1263,6 +1278,8 @@ class WholeLifeTest(TestCase):
             elif what == "import":
                 kind, at, managed = dice.choice(life.sources(trip))
                 asks.append(lambda kind=kind, at=at, managed=managed: life.ask("POST", f"/api/trips/{trip}/import", {"kind": kind, "location": str(at), "managed": managed}))
+            elif what == "clock":
+                asks.append(lambda: life.clock(trip))
             elif what != "vote":
                 asks.append(lambda what=what: life.ask("POST", f"/api/trips/{trip}/{what}"))
         threads = [threading.Thread(target=self.noting(ask)) for ask in asks]
