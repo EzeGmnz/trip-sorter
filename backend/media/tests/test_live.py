@@ -512,6 +512,32 @@ class HalvesTest(SorterTest):
         self.assertEqual({not Path(m.path).exists() for m in halves}, {halves[0].state == Media.TRASHED})
         return halves[0].state == Media.TRASHED
 
+    def test_the_owner_changed_their_mind_after_finishing(self):
+        """Both are read where they are. The button only takes what was there at the last finish and wasn't kept then, and a clip has no choice of its own: so a
+        clip alone could go, without any interruption, while its photo stayed."""
+        for first in ("album", "share", "reject", ""):
+            for order in ("both", "clip first", "photo first"):
+                with self.subTest(first=first, order=order), self.afresh():
+                    halves = {}
+
+                    def come(suffix):
+                        halves[suffix] = self.half(suffix, False)
+                        analysis.pair_live(self.trip)
+                        if suffix == ".JPG" and first:
+                            self.choose(halves[suffix], first)
+                    for suffix in {"both": (".JPG", ".MOV"), "clip first": (".MOV",), "photo first": (".JPG",)}[order]:
+                        come(suffix)
+                    self.finish()
+                    for suffix in {".JPG", ".MOV"} - halves.keys():
+                        come(suffix)
+                    photo, clip = halves[".JPG"], halves[".MOV"]
+                    self.choose(photo, "reject")
+                    self.all_to_trash()
+                    self.assertEqual(self.together(photo, clip), order == "both" and first in ("reject", ""))
+                    self.finish()
+                    self.all_to_trash()
+                    self.assertTrue(self.together(photo, clip))
+
     def test_one_half_is_the_apps_and_the_other_is_read_where_it_is(self):
         """An import with copies was cut off between the two, and the next one only read the folder."""
         for photo_managed in (True, False):
