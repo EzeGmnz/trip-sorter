@@ -1,6 +1,8 @@
 """Moves rejects to the Trash, copies from `Rejects` and linked originals from where they are. Rules 2 and 3 in AGENTS.md say when.
 
 Good to know:
+- A Live Photo's halves can come from different imports, so one can be a copy of the app's and the other an original in a linked folder. No button takes both, so
+  neither goes (`apart`). Only the photo has a choice: a clip can still have one of its own, said just before it was joined, and that means nothing anymore.
 - Notes in `data/to-trash` say which files the helper was asked to move, from before it's asked until all of them are settled.
 """
 import hashlib
@@ -22,7 +24,7 @@ from .models import Action, Media, Vote
 def rejects(trip):
     """Rejected imports the owner still says no to. One that anybody rescued, or that only someone else rejected, must not go to the Trash."""
     no = choices.confirmed_rejects(trip)
-    return trip.media.filter(Q(id__in=no) | Q(still__in=no), state=Media.REJECTED, managed=True)
+    return trip.media.filter(Q(id__in=no, still=None) | Q(still__in=no), state=Media.REJECTED, managed=True)
 
 
 def linked_rejects(trip):
@@ -38,6 +40,15 @@ def units(rows):
     return [(m, [m, *(c for c in found.values() if c.still_id == m.id)]) for m in found.values() if m.still_id not in found]
 
 
+def apart(trip, whole):
+    """Whether these are only one half of a Live Photo, while the other is still here and wouldn't go along."""
+    ids = {m.id for m in whole}
+    return trip.media.filter(Q(id__in=[m.still_id for m in whole if m.still_id]) | Q(still__in=ids)).exclude(state=Media.TRASHED).exclude(id__in=ids).exists()
+
+
+HALF = "is one half of a Live Photo, and the other half can't go with it"
+
+
 def linked_files(all_of_it):
     """{path: what has to be in it}, with nothing when the app never read it."""
     return {p: m.sha256 if p == m.path else m.beside.get(Path(p).suffix.lower(), {}).get("sha", "") for m in all_of_it for p in (m.path, *m.companions)}
@@ -48,7 +59,7 @@ def linked_places(trip):
     users, others, places, stay, seen, size = InUse(), linked.folders_of_others(trip), {}, {}, {}, 0
     for m, all_of_it in units(linked_rejects(trip)):
         known = linked_files(all_of_it)
-        why = next((w for p in known if (w := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others))), "")
+        why = HALF if apart(trip, all_of_it) else next((w for p in known if (w := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others))), "")
         if not why and not all(known.values()):
             # From before that was noted. Better said here than for each photo after the owner said yes.
             why = "has a JPEG or sidecar that the app hasn't read yet. Import the folder again to change that"
@@ -91,8 +102,7 @@ def trash_rejects(trip):
     # Compiling it takes a while, and nobody can vote while a photo moves.
     helper.build()
     for m, whole in units(rejects(trip).order_by("id")):
-        parts = trip.media.filter(Q(id=m.still_id) | Q(still=m)).exclude(state=Media.TRASHED)
-        if any(Path(x.path).parent.name != "Rejects" for x in whole) or parts.exclude(id__in=[x.id for x in whole]).exists():
+        if any(Path(x.path).parent.name != "Rejects" for x in whole) or apart(trip, whole):
             # One that didn't move to Rejects is still used by another photo, or couldn't be moved. What belongs to it waits.
             continue
         try:
@@ -142,6 +152,8 @@ def trash_linked(trip, token):
 def trash_unit(trip, m, all_of_it, users):
     """A linked photo with everything that belongs to it. If one of its files can't go, all stay. Returns why, or an empty string."""
     files_, before, others = linked_files(all_of_it), {}, linked.folders_of_others(trip)
+    if apart(trip, all_of_it):
+        return f"{m.filename} {HALF}, so it stays"
     for p, sha in files_.items():
         if why := linked.refusal(p, trip, users, {x.id for x in all_of_it}, others):
             return f"{Path(p).name} {why}, so it stays"

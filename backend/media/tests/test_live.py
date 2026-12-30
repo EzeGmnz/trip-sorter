@@ -1,17 +1,21 @@
 import io
+import itertools
 import os
+import shutil
 import stat
 import struct
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock, skipUnless
 
 import cv2
 import numpy as np
 from django.conf import settings
+from django.db import transaction
 from PIL import Image
 
-from media import analysis, files, finish, helper, space, system, trash, undo
+from media import analysis, choices, files, finish, helper, space, system, tell, trash, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Action, Media, Person, Source, Vote
@@ -433,3 +437,144 @@ class LiveTest(SorterTest):
         # The frame decides what's made, so only the owner picks it.
         self.sign_in(self.friend)
         self.assertEqual(self.pick(None).status_code, 403)
+
+
+class HalvesTest(SorterTest):
+    """A Live Photo whose two halves came in different ways or at different times. Both go to the Trash or neither, whatever was chosen before and since."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder, self.bin = self.root.resolve() / "pictures", self.root / "bin"
+        self.bin.mkdir()
+        self.stops, self.unheard = set(), set()
+        for what, value in (("media.system.on_own_disk", lambda p: True), ("media.linked.in_package", mock.Mock(return_value=False)), ("media.helper.build", lambda: None), ("media.helper.stream", self.trash)):
+            p = mock.patch(what, value)
+            p.start()
+            self.addCleanup(p.stop)
+        write_jpeg(self.folder / "other.jpg", 9)
+        self.bring_in(Source.FOLDER, self.folder)
+        Vote.objects.create(person=self.owner, media=self.trip.media.get(), choice="album")
+
+    def trash(self, command, *args, lines=()):
+        for p in lines:
+            to = self.bin / Path(p).name
+            os.rename(p, to)
+            if Path(p).suffix in self.unheard:
+                raise Closed
+            yield {"trashed": p, "to": str(to)}
+            if Path(p).suffix in self.stops:
+                raise Closed
+
+    def half(self, suffix, managed):
+        """One half, as an import leaves it once it was looked at."""
+        source = Source.objects.get_or_create(trip=self.trip, kind=Source.FOLDER, managed=managed, location=str(self.folder), defaults={"label": "pictures"})[0]
+        kind = Media.VIDEO if suffix == ".MOV" else Media.PHOTO
+        p = (files.originals_dir(self.trip, kind) if managed else self.folder) / f"IMG_1{suffix}"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if suffix == ".MOV":
+            p.write_bytes(b"the clip")
+        else:
+            write_still(p, ID.format(1), 1)
+        return Media.objects.create(trip=self.trip, source=source, kind=kind, managed=managed, filename=p.name, path=str(p), size=p.stat().st_size, sha256=files.hash_file(p), live_id=ID.format(1), analyzed=True)
+
+    @contextmanager
+    def afresh(self):
+        """Leaves nothing of the photo behind."""
+        try:
+            with transaction.atomic():
+                yield
+                transaction.set_rollback(True)
+        finally:
+            for p in self.root.rglob("*IMG_1*"):
+                p.unlink()
+            shutil.rmtree(settings.DATA_DIR / "to-trash", ignore_errors=True)
+
+    def choose(self, m, choice):
+        choices.save(self.owner, {m.id: choices.read_change({"choice": choice})})
+
+    def finish(self):
+        self.trip.refresh_from_db()
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        self.trip.refresh_from_db()
+
+    def all_to_trash(self):
+        """Every button there is."""
+        trash.trash_rejects(self.trip)
+        return trash.trash_linked(self.trip, trash.linked_places(self.trip)["token"])
+
+    def together(self, *halves):
+        for m in halves:
+            m.refresh_from_db()
+        self.assertEqual({m.state == Media.TRASHED for m in halves}, {halves[0].state == Media.TRASHED})
+        self.assertEqual({not Path(m.path).exists() for m in halves}, {halves[0].state == Media.TRASHED})
+        return halves[0].state == Media.TRASHED
+
+    def test_one_half_is_the_apps_and_the_other_is_read_where_it_is(self):
+        """An import with copies was cut off between the two, and the next one only read the folder."""
+        for photo_managed in (True, False):
+            with self.subTest(photo_managed=photo_managed), self.afresh():
+                photo, clip = self.half(".JPG", photo_managed), self.half(".MOV", not photo_managed)
+                self.assertEqual(analysis.pair_live(self.trip), {clip.id: photo.id})
+                self.choose(photo, "reject")
+                self.finish()
+                found = trash.linked_places(self.trip)
+                self.all_to_trash()
+                self.assertFalse(self.together(photo, clip), "Only one of them could go")
+                self.assertEqual((found["count"], [s["count"] for s in found["stay"]]), (0, [1]))
+                self.assertIn("Live Photo", found["stay"][0]["why"])
+                # Also when it was on a list from before.
+                m = photo if clip.managed else clip
+                trash.trash_linked(self.trip, trash.sign_linked(self.trip, {m.id: trash.snapshot([m])}))
+                self.assertFalse(self.together(photo, clip))
+                self.choose(photo, "album")
+                self.finish()
+                self.assertFalse(self.together(photo, clip))
+
+    def test_every_order_of_importing_choosing_and_finishing(self):
+        """The clip first or the photo first, the first one with or without a choice of its own, and finished in between or not."""
+        for first, choice, between, managed in itertools.product((".MOV", ".JPG"), (None, "reject", "album"), (True, False), (True, False)):
+            with self.subTest(first=first, choice=choice, between=between, managed=managed), self.afresh():
+                a = self.half(first, managed)
+                analysis.pair_live(self.trip)
+                self.choose(a, choice)
+                if between:
+                    self.finish()
+                b = self.half(".JPG" if first == ".MOV" else ".MOV", managed)
+                analysis.pair_live(self.trip)
+                photo, clip = (a, b) if first == ".JPG" else (b, a)
+                clip.refresh_from_db()
+                for last in ("album", "reject"):
+                    self.choose(photo, last)
+                    self.finish()
+                    self.all_to_trash()
+                    clip.refresh_from_db()
+                    if clip.still_id:
+                        self.assertEqual(self.together(photo, clip), last == "reject")
+                    else:
+                        photo.refresh_from_db()
+                        self.assertEqual((photo.state == Media.TRASHED, clip.state == Media.TRASHED), (last == "reject", clip.votes.filter(choice="reject").exists()))
+
+    def test_a_no_that_someone_said_to_the_clip_just_before_it_was_joined(self):
+        """It was still shown as a video of its own on their phone. From then on only its photo's choice counts, also when the app closes while they move."""
+        for managed in (True, False):
+            for unheard in (set(), {".JPG"}, {".MOV"}):
+                with self.subTest(managed=managed, unheard=unheard), self.afresh():
+                    photo, clip = self.half(".JPG", managed), self.half(".MOV", managed)
+                    analysis.pair_live(self.trip)
+                    self.choose(clip, "reject")
+                    self.choose(photo, "reject")
+                    self.finish()
+                    self.unheard = unheard
+                    if unheard:
+                        with self.assertRaises(Closed):
+                            self.all_to_trash()
+                    self.unheard = set()
+                    self.choose(photo, "album")
+                    trash.recover(self.trip)
+                    self.all_to_trash()
+                    photo.refresh_from_db()
+                    clip.refresh_from_db()
+                    if unheard:
+                        self.assertNotEqual(clip.state, Media.TRASHED)
+                        said = [p["problem"] for p in tell.unseen(self.trip) if p["file"] == f"IMG_1{[*unheard][0]}"]
+                        self.assertTrue(said and "Put it back" in said[-1] or Path(clip.path).exists() and Path(photo.path).exists(), said)
