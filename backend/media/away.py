@@ -515,6 +515,9 @@ def recover(trip):
     for r in trip.away.filter(gone=True).select_related("copy", "media"):
         if is_back(r):
             returned(trip, r, r.path)
+        elif not in_linked(r):
+            # What `files.save_stream` was making when the app closed while bringing it back. `importer.clear` does the same in Originals.
+            files.part_of(Path(r.path)).unlink(missing_ok=True)
 
 
 # Bringing back
