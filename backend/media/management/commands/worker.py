@@ -176,6 +176,7 @@ class Command(BaseCommand):
                 # Like when the disk is so full that it can't even be noted. Nobody would start the worker again, so once it works this goes on as after the app was closed.
                 traceback.print_exc()
                 connection.close()
+                sources.get(Source.PHONE).tried.clear()
                 time.sleep(5)
 
     def work(self, once):
