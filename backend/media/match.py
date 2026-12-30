@@ -423,7 +423,9 @@ def change(photo, wanted):
     turn = far(his[1] - mine[1], TURN)
 
     def by_hue(v):
-        return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*v, v[0]]), 8, around=True).astype(np.float32)
+        found = smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*v, v[0]]), 8, around=True).astype(np.float32)
+        # OpenCV sometimes calls the last one 360 instead of 0.
+        return np.append(found, found[0])
     how = Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .8, .5 * (1 - .4 * float(between(.1, .35, photo.like_skin))), own=1 - gray)
     if photo.sky is not None:
         how.sky, how.calm = np.zeros(3, np.float32), float(photo.sky_color[0])

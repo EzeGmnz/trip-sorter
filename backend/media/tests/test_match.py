@@ -303,6 +303,17 @@ def outside(sky=(.45, .6, .85), low=(.7, .78, .9), size=(600, 400), branches=Tru
     return match.as_picture(a)
 
 
+class EveryColorTest(SimpleTestCase):
+    def test_every_hue_has_a_change(self):
+        # OpenCV says 360 degrees for these pinks, and not 0. One such pixel stopped the whole photo.
+        pinks = np.uint8([[(211, 86, 132), (233, 78, 139)]])
+        photo = match.feel(scene(1))
+        out = match.finished(pinks.astype(np.float32) / 255, photo, match.change(photo, match.feel(WANTED["warm"])), 1, 0, 0)
+        whole = match.changed(pinks, match.change(photo, match.feel(WANTED["warm"])))
+        self.assertTrue(np.isfinite(out).all() and np.isfinite(whole).all())
+        np.testing.assert_allclose(out, whole, atol=.01)
+
+
 class SkyTest(SimpleTestCase):
     PALE = outside((.78, .93, .92), (.86, .95, .93))
 
