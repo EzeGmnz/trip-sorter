@@ -11,6 +11,7 @@ import { Button, IconButton, Message } from "../ui";
 import { Editing } from "./Editing";
 import { Frame, PostPicture, ShownProvider, StoryPicture, useShown } from "./Frame";
 import styles from "./share.module.css";
+import { Working } from "./Working";
 
 type Props = {
   where: Where;
@@ -73,6 +74,7 @@ export function MatchPicture({ where, items, onUse, onClose }: Props) {
               where={where}
               value={trying}
               plain={plain}
+              soon={!plain && settled !== trying}
               onPlain={setPlain}
               onChange={(amounts) => {
                 setTrying({ ...trying, ...amounts });
@@ -189,9 +191,9 @@ function Choose({ where, items, onPick, onBack }: ChooseProps) {
   );
 }
 
-type TryProps = { where: Where; value: Match; plain: boolean; onPlain: (plain: boolean) => void; onChange: (amounts: Partial<Amounts>) => void; onAnother: () => void; onUse: () => void; onOff?: () => void };
+type TryProps = { where: Where; value: Match; plain: boolean; /** The photos are about to be asked for again. */ soon: boolean; onPlain: (plain: boolean) => void; onChange: (amounts: Partial<Amounts>) => void; onAnother: () => void; onUse: () => void; onOff?: () => void };
 
-function Try({ where, value, plain, onPlain, onChange, onAnother, onUse, onOff }: TryProps) {
+function Try({ where, value, plain, soon, onPlain, onChange, onAnother, onUse, onOff }: TryProps) {
   const { share, itemOf } = useShown();
   const story = where === "story";
   const shape = story ? share.sizes.story : share.sizes.feed;
@@ -204,23 +206,25 @@ function Try({ where, value, plain, onPlain, onChange, onAnother, onUse, onOff }
   const width = "min(50vw, 260px)";
   return (
     <div className={styles.match}>
-      <div className={styles.choose}>
-        <Editing />
-        <ul className={styles.tried} style={{ "--shape": shape.join(" / ") } as React.CSSProperties} aria-label={story ? "The stories" : "The feed"}>
-          {story
-            ? share.stories.map((s) => (
-                <li key={s.photos.join()}>
-                  <StoryPicture story={s} width={width} lazy />
-                </li>
-              ))
-            : share.posts.flatMap((post) => post.map((id) => (
-                  <li key={id}>
-                    <PostPicture id={id} post={post} shape={shape} width={width} lazy />
+      <Working says="Matching the photos" soon={soon}>
+        <div className={styles.choose}>
+          <Editing />
+          <ul className={styles.tried} style={{ "--shape": shape.join(" / ") } as React.CSSProperties} aria-label={story ? "The stories" : "The feed"}>
+            {story
+              ? share.stories.map((s) => (
+                  <li key={s.photos.join()}>
+                    <StoryPicture story={s} width={width} lazy />
                   </li>
-                )))}
-        </ul>
-        {says && <p className="muted small">{says}</p>}
-      </div>
+                ))
+              : share.posts.flatMap((post) => post.map((id) => (
+                    <li key={id}>
+                      <PostPicture id={id} post={post} shape={shape} width={width} lazy />
+                    </li>
+                  )))}
+          </ul>
+          {says && <p className="muted small">{says}</p>}
+        </div>
+      </Working>
       <div className={styles.amounts} data-ground="surface">
         <div className={styles.like}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
