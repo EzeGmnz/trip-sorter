@@ -201,6 +201,11 @@ button {
   outline-offset: 2px;
 }
 
+/* After a press the focus still goes where it belongs, but only a keyboard needs to see where that is. What takes text always shows it. */
+:root[data-pressed] :focus-visible:not(input:not([type="range"]), textarea, select) {
+  outline: none;
+}
+
 /* Only a place for a screen reader and Tab to go on from. Nothing there can be pressed. */
 :is(h1, h2)[tabindex="-1"]:focus-visible {
   outline: none;

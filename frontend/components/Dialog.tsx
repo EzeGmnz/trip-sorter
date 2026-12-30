@@ -3,6 +3,7 @@
 import { motion } from "motion/react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { toneStyle, type Color } from "@/lib/color";
+import "@/lib/focus";
 import { GLIDE } from "@/lib/motion";
 import { opened } from "@/lib/say";
 import { Button } from "./ui";

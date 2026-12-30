@@ -9,7 +9,17 @@ if (typeof document !== "undefined") {
     last = target;
     place = target.closest("section");
   });
-  document.addEventListener("pointerdown", () => (last = undefined), true);
+  // Safari doesn't focus what's pressed, so anything that gets the focus next counts as `:focus-visible` there. The style sheet hides that ring until a key is used.
+  const { dataset } = document.documentElement;
+  document.addEventListener("keydown", () => delete dataset.pressed, true);
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      last = undefined;
+      dataset.pressed = "";
+    },
+    true,
+  );
 }
 
 /** Whether the keyboard was in this section last. */

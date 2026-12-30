@@ -14,6 +14,37 @@ async function press(what: Locator, key = "Enter") {
 
 const photos = (mac: { change: (id: number, more: object) => void }, choice?: string) => [1, 2, 3, 4, 5, 6].forEach((id) => mac.change(id, { taken: `2026-05-01T09:3${id}:00`, ...(choice ? { votes: { 1: choice } } : {}) }));
 
+test("the ring around what has the focus is only for a keyboard, also where a dialog or the grid moved it", async ({ page, isMobile }) => {
+  await page.goto("/trips/1/grid");
+  const close = button(page.getByRole("dialog"), "Close");
+  const tile = page.locator('[data-id="1"] button');
+  const tap = (what: Locator) => (isMobile ? what.tap() : what.click());
+  await tap(tile);
+  await expect(close).toBeFocused();
+  await expect(close).toHaveCSS("outline-style", "none");
+  await tap(close);
+  await expect(tile).toBeFocused();
+  await expect(tile).toHaveCSS("outline-style", "none");
+  // The next key says that there's a keyboard, and so does opening with one.
+  await page.keyboard.press("Enter");
+  await expect(close).toBeFocused();
+  await expect(close).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Escape");
+  await expect(tile).toBeFocused();
+  await expect(tile).toHaveCSS("outline-style", "solid");
+});
+
+test("someone who taps a dialog open sees where they type", async ({ page, isMobile }) => {
+  await page.goto("/trips/1/grid");
+  const open = button(page, "Search");
+  await (isMobile ? open.tap() : open.click());
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await page.goto("/people");
+  const name = page.getByPlaceholder("Their name");
+  await (isMobile ? name.tap() : name.click());
+  await expect(name).toHaveCSS("outline-style", "solid");
+});
+
 test("each page has a name of its own, and a link takes the keyboard to its title", async ({ page }) => {
   await page.goto("/trips/1");
   await expect(page).toHaveTitle("Test trip - Trip Sorter");
