@@ -517,10 +517,9 @@ class Life:
         self.dice.shuffle(there)
         for p in there[:6]:
             data = p.read_bytes()
-            # One that goes bad without looking any different is only noticed by reading it, and the app doesn't do that before it takes a copy out of Album and Share.
+            # One that goes bad without looking any different is only noticed by reading it.
             unseen = self.dice.random() < .4
-            left = self.everywhere_else(sha_of(data), p) if sha_of(data) in self.originals else []
-            if [q for q in left if not unseen or not {"Album", "Share", "Kept copies"} & set(q.parts)]:
+            if sha_of(data) in self.originals and self.everywhere_else(sha_of(data), p):
                 self.touched.add(plain(p))
                 # Finishing can move one that went bad, and it's still the same photo.
                 self.bad |= {m["id"] for m in self.rows("select id, path from media_media") if plain(m["path"]) == plain(p)}
@@ -1158,6 +1157,93 @@ class WholeLifeTest(TestCase):
         life.said["Owner", m["id"]] = [{"choice": "share", "from": 0, "until": 0, "ok": True}]
         says("VOTE", "Owner")
 
+    def test_a_broken_database_and_the_copy_that_replaces_it(self):
+        """As the owner would do it, following what the app says. Since that copy, photos came, some were freed from the card, and others went to Rejects and Trash."""
+        life = self.life
+
+        def stop():
+            for p in [*life.programs.values(), *life.spare.values()]:
+                p.kill()
+            life.spare.clear()
+        life.start()
+        life.ask("POST", "/api/trips", {"name": "Lisbon"})
+        for folder in (life.card.at / "DCIM/100", life.pictures):
+            folder.mkdir(parents=True, exist_ok=True)
+            life.new_shots(folder, 4)
+        for which in life.sources(1)[:2]:
+            life.bring_in(1, which)
+        before = [m["id"] for m in life.shown(1)]
+        for n, i in enumerate(before):
+            life.vote(i, "reject" if n == 0 else "album", "Owner")
+        self.assertEqual(life.finish(1)["state"], "done")
+        stop()
+        copies = life.data / "copies"
+        for p in copies.iterdir():
+            p.unlink()
+        life.start()
+        until = time.monotonic() + 20
+        while not list(copies.glob("sorter-*")) and time.monotonic() < until:
+            time.sleep(.05)
+        votes = life.rows("select media_id, choice from media_vote order by media_id")
+        # What the copy doesn't know.
+        for folder in (life.card.at / "DCIM/101", life.pictures / "later"):
+            folder.mkdir(parents=True, exist_ok=True)
+            life.new_shots(folder, 3)
+        for which in life.sources(1)[:2]:
+            life.bring_in(1, which)
+        for i in life.shown(1):
+            if i["id"] not in before:
+                life.vote(i["id"], "share", "Owner")
+        life.vote(before[-1], "reject", "Owner")
+        self.assertEqual(life.finish(1)["state"], "done")
+        life.to_trash(1)
+        self.assertEqual(life.upload(1)["state"], "done")
+        life.free(1)
+        self.check()
+        stop()
+        db = life.data / "sorter.sqlite3"
+        # Otherwise what was saved last is in the file next to it, and that can be all of it.
+        life.rows("pragma wal_checkpoint(truncate)")
+        whole = db.read_bytes()
+        db.write_bytes(whole[:len(whole) // 2])
+        r = subprocess.run([sys.executable, "manage.py", "check_database", "--copy"], cwd=BACKEND, env=life.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        said = [line.strip() for line in r.stderr.splitlines()]
+        old, copy = said[said.index(next(s for s in said if s.startswith("1. "))) + 1:said.index(next(s for s in said if s.startswith("2. ")))], next(s for s in said if s.startswith(str(copies)) and s.endswith(".sqlite3"))
+        kept = life.folder / "damaged"
+        kept.mkdir()
+        for p in filter(os.path.exists, old):
+            shutil.move(p, kept)
+        shutil.copy(copy, db)
+        self.assertEqual(subprocess.run([sys.executable, "manage.py", "check_database", "--copy"], cwd=BACKEND, env=life.env).returncode, 0)
+        life.start()
+        self.assertEqual(life.quiet(), [])
+        self.assertEqual(life.rows("select media_id, choice from media_vote order by media_id"), votes)
+        life.said.clear()
+        # What the app made since is the owner's now, and what went to the Trash since comes back.
+        known = {c["sha256"] for d in life.finishes() for c in d["created"]}
+        life.edits |= {sha: str(p) for p in life.ours("Album", "Share") if (sha := sha_of(p.read_bytes())) not in known | life.originals.keys()}
+        for m in life.rows("select path, companions from media_media"):
+            for p in (Path(p) for p in (m["path"], *json.loads(m["companions"])) if not Path(p).exists()):
+                for q in life.trash.glob(f"*-{p.name}"):
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    q.rename(p)
+        self.check()
+        # The card may be empty by now.
+        for which in [*life.sources(1)[:2], ("folder", life.base(1) / "Originals", True), ("folder", life.ws / "Videos/02 Trips/Lisbon/Video/Media", True)]:
+            if which[1].exists():
+                self.assertEqual(life.bring_in(1, which)["state"], "done")
+        self.check()
+        # Every photo is in the trip again.
+        rows = life.rows("select sha256, path, companions from media_media")
+        known, there = {m["sha256"] for m in rows} | {sha_of(Path(c).read_bytes()) for m in rows for c in json.loads(m["companions"])}, life.where()
+        self.assertEqual([(name, there[sha]) for sha, name in life.originals.items() if sha not in known], [])
+        for m in life.shown(1):
+            life.vote(m["id"], "album", "Owner")
+        self.check(life.after_finish(1, life.finish(1)))
+        life.undo(1)
+        self.check()
+
     def calm(self):
         """In the end everything can be brought back, finished and undone, for both trips."""
         life = self.life
@@ -1171,7 +1257,7 @@ class WholeLifeTest(TestCase):
             left = life.rows("select filename from media_media where trip_id = ? and state = 'away'", trip)
             life.say(f"finishing {trip}, away: {left}")
             out = life.finish(trip)
-            if out and "originals aren't available" in out["error"]:
+            if out and "t available. Reconnect" in out["error"]:
                 # The test lost them here, and only a copy in Album or another trip still has them. The owner leaves them out.
                 for m in life.rows("select id, path, still_id from media_media where trip_id = ? and state != 'trashed'", trip):
                     if not Path(m["path"]).exists():

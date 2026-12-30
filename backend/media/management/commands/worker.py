@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import connection, transaction
 from django.db.models import Q
 
-from media import analysis, archive, away, faces, files, finish, google, helper, importer, parts, search, sources, space, stop
+from media import analysis, archive, away, copies, faces, files, finish, google, helper, importer, parts, search, sources, space, stop
 from media.auth import UserError
 from media.journey import make as journey
 from media.models import Job, Media, Source, Trip
@@ -180,12 +180,15 @@ class Command(BaseCommand):
     def work(self, once):
         analysis.forget_places()
         # Only the first time after an update, for photos from before there were colors.
-        colors = True
+        colors, copy_at = True, 0
         while True:
             job = next_job() or sources.get(Source.PHONE).queue()
             if not job and colors:
                 # A few at a time, so a new task never waits long.
                 colors = analysis.add_colors()
+                continue
+            if not job and time.monotonic() >= copy_at:
+                copy_at = time.monotonic() + (60 if copies.daily() else 3600)
                 continue
             if not job:
                 if once:
@@ -204,7 +207,7 @@ class Command(BaseCommand):
                         files.settled()
                 end(job, state=state, result=result, message="")
             except UserError as e:
-                end(job, state=Job.FAILED, error=str(e))
+                end(job, state=Job.FAILED, error=str(e), **({"result": {"problems": e.problems}} if e.problems else {}))
             except Exception as e:
                 traceback.print_exc()
                 full = isinstance(e, OSError) and e.errno == errno.ENOSPC or "disk is full" in str(e)

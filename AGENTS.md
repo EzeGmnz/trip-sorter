@@ -45,6 +45,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/away.py` - moves archived photos from this Mac to its Trash, and brings them back from the drive.
   - `media/assistant/` - what AI assistants may see and do, and the owner's switches and log. `access.py`, `look.py` and `views.py` say more at the top.
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
+  - `media/copies.py` - copies the app's own database to `data/copies`: one a day, and one from before each update. `check_database` says how to put one back.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
   - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when its contents change.
@@ -95,7 +96,7 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
 7. Undo must keep any file that was edited after the app made it, and a copy whose original isn't there or isn't what was imported anymore: it may be the last good one.
-   An original only counts as good unread if it looks exactly as when the copy was made (`was` in the log). A copy that stays although its photo isn't chosen goes to
+   An original only counts as good once it was read from its disk right before (`finish.Originals`). A copy that stays although its photo isn't chosen goes to
    `Kept copies`, which is never uploaded, archived or imported. It goes once the original is good again, or was just read on the drive that has it.
 8. Each trip is reviewed in one of two ways. Only `choices.py` and `decision()` in `frontend/lib/media.ts` know which.
    - Everyone reviews everything (the default): the owner's vote decides. Other people's votes are advice.

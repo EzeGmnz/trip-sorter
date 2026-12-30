@@ -63,7 +63,7 @@ def google(request, timeout=0):
 
 
 def stand_in():
-    from media import archive, files, google as real, helper, importer, system
+    from media import archive, copies, files, google as real, helper, importer, system
     from media.management.commands import worker
     from media.sources import phone
     from media.system import mac
@@ -80,7 +80,7 @@ def stand_in():
     helper.BINARY, helper.build = Path(ABOUT["helper"]), lambda: None
     system.choose = lambda what: ABOUT["look"]
     # The disks of the test are smaller than what the app keeps free.
-    importer.check_space, archive.SPARE = lambda needed: None, 1 << 20
+    importer.check_space, archive.SPARE, copies.SPARE = lambda needed: None, 1 << 20, 1 << 20
     # Small photos should take a few steps to copy as well.
     files.CHUNK, phone.QUIET = 1 << 15, .1
     real.send, real.time = google, SimpleNamespace(time=time.time, sleep=lambda s: None)

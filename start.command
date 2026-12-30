@@ -26,7 +26,7 @@ set -e
 mkdir -p data
 echo "Getting ready..."
 (cd backend && uv sync --frozen -q)
-(cd backend && uv run --frozen python manage.py check_database) || stop
+(cd backend && uv run --frozen python manage.py check_database --copy) || stop
 (cd backend && uv run --frozen python manage.py migrate -v 0)
 cd frontend
 [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --silent

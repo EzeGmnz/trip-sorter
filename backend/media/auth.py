@@ -102,4 +102,7 @@ def api(*methods, owner=False, public=False, assistant=False):
 
 
 class UserError(Exception):
-    """A problem to show to the person using the app."""
+    """A problem to show to the person using the app. `problems` says what's with each file, if it's about some."""
+    def __init__(self, message, problems=()):
+        super().__init__(message)
+        self.problems = list(problems)

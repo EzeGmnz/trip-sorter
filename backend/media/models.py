@@ -292,9 +292,9 @@ class Action(models.Model):
 
     The log of a finish is saved before each file gets its name, and with thousands of files it's megabytes. So `add` only saves the end of a list, in a small
     row whose kind is `STEP` and the number of the finish. Loading a finish puts those in their place, also after an interruption, and saving it takes them
-    away. So never read the `details` of a finish with `values`, which knows nothing of them.
+    away. So never read the `details` of a finish with `values`, which knows nothing of them. While there can be any, `details` says so with `ADDING`.
     """
-    STEP, MOST = "step:", 200
+    STEP, MOST, ADDING = "step:", 200, "adding"
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="actions")
     kind = models.CharField(max_length=20)
     details = models.JSONField(default=dict)
@@ -307,28 +307,41 @@ class Action(models.Model):
     def from_db(cls, db, field_names, values):
         action = super().from_db(db, field_names, values)
         if action.__dict__.get("kind") == "finish" and "details" in action.__dict__:
-            for step in action.steps().order_by("id").values_list("details", flat=True):
-                action.details[step["key"]][step["from"]:] = step["rows"]
+            if action.details.get(cls.ADDING) or action.steps().exists():
+                action.gather()
         return action
+
+    def gather(self):
+        """Read the log and its steps in one question. The worker can put them together at any moment, and between two questions half of it would be missing."""
+        for i, details in (Action.objects.filter(id=self.id) | self.steps()).order_by("id").values_list("id", "details"):
+            if i == self.id:
+                self.details = details
+            else:
+                self.details[details["key"]][details["from"]:] = details["rows"]
 
     def steps(self):
         # Not by anything in `details`, or SQLite would read the megabytes of every finish to see if it's one of these.
         return Action.objects.filter(trip=self.trip_id, kind=f"{self.STEP}{self.id}")
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, adding=False, **kwargs):
         if self.kind != "finish":
             return super().save(*args, **kwargs)
+        self.details.pop(self.ADDING, None)
+        if adding:
+            self.details[self.ADDING] = True
         with transaction.atomic():
             super().save(*args, **kwargs)
-            if "details" in (kwargs.get("update_fields") or ["details"]):
+            if whole := "details" in (kwargs.get("update_fields") or ["details"]):
                 self.steps().delete()
-                self.saved, self.small = {key: len(rows) for key, rows in self.details.items() if isinstance(rows, list)}, 0
+        if whole:
+            # Only now, because on a full disk it can still fail when it's done, and then none of it was saved.
+            self.saved, self.small = {key: len(rows) for key, rows in self.details.items() if isinstance(rows, list)}, 0
 
     def add(self, key):
         """Save what was just put at the end of a list in `details`, or taken from it. The one before goes along, because it may have changed."""
         rows = self.details[key]
-        if self.saved is None or self.small >= self.MOST or any(len(self.details[k]) != n for k, n in self.saved.items() if k != key):
-            return self.save()
+        if self.saved is None or not self.details.get(self.ADDING) or self.small >= self.MOST or any(len(self.details[k]) != n for k, n in self.saved.items() if k != key):
+            return self.save(adding=True)
         start = max(0, min(self.saved[key], len(rows)) - 1)
         Action(trip_id=self.trip_id, kind=f"{self.STEP}{self.id}", details={"key": key, "from": start, "rows": rows[start:]}).save()
         self.saved[key], self.small = len(rows), self.small + 1
