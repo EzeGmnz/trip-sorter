@@ -376,8 +376,14 @@
 
   .where {
     flex: 0 1 auto;
+    align-items: center;
     width: auto;
     max-width: none;
+  }
+
+  /* The strip isn't here, so there's no second row to reach over. */
+  .where > :global(.icon) {
+    grid-row: 1;
   }
 
   .said {
