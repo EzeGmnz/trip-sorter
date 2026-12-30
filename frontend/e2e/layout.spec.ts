@@ -169,6 +169,20 @@ const press = (page: Page, name: string | RegExp) => page.getByRole("button", { 
 type Case = { name: string; path: string; set?: (mac: Mac) => void; ready: (page: Page) => Promise<unknown> };
 const see = (words: string | RegExp) => (page: Page) => page.getByText(words).first().waitFor();
 const card = (page: Page) => page.getByTestId("card").first().waitFor();
+const clocks = (mac: Mac) => {
+  full(mac);
+  const ids = mac.items.map((m) => m.id);
+  mac.cameras = [
+    { name: "Camera with a rather long name 7000", number: "4321", ids: ids.filter((id) => id % 2), hint: { seconds: 10800 } },
+    { ids: ids.filter((id) => id % 2 === 0) },
+  ];
+};
+/** Both photos, so everything that depends on them shows. */
+const chooses = async (page: Page) => {
+  await press(page, "Another camera. Choose a photo");
+  await page.getByRole("dialog").locator("li button").nth(2).click();
+  await page.getByText("than the camera says").waitFor();
+};
 const CASES: Case[] = [
   { name: "the trips", path: "/", set: full, ready: see(LONG) },
   {
@@ -202,6 +216,8 @@ const CASES: Case[] = [
   { name: "finishing", path: "/trips/1/finish", set: done, ready: see("Make the folders") },
   { name: "stories and feed", path: "/trips/1/share", set: shared, ready: (page) => page.getByTestId("tile").first().waitFor() },
   { name: "a story of three", path: "/trips/1/share", set: shared, ready: async (page) => (await page.getByTestId("tile").nth(1).click(), await page.getByTestId("cropper").first().waitFor()) },
+  { name: "a camera's clock", path: "/trips/1/clock", set: clocks, ready: see("Which camera?") },
+  { name: "a camera's clock from two photos", path: "/trips/1/clock?photo=1", set: clocks, ready: chooses },
   { name: "adding", path: "/trips/1/add", set: full, ready: see("Where are the photos?") },
 ];
 

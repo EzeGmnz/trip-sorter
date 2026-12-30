@@ -17,6 +17,7 @@ Put new facts there too, and here only what someone has to know wherever they wo
 | Opening photos and videos | `formats.py` (what a file really is, with `FORMATS.md`), `still.py`, `raw.py`, `color.py`, `video.py`, `ffmpeg.py` |
 | Importing | `importer.py`, `stop.py`, and `sources/` with `SOURCES.md` |
 | Previews, rotation, blur, similar shots | `analysis.py` |
+| A camera whose clock was wrong | `clock.py`, and `redate.py` for the time inside a copy. `frontend/lib/clock.ts` does the same sums for the page |
 | Votes and what was decided | `choices.py`, and `deal.py` for who is on which photos |
 | `Album`, `Share` and `Rejects` | `finish.py` puts it all together, `making.py` makes each file (with `ahead.py` and `titles.py`), `folders.py` knows what's in them and in which order, `undo.py` takes it back |
 | What of Share goes in the feed and the stories, and how it looks | `platforms.py` (every size and limit of Instagram: nothing else may name one), `instagram.py`, `arrange.py`, `export.py`, `clips.py` |
@@ -272,4 +273,5 @@ Use throwaway data while developing, never the real library:
 - Never read `details` of a finish with `values`: the newest part of it is in rows of its own (`Action.add`).
 - `Face.vector` and what `Gist` holds are never logged or sent to the browser. Where photos were taken isn't sent there either, except for the blurred places
   of a journey.
-- Times are local and have no time zone, because cameras don't record one.
+- Times are local and have no time zone, because cameras don't record one. `taken_at` is the right time, to sort and show. To know a file again go by `said_at`,
+  the time in it, and save a time that was read only through `clock.put_right`.
