@@ -20,6 +20,7 @@ import { Store } from "@/lib/store";
 import { Cable } from "./Cable";
 import { ChooseFolder, SetUp, type Cloud } from "./Cloud";
 import { Deliveries, FromPhone } from "./FromPhone";
+import { FromGoogle, GooglePicker } from "./GooglePicker";
 import { Row } from "./Row";
 import type { Import } from "./start";
 import styles from "./add.module.css";
@@ -32,13 +33,19 @@ const PROBLEM: Record<string, string> = {
   permissions: "Trip Sorter needs to be allowed to read files. In its settings at Dropbox, turn on files.metadata.read and files.content.read, then connect again.",
   failed: "The sign-in didn't work. Try again, and check the app key if it keeps happening.",
 };
+const GOOGLE_PROBLEM: Record<string, string> = {
+  cancelled: PROBLEM.cancelled,
+  permissions: "Trip Sorter needs to be allowed to see the photos you choose. Sign in again and leave that permission on.",
+  failed: "The sign-in didn't work. Try again, and check that you use the Google account that made the project.",
+};
 
 const POLL = 2000;
 const PATIENCE = 5 * 60000;
 
 const places = new Store(() => api<{ sources: Place[] }>("sources"));
 
-type Open = "phone" | "cable" | "takeout" | SourceKind;
+/** `both` is the choice between the two ways to get photos from Google. */
+type Open = "phone" | "cable" | "both" | SourceKind;
 
 export default function AddPage() {
   const id = useTripId();
@@ -71,11 +78,11 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
   const params = useSearchParams();
   // Where a sign-in just came back from, and how it went.
   const [came, setCame] = useState(() => ({ from: params.get("connected"), problem: params.get("problem") }));
-  const [open, setOpen] = useState<Open | undefined>(() => (came.from && !came.problem && !trip.sources.some((s) => s.kind === came.from) ? (came.from as SourceKind) : undefined));
+  const [open, setOpen] = useState<Open | undefined>(() => (came.from && !came.problem && (came.from === "google" || !trip.sources.some((s) => s.kind === came.from)) ? (came.from as SourceKind) : undefined));
   const [airdrop, setAirdrop] = useState<AirDrop>();
   const [choosing, setChoosing] = useState(false);
   const [folder, setFolder] = useState<string>();
-  const [until, setUntil] = useState<number>();
+  const [signing, setSigning] = useState<{ kind: SourceKind; until: number }>();
   const [onPhone] = useState(() => /iPhone|iPad|Android/.test(navigator.userAgent));
   useLoadWhenVisible(places.refresh);
 
@@ -111,20 +118,32 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
     setChoosing(false);
   }
 
-  const clouds = (data?.sources ?? []).filter((p): p is Cloud => !!p.account);
+  const accounts = (data?.sources ?? []).filter((p): p is Cloud => !!p.account);
+  const connected = (kind: SourceKind) => accounts.find((c) => c.kind === kind)?.account.connected;
+  // It has no folders, so it has a page of its own.
+  const google = accounts.find((c) => c.kind === "google");
+  const clouds = accounts.filter((c) => c !== google);
   const cloud = clouds.find((c) => c.kind === open);
   const connect = (kind: SourceKind) =>
     void run(async () => {
       const { page } = await api<{ page?: string }>(`sources/${kind}`, { action: "connect", trip: id, from: window.location.origin });
       // Away to the service and straight back here. From a phone it opens on the Mac instead, because the service can't find the phone.
       if (page) window.location.assign(page);
-      else setUntil(Date.now() + PATIENCE);
+      else setSigning({ kind, until: Date.now() + PATIENCE });
+    });
+  const disconnect = (kind: SourceKind) =>
+    void run(async () => {
+      await api(`sources/${kind}`, { action: "disconnect" });
+      setSigning(undefined);
+      setOpen(undefined);
+      await places.load();
     });
 
-  const waiting = until !== undefined && !clouds.some((c) => c.account.connected);
+  const until = signing?.until ?? 0;
+  const waiting = !!signing && !connected(signing.kind);
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => (Date.now() > until ? setUntil(undefined) : document.hidden || void places.load()), POLL);
+    const timer = setInterval(() => (Date.now() > until ? setSigning(undefined) : document.hidden || void places.load()), POLL);
     return () => clearInterval(timer);
   }, [waiting, until]);
 
@@ -154,14 +173,14 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
           A window opened on your Mac. Choose there to continue.
         </p>
       )}
-      {waiting && (
+      {waiting && !open && (
         <p role="status" className={styles.note}>
           Finish signing in on your Mac, in the browser window that opened.
         </p>
       )}
       {came.problem && (
         <p role="alert" className={styles.note}>
-          {PROBLEM[came.problem] ?? PROBLEM.failed}
+          {(came.from === "google" ? GOOGLE_PROBLEM : PROBLEM)[came.problem] ?? PROBLEM.failed}
         </p>
       )}
       {airdrop && airdrop.deliveries.length > 0 && !open && (
@@ -201,8 +220,8 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
           <Row title="In a folder on this Mac" onClick={() => void choose(false, setFolder)} disabled={blocked}>
             Copy them, or use them where they are
           </Row>
-          <Row title="In Google Photos" onClick={() => setOpen("takeout")} disabled={blocked}>
-            Download them from Google first
+          <Row title="In Google Photos" onClick={() => setOpen(google ? "both" : "takeout")} disabled={blocked}>
+            {google ? "Choose some, or download everything first" : "Download them from Google first"}
           </Row>
         </ul>
       )}
@@ -221,7 +240,7 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
                   </span>
                 </span>
                 <span>{count(s.count, "item")}</span>
-                {s.again && (clouds.find((c) => c.kind === s.kind)?.account.connected ?? true) && (
+                {s.again && (connected(s.kind) ?? true) && (
                   <Button disabled={blocked || running} onClick={() => start({ again: s.id })} aria-label={`Import from ${s.label} again`}>
                     Import again
                   </Button>
@@ -247,7 +266,7 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
       {open === "takeout" && (
         <Dialog title="From Google Photos" onClose={() => setOpen(undefined)}>
           <p>
-            Google no longer lets apps browse your library. To bring in a whole album, download it from{" "}
+            Google doesn&apos;t let apps browse your library. To bring in everything, or a whole album, download it from{" "}
             <a href="https://takeout.google.com" target="_blank" rel="noreferrer">
               takeout.google.com
             </a>
@@ -285,14 +304,27 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
           busy={blocked}
           start={start}
           onClose={() => setOpen(undefined)}
-          onDisconnect={() =>
-            void run(async () => {
-              await api(`sources/${cloud.kind}`, { action: "disconnect" });
-              setUntil(undefined);
-              setOpen(undefined);
+          onDisconnect={() => disconnect(cloud.kind)}
+        />
+      )}
+      {open === "both" && <FromGoogle busy={blocked} onPick={() => setOpen("google")} onTakeout={() => setOpen("takeout")} onClose={() => setOpen(undefined)} />}
+      {open === "google" && google && (
+        <GooglePicker
+          cloud={google}
+          trip={id}
+          busy={blocked}
+          waiting={waiting}
+          onPhone={onPhone}
+          start={start}
+          onConnect={() => connect("google")}
+          onSetUp={() =>
+            run(async () => {
+              await api("sources/google", { action: "setup" });
               await places.load();
             })
           }
+          onDisconnect={() => disconnect("google")}
+          onClose={() => setOpen(undefined)}
         />
       )}
       {folder && (
@@ -351,6 +383,16 @@ function Result({ result, live, tripId }: { result: JobResult; live: number; tri
       {result.icloud && (
         <Message>
           <p>This iPhone uses iCloud Photos, so some originals may be only in iCloud. A cable can&apos;t get those. Use AirDrop for them, or choose Download and Keep Originals in the iPhone&apos;s iCloud settings first.</p>
+        </Message>
+      )}
+      {result.google && (
+        <Message>
+          {result.google.alike > 0 && (
+            <p>
+              {count(result.google.alike, "photo looks", "photos look")} like {result.google.alike === 1 ? "one" : "ones"} this trip already has. Google&apos;s copy is another file, so both are here. The one you had is the better one to keep, and Similar shows them together.
+            </p>
+          )}
+          {result.google.still > 0 && <p>{count(result.google.still, "Live Photo")} came without {result.google.still === 1 ? "its" : "their"} video. Takeout has {result.google.still === 1 ? "it" : "them"}.</p>}
         </Message>
       )}
       {lines.length > 0 && (

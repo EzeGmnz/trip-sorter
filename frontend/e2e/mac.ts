@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -84,6 +84,10 @@ export class Mac {
   };
   instagram: InstagramPlan = { hdr: true, photos: 0, feed: [1440, 1800], story: [1440, 2560], clips: [], changed: 0 };
   dropbox: Account = { configured: true, connected: false, name: "", callback: "http://localhost:3000/api/sources/dropbox/callback" };
+  /** For choosing in Google Photos. Uploading has its own sign-in, in `google`. */
+  picker: Account = { configured: true, connected: false, name: "", callback: "http://127.0.0.1:8000/api/sources/google/callback" };
+  picking: Picking = { page: "https://photos.google.com/picker/1", session: "s1", picked: false, every: 0.1 };
+  pickerProblem = "";
   /** Folders in Dropbox by their ID. Nothing is the top. */
   cloud: Record<string, Folder> = {
     "": { folders: [{ id: "id:1", name: "Camera Uploads" }, { id: "id:2", name: "Trips" }], photos: 0 },
@@ -546,7 +550,7 @@ export class Mac {
     if (path === "trips/1/import") return { job: this.job("import", this.importResult) };
     if (path === "sources") {
       const about = { choose: "", link: false, frees: false };
-      return { sources: [...(["phone", "airdrop", "card", "camera", "folder", "takeout"] as const).map((kind): Place => ({ ...about, kind, name: kind })), { ...about, kind: "dropbox", name: "Dropbox", account: this.dropbox }] };
+      return { sources: [...(["phone", "airdrop", "card", "camera", "folder", "takeout"] as const).map((kind): Place => ({ ...about, kind, name: kind })), { ...about, kind: "dropbox", name: "Dropbox", account: this.dropbox }, { ...about, kind: "google", name: "Google Photos", account: this.picker }] };
     }
     if (path === "sources/dropbox") {
       if (body.action === "setup") this.dropbox = { ...this.dropbox, configured: true };
@@ -555,6 +559,18 @@ export class Mac {
       this.dropbox = { ...this.dropbox, connected: true, name: "sam@example.com" };
       // Dropbox's own page is skipped: it goes straight back to where it would send someone.
       return { page: "/trips/1/add?connected=dropbox" };
+    }
+    if (path === "sources/google") {
+      if (body.action === "setup") this.picker = { ...this.picker, configured: true };
+      if (body.action === "disconnect") this.picker = { ...this.picker, connected: false };
+      if (body.action !== "connect") return this.picker;
+      this.picker = { ...this.picker, connected: true };
+      return { page: "/trips/1/add?connected=google" };
+    }
+    if (path === "trips/1/picker") {
+      if (this.pickerProblem) return this.pickerProblem;
+      if (method === "POST" && "over" in this.picking) this.picking = { page: "https://photos.google.com/picker/2", session: "s2", picked: false, every: 0.1 };
+      return this.picking;
     }
     if (path === "sources/dropbox/folder") return this.cloud[query.get("at") ?? ""];
     if (path.startsWith("jobs/")) {

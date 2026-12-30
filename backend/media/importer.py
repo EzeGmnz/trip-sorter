@@ -35,7 +35,10 @@ CAMERA = "camera"
 
 
 class Lost(UserError):
-    """The whole source stopped answering, so there's no use in trying its other files. Importing again carries on from there."""
+    """The whole source stopped answering, so there's no use in trying its other files. Importing again carries on from there, unless `then` says what does."""
+    def __init__(self, message, then="Import again to carry on."):
+        super().__init__(message)
+        self.then = then
 
 
 CHANGED = "It changed or was cut off while it was being read, so it wasn't added. Check the file and import again"
@@ -281,6 +284,7 @@ def its_own(used, row):
 class Importer:
     """`away` means that the owner only wants the photos that a drive has now, from here instead."""
     def __init__(self, source, progress, away=False):
+        from . import sources
         self.source, self.trip, self.progress, self.only_away = source, source.trip, progress, away
         self.known = set(self.trip.media.values_list("sha256", flat=True))
         # What's only on a drive: {photo: (its sum, its size)}, and the ones that were offered and stay there.
@@ -288,7 +292,7 @@ class Importer:
         self.used = InUse()
         # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken, photo)]}.
         self.origins = {}
-        for origin, size, path, taken, state, media in self.trip.media.filter(source__location=source.location).values_list("origin", "size", "path", "taken_at", "state", "id"):
+        for origin, size, path, taken, state, media in self.trip.media.filter(**sources.get(source.kind).seen(source)).values_list("origin", "size", "path", "taken_at", "state", "id"):
             # Without the copy, when it was taken still says which photo it was. One that's gone without having been rejected is fetched again.
             if not (away and state == Media.AWAY):
                 self.origins.setdefault((origin, size), []).append((path, taken if state in (Media.TRASHED, Media.AWAY) or Path(path).exists() else None, media))
@@ -657,6 +661,6 @@ def run(source, progress, only=None, away=False):
         # Looking at what phones left out would only make someone wait who wants something else to happen.
         return imp.told()
     if ended:
-        raise Lost(f"{ended} {f'{imp.added:,} added so far.' if imp.added else 'Nothing was added.'} Import again to carry on.")
+        raise Lost(f"{ended} {f'{imp.added:,} added so far.' if imp.added else 'Nothing was added.'} {ended.then}", ended.then)
     left_out = kind.phone and sources.lost.summary(source.trip, source.media.filter(id__gt=before), source.kind == Source.PHONE)
     return {**imp.told(), **({"lost": left_out} if left_out else {})}

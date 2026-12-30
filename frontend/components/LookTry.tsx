@@ -21,6 +21,7 @@ type Props = {
 };
 
 const USUAL = [70, 100];
+const FRAME = " This is one frame of the video.";
 
 /**
  * Tries looks on a photo. Each look is one picture at full strength over the photo as it is, so the strength changes at once and
@@ -34,6 +35,10 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
   const item = items[Math.min(at, items.length - 1)];
   const look = value.follow ? trip?.look : looks.find((l) => l.id === value.id);
   const strength = value.follow ? (trip?.strength ?? 100) : value.strength;
+  // Only one of the owner's looks has a strength to set here.
+  const own = !value.follow && !!look;
+  const shown = look ? strength : 0;
+  const about = `${whatsLost(items)} Google Photos gets those copies. The originals never change.`;
   const reason = look && whyNot(look, item);
   const src = look && !reason ? tryUrl(item, look) : undefined;
   // The ones that can't go on any of these come last.
@@ -100,25 +105,25 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
         ))}
       </div>
 
-      {!value.follow && look && (
-        <div className={styles.strength}>
+      {/* Always there and as high as it can get, like what's below it, so the photo stays where it is from look to look. */}
+      {looks.length > 0 && (
+        <div className={styles.strength} data-off={!own || undefined}>
           <label>
             <span>Strength</span>
-            <input type="range" min={0} max={100} value={value.strength} aria-valuetext={`${value.strength}%`} onChange={(e) => onChange({ id: value.id, strength: Number(e.target.value) })} />
+            <input type="range" min={0} max={100} disabled={!own} value={shown} aria-valuetext={`${shown}%`} onChange={(e) => onChange({ id: value.id, strength: Number(e.target.value) })} />
           </label>
-          <output>{value.strength}%</output>
+          <output>{shown}%</output>
           <div className="panel">
             {USUAL.map((n) => (
-              <Button key={n} aria-pressed={value.strength === n} onClick={pressed(() => onChange({ id: value.id, strength: n }))}>
+              <Button key={n} disabled={!own} aria-pressed={own && value.strength === n} onClick={pressed(() => onChange({ id: value.id, strength: n }))}>
                 {n}%
               </Button>
             ))}
           </div>
         </div>
       )}
-      <p className="muted small">
-        {look ? `${whatsLost(items)} Google Photos gets those copies. The originals never change.` : "The copies are made as they are now, without a look."}
-        {look && item.kind === "video" && " This is one frame of the video."}
+      <p className={`muted small ${styles.about}`} data-longest={items.some((m) => m.kind === "video") ? about + FRAME : about}>
+        <span>{look ? about + (item.kind === "video" ? FRAME : "") : "The copies are made as they are now, without a look."}</span>
       </p>
       {children}
     </div>

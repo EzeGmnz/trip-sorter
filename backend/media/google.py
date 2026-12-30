@@ -29,6 +29,8 @@ REVOKE = "https://oauth2.googleapis.com/revoke"
 REDIRECT = "http://127.0.0.1:8000/google/callback"
 SCOPES = [f"https://www.googleapis.com/auth/photoslibrary.{s}" for s in ("appendonly", "readonly.appcreateddata", "edit.appcreateddata")]
 BATCH = 20
+# The sign-in for choosing photos (sources/picker.py). It's for the same app at Google, but only allows that.
+PICKER = "picker-login.json"
 TRIES = 5
 
 
@@ -72,6 +74,7 @@ def configure(path):
         raise UserError("That isn't the right file. Choose the JSON file for a \"Desktop app\" that you downloaded from Google.")
     store("google-app.json", app)
     store("google-login.json", None)
+    store(PICKER, None)
 
 
 def start_login():
@@ -106,6 +109,8 @@ def disconnect():
     login = load("google-login.json")
     store("google-login.json", None)
     if login:
+        # Google takes back everything it gave this app at once.
+        store(PICKER, None)
         try:
             post_form(REVOKE, {"token": login["refresh_token"]})
         except GoogleError:

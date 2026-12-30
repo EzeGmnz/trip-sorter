@@ -24,7 +24,7 @@ class SourcesTest(SorterTest):
 
     def test_unknown_sources(self):
         self.sign_in()
-        for kind in ("google", "nope", None):
+        for kind in ("icloud", "nope", None):
             self.assertContains(self.post(f"/api/trips/{self.trip.id}/import", {"kind": kind, "location": "/"}), "Unknown source", status_code=400)
 
     def test_attached(self):

@@ -1,7 +1,7 @@
 # Trip Sorter
 
-A local web app for sorting trip photos and videos. It imports from a phone, camera, card, folder, Dropbox or
-Google Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
+A local web app for sorting trip photos and videos. It imports from a phone, camera, card, folder, Dropbox,
+Google Photos or Google Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
 It runs on one Mac. There is no cloud server. The basics also run on Linux in containers, to try out only: `PLAN.md` says what's missing.
 
 ## Layout
@@ -45,6 +45,7 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/away.py` - moves archived photos from this Mac to its Trash, and brings them back from the drive.
   - `media/assistant/` - what AI assistants may see and do, and the owner's switches and log. `access.py`, `look.py` and `views.py` say more at the top.
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
+  - `media/copies.py` - copies the app's own database to `data/copies`: one a day, and one from before each update. `check_database` says how to put one back.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
   - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when its contents change.
@@ -95,7 +96,7 @@ These protect photos that can't be taken again. Don't weaken them to make a feat
 5. Google Photos gets JPEGs, so it is never a backup of a RAW file.
 6. Never reject a photo automatically. Blur and similarity are hints: some of the best photos have deliberate movement.
 7. Undo must keep any file that was edited after the app made it, and a copy whose original isn't there or isn't what was imported anymore: it may be the last good one.
-   An original only counts as good unread if it looks exactly as when the copy was made (`was` in the log). A copy that stays although its photo isn't chosen goes to
+   An original only counts as good once it was read from its disk right before (`finish.Originals`). A copy that stays although its photo isn't chosen goes to
    `Kept copies`, which is never uploaded, archived or imported. It goes once the original is good again, or was just read on the drive that has it.
 8. Each trip is reviewed in one of two ways. Only `choices.py` and `decision()` in `frontend/lib/media.ts` know which.
    - Everyone reviews everything (the default): the owner's vote decides. Other people's votes are advice.
@@ -170,7 +171,7 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
 - Photos show whole, in rows of one height (`shapeOf`). Where one has to be cut, `keepInView` keeps the face or the subject.
   In Stories and feed they're cut exactly as their copies are, with `Frame` in `components/share`. While one is dragged only its transform changes.
 - Movement explains where something went: a card leaves the way it was thrown and undo brings it back from there, and the shot
-  that's kept stays while the next comes in. It never delays input. Whatever is next takes presses at once.
+  that's kept stays while the next comes in. An open photo in the grid has the next one at its side (`components/Slides.tsx`). It never delays input. Whatever is next takes presses at once.
 - On photos, animate only transform and opacity. Values that follow a finger live in Motion values or `LiveView`, never in
   React state of a page. Reduced motion is respected by `MotionConfig`, and by `reducedMotion()` for animations started in code.
 - What others see happen is told with `say` (`lib/say.ts`), and `photoName` is what a photo is called. When what had the keyboard goes away or gets disabled, `land` or
@@ -229,7 +230,9 @@ Use throwaway data while developing, never the real library:
 - To add a source, write a `Kind` in `media/sources/`, or a `Cloud` if someone signs in to it. It only finds files and hands them over.
   `SOURCES.md` says what each service allows and which to build next.
 - Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real
-  HTTP and refuses anything else. Files are compared by their contents before downloading, and with the service's own sum after.
+  HTTP and refuses anything else, and so does `tests/fake_picker.py` for Google Photos. Files are compared by their contents before downloading, and with the service's own sum after.
+- Google Photos (`picker.py`) shares the project of `google.py` but has a sign-in of its own. Google revokes both at once, so never revoke one while the other is connected. Its copies have no place and
+  no sum, their videos are converted, and a photo from a camera can be here twice: `SOURCES.md` has what Google says and what only a real account can show.
 - The owner can stop an import. `media/stop.py` ends it only at safe points: `check` between chunks, and `Cut` around waiting for a cloud or a camera. Put
   one of them in anything slow that an import does, and never where a file has its real name but isn't recorded yet. `Stopped` isn't an `Exception`, so
   handling errors never swallows it. The task goes from `stopping` to `stopped`, also when the app is closed in between: `recover` in `worker.py` finishes it.

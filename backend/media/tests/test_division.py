@@ -83,7 +83,7 @@ class DivisionTest(SorterTest):
     def test_a_converted_video_goes_in_its_section_and_undo_takes_it_out(self):
         clip = samples.clip(self.root / "web.webm", "libvpx-vp9")
         before = clip.read_bytes()
-        Media.objects.create(trip=self.trip, source=self.trip.sources.first(), filename=clip.name, path=str(clip), origin=str(clip), sha256="w", size=len(before), kind="video",
+        Media.objects.create(trip=self.trip, source=self.trip.sources.first(), filename=clip.name, path=str(clip), origin=str(clip), sha256=files.hash_file(clip), size=len(before), kind="video",
                              width=640, height=480, analyzed=True, orientation=1, orientation_source="camera", taken_at=datetime(2026, 5, 2, 23))
         self.vote(["album"] * 6)
         result = self.finish("day")

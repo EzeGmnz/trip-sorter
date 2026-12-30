@@ -68,9 +68,13 @@ class Cloud(Kind):
     scopes = []
     # Anything else the sign-in page needs, such as asking for a sign-in that lasts.
     extras = {}
+    # What the files with its sign-in start with.
+    private = ""
+    send = staticmethod(send)
 
     def __init__(self):
         self.access = ("", "", 0)
+        self.private = self.private or self.id
 
     # What each service does its own way
 
@@ -109,7 +113,7 @@ class Cloud(Kind):
         return f"{settings.ADDRESS or 'http://localhost:3000'}/api/sources/{self.id}/callback"
 
     def about(self):
-        login = load(f"{self.id}-login.json")
+        login = load(f"{self.private}-login.json")
         return {**super().about(), "account": {"configured": bool(self.app), "connected": bool(self.app and login), "name": (login or {}).get("name", ""), "callback": self.callback}}
 
     def setup(self, key):
@@ -117,14 +121,14 @@ class Cloud(Kind):
         if not re.fullmatch(r"[\w.-]{8,100}", key):
             raise UserError("That doesn't look like an app key. Copy it again.")
         store(f"{self.id}-app.json", {"key": key})
-        store(f"{self.id}-login.json", None)
+        store(f"{self.private}-login.json", None)
 
     def start(self, trip):
         """The page where someone signs in. They come back to this trip."""
         if not self.app:
             raise UserError(f"Set up {self.name} first")
         verifier, state = secrets.token_urlsafe(64), secrets.token_urlsafe(32)
-        store(f"{self.id}-pending.json", {"state": state, "verifier": verifier, "trip": trip, "until": time.time() + MINUTES * 60})
+        store(f"{self.private}-pending.json", {"state": state, "verifier": verifier, "trip": trip, "until": time.time() + MINUTES * 60})
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         return f"{self.authorize}?" + urllib.parse.urlencode({
             "client_id": self.app, "redirect_uri": self.callback, "response_type": "code", "scope": " ".join(self.scopes), "state": state,
@@ -132,10 +136,10 @@ class Cloud(Kind):
 
     def finish(self, params):
         """Handle the way back. The one-time state proves this app started it. Returns the trip and what went wrong, if anything."""
-        pending = load(f"{self.id}-pending.json")
+        pending = load(f"{self.private}-pending.json")
         if not pending or time.time() > pending["until"] or not secrets.compare_digest(pending["state"].encode(), params.get("state", "").encode()):
             return None, "expired"
-        store(f"{self.id}-pending.json", None)
+        store(f"{self.private}-pending.json", None)
         if params.get("error"):
             return pending["trip"], "cancelled" if params["error"] == "access_denied" else "failed"
         try:
@@ -147,10 +151,10 @@ class Cloud(Kind):
         if not got.get("refresh_token"):
             return pending["trip"], "failed"
         login = {"refresh_token": got["refresh_token"], "name": ""}
-        store(f"{self.id}-login.json", login)
+        store(f"{self.private}-login.json", login)
         self.keep(login, got)
         try:
-            store(f"{self.id}-login.json", {**login, "name": self.who()})
+            store(f"{self.private}-login.json", {**login, "name": self.who()})
         except UserError:
             # The sign-in works without a name to show.
             pass
@@ -170,7 +174,7 @@ class Cloud(Kind):
                 shutil.rmtree(self.folder(s), ignore_errors=True)
 
     def forget(self):
-        store(f"{self.id}-login.json", None)
+        store(f"{self.private}-login.json", None)
         self.access = ("", "", 0)
 
     def trade(self, **form):
@@ -183,7 +187,7 @@ class Cloud(Kind):
 
     def bearer(self, renew=False):
         """A sign-in that works now. The worker and the server each keep one, and notice when the account changes."""
-        login = load(f"{self.id}-login.json")
+        login = load(f"{self.private}-login.json")
         if not login or not self.app:
             raise Lost(f"Connect {self.name} first.")
         if renew or self.access[0] != login["refresh_token"] or time.time() > self.access[2] - 120:
@@ -197,18 +201,18 @@ class Cloud(Kind):
             # Some services replace the lasting one each time.
             if got.get("refresh_token", login["refresh_token"]) != login["refresh_token"]:
                 login["refresh_token"] = got["refresh_token"]
-                store(f"{self.id}-login.json", login)
+                store(f"{self.private}-login.json", login)
             self.keep(login, got)
         return self.access[1]
 
     # Asking
 
-    def persist(self, request, use):
+    def persist(self, request, use, tries=TRIES):
         """Send a request and use its answer, waiting and asking again when the service is busy or the connection drops."""
-        for attempt in range(TRIES):
-            wait, last = 2 ** attempt, attempt == TRIES - 1
+        for attempt in range(tries):
+            wait, last = 2 ** attempt, attempt == tries - 1
             try:
-                with stop.Cut(), send(request(), timeout=60) as r:
+                with stop.Cut(), self.send(request(), timeout=60) as r:
                     return use(r)
             except urllib.error.HTTPError as e:
                 status, answer = e.code, read(e)
@@ -225,13 +229,13 @@ class Cloud(Kind):
             with stop.Cut():
                 time.sleep(wait)
 
-    def ask(self, url, data=None, headers=dict, use=lambda r: r.read()):
+    def ask(self, url, data=None, headers=dict, use=lambda r: r.read(), method=None, tries=TRIES):
         """A request as the person who signed in. `headers` is called for every try, so a download can go on from where it is."""
         renew = False
         while True:
             token = self.bearer(renew)
             try:
-                return self.persist(lambda: urllib.request.Request(url, data, {"Authorization": f"Bearer {token}", **headers()}), use)
+                return self.persist(lambda: urllib.request.Request(url, data, {"Authorization": f"Bearer {token}", **headers()}, method=method), use, tries)
             except CloudError as e:
                 if e.status != 401:
                     raise
@@ -318,7 +322,8 @@ class Cloud(Kind):
                 raise
             self.bad = 0
             if path.stat().st_size == file.size and (not file.digest or self.digest(path) == file.digest):
-                os.utime(path, (file.mtime, file.mtime))
+                if file.mtime:
+                    os.utime(path, (file.mtime, file.mtime))
                 return
             path.unlink()
         raise CloudError("It arrived damaged twice, so it was left out")

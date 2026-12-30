@@ -21,7 +21,7 @@ from PIL import Image
 
 from . import choices, files, formats, helper, video
 from .auth import UserError
-from .models import Group, Media
+from .models import Group, Media, Source
 
 logger = logging.getLogger(__name__)
 TILES = 24
@@ -281,7 +281,10 @@ def prepare_video(m):
     # Some phones write a zero for the time, which is in 1904.
     if created and created[1] >= "1990":
         when = datetime.fromisoformat(f"{created[1]}T{created[2]}")
-        m.taken_at = formats.video_time(when, m.filename, m.duration) if created[3] == "Z" else when
+        when = formats.video_time(when, m.filename, m.duration) if created[3] == "Z" else when
+        # Google converts its videos, and a new file can say when it was made instead. Google's own date is right to within a time zone.
+        if m.source.kind != Source.GOOGLE or not m.taken_at or abs(when - m.taken_at) <= timedelta(days=1):
+            m.taken_at = when
     m.taken_at = m.taken_at or formats.file_time(m.path)
     place = re.match(r"([+-]\d+\.?\d*)([+-]\d+\.?\d*)", info.get("location", ""))
     if place:
@@ -554,7 +557,7 @@ def analyze(trip, progress):
     early = STARTED.pop(trip.id, None)
     opened = {m.id: f for m, f in early.waiting if f.done() and not f.cancelled()} if early else {}
     # Files that couldn't be opened are tried again, because a drive may have been unplugged.
-    todo = list(trip.media.filter(state=Media.ACTIVE).exclude(analyzed=True, error=""))
+    todo = list(trip.media.select_related("source").filter(state=Media.ACTIVE).exclude(analyzed=True, error=""))
     total, steps, ready, live, run = len(todo), 0, 0, 0, early.run if early else []
 
     def step(m):

@@ -1,7 +1,7 @@
 # Where photos can come from
 
 What each service really allows, what is built, and what you need to decide. Checked against each company's documentation on
-29 December 2026. Where that says nothing and I used something else, it says so.
+29 December 2026, and Google Photos again on 30 December. Where that says nothing and I used something else, it says so.
 
 ## What works now
 
@@ -13,9 +13,10 @@ What each service really allows, what is built, and what you need to decide. Che
 | Camera or card | As before | 2 |
 | Dropbox, first time | Connect, Allow at Dropbox, folder, Import | 4 for a folder at the top, after a setup of about 5 minutes that's done once |
 | Dropbox, later | Folder, Import. "Import again" for the same folder is 1 | 3 |
+| Google Photos | Open Google Photos, choose, Done | 4 plus choosing, and 2 more the first time to sign in. After a setup of about 5 minutes that's done once |
 | Folder, Google Takeout | As before | Folder the same, Takeout 1 more |
 
-Nothing has been tried with a real Dropbox account or a real phone.
+Nothing has been tried with a real Dropbox or Google account or a real phone.
 
 ## The interface
 
@@ -87,12 +88,12 @@ have deleted a HEIC the Mac never had. A phone imported before this won't match 
 
 | | Dropbox | Google Drive | OneDrive | Google Photos | iCloud Photos |
 | --- | --- | --- | --- | --- | --- |
-| Possible | **Built** | Yes | Yes | Only what you pick, and not originals | **Not online** |
-| Sign-in | OAuth and PKCE | OAuth | OAuth | OAuth, then Google's own picker | None for the web |
+| Possible | **Built** | Yes | Yes | **Built**: only what you pick, and not originals | **Not online** |
+| Sign-in | OAuth and PKCE | OAuth | OAuth | The app's own Google sign-in, then Google's picker | None for the web |
 | Folders | Yes | Yes, with a restricted permission | Yes | No, up to 2,000 items at a time | No |
 | Original files | Yes | Yes | Yes | Photos: not promised. Videos: no | Should be, on a Mac |
-| Location and dates | Kept | Kept | Kept | Location removed | Should be, on a Mac |
-| Resume | Yes | Yes | Yes | Not documented | Not needed |
+| Location and dates | Kept | Kept | Kept | Location removed, dates kept | Should be, on a Mac |
+| Resume | Yes | Yes | Yes | Not documented, so a file starts over | Not needed |
 | Check of the content | Yes | Yes | Yes | No | No |
 | Review, only you | None | None in Personal mode | None found | None in Personal mode | None |
 | Review, for others | At 50 people | Verification and a security assessment | Verified publisher for work accounts | Verification | Not possible |
@@ -116,7 +117,7 @@ Registering an app [needs an Azure account with a subscription](https://learn.mi
 
 **Google Photos.** Apps [lost access to whole libraries in March 2025](https://developers.google.com/photos/support/updates). The [Picker](https://developers.google.com/photos/picker/guides/get-started-picker) opens Google Photos, where you search and
 tap photos. It has no albums to choose, only a search for them, and [2,000 items at most](https://developers.google.com/photos/picker/reference/rest/v1/sessions). What comes back has
-[no location, and videos are converted](https://developers.google.com/photos/picker/guides/media-items). Takeout stays the only way to get everything.
+[no location, and videos are converted](https://developers.google.com/photos/picker/guides/media-items). Takeout stays the only way to get everything. More in "Google Photos in detail" below.
 
 **iCloud Photos.** I found no way for a website to read it in Apple's documentation. Projects that do it copy how icloud.com signs in, which means handling an Apple password and breaks without
 warning. I advise against it. On the Mac, an app can ask to read the Photos library with [PhotoKit](https://developer.apple.com/documentation/photokit/delivering-an-enhanced-privacy-experience-in-your-photos-app), and
@@ -130,10 +131,44 @@ By how useful it is for the work it takes:
 2. **Photos library on the Mac.** Everything from an iPhone with iCloud Photos, whole and without a cable. Only on a Mac. Medium work, and the most useful one left.
 3. **Google Drive, for you alone.** Small, because signing in, folders and resuming are shared with Dropbox. Not for other people because of the assessment.
 4. **OneDrive.** Also small, but only worth it if one of you uses it.
-5. **Google Photos Picker.** Easy to use, but it loses location and video quality, so only for photos nobody has another way.
+5. **Google Photos Picker.** Done. It loses location and video quality, so only for photos nobody has another way.
 6. iCloud online: no.
 
 Showing Dropbox team folders would help more than another service.
+
+## Google Photos in detail
+
+What Google says, on 30 December 2026:
+
+- **Permission.** Only [`photospicker.mediaitems.readonly`](https://developers.google.com/photos/overview/authorization). Google doesn't say there whether it's sensitive or restricted. [Somebody's app that asks only for it](https://discuss.google.dev/t/how-can-developers-follow-up-on-a-google-photos-picker-oauth-review-before-the-first-email/423994)
+  is being reviewed, so count on a review for an app that other people use. In [Personal mode](https://support.google.com/cloud/answer/15549945) it makes no difference: no review, no warning and no end after 7 days, but only for the account that made the project.
+  A project of the older kind signs out after 7 days while it's in Testing, and can't be changed to Personal. In production it shows a warning if Google calls the permission sensitive.
+- **One project for both.** Uploading and choosing use the same project and the same file. For desktop apps, Google [doesn't add permissions to an earlier sign-in](https://developers.google.com/identity/protocols/oauth2/native-app),
+  so choosing has a second one that can do nothing else. Taking one back at Google takes back both. So Disconnect here only forgets it while uploading is connected, and disconnecting uploading ends this one too.
+- **Choosing.** [2,000 items at a time](https://developers.google.com/photos/picker/reference/rest/v1/sessions). Google says how often to ask whether you're done, and when to give up. It says when a choice ends but not how long that is, so the app uses the time it gets.
+- **Downloads.** [Addresses last 60 minutes](https://developers.google.com/photos/picker/guides/media-items). The app asks for new ones after 40, or when one is refused. Google gives no size, sum or way to go on halfway. So the app takes the length of each answer,
+  starts a file over when less arrives, and compares the copy on the disk with what arrived. A file that Google itself sends wrong can't be told.
+- **Photos** keep everything but the place. **Videos** are "high quality" conversions. If a converted video says another day than Google does, Google's date counts. A photo without a date gets Google's, in the time of the Mac, like from Takeout.
+- **Live Photos** come as a photo. Google describes how to get the video of one, but not how to tell which photos have one.
+
+What happens next to photos that are here already: exactly the same bytes are left out. Google's copy usually has other bytes, because the place is gone, so it comes in next to yours. The app counts those with the same name, camera and second and says so, and never picks one.
+It doesn't count videos. A photo you chose before is known by its ID and isn't fetched again, also if you edited it at Google since. Nothing from Google counts for freeing a camera.
+
+**From a phone** it works too, if the phone is signed in to the same Google account. Signing in the first time has to be on the Mac.
+
+Only a real account can show: whether HEIC and RAW come as they are, whether two downloads of one photo are the same bytes, whether converted videos keep their date and how large they are, how long a choice lasts, whether downloads get redirected (the app follows one only within
+`googleusercontent.com`), whether an expired address answers 403, what `/autoclose` does in Safari, and whether the Google Photos app on a phone opens the page.
+
+## Setting up Google Photos
+
+The add page shows these steps. If uploading works already, only step 3 is left.
+
+1. Open [Google's setup for personal use](https://console.cloud.google.com/auth/overview/personal), signed in to the account that has your photos.
+2. Choose Desktop app, continue, and choose Download JSON.
+3. For the same project, turn on the [Google Photos Picker API](https://console.cloud.google.com/apis/library/photospicker.googleapis.com). It isn't the "Google Picker API", which is for Drive.
+4. Choose the file in Trip Sorter and sign in.
+
+Online this doesn't work: Google sends people back to a desktop app only on their own computer. A website needs another kind of client and a review.
 
 ## Setting up Dropbox
 

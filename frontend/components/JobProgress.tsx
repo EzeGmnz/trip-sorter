@@ -6,6 +6,7 @@ import { count, number } from "@/lib/format";
 import { isActive, isQuiet, useAction } from "@/lib/hooks";
 import { say } from "@/lib/say";
 import { useSession } from "./App";
+import { Problems } from "./Problems";
 import { Button } from "./ui";
 
 const DOING: Record<Job["kind"], string> = {
@@ -97,9 +98,13 @@ export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][
       {shown.map((job) => (
         <li key={job.id} className="stack" style={{ justifyItems: "stretch", gap: 8 }}>
           {job.state === "failed" ? (
-            <p role="alert">
-              {FAILED[job.kind]}. {job.error}
-            </p>
+            <>
+              <p role="alert">
+                {FAILED[job.kind]}. {job.error}
+              </p>
+              {/* What an import couldn't add is in a list of its own. */}
+              {job.kind === "finish" && !!job.result.problems?.length && <Problems problems={job.result.problems} />}
+            </>
           ) : job.state === "stopped" && job.kind !== "import" ? (
             <p role="status">{stoppedArchive(job)}</p>
           ) : job.state === "stopped" ? (

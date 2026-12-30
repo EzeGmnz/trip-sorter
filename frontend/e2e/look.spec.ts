@@ -63,6 +63,38 @@ test("one photo gets another look, or none, and goes back to the trip's", async 
   ]);
 });
 
+test("the photo stays where it is, whatever look is tried", async ({ page, mac }) => {
+  mac.addLook({ name: "Meadow" });
+  mac.addLook({ name: "Haze", takes: "applelog" });
+  mac.look = { id: 1, strength: 70 };
+  for (const [width, height] of [
+    [390, 780],
+    [320, 568],
+    [734, 343],
+    [568, 320],
+    [1280, 800],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const several of [false, true]) {
+      await page.goto(several ? "/trips/1/grid" : "/trips/1/grid?photo=2");
+      if (several) {
+        await page.getByRole("button", { name: "Select" }).click();
+        for (const file of ["P1.jpg", "P3.jpg"]) await page.getByRole("button", { name: `Photo ${file}` }).click();
+      }
+      await page.getByRole("button", { name: "Look", exact: true }).click();
+      const seen = [];
+      for (const name of ["Like the trip", "No look", "Meadow", "Haze"]) {
+        await page.getByRole("radio", { name }).click();
+        await expect(page.getByRole("radio", { name })).toBeChecked();
+        seen.push(await page.getByRole("button", { name: "Hold to see the photo without the look" }).boundingBox());
+        await expect(page.getByRole("button", { name: /^Use / })).toBeInViewport({ ratio: 1 });
+      }
+      expect(new Set(seen.map((box) => JSON.stringify(box))).size, `${width} wide, ${several ? "two photos" : "one"}`).toBe(1);
+      expect(seen[0]!.height).toBeGreaterThan(height / 5);
+    }
+  }
+});
+
 test("a selection gets a look, and one that can't go on it says why", async ({ page, mac }) => {
   mac.addLook({ name: "Meadow" });
   mac.addLook({ name: "Haze", takes: "applelog" });
