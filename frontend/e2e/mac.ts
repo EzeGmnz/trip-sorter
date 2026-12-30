@@ -205,7 +205,7 @@ export class Mac {
       if (body.action === "leave") {
         if (!now) return "Nothing is matched there now";
         now.out = [...now.out.filter((i) => i !== body.id), ...(body.out ? [body.id as number] : [])];
-      } else if (body.match) this.matches[where] = { ...(body.match as { ref: string } & Amounts), out: now?.out ?? [] };
+      } else if (body.match) this.matches[where] = { out: now?.out ?? [], ...(body.match as { ref: string } & Amounts) };
       else delete this.matches[where];
     }
     if (body.action) {

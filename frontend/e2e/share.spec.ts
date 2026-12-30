@@ -468,17 +468,26 @@ test("the feed gets closer to a picture, on its real photos before it's used, an
   await expect.poll(() => mac.shown).toContain("6 60 0 0");
   // Trying one makes no videos.
   expect(mac.played).toEqual([]);
-  await dialog(page).getByRole("button", { name: "Without it" }).click();
+  await dialog(page).getByRole("button", { name: "Before" }).click();
   await expect(matched).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "Before" }).click();
+  // One can stay as it is right here.
+  const third = dialog(page).getByRole("button", { name: /^Leave .*P3\.jpg as it is$/ });
+  await expect(matched).toHaveCount(6);
+  await third.click();
+  await expect(third).toHaveAttribute("aria-pressed", "true");
+  await expect(matched).toHaveCount(5);
   // Nothing's saved until it's used.
   expect(bodies(mac)).toEqual([]);
   await dialog(page).getByRole("button", { name: "Use it for the feed" }).click();
-  await expect.poll(() => bodies(mac)).toEqual([{ action: "match", where: "feed", seen: 0, match: { ref: "2".padStart(24, "0"), strength: 60, glow: 20, grain: 10 } }]);
+  await expect.poll(() => bodies(mac)).toEqual([{ action: "match", where: "feed", seen: 0, match: { ref: "2".padStart(24, "0"), strength: 60, glow: 20, grain: 10, out: [3] } }]);
   await expect(page.getByRole("img", { name: "The feed is matched to this picture" })).toBeVisible();
   await expect(tile(page, 0).getByTestId("matched")).toHaveCSS("opacity", "1");
   await expect(tile(page, 5).getByTestId("matched")).toHaveCount(1);
   await expect.poll(() => mac.played).toEqual(["6 60 0 0"]);
   await expect(page.getByText("Finish again to update them.")).toBeVisible();
+
+  await expect(tile(page, 2).getByTestId("matched")).toHaveCount(0);
 
   await tile(page, 0).click();
   await group(page, "Look and edit");
@@ -502,7 +511,7 @@ test("the feed gets closer to a picture, on its real photos before it's used, an
 
   await page.getByRole("button", { name: /^Feed/ }).click();
   await page.getByRole("button", { name: "Change the match" }).click();
-  await expect(dialog(page).getByText("1 photo stays as it is.")).toBeVisible();
+  await expect(dialog(page).getByText("2 photos stay as they are.")).toBeVisible();
   await dialog(page).getByRole("button", { name: "Take it off" }).click();
   await expect(page.getByTestId("matched")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Match a picture" })).toBeVisible();

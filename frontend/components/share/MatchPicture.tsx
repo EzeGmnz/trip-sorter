@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api, messageOf, type Item } from "@/lib/api";
 import { useStore } from "@/lib/hooks";
 import { matchOf, referencesStore, referenceUrl, sendPicture, type Amounts, type Match, type Reference } from "@/lib/match";
@@ -9,14 +9,14 @@ import { Dialog } from "../Dialog";
 import { CloseIcon } from "../Icons";
 import { Button, IconButton, Message } from "../ui";
 import { Editing } from "./Editing";
-import { Frame, PostPicture, ShownProvider, StoryPicture, useShown } from "./Frame";
+import { Frame, partsOf, placeAt, PostPicture, ShownProvider, StoryPicture, useShown } from "./Frame";
 import styles from "./share.module.css";
 import { Working } from "./Working";
 
 type Props = {
   where: Where;
   /** All of the trip. Any photo of it can be the picture. */ items: Item[];
-  /** Nothing takes it off. */ onUse: (how: (Reference & Amounts) | null) => void;
+  /** With the photos that stay as they are. Nothing takes it off. */ onUse: (how: Match | null) => void;
   onClose: () => void;
 };
 
@@ -191,10 +191,10 @@ function Choose({ where, items, onPick, onBack }: ChooseProps) {
   );
 }
 
-type TryProps = { where: Where; value: Match; plain: boolean; /** The photos are about to be asked for again. */ soon: boolean; onPlain: (plain: boolean) => void; onChange: (amounts: Partial<Amounts>) => void; onAnother: () => void; onUse: () => void; onOff?: () => void };
+type TryProps = { where: Where; value: Match; plain: boolean; /** The photos are about to be asked for again. */ soon: boolean; onPlain: (plain: boolean) => void; onChange: (change: Partial<Amounts & Pick<Match, "out">>) => void; onAnother: () => void; onUse: () => void; onOff?: () => void };
 
 function Try({ where, value, plain, soon, onPlain, onChange, onAnother, onUse, onOff }: TryProps) {
-  const { share, itemOf } = useShown();
+  const { share, itemOf, nameOf } = useShown();
   const story = where === "story";
   const shape = story ? share.sizes.story : share.sizes.feed;
   const ids = story ? share.stories.flatMap((s) => s.photos) : share.posts.flat();
@@ -204,21 +204,32 @@ function Try({ where, value, plain, soon, onPlain, onChange, onAnother, onUse, o
   const none = !ids.some((id) => itemOf(id) && matchOf({ ...share, match: { ...share.match, [where]: value } }, itemOf(id)!, where));
   const says = [videos && "Videos get its light and colors. Their copies have no glow, grain or HDR.", left.length > 0 && `${left.length} ${left.length === 1 ? `${what} stays as it is` : `${what}s stay as they are`}.`].filter(Boolean).join(" ");
   const width = "min(50vw, 260px)";
+  const leaves = (id: number, place?: CSSProperties) => {
+    const out = value.out.includes(id);
+    return (
+      <button key={id} style={place ?? { inset: 0 }} aria-pressed={out} aria-label={`Leave ${nameOf(id)} as it is`} onClick={() => onChange({ out: out ? value.out.filter((i) => i !== id) : [...value.out, id] })}>
+        {out && <span className={styles.note}>As it is</span>}
+      </button>
+    );
+  };
   return (
     <div className={styles.match}>
       <Working says="Matching the photos" soon={soon}>
         <div className={styles.choose}>
           <Editing />
+          <p className="muted small">Press one to leave it as it is.</p>
           <ul className={styles.tried} style={{ "--shape": shape.join(" / ") } as React.CSSProperties} aria-label={story ? "The stories" : "The feed"}>
             {story
               ? share.stories.map((s) => (
                   <li key={s.photos.join()}>
                     <StoryPicture story={s} width={width} lazy />
+                    {partsOf(s, share).map((p) => leaves(p.id, placeAt(p.spot)))}
                   </li>
                 ))
               : share.posts.flatMap((post) => post.map((id) => (
                     <li key={id}>
                       <PostPicture id={id} post={post} shape={shape} width={width} lazy />
+                      {leaves(id)}
                     </li>
                   )))}
           </ul>
@@ -232,7 +243,7 @@ function Try({ where, value, plain, soon, onPlain, onChange, onAnother, onUse, o
           <div className={`panel ${styles.short}`}>
             <Button onClick={onAnother}>Another picture</Button>
             <Button aria-pressed={plain} onClick={() => onPlain(!plain)}>
-              Without it
+              Before
             </Button>
           </div>
         </div>
