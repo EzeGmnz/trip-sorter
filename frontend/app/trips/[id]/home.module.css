@@ -217,6 +217,10 @@
     --start: 252px;
   }
 
+  .trip:has(.go > [role="status"]) {
+    --start: 292px;
+  }
+
   .hero {
     grid-area: start;
     min-height: 0;
