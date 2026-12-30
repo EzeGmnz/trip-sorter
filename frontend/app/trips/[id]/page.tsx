@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useSession } from "@/components/App";
 import { ContactStrip } from "@/components/ContactStrip";
 import { ChoiceLinks } from "@/components/FilterBar";
@@ -134,8 +134,8 @@ export default function TripPage() {
               {cover && <Picture {...pictureOf(cover)} alt="" style={{ objectPosition: keepInView(cover) }} />}
             </Link>
           )}
-          <div className={styles.start}>
-            <h1>{trip.name}</h1>
+          <div className={styles.start} data-ground="surface">
+            <h1 style={{ "--letters": trip.name.length || 1, "--longest": Math.max(1, ...trip.name.split(/[\s-]+/).map((word) => word.length)) } as CSSProperties}>{trip.name}</h1>
             <div className={styles.strip}>
               <ContactStrip items={readable} me={me.id} />
               <p>
@@ -143,8 +143,8 @@ export default function TripPage() {
                 <span>{counts.todo ? `${number(counts.todo)} of ${number(counts.total)} left to sort` : `All ${number(counts.total)} sorted`}</span>
               </p>
             </div>
-            <Notices trip={trip} reload={reload} />
             <div className={styles.go}>
+              <Notices trip={trip} reload={reload} />
               <JobProgress jobs={trip.jobs} />
               <NextLink href={`${base}/${next.href}`} left={next.left}>
                 {next.label}

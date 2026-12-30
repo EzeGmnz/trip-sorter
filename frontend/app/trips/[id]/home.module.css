@@ -17,8 +17,7 @@
 .hero {
   display: flex;
   flex-direction: column;
-  min-height: 480px;
-  height: calc(100dvh - 126px - var(--safe-bottom));
+  min-height: max(480px, calc(100dvh - 126px - var(--safe-bottom)));
 }
 
 .cover {
@@ -43,8 +42,9 @@
   background: var(--surface);
 }
 
+/* A name with a long word gets as small as that word needs, so it isn't cut in two. */
 .start h1 {
-  font-size: clamp(44px, 15vw, 64px);
+  font-size: min(clamp(44px, 15vw, 64px), (100vw - 40px) / var(--longest) * 1.9);
   line-height: 0.92;
   overflow-wrap: anywhere;
 }
@@ -66,6 +66,10 @@
 .go {
   display: grid;
   gap: 8px;
+}
+
+.go > p {
+  margin-top: 8px;
 }
 
 .go > ul {
@@ -203,8 +207,14 @@
 /* On a Mac the whole trip is one screen: a column for each place, with the name and what's next below them. */
 @media (min-width: 760px) {
   .trip {
+    --start: 176px;
     display: grid;
-    grid-template: "bands" calc(100dvh - 176px) "start" 176px "rest" auto / minmax(0, 1fr);
+    grid-template: "bands" calc(100dvh - var(--start)) "start" minmax(var(--start), auto) "rest" auto / minmax(0, 1fr);
+  }
+
+  /* What's going on, or has to be heard, stands above the button and needs room too. */
+  .trip:has(.go > :is(ul, [role="status"])) {
+    --start: 252px;
   }
 
   .hero {
@@ -218,12 +228,13 @@
     align-items: center;
     gap: 24px 40px;
     height: 100%;
-    padding: 12px 32px;
+    padding: 12px calc(32px + var(--safe-right)) 12px calc(32px + var(--safe-left));
   }
 
   .start h1 {
     max-width: 460px;
-    font-size: clamp(40px, 5vw, 72px);
+    /* As large as it can be with the longest word on one line, and all of it in about three. */
+    font-size: min(clamp(40px, 5vw, 72px), 460px / var(--longest) * 1.9, max(28px, 2400px / var(--letters)));
     line-height: 0.88;
   }
 
@@ -259,6 +270,14 @@
     padding: 16px 20px 20px;
   }
 
+  .bands > li:first-child .words {
+    padding-left: calc(20px + var(--safe-left));
+  }
+
+  .bands > li:last-child .words {
+    padding-right: calc(20px + var(--safe-right));
+  }
+
   .words strong {
     font-size: 40px;
     line-height: 40px;
@@ -274,7 +293,7 @@
     grid-area: rest;
     grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
     gap: 40px 48px;
-    padding: 48px 32px 64px;
+    padding: 48px calc(32px + var(--safe-right)) calc(64px + var(--safe-bottom)) calc(32px + var(--safe-left));
   }
 
   .bands a:focus-visible {
@@ -282,9 +301,32 @@
   }
 }
 
+/* The way around lies along the bottom here, and the name and the strip stand one above the other. */
 @media (min-width: 760px) and (max-width: 899px) {
   .trip {
-    grid-template-rows: calc(100dvh - 276px) 176px auto;
+    grid-template-rows: calc(100dvh - var(--start) - 76px - var(--safe-bottom)) minmax(var(--start), auto) auto;
+  }
+
+  .start {
+    grid-template: "name go" auto "strip go" auto / minmax(0, 1fr) minmax(280px, 340px);
+    align-content: center;
+    gap: 12px 40px;
+  }
+
+  .start h1 {
+    grid-area: name;
+  }
+
+  .strip {
+    grid-area: strip;
+  }
+
+  .go {
+    grid-area: go;
+  }
+
+  .rest {
+    padding-bottom: calc(112px + var(--safe-bottom));
   }
 }
 
@@ -296,5 +338,11 @@
 
   .start h1 {
     font-size: 40px;
+  }
+
+  /* So a long one stays clear of the buttons at the top. */
+  .words strong {
+    font-size: 28px;
+    line-height: 28px;
   }
 }
