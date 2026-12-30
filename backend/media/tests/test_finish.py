@@ -933,7 +933,7 @@ class FinishTest(SorterTest):
         finish.finish(self.trip, quiet)
         analysis.rotate([Media.objects.first()], 1)
         self.vote(["album", "reject", "album", None])
-        self.assertEqual(self.made(), [["share", 1, None, ""], ["album", 1, None, ""], ["reject", 1, None, ""], ["", 1, None, ""]])
+        self.assertEqual(self.made(), [["share", 1, None, "", 0], ["album", 1, None, "", 0], ["reject", 1, None, "", 0], ["", 1, None, "", 0]])
         undo.undo_last(self.trip)
         self.assertEqual(self.made(), [None] * 4)
 

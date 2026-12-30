@@ -107,7 +107,7 @@ class StandInTest(SorterTest):
         out["reference"] = self.ask(self.owner, "references", {"media": a})
         self.ask(self.owner, f"{t}/share", {"action": "match", "where": "feed", "seen": 0, "match": {"ref": out["reference"]["ref"], "strength": 80, "glow": 20, "grain": 10}})
         self.ask(self.owner, f"{t}/share", {"action": "leave", "where": "feed", "seen": 1, "id": b, "out": True})
-        for name, path in {"references": "references", "me": "me", "people": "people", "trips": "trips", "trip": t, "media": f"{t}/media", "mode": f"{t}/mode", "who": f"{t}/who", "parts": f"{t}/parts", "search": f"{t}/search",
+        for name, path in {"references": "references", "me": "me", "people": "people", "trips": "trips", "trip": t, "media": f"{t}/media", "mode": f"{t}/mode", "who": f"{t}/who", "parts": f"{t}/parts", "clocks": f"{t}/clocks", "search": f"{t}/search",
                            "looks": "looks", "share": f"{t}/share", "space": f"{t}/space", "instagram": f"{t}/instagram", "google": "google", "sources": "sources", "divided": f"{t}/finish",
                            "journey": f"{t}/journey", "assistant": "assistant", "https": "https", "size": f"{t}/size"}.items():
             out[name] = self.ask(self.owner, path)
