@@ -176,6 +176,8 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
   React state of a page. Reduced motion is respected by `MotionConfig`, and by `reducedMotion()` for animations started in code.
 - What others see happen is told with `say` (`lib/say.ts`), and `photoName` is what a photo is called. When what had the keyboard goes away or gets disabled, `land` or
   `landSoon` (`lib/focus.ts`) says where it goes on. Each page calls `useTitle`. `e2e/access.spec.ts` tests all of this.
+- `e2e/layout.spec.ts` measures where everything stands on the main pages, with a notch too, and says which two things collide. A new page gets a line there.
+  After a tap there's no focus ring (`data-pressed` in `globals.css`), because Safari would show it for focus that a script moved.
 
 ## Develop
 
