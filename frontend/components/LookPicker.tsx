@@ -52,7 +52,10 @@ export function LookPicker({ trip, items, usual, onClose, onDone }: Props) {
           error ? <ErrorNote error={error} retry={looksStore.load} /> : <Loading label="Loading looks" />
         ) : (
           <LookTry items={items} looks={looks} value={trying} onChange={setValue} trip={{ look: looks.find((l) => l.id === usual?.id), strength: usual?.strength ?? 100 }}>
-            {look && able < items.length && items.length > 1 && <p className="small">It can go on {able ? `${able} of these ${items.length}` : "none of these"}.</p>}
+            {/* Its line is there for all looks if one of them needs it. */}
+            {items.length > 1 && looks.some((l) => items.some((m) => whyNot(l, m))) && (
+              <p className="small">{look && able < items.length ? `It can go on ${able ? `${able} of these ${items.length}` : "none of these"}.` : "\u00a0"}</p>
+            )}
             <Button kind="primary" big disabled={busy || !able} onClick={() => void use()}>
               {trying.follow ? "Use what the trip has" : look ? "Use this look" : "Use no look"}
             </Button>
