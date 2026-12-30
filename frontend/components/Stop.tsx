@@ -5,10 +5,13 @@ import { Landing } from "./States";
 import styles from "./Stop.module.css";
 
 /** One of the steps that finish a trip. Only the one that's on has the color of the trip, and one that's done has a green check. */
-export const Stop = ({ title, state, children }: { title: string; state: "now" | "done" | "later"; children?: ReactNode }) => {
+export const Stop = ({ title, state, here, children }: { title: string; state: "now" | "done" | "later"; /** Brings the page to this step, once. */ here?: boolean; children?: ReactNode }) => {
   const ref = useRef<HTMLElement>(null);
   // Its buttons come and go with the task they start. Someone who was on one goes on from this step, and not from the top of the page.
   useEffect(() => landSoon(() => (was(ref.current) ? ref.current?.querySelector("h2") : null)));
+  useEffect(() => {
+    if (here) ref.current?.scrollIntoView({ block: "start" });
+  }, [here]);
   return (
     <section ref={ref} className={styles.stop} data-state={state} data-ground={state === "now" ? undefined : "surface"}>
       <header>

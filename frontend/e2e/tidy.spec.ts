@@ -57,6 +57,8 @@ test("a trip from somewhere else, or a sign-in that was cancelled", async ({ pag
   await page.goto("/trips/1/finish?drive=cancelled");
   await expect(page.getByText("The sign-in was cancelled, so nothing changed.")).toBeVisible();
   await expect(page).toHaveURL(/finish$/);
+  // It comes back to where it was pressed, below a long page.
+  await expect(page.getByRole("heading", { name: "Tidy Google Drive" })).toBeInViewport();
   mac.sources = [{ id: 1, kind: "card", label: "Card", managed: true, count: 6, problems: [] }];
   await page.reload();
   await expect(page.getByRole("heading", { name: "Archive on a drive" })).toBeVisible();
