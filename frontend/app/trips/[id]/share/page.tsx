@@ -51,7 +51,7 @@ export default function SharePage() {
     if (videos) void making.refresh();
   }, [videos, making]);
   const bright = useBright(clips?.filter((c) => c.hdr).flatMap((c) => byId.get(c.id) ?? []) ?? []);
-  const copies = useCopies(
+  const { found: copies, first } = useCopies(
     (["story", "feed"] as const).flatMap((there) =>
       (share?.match[there] ? (there === "story" ? share.stories.flatMap((s) => s.photos) : share.posts.flat()) : []).flatMap((one) => {
         const item = byId.get(one);
@@ -100,7 +100,7 @@ export default function SharePage() {
 
   const itemOf = (one: number) => byId.get(one);
   const calledOf = (one: number) => (itemOf(one) ? photoName(itemOf(one)!, trip) : "");
-  const shown: Shown = { share, itemOf, nameOf: calledOf, looks: known?.looks, presets, clips, bright, copies };
+  const shown: Shown = { share, itemOf, nameOf: calledOf, looks: known?.looks, presets, clips, bright, copies, first };
   const { stories, posts, sizes } = share;
   const story = where === "story";
   const like = share.match[where];
@@ -303,25 +303,30 @@ export default function SharePage() {
 
 /** Which of these have a small HDR copy. */
 function useBright(items: Item[]): ReadonlySet<number> {
-  const copies = useCopies(items.map((m) => fileUrl(m, "hdr")));
-  return new Set(items.filter((m) => copies.get(fileUrl(m, "hdr"))).map((m) => m.id));
+  const { found } = useCopies(items.map((m) => fileUrl(m, "hdr")));
+  return new Set(items.filter((m) => found.get(fileUrl(m, "hdr"))).map((m) => m.id));
 }
 
-/** Asks for each of these small copies, one after another, and says whether they're there. The Mac makes them the first time. */
+/**
+ * Asks for each of these small copies, one after another, and says whether they're there. The Mac makes them the first time, which takes seconds, so `first` lets one that someone
+ * is looking at go before the others. One that's being made only stops for that, or once it isn't one of these anymore.
+ */
 function useCopies(urls: string[]) {
   const [found, setFound] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const all = JSON.stringify([...new Set(urls)]);
+  const [seen, first] = useState<string>();
+  const left = urls.filter((url) => !found.has(url));
+  const next = seen && left.includes(seen) ? seen : left[0];
   useEffect(() => {
+    if (!next) return;
     const stop = new AbortController();
     void (async () => {
-      for (const url of JSON.parse(all) as string[]) {
-        // It's only to know that it's there, so nothing more is loaded.
-        const answer = await fetch(url, { signal: stop.signal, headers: { Range: "bytes=0-0" } }).catch(() => undefined);
-        if (stop.signal.aborted) return;
-        setFound((before) => new Map(before).set(url, !!answer?.ok));
-      }
+      // It's only to know that it's there, so nothing more is loaded.
+      const answer = await fetch(next, { signal: stop.signal, headers: { Range: "bytes=0-0" } }).catch(() => undefined);
+      if (!stop.signal.aborted) setFound((before) => new Map(before).set(next, !!answer?.ok));
     })();
     return () => stop.abort();
-  }, [all]);
-  return found;
+  }, [next]);
+  // One that wasn't there is asked for again when the page comes back.
+  useEffect(() => () => setFound((before) => new Map([...before].filter(([, there]) => there))), []);
+  return { found, first };
 }

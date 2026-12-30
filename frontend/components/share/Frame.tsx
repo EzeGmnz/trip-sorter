@@ -12,7 +12,7 @@ import { Picture } from "../Photo";
 import styles from "./share.module.css";
 
 /** What every picture here needs to know. */
-export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** Puts Lightroom presets on what's shown. */ presets?: Presets; /** What a photo is called for someone who can't see it. */ nameOf: (id: number) => string; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number>; /** Whether there's a small copy of a matched video, by its address. Nothing while it's being made. */ copies?: ReadonlyMap<string, boolean> };
+export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** Puts Lightroom presets on what's shown. */ presets?: Presets; /** What a photo is called for someone who can't see it. */ nameOf: (id: number) => string; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number>; /** Whether there's a small copy of a matched video, by its address. Nothing while it's being made. */ copies?: ReadonlyMap<string, boolean>; /** Asks for one of those before the others. */ first?: (copy: string) => void };
 const ShownContext = createContext<Shown | null>(null);
 export const ShownProvider = ({ value, children }: { value: Shown; children: ReactNode }) => <ShownContext value={value}>{children}</ShownContext>;
 export const useShown = () => useContext(ShownContext)!;
@@ -180,9 +180,12 @@ function Matched({ item, match, look, width, lazy, onWithout, onReady }: Matched
 
 /** A matched video over its picture. That stays until there's a copy to play, so its colors don't change in the middle. */
 function MatchedClip({ match, ...clip }: { item: Item; match: Match } & Playing) {
-  const { copies } = useShown();
+  const { copies, first } = useShown();
   const src = playAt(clip.item, match);
   const there = copies?.get(src);
+  useEffect(() => {
+    if (clip.on) first?.(src);
+  }, [clip.on, first, src]);
   return there === undefined ? null : <Clip key={src} {...clip} src={there ? src : undefined} />;
 }
 
