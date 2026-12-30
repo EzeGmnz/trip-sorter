@@ -1,20 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api, messageOf, type Archive, type Archives, type JobResult, type Trip } from "@/lib/api";
+import { useState } from "react";
+import { api, type Archive, type Archives, type JobResult, type Trip } from "@/lib/api";
 import { count, formatSize } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
-import { Dialog } from "./Dialog";
+import { Confirmation, stepAfter, type Step } from "./Confirmations";
 import { Places } from "./LinkedRejects";
 import { Files, howMany, Problems } from "./Problems";
 import { Button } from "./ui";
 import styles from "./ArchiveDrive.module.css";
 
-type Step = { step: 1 | 2 | 3; token: string };
 type Folders = NonNullable<JobResult["places"]>;
-
-/** Long enough that a double click on one step can't also press the next. */
-const PAUSE = 900;
 
 /** What of a trip is only on this drive, and the way back. */
 export function OnlyThere({ archive: a, offered, busy, ask }: { archive: Archive; offered: Archives["offered"]; busy: boolean; ask: (body: object) => Promise<unknown> }) {
@@ -76,8 +72,9 @@ export function FreeMac({ trip, archive: a, onCamera, reload }: { trip: Trip; ar
       setCheckId(undefined);
       setRemoveId(next.job);
       await reload();
-    } else if (next.token && next.step === current.step && current.step < 3) {
-      setConfirming({ step: (current.step + 1) as 2 | 3, token: next.token });
+    } else {
+      const after = stepAfter(current, next);
+      if (after) setConfirming(after);
     }
   }
 
@@ -137,7 +134,19 @@ export function FreeMac({ trip, archive: a, onCamera, reload }: { trip: Trip; ar
         </Button>
       </div>
       {confirming && (
-        <TrashStep key={confirming.step} step={confirming.step} trip={trip.name} drive={a.name} files={files} size={formatSize(check?.bytes ?? 0)} places={check?.places ?? []} onAnswer={(text) => answer(confirming, text)} onClose={() => setConfirming(undefined)} />
+        <Confirmation
+          key={confirming.step}
+          step={confirming.step}
+          trip={trip.name}
+          titles={{ 1: `Move ${files} (${formatSize(check?.bytes ?? 0)}) to the Trash?`, 2: `${a.name} will have the only originals`, 3: "Type the trip name to move them" }}
+          last={`Move ${files}`}
+          onAnswer={(text) => answer(confirming, text)}
+          onClose={() => setConfirming(undefined)}
+        >
+          {confirming.step === 1 && <p>They go from this Mac to its Trash. Each one is compared with the drive again right before.</p>}
+          {confirming.step === 1 && !!check?.places?.length && <Originals places={check.places} />}
+          {confirming.step === 2 && <p>If that drive breaks or gets lost, these photos are gone. Make a second backup first, for example on another drive.</p>}
+        </Confirmation>
       )}
     </details>
   );
@@ -150,53 +159,3 @@ const Originals = ({ places }: { places: Folders }) => (
     <Places places={places} />
   </>
 );
-
-type StepProps = { step: 1 | 2 | 3; trip: string; drive: string; files: string; size: string; places: Folders; onAnswer: (text: string) => Promise<void>; onClose: () => void };
-
-function TrashStep({ step, trip, drive, files, size, places, onAnswer, onClose }: StepProps) {
-  const [ready, setReady] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [typed, setTyped] = useState("");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), PAUSE);
-    return () => clearTimeout(timer);
-  }, []);
-
-  async function confirm() {
-    setBusy(true);
-    setError("");
-    try {
-      await onAnswer(step === 3 ? typed : "yes");
-    } catch (e) {
-      setError(messageOf(e));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog title={{ 1: `Move ${files} (${size}) to the Trash?`, 2: `${drive} will have the only originals`, 3: "Type the trip name to move them" }[step]} onClose={onClose}>
-      <p className="muted small">Step {step} of 3</p>
-      {step === 1 && <p>They go from this Mac to its Trash. Each one is compared with the drive again right before.</p>}
-      {step === 1 && places.length > 0 && <Originals places={places} />}
-      {step === 2 && <p>If that drive breaks or gets lost, these photos are gone. Make a second backup first, for example on another drive.</p>}
-      {step === 3 && (
-        <label className="field">
-          <span>
-            Trip name: <strong>{trip}</strong>
-          </span>
-          <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
-        </label>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <div className="dialog-actions">
-        <Button onClick={onClose} data-autofocus>
-          Cancel
-        </Button>
-        <Button kind="danger" disabled={!ready || busy || (step === 3 && typed !== trip)} onClick={() => void confirm()} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}>
-          {step === 3 ? `Move ${files}` : "Continue"}
-        </Button>
-      </div>
-    </Dialog>
-  );
-}

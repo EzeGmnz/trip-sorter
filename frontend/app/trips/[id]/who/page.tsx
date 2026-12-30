@@ -256,6 +256,16 @@ function PersonFaces({ trip, person, others, busy, correct, onClose }: PersonPro
     else load();
   }
   const title = person.name || "Not named yet";
+  const choices = (
+    <>
+      <option value="">Choose someone</option>
+      {others.map((o) => (
+        <option key={o.id} value={o.id}>
+          {o.name || `Not named, ${count(o.media, "photo")}`}
+        </option>
+      ))}
+    </>
+  );
   return (
     <Dialog title={title} onClose={onClose}>
       <form
@@ -297,12 +307,7 @@ function PersonFaces({ trip, person, others, busy, correct, onClose }: PersonPro
             <label className="field">
               Move to
               <select className="input" value="" disabled={busy} onChange={(e) => void change("move", { into: Number(e.target.value) })}>
-                <option value="">Choose someone</option>
-                {others.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name || `Not named, ${count(o.media, "photo")}`}
-                  </option>
-                ))}
+                {choices}
               </select>
             </label>
           )}
@@ -313,12 +318,7 @@ function PersonFaces({ trip, person, others, busy, correct, onClose }: PersonPro
             <label className="field">
               The same person as
               <select className="input" value="" disabled={busy} onChange={(e) => void correct("merge", { who: person.id, into: Number(e.target.value) }).then((ok) => ok && onClose())}>
-                <option value="">Choose someone</option>
-                {others.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name || `Not named, ${count(o.media, "photo")}`}
-                  </option>
-                ))}
+                {choices}
               </select>
             </label>
           )}

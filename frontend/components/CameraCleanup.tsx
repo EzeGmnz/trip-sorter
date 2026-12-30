@@ -1,19 +1,14 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState } from "react";
-import { api, messageOf, type Space, type Trip } from "@/lib/api";
+import { useLayoutEffect, useState } from "react";
+import { api, type Space, type Trip } from "@/lib/api";
 import { count, formatSize } from "@/lib/format";
 import { isActive, useAction } from "@/lib/hooks";
-import { Dialog } from "./Dialog";
+import { Confirmation, stepAfter, type Step } from "./Confirmations";
 import { JobProgress } from "./JobProgress";
 import { Problems } from "./Problems";
 import { Stop } from "./Stop";
 import { Button } from "./ui";
-
-type Step = { step: 1 | 2 | 3; token: string };
-
-/** Long enough that a double click on one step can't also press the next. */
-const PAUSE = 900;
 
 /** Said wherever files on a camera may go, so nobody counts on Google for the original. */
 const Changed = ({ looks }: { looks: number }) =>
@@ -53,8 +48,9 @@ export function CameraCleanup({ trip, space, looks, reload, refresh }: { trip: T
       setCheckId(undefined);
       setEraseId(next.job);
       await reload();
-    } else if (next.token && next.step === current.step && current.step < 3) {
-      setConfirming({ step: (current.step + 1) as 2 | 3, token: next.token });
+    } else {
+      const after = stepAfter(current, next);
+      if (after) setConfirming(after);
     }
   }
 
@@ -139,72 +135,19 @@ export function CameraCleanup({ trip, space, looks, reload, refresh }: { trip: T
         </>
       )}
       {confirming && (
-        <CleanupStep
+        <Confirmation
           key={confirming.step}
           step={confirming.step}
-          tripName={trip.name}
-          files={files}
-          size={formatSize(bytes)}
-          looks={looks}
+          trip={trip.name}
+          titles={{ 1: `Delete ${files} (${formatSize(bytes)}) from the camera or card?`, 2: "These files can't be recovered from the camera", 3: "Type the trip name to delete" }}
+          last={`Delete ${files}`}
           onAnswer={(text) => answer(confirming, text)}
           onClose={() => setConfirming(undefined)}
-        />
+        >
+          {confirming.step === 2 && <p>The originals stay on this Mac.</p>}
+          {confirming.step === 2 && <Changed looks={looks} />}
+        </Confirmation>
       )}
     </Stop>
-  );
-}
-
-type StepProps = { step: 1 | 2 | 3; tripName: string; files: string; size: string; looks: number; onAnswer: (text: string) => Promise<void>; onClose: () => void };
-
-function CleanupStep({ step, tripName, files, size, looks, onAnswer, onClose }: StepProps) {
-  const [ready, setReady] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [typed, setTyped] = useState("");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), PAUSE);
-    return () => clearTimeout(timer);
-  }, []);
-
-  const title = {
-    1: `Delete ${files} (${size}) from the camera or card?`,
-    2: "These files can't be recovered from the camera",
-    3: "Type the trip name to delete",
-  }[step];
-
-  async function confirm() {
-    setBusy(true);
-    setError("");
-    try {
-      await onAnswer(step === 3 ? typed : "yes");
-    } catch (e) {
-      setError(messageOf(e));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog title={title} onClose={onClose}>
-      <p className="muted small">Step {step} of 3</p>
-      {step === 2 && <p>The originals stay on this Mac.</p>}
-      {step === 2 && <Changed looks={looks} />}
-      {step === 3 && (
-        <label className="field">
-          <span>
-            Trip name: <strong>{tripName}</strong>
-          </span>
-          <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
-        </label>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <div className="dialog-actions">
-        <Button onClick={onClose} data-autofocus>
-          Cancel
-        </Button>
-        <Button kind="danger" disabled={!ready || busy || (step === 3 && typed !== tripName)} onClick={() => void confirm()} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}>
-          {step === 3 ? `Delete ${files}` : "Continue"}
-        </Button>
-      </div>
-    </Dialog>
   );
 }
