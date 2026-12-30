@@ -12,6 +12,7 @@
 }
 
 .page img,
+.known img,
 .all img {
   display: block;
   width: 100%;
@@ -95,6 +96,16 @@
   display: flex;
   gap: 8px;
   width: 100%;
+}
+
+.choose {
+  width: 100%;
+}
+
+.known {
+  max-height: 60dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .name input {
