@@ -11,6 +11,7 @@ import { Editing } from "@/components/share/Editing";
 import { Editor } from "@/components/share/Editor";
 import { FeedView } from "@/components/share/FeedView";
 import { cutsFace, isReel, partsOf, PostPicture, postSize, ShownProvider, shotOf, StoryPicture, type Shown } from "@/components/share/Frame";
+import { MatchPicture } from "@/components/share/MatchPicture";
 import { PickPhotos } from "@/components/share/PickPhotos";
 import { StoryPlayer } from "@/components/share/StoryPlayer";
 import { Tiles } from "@/components/share/Tiles";
@@ -23,10 +24,11 @@ import { count, duration, number } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore } from "@/lib/looks";
 import { changedSince, photoName } from "@/lib/media";
+import { referenceUrl } from "@/lib/match";
 import { usePresets } from "@/lib/presets";
 import { joinPosts, joinStories, moved, suggestions, type Where } from "@/lib/share";
 
-type Open = { what: "play"; at: number } | { what: "browse"; view: "feed" | "profile" } | { what: "edit"; id: number } | { what: "pick"; now?: number[] } | { what: "choose" };
+type Open = { what: "play"; at: number } | { what: "browse"; view: "feed" | "profile" } | { what: "edit"; id: number } | { what: "pick"; now?: number[] } | { what: "choose" } | { what: "match" };
 
 export default function SharePage() {
   const id = useTripId();
@@ -34,7 +36,7 @@ export default function SharePage() {
   const { trip, error, reload } = useTrip(id);
   const { items, byId, error: mediaError, reload: reloadMedia } = useMedia(id);
   const saved = useCallback(() => void reload(), [reload]);
-  const { share, wait, error: shareError, reload: reloadShare, crop, order, reset, pick } = useShare(id, items, saved);
+  const { share, wait, error: shareError, reload: reloadShare, crop, order, reset, pick, match, leave } = useShare(id, items, saved);
   const { data: known } = useStore(looksStore);
   const presets = usePresets();
   const [where, setWhere] = useState<Where>("story");
@@ -92,6 +94,7 @@ export default function SharePage() {
   const shown: Shown = { share, itemOf, nameOf: calledOf, looks: known?.looks, presets, clips, bright };
   const { stories, posts, sizes } = share;
   const story = where === "story";
+  const like = share.match[where];
   const close = () => setOpen(undefined);
   const shot = (one: number) => shotOf(shown, one);
   const name = trip.name;
@@ -171,8 +174,26 @@ export default function SharePage() {
               <p>
                 {share.chosen[where] ? `${number(inIt.length)} of the ${number(share.shared.length)} you marked Share` : `All ${number(share.shared.length)} you marked Share`} {(share.chosen[where] ? inIt.length : share.shared.length) === 1 ? "is" : "are"} in the {story ? "stories" : "feed"}.
               </p>
-              <Button onClick={() => setOpen({ what: "choose" })}>{story ? "Choose the stories" : "Choose the feed"}</Button>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {like && !like.gone && <img src={referenceUrl(like)} alt={`The ${story ? "stories are" : "feed is"} matched to this picture`} />}
+              <div className={`panel ${styles.short}`}>
+                <Button onClick={() => setOpen({ what: "choose" })}>{story ? "Choose the stories" : "Choose the feed"}</Button>
+                {tiles.length > 0 && <Button onClick={() => setOpen({ what: "match" })}>{like ? "Change the match" : "Match a picture"}</Button>}
+              </div>
             </div>
+          )}
+          {like?.gone && (
+            <Message
+              role="status"
+              actions={
+                <>
+                  <Button onClick={() => setOpen({ what: "match" })}>Pick another</Button>
+                  <Button onClick={() => void match(where, null)}>Take it off</Button>
+                </>
+              }
+            >
+              <p>The picture that the {story ? "stories were" : "feed was"} matched to is gone, so the photos show without it. Pick another one or take it off before you finish.</p>
+            </Message>
           )}
           <Editing />
           {owner && trip.finished && (trip.share_changed || changed > 0) && (
@@ -232,6 +253,17 @@ export default function SharePage() {
             onClose={close}
           />
         )}
+        {open?.what === "match" && (
+          <MatchPicture
+            where={where}
+            items={items}
+            onUse={(how) => {
+              void match(where, how);
+              close();
+            }}
+            onClose={close}
+          />
+        )}
         {open?.what === "pick" && <PickPhotos where={where} now={open.now} onPick={join} onClose={() => (open.now ? setOpen({ what: "edit", id: open.now[0] }) : close())} />}
         {editing !== undefined && (
           <Editor
@@ -251,6 +283,7 @@ export default function SharePage() {
               )
             }
             onAdd={(now) => setOpen({ what: "pick", now })}
+            onUnmatched={(one, out) => void leave(one, where, out)}
             onEdited={saved}
           />
         )}

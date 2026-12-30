@@ -427,3 +427,100 @@ test("a photo that's edited after finishing says to finish again", async ({ page
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByText("1 item changed since you finished. Finish again to update them.")).toBeVisible();
 });
+
+test("the feed gets closer to a picture, on its real photos before it's used, and one photo can stay as it is", async ({ page, mac }) => {
+  mac.trip.finished = true;
+  mac.change(6, { kind: "video", seconds: 3 });
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: /^Feed/ }).click();
+  await page.getByRole("button", { name: "Match a picture" }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Match the feed");
+  await dialog(page).getByRole("list", { name: "From this trip" }).getByRole("button", { name: /P2/ }).click();
+  const slider = (name: string) => dialog(page).getByRole("slider", { name });
+  // Glow and grain start where the picture has them.
+  await expect(slider("Strength")).toHaveValue("100");
+  await expect(slider("Glow")).toHaveValue("20");
+  await expect(slider("Grain")).toHaveValue("10");
+  await expect(dialog(page).getByText("Videos stay as they are for now.")).toBeVisible();
+  const matched = dialog(page).getByTestId("matched");
+  await expect(matched).toHaveCount(5);
+  await slider("Strength").fill("60");
+  await expect.poll(() => mac.shown).toContain("1 60 20 10");
+  await dialog(page).getByRole("button", { name: "Without it" }).click();
+  await expect(matched).toHaveCount(0);
+  // Nothing's saved until it's used.
+  expect(bodies(mac)).toEqual([]);
+  await dialog(page).getByRole("button", { name: "Use it for the feed" }).click();
+  await expect.poll(() => bodies(mac)).toEqual([{ action: "match", where: "feed", seen: 0, match: { ref: "2".padStart(24, "0"), strength: 60, glow: 20, grain: 10 } }]);
+  await expect(page.getByRole("img", { name: "The feed is matched to this picture" })).toBeVisible();
+  await expect(tile(page, 0).getByTestId("matched")).toHaveCSS("opacity", "1");
+  await expect(tile(page, 5).getByTestId("matched")).toHaveCount(0);
+  await expect(page.getByText("Finish again to update them.")).toBeVisible();
+
+  await tile(page, 0).click();
+  const match = dialog(page).getByRole("button", { name: "Match", exact: true });
+  await expect(match).toHaveAttribute("aria-pressed", "true");
+  await match.click();
+  await expect(match).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("cropper").getByTestId("matched")).toHaveCount(0);
+  expect(bodies(mac).at(-1)).toEqual({ action: "leave", id: 1, where: "feed", out: true, seen: 1 });
+  await page.keyboard.press("Escape");
+  await expect(tile(page, 0).getByTestId("matched")).toHaveCount(0);
+  await expect(tile(page, 1).getByTestId("matched")).toHaveCount(1);
+
+  // The stories have their own.
+  await page.getByRole("button", { name: /^Stories/ }).click();
+  await expect(page.getByTestId("matched")).toHaveCount(0);
+  await page.getByRole("button", { name: "Match a picture" }).click();
+  await dialog(page).getByRole("list", { name: "Used before" }).getByRole("button").first().click();
+  await expect(dialog(page).getByRole("button", { name: "Use it for the stories" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: /^Feed/ }).click();
+  await page.getByRole("button", { name: "Change the match" }).click();
+  await expect(dialog(page).getByText("1 photo stays as it is.")).toBeVisible();
+  await dialog(page).getByRole("button", { name: "Take it off" }).click();
+  await expect(page.getByTestId("matched")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Match a picture" })).toBeVisible();
+  expect(bodies(mac).at(-1)).toMatchObject({ action: "match", where: "feed", match: null });
+});
+
+test("a picture from this phone or computer is sent as it is, and one that can't be opened says so", async ({ page, mac }) => {
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Match a picture" }).click();
+  const input = dialog(page).getByLabel("Picture", { exact: true });
+  mac.unreadable = true;
+  await input.setInputFiles({ name: "notes.jpg", mimeType: "image/jpeg", buffer: Buffer.from("not a picture") });
+  await expect(dialog(page).getByText("That picture can't be opened.")).toBeVisible();
+  mac.unreadable = false;
+  await input.setInputFiles({ name: "like.jpg", mimeType: "image/jpeg", buffer: Buffer.from("anything the Mac can open") });
+  await expect(dialog(page).getByRole("slider", { name: "Strength" })).toBeVisible();
+  await expect(dialog(page).getByTestId("matched").first()).toHaveCSS("opacity", "1");
+  expect(mac.references).toHaveLength(1);
+});
+
+test("a picture that's gone and a match changed on another device say so", async ({ page, mac }) => {
+  const kept = { ref: "3".padStart(24, "0"), glow: 0, grain: 0, gone: true, made: 1 };
+  mac.references = [kept];
+  mac.matches = { story: { ref: kept.ref, strength: 100, glow: 0, grain: 0, out: [] } };
+  await page.goto(PAGE);
+  await expect(page.getByText("matched to is gone")).toBeVisible();
+  await expect(page.getByTestId("matched")).toHaveCount(0);
+  mac.shareRevision += 1;
+  await page.getByRole("button", { name: "Take it off" }).click();
+  await expect(page.getByText("changed on another device")).toBeVisible();
+  await expect(page.getByText("matched to is gone")).toBeVisible();
+  await page.getByRole("button", { name: "Take it off" }).click();
+  await expect(page.getByText("matched to is gone")).toHaveCount(0);
+});
+
+test("a photo that waits for its preset shows as it is, and matched once Photoshop is done", async ({ page, mac }) => {
+  mac.looks = [{ ...mac.looks[0], id: 90, key: "abc", name: "Soft evening", takes: "adobe" }];
+  mac.change(1, { file: "P1.NEF", look: { id: 90, strength: 100, own: true, key: "abc", tone: null, trim: null } });
+  mac.references = [{ ref: "3".padStart(24, "0"), glow: 0, grain: 0, gone: false, made: 1 }];
+  mac.matches = { story: { ref: mac.references[0].ref, strength: 100, glow: 0, grain: 0, out: [] } };
+  await page.goto(PAGE);
+  await expect(tile(page, 0).getByTestId("matched")).toHaveCSS("opacity", "1");
+  expect(mac.developed.size).toBe(1);
+  await expect(page.getByText("Photoshop is done.")).toBeVisible();
+});

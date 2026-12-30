@@ -664,6 +664,20 @@ class Life:
             some = self.dice.choice([None, self.dice.sample(share["shared"], self.dice.randint(0, len(share["shared"])))])
             self.ask("POST", f"/api/trips/{trip}/share", {"action": "pick", "where": self.dice.choice(["feed", "story"]), "ids": some, "seen": share["revision"]})
 
+    def match(self, trip):
+        """The feed or the stories like a picture, or not anymore. Sometimes one photo stays as it is."""
+        status, share = self.ask("GET", f"/api/trips/{trip}/share")
+        where, some = self.dice.choice(["feed", "story"]), self.shown(trip)
+        if status != 200 or not share["shared"] or not some:
+            return
+        how = None
+        if self.dice.random() < .7:
+            status, like = self.ask("POST", "/api/references", {"media": self.dice.choice(some)["id"]})
+            how = {"ref": like["ref"], "strength": self.dice.choice([50, 100]), "glow": self.dice.choice([0, 40]), "grain": self.dice.choice([0, 40])} if status == 200 else None
+        status, share = self.ask("POST", f"/api/trips/{trip}/share", {"action": "match", "where": where, "match": how, "seen": share["revision"]})
+        if status == 200 and how and self.dice.random() < .4:
+            self.ask("POST", f"/api/trips/{trip}/share", {"action": "leave", "where": where, "id": self.dice.choice(share["shared"]), "out": True, "seen": share["revision"]})
+
     def mode(self, trip):
         self.ask("POST", f"/api/trips/{trip}/mode", {"mode": self.dice.choice(["everyone", "split"])})
 
@@ -896,7 +910,7 @@ class Life:
         return bad
 
 
-ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "choose": 2, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2}
+ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "choose": 2, "match": 2, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2}
 FAULTS = {"": 5, "kill worker": 4, "kill server": 1, "kill both": 2, "power": 1.5, "full": 2, "locked": 2, "pull card": 1, "pull drive": 1.5, "swap drive": .5, "busy": 4, "crowd": 3}
 # Which of them can matter while it runs.
 ONLY = {"pull card": ("bring_in", "free"), "pull drive": ("archive", "remove", "back"), "swap drive": ("archive", "remove", "back")}
@@ -1086,7 +1100,7 @@ class WholeLifeTest(TestCase):
             self.step(act, trip, "")
         while time.monotonic() < until:
             act, trip = pick(dice, ACTS), dice.choice([1, 1, 2])
-            fault = pick(dice, {f: w for f, w in FAULTS.items() if act in ONLY.get(f, (act,))}) if act not in ("shoot", "look", "adjust", "choose", "mode") else ""
+            fault = pick(dice, {f: w for f, w in FAULTS.items() if act in ONLY.get(f, (act,))}) if act not in ("shoot", "look", "adjust", "choose", "match", "mode") else ""
             if dice.random() < .5:
                 for before in FIRST.get(act, ()):
                     self.step(before, trip, "")

@@ -57,7 +57,10 @@ describe("the browser tests' stand-in, compared with the real backend", () => {
     mac.notices = [{ id: 1, file: "a.jpg", problem: "It stays" }];
     got.division = ask(mac, "trips/1/finish");
     ask(mac, "trips/1/finish", {});
-    for (const [name, path] of Object.entries({ me: "me", people: "people", trips: "trips", trip: "trips/1", media: "trips/1/media", mode: "trips/1/mode", who: "trips/1/who", parts: "trips/1/parts", search: "trips/1/search", looks: "looks", share: "trips/1/share", space: "trips/1/space", instagram: "trips/1/instagram", google: "google", sources: "sources", divided: "trips/1/finish", journey: "trips/1/journey", assistant: "assistant", https: "https", size: "trips/1/size" })) got[name] = ask(mac, path);
+    got.reference = ask(mac, "references", { media: 1 });
+    ask(mac, "trips/1/share", { action: "match", where: "feed", seen: 0, match: { ref: (got.reference as { ref: string }).ref, strength: 80, glow: 20, grain: 10 } });
+    ask(mac, "trips/1/share", { action: "leave", where: "feed", seen: 1, id: 2, out: true });
+    for (const [name, path] of Object.entries({ references: "references", me: "me", people: "people", trips: "trips", trip: "trips/1", media: "trips/1/media", mode: "trips/1/mode", who: "trips/1/who", parts: "trips/1/parts", search: "trips/1/search", looks: "looks", share: "trips/1/share", space: "trips/1/space", instagram: "trips/1/instagram", google: "google", sources: "sources", divided: "trips/1/finish", journey: "trips/1/journey", assistant: "assistant", https: "https", size: "trips/1/size" })) got[name] = ask(mac, path);
     delete (got.assistant as { setup?: object }).setup;
     const since = mac.revision;
     got.changes = ask(mac, `trips/1/changes?since=${since}`);

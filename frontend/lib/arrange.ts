@@ -4,6 +4,7 @@ import { useCallback, useEffect } from "react";
 import { useSession } from "@/components/App";
 import { api, messageOf, type Item } from "./api";
 import { useLoadWhenVisible, useStore } from "./hooks";
+import type { Amounts, Reference } from "./match";
 import type { Crop, Share, ShareAnswer, Story, Where } from "./share";
 import { Store } from "./store";
 
@@ -103,5 +104,20 @@ export function useShare(trip: number, items: Item[] | undefined, onSaved: () =>
       (share) => share,
       () => ({ action: "pick", where, ids }),
     );
-  return { share: isShare(data) ? data : undefined, wait: !!data && "wait" in data, error, reload: store.load, crop, order, reset, pick };
+  /** Matches a place to a picture, or to nothing. Photos that stay as they are keep doing that. */
+  const match = (where: Where, how: (Reference & Amounts) | null) =>
+    change(
+      (share) => ({ ...share, match: { ...share.match, [where]: how && { ...how, out: share.match[where]?.out ?? [] } } }),
+      () => ({ action: "match", where, match: how && { ref: how.ref, strength: how.strength, glow: how.glow, grain: how.grain } }),
+    );
+  /** Leaves one photo as it is there, or matches it again. */
+  const leave = (id: number, where: Where, out: boolean) =>
+    change(
+      (share) => {
+        const now = share.match[where];
+        return now ? { ...share, match: { ...share.match, [where]: { ...now, out: [...now.out.filter((i) => i !== id), ...(out ? [id] : [])] } } } : share;
+      },
+      () => ({ action: "leave", id, where, out }),
+    );
+  return { share: isShare(data) ? data : undefined, wait: !!data && "wait" in data, error, reload: store.load, crop, order, reset, pick, match, leave };
 }

@@ -19,7 +19,7 @@ export type Source = { src: string; srcSet?: string; sizes?: string };
 /** The still image that stands for a photo or video. */
 export const poster = (item: Item) => fileUrl(item, item.kind === "video" ? "frame2" : "view");
 
-const widthAt = ({ w, h }: Item, longest: number) => Math.round(w * Math.min(1, longest / Math.max(w, h)));
+export const widthAt = ({ w, h }: Item, longest: number) => Math.round(w * Math.min(1, longest / Math.max(w, h)));
 
 /**
  * What to load for a photo that fills the screen. A phone takes the smaller one, which is a third of the bytes,

@@ -33,7 +33,7 @@ export function PickPhotos({ where, now = [], onPick, onClose }: Props) {
           return (
             <li key={m.id}>
               <button aria-pressed={at >= 0} aria-label={at < 0 ? nameOf(m.id) : `${nameOf(m.id)}, number ${at + 1}`} disabled={at < 0 && picked.length >= most} onClick={() => toggle(m)}>
-                <Frame item={m} target={SQUARE} width="110px" lazy />
+                <Frame item={m} where={where} target={SQUARE} width="110px" lazy />
                 {at >= 0 && <span className={styles.number}>{at + 1}</span>}
               </button>
             </li>

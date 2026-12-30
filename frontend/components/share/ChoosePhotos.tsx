@@ -49,7 +49,7 @@ export function ChoosePhotos({ where, onPick, onClose }: Props) {
               return (
                 <li key={m.id}>
                   <button aria-pressed={picked.has(m.id)} aria-label={[nameOf(m.id), m.kind === "video" && "video", about].filter(Boolean).join(", ")} onClick={() => toggle(m.id)}>
-                    <Frame item={m} target={story ? share.sizes.story : share.sizes.feed} crop={share.crops[where][m.id]} width="min(33vw, 220px)" lazy />
+                    <Frame item={m} where={where} target={story ? share.sizes.story : share.sizes.feed} crop={share.crops[where][m.id]} width="min(33vw, 220px)" lazy />
                     {about && <span className={styles.note}>{about}</span>}
                     {picked.has(m.id) && (
                       <span className={styles.tick}>

@@ -5,7 +5,8 @@ import { fileUrl, type InstagramPlan, type Item, type Look } from "@/lib/api";
 import { useLit } from "@/lib/lit";
 import { byAdobe, lookOf, tryUrl } from "@/lib/looks";
 import type { Presets } from "@/lib/presets";
-import { sourceAt } from "@/lib/picture";
+import { matchedAt, matchOf, type Match } from "@/lib/match";
+import { sourceAt, type Source } from "@/lib/picture";
 import { framesOf, isWhole, spotOf, type Crop, type Share, type Shot, type Size, type Spot, type Story, type Where } from "@/lib/share";
 import { Picture } from "../Photo";
 import styles from "./share.module.css";
@@ -41,6 +42,7 @@ export type Playing = { on: boolean; sound: boolean };
 
 type FrameProps = {
   item: Item;
+  /** The feed and the stories can each be matched to a picture of their own. */ where: Where;
   /** The shape and size its copy has. */ target: Size;
   crop?: Crop;
   /** How wide the frame is, as a length in CSS, so only as much is loaded as shows. */ width: string;
@@ -52,21 +54,28 @@ type FrameProps = {
 };
 
 /** One photo or video as its frame cuts it. */
-export function Frame({ item, target, crop, width, lazy, alt = "", layer, play, onReady }: FrameProps) {
+export function Frame({ item, where, target, crop, width, lazy, alt = "", layer, play, onReady }: FrameProps) {
   const { share, looks } = useShown();
   const about = share.about[item.id];
   const spot = spotOf([item.w || 1, item.h || 1], target, about?.subject ?? null, crop);
   const look = lookOf(item, looks);
   const lit = useLit(item.look?.tone);
+  const match = matchOf(share, item, where);
+  /** The picture with everything on it isn't there, so its look shows on its own. */
+  const [without, setWithout] = useState(false);
   // Ready once it shows the way its copy will be, or when that isn't there yet.
-  const waiting = useRef(look ? 2 : 1);
+  const waiting = useRef(look || match ? 2 : 1);
   const part = () => void ((waiting.current -= 1) || onReady?.());
+  const wide = `calc(${width} * ${spot.width.toFixed(3)})`;
   return (
     <span className={styles.frame} style={{ background: isWhole(crop) ? about?.around : undefined }}>
-      <span ref={layer} className={styles.layer} style={{ ...placeAt(spot), ...lit }}>
-        <Picture {...sourceAt(item, `calc(${width} * ${spot.width.toFixed(3)})`)} alt={alt} lazy={lazy} onReady={onReady && part} />
-        {look && <WithLook key={tryUrl(item, look)} item={item} look={look} lazy={lazy} onReady={onReady && part} />}
-        {play && item.kind === "video" && <Clip item={item} {...play} />}
+      <span ref={layer} className={styles.layer} style={placeAt(spot)}>
+        <span className={styles.lit} style={lit}>
+          <Picture {...sourceAt(item, wide)} alt={alt} lazy={lazy} onReady={onReady && part} />
+          {look && (!match || without) && <WithLook key={tryUrl(item, look)} item={item} look={look} lazy={lazy} onReady={onReady && !match ? part : undefined} />}
+          {play && item.kind === "video" && <Clip item={item} {...play} />}
+        </span>
+        {match && <Matched item={item} match={match} look={look} width={wide} lazy={lazy} onWithout={setWithout} onReady={onReady && part} />}
       </span>
     </span>
   );
@@ -102,6 +111,49 @@ function WithLook({ item, look, lazy, onReady }: { item: Item; look: Look; lazy?
       }}
     />
   );
+}
+
+type MatchedProps = { item: Item; match: Match; look?: Look; width: string; lazy?: boolean; /** Whether there's no such picture now. */ onWithout: (without: boolean) => void; onReady?: () => void };
+
+/** The same photo matched to a picture. The last one stays until the next is there, so nothing flashes while the strength changes. */
+function Matched({ item, match, look, width, lazy, onWithout, onReady }: MatchedProps) {
+  const { presets } = useShown();
+  const next = matchedAt(item, match, width, !!look && presets?.has(item, look));
+  const [shown, setShown] = useState<Source>();
+  const [failed, setFailed] = useState<string>();
+  const settled = useRef(false);
+  const settle = (there: boolean) => {
+    onWithout(!there);
+    if (!settled.current) onReady?.();
+    settled.current = true;
+  };
+  return [...(shown && shown.src !== next.src && failed !== next.src ? [shown] : []), ...(failed === next.src ? [] : [next])].map((source) => (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      key={source.src}
+      srcSet={source.srcSet}
+      sizes={source.sizes}
+      src={source.src}
+      alt=""
+      draggable={false}
+      loading={lazy ? "lazy" : undefined}
+      data-testid="matched"
+      style={{ opacity: source.src === shown?.src ? 1 : 0 }}
+      onLoad={(e) => {
+        if (source.src !== next.src) return;
+        const done = () => {
+          setShown(source);
+          settle(true);
+        };
+        e.currentTarget.decode().then(done, done);
+      }}
+      onError={() => {
+        if (source.src !== next.src) return;
+        setFailed(source.src);
+        settle(false);
+      }}
+    />
+  ));
 }
 
 function Clip({ item, on, sound }: { item: Item } & Playing) {
@@ -152,7 +204,7 @@ export function StoryPicture({ story, width, lazy, play, onReady }: StoryProps) 
         return (
           item && (
             <span key={id} className={styles.part} style={placeAt(spot)}>
-              <Frame item={item} target={target} crop={share.crops.story[id]} width={`calc(${width} * ${spot.width.toFixed(3)})`} lazy={lazy} play={play} onReady={onReady && (() => void (--left.current || onReady()))} />
+              <Frame item={item} where="story" target={target} crop={share.crops.story[id]} width={`calc(${width} * ${spot.width.toFixed(3)})`} lazy={lazy} play={play} onReady={onReady && (() => void (--left.current || onReady()))} />
             </span>
           )
         );
@@ -176,7 +228,7 @@ export function PostPicture({ id, post, shape, width, lazy, alt, play }: PostPro
   return (
     <span className={styles.frame}>
       <span className={styles.part} style={placeAt(spot)}>
-        {item && <Frame item={item} target={target} crop={shown.share.crops.feed[id]} width={`calc(${width} * ${spot.width.toFixed(3)})`} lazy={lazy} alt={alt} play={play} />}
+        {item && <Frame item={item} where="feed" target={target} crop={shown.share.crops.feed[id]} width={`calc(${width} * ${spot.width.toFixed(3)})`} lazy={lazy} alt={alt} play={play} />}
       </span>
     </span>
   );

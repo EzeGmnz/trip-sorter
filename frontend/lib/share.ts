@@ -1,4 +1,5 @@
 import type { Box, Item } from "./api";
+import type { Match } from "./match";
 import type { Vector } from "./swipe";
 
 /**
@@ -36,6 +37,8 @@ export type Share = {
   stories: Story[];
   crops: Record<Where, Record<string, Crop>>;
   about: Record<string, About>;
+  /** The picture that each place is matched to. Only the owner knows. */
+  match: Record<Where, Match | null>;
   revision: number;
   sizes: Sizes;
   layouts: Layout[];

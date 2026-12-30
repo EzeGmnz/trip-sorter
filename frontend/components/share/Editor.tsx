@@ -28,6 +28,7 @@ type Props = {
   onPosts: (posts: number[][]) => void;
   /** Picks more to go with these. */ onAdd: (ids: number[]) => void;
   /** Takes one out of the feed or the stories. It stays Share. */ onLeave: (id: number) => void;
+  /** Leaves a photo as it is when the others are matched to a picture. */ onUnmatched: (id: number, out: boolean) => void;
   /** The photo got another look, crop or light. */ onEdited: () => void;
 };
 
@@ -38,7 +39,7 @@ const NUDGE = 0.04;
 const MIDDLE = { x: 0.5, y: 0.5 };
 
 /** One story or post, to move what's in it. */
-export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd, onLeave, onEdited }: Props) {
+export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd, onLeave, onUnmatched, onEdited }: Props) {
   const shown = useShown();
   const { share, itemOf, nameOf } = shown;
   const { sizes, posts, stories } = share;
@@ -57,6 +58,7 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
   const parts = story ? partsOf(story, share) : [{ id: open, target: size, spot: { left: 0, top: 0, width: 1, height: 1 } }];
   const target = parts.find((p) => p.id === open)!.target;
   const crop = share.crops[where][open];
+  const match = share.match[where];
   const inPost = ids.indexOf(open);
   const what = isStory ? "story" : "post";
 
@@ -145,6 +147,7 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
                   <div key={id} className={styles.part} style={placeAt(spot)}>
                     <Cropper
                       item={one}
+                      where={where}
                       target={target}
                       crop={share.crops[where][id]}
                       width={`calc(${width} * ${spot.width.toFixed(3)})`}
@@ -172,7 +175,7 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
                   one && (
                     <li key={id} style={{ aspectRatio: sizes.feed.join(" / ") }}>
                       <button aria-pressed={id === open} aria-label={`${i + 1}, ${nameOf(id)}`} onClick={() => onOpen(id)}>
-                        <Frame item={one} target={sizes.feed} crop={share.crops.feed[id]} width="60px" lazy />
+                        <Frame item={one} where="feed" target={sizes.feed} crop={share.crops.feed[id]} width="60px" lazy />
                       </button>
                     </li>
                   )
@@ -212,6 +215,11 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
           <div className={`panel ${styles.short}`} role="group" aria-label={item.kind === "photo" ? "Photo" : "Video"}>
             <Button onClick={() => setOver("look")}>Look</Button>
             {item.kind === "photo" && <Button onClick={() => setOver("edit")}>Edit</Button>}
+            {item.kind === "photo" && match && !match.gone && (
+              <Button aria-pressed={!match.out.includes(open)} onClick={() => onUnmatched(open, !match.out.includes(open))}>
+                Match
+              </Button>
+            )}
             <Button onClick={() => setOver("open")}>{item.kind === "photo" ? "Open in" : "Show in Finder"}</Button>
           </div>
           <div className={`panel ${styles.short}`} role="group" aria-label="Order">
@@ -277,13 +285,13 @@ function Drawing({ layout, lines, shape }: { layout: string; lines: Lines; shape
   );
 }
 
-type CropperProps = { item: Item; target: Size; crop?: Crop; width: string; on: boolean; still: boolean; onPick: () => void; onCrop: (crop: Place) => void };
+type CropperProps = { item: Item; where: Where; target: Size; crop?: Crop; width: string; on: boolean; still: boolean; onPick: () => void; onCrop: (crop: Place) => void };
 
 /** Saved this long after the last turn of a wheel or press of a key. */
 const SETTLED = 260;
 
 /** A picture that moves with a finger, a wheel or the arrow keys. While it does only its transform changes. */
-function Cropper({ item, target, crop, width, on, still, onPick, onCrop }: CropperProps) {
+function Cropper({ item, where, target, crop, width, on, still, onPick, onCrop }: CropperProps) {
   const { share, nameOf } = useShown();
   const box = useRef<HTMLButtonElement>(null);
   const layer = useRef<HTMLSpanElement>(null);
@@ -400,7 +408,7 @@ function Cropper({ item, target, crop, width, on, still, onPick, onCrop }: Cropp
       onPointerUp={lift}
       onPointerCancel={lift}
     >
-      <Frame item={item} target={target} crop={crop} width={width} layer={layer} />
+      <Frame item={item} where={where} target={target} crop={crop} width={width} layer={layer} />
     </button>
   );
 }

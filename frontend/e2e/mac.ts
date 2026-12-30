@@ -3,6 +3,7 @@ import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Developed, 
 import type { AssistantSettings } from "../lib/assistant";
 import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
+import type { Amounts, Reference } from "../lib/match";
 import type { Crop, Share, ShareAnswer, Story, Where } from "../lib/share";
 import type { Tone } from "../lib/tone";
 import { wholeSize, type Trim } from "../lib/trim";
@@ -148,8 +149,13 @@ export class Mac {
   stories?: Story[];
   crops: Share["crops"] = { feed: {}, story: {} };
   picks: Partial<Record<Where, number[]>> = {};
+  /** Pictures that a place was matched to. The number of a photo names the one that was made of it. */
+  references: Reference[] = [];
+  /** What's sent can't be opened. WebKit doesn't tell a test what was in it. */ unreadable = false;
+  matches: Partial<Record<Where, { ref: string; out: number[] } & Amounts>> = {};
   shareRevision = 0;
   shareChanged = false;
+  /** Every matched photo that was asked for: which one, and how much of each. */ shown: string[] = [];
   /** Whether the copies of videos follow the preview. */
   private shareAnswer(body: Record<string, unknown>): ShareAnswer | string {
     const on = (m: Item) => (m.decided === undefined ? m.votes[1] : m.decided?.choice) === "share" && !m.error;
@@ -171,10 +177,24 @@ export class Mac {
       if ("posts" in body) this.posts = (body.posts as number[][] | null) ?? undefined;
       if ("stories" in body) this.stories = (body.stories as Story[] | null) ?? undefined;
     }
+    if (body.action === "match" || body.action === "leave") {
+      if (body.seen !== this.shareRevision) return "This was just changed on another device. Take another look and try again.";
+      const where = body.where as Where;
+      const now = this.matches[where];
+      if (body.action === "leave") {
+        if (!now) return "Nothing is matched there now";
+        now.out = [...now.out.filter((i) => i !== body.id), ...(body.out ? [body.id as number] : [])];
+      } else if (body.match) this.matches[where] = { ...(body.match as { ref: string } & Amounts), out: now?.out ?? [] };
+      else delete this.matches[where];
+    }
     if (body.action) {
       this.shareRevision += 1;
       this.shareChanged = this.trip.finished;
     }
+    const matched = (where: Where) => {
+      const now = this.me.role === "owner" ? this.matches[where] : undefined;
+      return now ? { ...now, gone: !!this.references.find((r) => r.ref === now.ref)?.gone, made: 1 } : null;
+    };
     const goes = (where: Where) => about.filter((m) => this.picks[where]?.includes(m.id) ?? true);
     return {
       shared: about.map((m) => m.id),
@@ -183,6 +203,7 @@ export class Mac {
       stories: this.stories ?? goes("story").map((m) => ({ photos: [m.id], layout: "", lines: null, gap: true })),
       crops: structuredClone(this.crops),
       about: Object.fromEntries(about.map((m) => [m.id, { subject: m.face, around: "#203040" }])),
+      match: { feed: matched("feed"), story: matched("story") },
       revision: this.shareRevision,
       sizes: { feed: [400, 500], story: [900, 1600], grid: [3, 4], covered: { top: 0.14, bottom: 0.13 }, seconds: 1, most: 20, closest: 5, space: 0.011, space_color: "#ffffff", least: 0.15 },
       layouts: [
@@ -493,6 +514,14 @@ export class Mac {
 
   https: Https = { address: "", until: null, possible: true, old: false };
 
+  /** A photo as a reference, or a picture that was sent. Its glow and grain are where the controls start. */
+  private keep(name: number): Reference {
+    const ref = String(name).padStart(24, "0");
+    const kept = { ref, glow: 20, grain: 10, gone: false, made: 1 };
+    this.references = [kept, ...this.references.filter((r) => r.ref !== ref)];
+    return kept;
+  }
+
   private answer(path: string, method: string, body: Record<string, unknown>, query: URLSearchParams): object | string {
     const [, id, action, gid] = path.split("/");
     const owner = this.me.role === "owner";
@@ -534,6 +563,7 @@ export class Mac {
       return this.search;
     }
     if (path === "trips/1/collections") return this.collect(body as Parameters<Mac["collect"]>[0]);
+    if (path === "references") return method === "POST" ? this.keep(body.media as number) : { references: this.references.filter((r) => !r.gone) };
     if (path === "looks") return this.lookAnswer(body);
     if (path === "trips/1/adjust") {
       const ids = body.ids as number[];
@@ -841,6 +871,12 @@ export class Mac {
       if (name === "play" || this.broken.has(Number(id))) return route.fulfill({ status: 404 });
       const look = this.looks.find((l) => l.id === Number(name.split("-")[1]));
       if (name.startsWith("look-") && look?.takes.startsWith("adobe") && !this.developed.has(`${id}-${look.id}`)) return route.fulfill({ status: 404 });
+      if (name.startsWith("match-")) {
+        const item = this.items.find((m) => m.id === Number(id))!;
+        const preset = this.looks.find((l) => l.id === item.look?.id && l.takes.startsWith("adobe"));
+        if (preset && !this.developed.has(`${id}-${preset.id}`)) return route.fulfill({ status: 404, headers: { "Cache-Control": "no-store" } });
+        this.shown.push(`${id} ${["strength", "glow", "grain"].map((k) => url.searchParams.get(k)).join(" ")}`);
+      }
       return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(id), name) });
     }
     const path = url.pathname.replace("/api/", "");
@@ -852,6 +888,11 @@ export class Mac {
     }
     if (path === "trips/1/map/m1") return route.fulfill({ contentType: "image/svg+xml", body: picture(1, "map") });
     if (!this.signedIn && path !== "pair" && !path.startsWith("trips/1/send")) return route.fulfill({ status: 401, json: { error: "Pair this device first" } });
+    if (path.startsWith("references/") && request.method() === "GET") return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(path.split("/")[1]) % 7, "view") });
+    if (path === "references/new") {
+      if (request.headers()["content-type"] !== "application/octet-stream") return route.fulfill({ status: 415, json: { error: "Not a file" } });
+      return route.fulfill(this.unreadable ? { status: 400, json: { error: "That picture can't be opened. Try a JPEG or a PNG." } } : { json: this.keep(5) });
+    }
     if (request.method() === "PUT") {
       const file = this.received.get(path.split("/")[3])!;
       if (Number(url.searchParams.get("at")) === file.have) file.have += request.postDataBuffer()?.length ?? 0;
