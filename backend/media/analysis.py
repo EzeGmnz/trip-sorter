@@ -1,4 +1,28 @@
-"""Previews, orientation, sharpness and similar-shot groups."""
+"""Previews, orientation, sharpness and similar-shot groups.
+
+Good to know:
+- Previews are made in batches, in time order, and each batch shows as soon as it's done. Speed matters here: someone is waiting. Read RAW files whole and
+  open JPEGs at a reduced size (`draft`). On 1,107 real files the first photos took 3 s and all of them 62 s. Measure on files that aren't cached, because
+  reading them is easily the slowest part.
+- Browsers keep pictures forever. Change `Media.version` whenever a preview changes.
+- The similarity and blur limits below were tuned on real trips. Check them on real photos after changing them, not only against tests. A shaky hand only
+  blurs one way, so `least_sharpness` looks in 8. On photos shaken on purpose by 1.6% of their width it marks 53% instead of 8%, and 1 of 405 as they were.
+  `tile_means` gives the same numbers as OpenCV's area resize, which the blur limits were tuned on.
+- Vision gets each preview as a file. Decoding it once and passing the image saves half the CPU but no time, and moves fingerprints by up to 0.48, which
+  the limits for similar shots weren't tuned for.
+- A Nikon D5600 with auto rotation off marks every NEF as horizontal. `settle_orientation` works out the rotation from faces, scenes and shots close in
+  time. It's sometimes wrong, so rotating by hand must stay easy. Rotations it isn't sure of are `guessed` and show under "Rotation to check". Surer ones
+  are `likely`. On 96 RAWs from two trips with known rotations it got 8 wrong, and 7 of those were among the 21 it flagged. Check changes against real
+  photos with sidecars the same way. When the camera recorded a rotation, faces are only looked for that way up.
+- Groups of similar shots keep their number until their photos change, because someone may be choosing between them.
+- `Media.frame` is the frame picked to stand for a Live Photo, in seconds. Previews, `Album` and `Share` then come from the clip through `open_full`.
+  Nothing is written to `Originals`. Only the owner picks, because it decides what's made.
+- The loupe cuts the same square (`SPOT`) out of every similar shot at full size, so comparing five of them doesn't load five whole photos. The next set's
+  squares are asked for early, because each takes a full-size photo to make.
+- `main_color` works a photo's color out from the thumbnail while that's in memory, in under 1 ms, and never touches an original. It takes the hue most of
+  the color belongs to, because the average of a sea and a sunset is gray. Photos from before there were colors get theirs from their thumbnails
+  (`add_colors`) while the worker has nothing else to do.
+"""
 import base64
 import json
 import logging

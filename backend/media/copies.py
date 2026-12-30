@@ -1,6 +1,9 @@
 """Copies of the app's own database, so one that breaks doesn't cost every choice. The worker makes one a day, and `start.command` one before an update changes it.
 
 `check_database` says how to put one back. Trouble with a copy is only noted: it never stops anything else.
+
+Good to know:
+- No photo ever gets a number that another had, also not after an older copy was put back (`skip_used_numbers`): browsers keep pictures by it forever.
 """
 import errno
 import logging

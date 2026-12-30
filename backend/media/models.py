@@ -3,6 +3,7 @@ from django.db import models, transaction
 
 class Person(models.Model):
     # An assistant is an AI that came in through MCP. Its votes are only advice, and it opens nothing but its own addresses.
+    # `choices.reviewers()` leaves them out: use it to count or list people.
     OWNER, VOTER, ASSISTANT = "owner", "voter", "assistant"
     name = models.CharField(max_length=60, unique=True)
     role = models.CharField(max_length=10, default=VOTER)
@@ -138,7 +139,7 @@ class Media(models.Model):
     faces = models.JSONField(default=list)
     focus = models.JSONField(default=list)
     fingerprint = models.BinaryField(null=True, blank=True)
-    # The color it's remembered by, as [lightness, strength, hue]. Nothing until it's known, and empty if there's no preview to see it in.
+    # The color it's remembered by, as [lightness, strength, hue] in OKLCH. Nothing until it's known, and empty if there's no preview to see it in.
     color = models.JSONField(null=True, blank=True)
     version = models.IntegerField(default=0)
     source_deleted_at = models.DateTimeField(null=True, blank=True)

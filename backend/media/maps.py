@@ -2,6 +2,12 @@
 
 The Swift helper asks Apple for a map of the area and draws it. The browser only gets that picture and where the pins are on it, in
 pixels, never coordinates. Nothing is asked for before the owner has asked for parts.
+
+Good to know:
+- Maps are kept in `data/cache/maps` for 30 days, named so the name says nothing.
+- Apple's snapshots show at most about 178 degrees of longitude, and macOS counts their points from the bottom. The helper turns that around and answers
+  nothing for a pin that doesn't fit.
+- They're never in what's exported: nobody could confirm that's allowed. `journey/` draws its own.
 """
 import hmac
 import json

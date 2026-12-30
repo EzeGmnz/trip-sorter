@@ -3,6 +3,15 @@
 On the drive a trip is an ordinary folder that needs no app: `Album` as the finish made it, `Originals` and `Videos` with the originals of what was
 picked, and a list of checksums. Nothing on the drive is ever moved, overwritten or removed, except the one hidden file that's being written. So a
 file that changed here goes next to the one from before, and one that was edited there stays.
+
+Good to know:
+- An archive is known by the drive's volume UUID and its folder on it, never by the drive's name or where it's mounted.
+- The app's own hidden file is in `Archive.making` before it exists. A file that changed goes next to the older one with `-2`, so each new list of
+  checksums is a file of its own too, and `shasum -a 256 -c` reads it.
+- Every file is read back from the drive and not from memory (`system.past_cache`). exFAT and FAT have no exclusive rename, keep times in steps of up to 2
+  s, and give accents back in another form, so copies are compared by contents and names with `files.same`.
+- Notes on edits next to two photos with one name can be about either. The drive gets them, and they stay on the Mac too (`Wish.unsure`).
+- After changing anything here, run the random test that `away.py` describes.
 """
 import errno
 import hashlib

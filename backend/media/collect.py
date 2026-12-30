@@ -2,6 +2,10 @@
 
 A part of the trip is one place for each photo. A collection isn't: tiles are all over Portugal, so a photo can be in several and in its part.
 Each one gets an album of its own in Google Photos, with the photos that are already in the trip's album, so nothing is sent twice.
+
+Good to know:
+- When the album is divided, those with `section` come after the parts or days, and a photo in one is only there, so the trip's album never has it twice.
+  In two, it goes with the one made first. The part's own Google album still has it.
 """
 from django.db import transaction
 from django.db.models import Count

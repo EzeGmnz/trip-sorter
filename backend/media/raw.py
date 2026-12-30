@@ -1,4 +1,9 @@
-"""Reads what RAW files say about themselves, and finds the picture inside them. Nothing here decodes RAW data."""
+"""Reads what RAW files say about themselves, and finds the picture inside them. Nothing here decodes RAW data.
+
+Good to know:
+- NEFs contain a full-size JPEG. Previews and unedited album photos use it. Some other RAWs only hold a small one, like Sony's and Android's. macOS
+  develops those, which takes about a second of work each.
+"""
 import io
 
 from PIL import Image, TiffImagePlugin

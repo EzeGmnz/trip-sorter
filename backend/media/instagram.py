@@ -2,6 +2,10 @@
 
 `frontend/lib/share.ts` works out the same places to show them. `backend/media/tests/crops.json` has examples that both are tested with.
 Nothing is ever sent to Instagram, and none of this touches a file.
+
+Good to know:
+- After changing where pictures go on purpose, write `test_arrange.examples()` to `crops.json` and make the page follow.
+- Only cut faces are marked: of a landscape something is nearly always cut.
 """
 import math
 import re

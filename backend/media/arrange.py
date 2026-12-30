@@ -2,6 +2,13 @@
 
 It's saved as the owner left it and compared with the choices each time it's used. So a photo that's no longer Share is only left out, and one that
 joined goes next to the one taken before it. Without anything saved each photo is a post and a story of its own, in the order they were taken.
+
+Good to know:
+- A crop is saved as its middle in shares of the upright photo, how close it is (1 is the largest part that fits) and the rotation it was made in. So it's
+  the same spot at any size, in any frame and after a turn. `whole` shows all of the photo with its own color around it.
+- The owner's crop of a video goes through `clip_job`. Showing all of it is done by `ffmpeg.py`, with a color that looks the same in HDR (`color.as_hdr`).
+- Picking another frame of a Live Photo goes back to the automatic crops (`forget`).
+- Others may see Stories and feed only when it can't tell them a choice they may not know yet (`may_look`).
 """
 import json
 from dataclasses import dataclass, field

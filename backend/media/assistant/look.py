@@ -2,6 +2,9 @@
 
 Left out on purpose: votes on photos they haven't chosen for (as for anyone else), who is in a photo and where faces are, coordinates,
 searching by what photos show, collections, full paths, album links, looks, and anything that gives away a single choice of the owner, like the name of the file a task is on.
+
+Good to know:
+- What gives away a choice is also `state` after finishing, and errors from tasks that work on chosen photos. `plain` drops any message with a path in it.
 """
 import io
 import re

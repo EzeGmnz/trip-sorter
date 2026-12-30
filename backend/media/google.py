@@ -1,6 +1,14 @@
 """Uploads the Album folder to Google Photos and confirms every file arrived. Each part of the trip also gets its own album.
 
 Google only shows an app what the app itself uploaded, so nothing else in the library is visible here.
+
+Good to know:
+- Its Library API can take photos out of an album but not delete them, and can't delete an album, so one from a removed part stays in Google Photos.
+- Google only takes a position for new items, and adds existing ones at the end. So a new title goes in between without moving photos, and
+  `Filling.arrange` moves only what comes after the first one out of place: a photo that leaves a shared album loses its comments. It counts on Google
+  listing an album in its order, which its documentation doesn't promise. Albums that were never divided are never put in order.
+- Each named part gets its own album with the items already uploaded for the trip's album, so nothing uploads twice. Only the trip's album counts for
+  `album_verified_at`: a problem with a part never unlocks or blocks freeing a camera.
 """
 import base64
 import hashlib

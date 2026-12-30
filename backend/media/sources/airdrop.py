@@ -2,6 +2,9 @@
 
 The owner says which folder that is, usually Downloads, and what to add from it. The files there are only ever read: the trip gets
 its own checked copies, because people empty that folder. Only files that macOS marked as coming from AirDrop are offered.
+
+Good to know:
+- macOS marks what AirDrop brought with `sharingd` in `com.apple.quarantine`.
 """
 import ctypes
 import math

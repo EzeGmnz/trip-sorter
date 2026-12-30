@@ -1,4 +1,8 @@
-"""Space used, and the only code that removes files. Each removal needs its own confirmations."""
+"""Space used, and the only code that removes files. Each removal needs its own confirmations.
+
+Good to know:
+- Notes in `data/to-trash` say which files the helper was asked to move, from before it's asked until all of them are settled.
+"""
 import hashlib
 import json
 import os

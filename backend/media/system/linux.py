@@ -2,6 +2,11 @@
 
 `stream` takes the same commands as `helper.swift` and gives the same answers, except for what a server can't do. It has no
 camera, no Trash and no names for places yet, and it says so instead of guessing.
+
+Good to know:
+- `Media.fingerprint` from a Mac and from Linux can't be compared. A library that moves between them has to be analyzed again.
+- Anywhere but on a Mac, `SORTER_INBOX` is the only folder that can be imported from. `SORTER_ADDRESS` is where people open the app, `SORTER_HOSTS` the
+  names the backend answers to, and `SORTER_FACE_FINDER` the YuNet file. A Mac needs none of them.
 """
 import base64
 import ctypes

@@ -8,6 +8,12 @@
     python -m media.ffmpeg share <path> <out> <what clips.job says, as JSON>
     python -m media.ffmpeg smaller <path> <out> <how many bytes it may have>
     python -m media.ffmpeg frame <path> <out> <where, as a share of its length>
+
+Good to know:
+- PyAV and OpenCV both contain FFmpeg, so only this file and tests import `av`.
+- It has to write something every second or so, or `video.py` stops it. Damaged videos have made it wait forever.
+- Videos for Instagram have no edit list, so nothing hides the 1024 samples of silence AAC starts with. `share` drops as many from the start of the sound
+  to keep it in time. `test_instagram_videos.broken_limits` checks a finished file against every limit. Use it for any change there.
 """
 import contextlib
 import json

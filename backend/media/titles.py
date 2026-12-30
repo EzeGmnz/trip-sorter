@@ -1,6 +1,12 @@
 """Title pictures: a plain card with a name and dates that goes before each section of a divided album.
 
 The app makes them, so they're never the owner's photos. MARK says so inside the file, wherever it ends up. They hold no place.
+
+Good to know:
+- They have no `Media` row, and are known by the log and by MARK, so one that was edited, moved or comes back in a Takeout still isn't a photo.
+  `google.verify` ignores them: they never unlock or block freeing a camera.
+- Google can also add text to an album, but an app can't list, change or remove it afterwards. Dividing an album again, or a lost answer, would leave old
+  headings for good. A picture has an id, so it can be found, moved and taken out, and it works in Finder too. The cost: old ones stay in the library.
 """
 from datetime import timedelta
 from pathlib import Path

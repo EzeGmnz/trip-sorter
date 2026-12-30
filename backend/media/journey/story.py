@@ -3,6 +3,11 @@
 Only photos that were decided for Album or Share go in, and never one the owner said no to. Someone who gets the page can read where each place is
 from it, so spots are moved to the middle of a square of about 1 km, unless the owner says otherwise. A place they leave out also
 takes away the photos near it that belong to no place, because those would give it away.
+
+Good to know:
+- This is the only place where coordinates reach a browser. `blurred` always gives the same square, or many photos would give away more than one. A place
+  that's left out takes away photos in no place within 2 km of it.
+- There's one stop for each named part, in the order they were first visited. `how` is only what the owner said, and an unknown way is a plain line.
 """
 import math
 from datetime import timedelta

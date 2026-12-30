@@ -2,6 +2,11 @@
 
 Clouds are read-only. A `Cloud` asks for permission to read and nothing else, and has no code to change or delete anything there.
 Its sign-in stays in a private file in the data folder. It's never logged, and the browser only hears whether there is one.
+
+Good to know:
+- Ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real HTTP and refuses anything
+  else, and so does `tests/fake_picker.py` for Google Photos.
+- Files are compared by their contents before downloading, and with the service's own sum after.
 """
 import base64
 import hashlib

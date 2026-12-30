@@ -10,6 +10,17 @@ How it works, in order:
    where a museum visit has ended (`moments`). What moves fast, or was over at once, was on the way.
 4. Moments around the same spot are one activity, also on other days. How far around grows with the distances of the trip (`scale`).
    Only a long break in one place on one day makes two of it (`activities`).
+
+Good to know:
+- Only the owner sees suggestions.
+- Only a break of 3 to 6 hours in one spot on one day makes two activities of it. Those two can't share a name, so the owner names them.
+- When a camera's clock is off, the page says so, and `taken_at` never changes for it. Hours only count in halves, and a wrong date needs photos from 3
+  days. On 1,800 made-up trips 75% of wrong dates were found, and none of 800 cameras that were right was moved.
+- `Media.part_fixed` means the owner put a photo there, and nothing found later moves it. "Look again" starts over with parts the owner never changed,
+  unless they have an album in Google Photos. An import never does.
+- `Part.spot` is where the owner said a part was. It wins over the photos' own places, and counts as a change, so "Look again" keeps the part.
+- `tests/made_up.py` has made-up trips with known activities, and `test_activities.py` prints how well they're found. Look at those numbers after changing
+  anything here. They're made up, so also check real trips. The only real trip so far has no GPS.
 """
 import math
 from collections import Counter

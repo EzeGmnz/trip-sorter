@@ -1,6 +1,10 @@
 """Decides how a video is made for Instagram: how fast it plays, in which pieces, how large and with how many bits. `ffmpeg.py` then makes it.
 
 Doesn't use Django, because `ffmpeg.py` runs on its own. `facts` is what `ffmpeg.py` says about a video: size, seconds, rate, hdr, log, bits, sound and slow.
+
+Good to know:
+- iPhones write `com.apple.quicktime.full-frame-rate-playback-intent` as 0 for slow motion. `Media.slow` is what the owner said, and wins.
+- A video is always a post of its own, because Instagram makes a reel of it, and a story too. A long one is several files in `Stories`.
 """
 import math
 from fractions import Fraction

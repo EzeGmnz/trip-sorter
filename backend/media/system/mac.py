@@ -1,4 +1,12 @@
-"""The Mac's side of `system`, using the programs that come with macOS."""
+"""The Mac's side of `system`, using the programs that come with macOS.
+
+Good to know:
+- macOS answers from memory even when a file is opened with F_NOCACHE. `past_cache` drops that first and says whether it could. If not,
+  `files.hash_on_disk` fails and the file stays. It was tried on APFS, exFAT and FAT.
+- fsync on a Mac only hands data to the disk, so a power cut can still lose it. The server waits for the disk itself with every save (`wsgi.py`), and the
+  worker once before it says a task is done (`files.settled`).
+- `VOLUMES` and `IMAGES` let tests use disk images. Only a test can set them: no setting, address or environment variable does.
+"""
 import ctypes
 import fcntl
 import os

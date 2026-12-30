@@ -7,6 +7,20 @@ Trash has to be the very file that was read, or all of it comes back. Each file 
 left. Nothing on the drive is ever changed.
 
 Originals in a folder the trip is linked to only go if the owner includes them, and only from where `linked.refusal` lets a rejected one go too.
+
+Good to know:
+- A photo that only a drive has is `Media.AWAY`, with a row in `Away` for each of its files. It's shown, sorted and searched like any other, because
+  previews stay. So leave out `TRASHED` to get what the owner sees, and ask for `ACTIVE` only to open files. Anything new that needs an original calls
+  `needed`.
+- Finishing, undoing and uploading refuse while files they need are away, before touching anything: to them those files would look deleted. A photo that
+  became a No can stay away, so a drive that's lost for good doesn't block a trip forever.
+- Only the owner brings photos back, on the Finish page or with Put Back in the Trash, which `recover` notices.
+- An edited photo of Album that can't be brought back stays in `Away` until the owner goes on without it. One the app made is forgotten, because finishing
+  makes it again (`made_again`). A file that stood next to a photo that's here again holds nothing up either, but stays listed (`beside`). Once nothing
+  else is needed from a drive, the trip isn't finished anymore (`let_go`), or an upload would take those photos out of Google's album.
+- `SORTER_RANDOM=60 uv run python manage.py test media.tests.test_away.RandomTest` archives, changes, removes and brings back for a minute, while the app
+  closes and the drive is pulled out at random. It prints its seed, and `SORTER_SEED` repeats one. Run it after changing this file, `archive.py` or how
+  files move.
 """
 import hashlib
 import json

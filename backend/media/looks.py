@@ -2,6 +2,13 @@
 
 The colors are worked out in `cube.py`. A look only ever goes in the copies for Album and Share. Nothing here writes to an original,
 or to the file a look came from.
+
+Good to know:
+- In the code a look is a `Lut`, because `Look` was already about faces. The app keeps a copy of its file in `data/looks`, named by its sum.
+- Sort, Grid and downloads show photos without them, so they cost nothing there. The page to try them lays the picture with the look over the one without,
+  so its strength changes without asking the Mac.
+- A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the original, like the
+  JPEG of a RAW. `key` names what a look does to a photo, and is in `used` like the rotation.
 """
 import hashlib
 import io

@@ -1,4 +1,16 @@
-"""File operations. Every write goes to a new file and is checked before it counts."""
+"""File operations. Every write goes to a new file and is checked before it counts.
+
+Good to know:
+- Compare paths and names with `same`, never with `==` or `casefold`: the disk ignores capitals, and an accent can be written in two ways.
+- `give_name` never replaces a file that's there. An editor can save into the folders at any moment, and takes no lock.
+- A file can be locked in Finder. `not_moved` says so, and the rest goes on.
+- Cameras tag photos with rotations 1 to 8, and 2, 4, 5 and 7 are mirrored. `ROTATE`, `turn_box` and `turned` handle all of them.
+- `open_photo` holds a share of the memory until its `with` ends, so never open one photo inside another. Pictures over 250 megapixels are refused by their
+  stated size, before decoding.
+- `shrunk` makes every preview smaller with Apple's Accelerate, which is 4 times as fast as Pillow and looks the same.
+- The sRGB profile has a fixed date (`srgb_profile`). With today's, the same photo was a new file every time the app had been restarted, and Google got it
+  twice.
+"""
 import ctypes
 import errno
 import fcntl

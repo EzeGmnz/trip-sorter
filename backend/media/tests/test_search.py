@@ -1,4 +1,4 @@
-"""Searching by what photos show. The model is stood in for here, because it's large. AGENTS.md has how well the real one does."""
+"""Searching by what photos show. The model is stood in for here, because it's large. The top of `search.py` says how well the real one does."""
 import hashlib
 import io
 import struct

@@ -1,6 +1,10 @@
 """What a phone left out when it handed over a photo, judged by the file that arrived.
 
 Browsers and AirDrop may convert a photo, drop where it was taken, or keep the video of a Live Photo to themselves, and none of them says so.
+
+Good to know:
+- iPhones do it over USB unless `mediaPresentation` asks for originals, and in Safari unless the person changes the picker's options. This can only judge
+  by the file, so "came as JPEG" is a maybe.
 """
 from pathlib import Path
 

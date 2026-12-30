@@ -2,6 +2,33 @@
 
 Album can be divided into numbered folders, one for each part of the trip or each day, that start with a title picture.
 What the owner put together, like "Portugal tiles", then has a folder too. Each photo is in one of them only.
+
+Good to know:
+- What was done is in an `Action`. `details["used"]` holds the choice, rotation, frame and look each photo had when the folders were made. The app compares
+  it with the choices now to say when the folders are out of date. `details["shared"]` says what each file in Share was made from, and `details["share"]`
+  how they were arranged. Finish says it once when either is out of date.
+- Every file in the log has `of`, which names all it's made from (`recipe`). Finishing again sets files aside in the hidden folder and puts back those with
+  the same `of`, so only what changed is made. Raise `RECIPE` when the app starts making the same file differently, and `export.VERSION` or `clips.VERSION`
+  for photos or videos for Instagram.
+- A file is made in a hidden folder and logged with its hash before it gets its place and name, so one that can be seen is always known. That folder is new
+  for each finish, `.making-` and a random name, and it's in the log (`making`) before it exists. Only folders named there are ever cleared. Never remove a
+  file because of how its name starts: it could be the owner's.
+- An editor can still have a file open that was set aside in that folder, and save it. So `clear` compares each with the log just before removing it, also
+  after an interruption. An edited one gets its name back, or the nearest free one (`put_back`), and is reported. One that can't be read stays.
+- A file that an editor saved where the app wanted to put one stays and is reported, and counts as the photo's edited version from the next finish on.
+  Edited files, and photos moved to another section by hand, are brought along (`carried`) instead of made again next to it.
+- Every name in `Album` has to be its own (`output_names`), or the second photo passes for an edited version of the first and is left out without a word.
+- The owner can divide `Album` by part or by day. It's off until they do, and stays with the finish (`details["by"]`), so a later finish that doesn't say
+  keeps it. Sections get folders like `01 Sintra` that start with `00 Sintra.jpg`. Photos in no named part go in `Other photos`, last. Only `album_files`
+  knows the order, and Finder, Google and the counts all follow it.
+- Names in `Share` get a number in front only once the owner put posts or stories in order, and only if the names alone wouldn't give it. Posts and reels
+  have one row of numbers, so `03` in `Reels` comes after `02` in `Feed`. `share` in the log says which post or story a file is, and which piece of a long
+  one (`story:7:2/3`), so an edited one moves to its new number and is never made again next to it, unless `InUse` says another trip uses it: then it keeps
+  its name.
+- A story with several photos is put together after all photos are drawn, from pieces that `draw` left in the hidden folder. One photo that can't be drawn
+  only costs that story.
+- A Live Photo and its clip go to `Rejects` and to the Trash as one, or not at all. Finishing brings home what an undo had to leave in `Rejects`.
+- The preview plays a small HDR copy of a clip (`files/<id>/hdr`, made when first asked for) if its files will be HDR, and `play.mp4` until that's there.
 """
 import csv
 import hashlib

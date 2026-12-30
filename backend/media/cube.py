@@ -3,6 +3,19 @@
 A look only works on the kind of picture it was made for, so what goes in is converted to that first and what comes out is converted
 back. Its numbers are read between points with tetrahedra, like DaVinci Resolve and FFmpeg can. Doesn't use Django, because `ffmpeg.py`
 runs on its own.
+
+Good to know:
+- `says` reads what a look was made for from the notes, title or name in the file, and leaves it empty when they aren't clear, so the owner has to say.
+  Never fill it in by guessing: the wrong answer gives wrong colors that look like a choice.
+- Photos go in from sRGB, HDR and log by the light they show. SDR video already is Rec.709 with gamma 2.4, so it goes straight in, as in Resolve. Against
+  stills that Resolve rendered with both of the owner's looks, that was off by 0.9 and 1.5 of 255 levels on average. A look for Apple Log gets the log
+  itself, and only goes on that. Strength mixes in the values the look gives, like key output gain in Resolve.
+- Converted HDR and log go back on the sRGB curve that `color.py` gives them, so a look at 0% is the same as none and a photo and a video of one scene
+  match. Resolve writes gamma 2.4 there, so the same clip from Resolve has somewhat higher numbers in its middle tones.
+- `Look.table` works a look out for all 16.7 million colors a photo can have (1 to 2 s, once for each look and strength) and then only looks pixels up:
+  about .3 s for 24 megapixels instead of 8, with exactly the same numbers. `test_cube.py` compares everything with FFmpeg's `lut3d` and prints the
+  difference.
+- FFmpeg ignores where a look's range starts, so `Look.filter` writes those again from 0 to 1. Don't hand it the owner's file.
 """
 import re
 from concurrent.futures import ThreadPoolExecutor

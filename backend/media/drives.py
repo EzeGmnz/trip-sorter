@@ -2,6 +2,9 @@
 
 A drive can be pulled out at any moment. What was its folder can then be an ordinary one on this Mac, or another drive with the same name. So nothing
 here trusts a path: `Drive` keeps the drive's own folder open, and compares.
+
+Good to know:
+- `there()` is asked around each file, because a drive that's pulled out leaves an ordinary folder on the Mac that would take the files.
 """
 import os
 import re

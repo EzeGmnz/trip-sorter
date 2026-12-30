@@ -1,4 +1,17 @@
-"""What was decided for each photo, in both ways of reviewing a trip. Nothing else works that out for itself."""
+"""What was decided for each photo, in both ways of reviewing a trip. Nothing else works that out for itself.
+
+Good to know:
+- `Vote` is each person's own record and `Decision` is what a split deck decided. `Decision.tag` names one exact decision, so a late vote, a repeated
+  request or an undo can't hit a newer one. The rules are in `resolve`, and `decidedAfter` in `frontend/lib/media.ts` follows them to show the result
+  before the Mac answers.
+- `Trip.revision` goes up with every change someone could see, and `Media.changed` holds the revision of its last one. Phones ask `changes?since=` every 2
+  seconds. Call `touch` after changing anything the photo list shows.
+- A choice that waited on a phone without the Mac says what it was made over (`saw`), and `overtaken` leaves anything newer as it is. Never compare clocks
+  for that: a phone's can be wrong.
+- A `Rescue` says that someone other than the owner kept a photo in a split deck. It outlives the decision and the way of reviewing, and only a new No of
+  one of those two ends it. What goes to the Trash counts on `confirmed_rejects`.
+- `left` counts what's left for one person in the list of trips, the same way as `decision` and `countChoices` do in the browser.
+"""
 import re
 import secrets
 from datetime import datetime

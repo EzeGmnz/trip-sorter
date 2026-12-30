@@ -1,4 +1,9 @@
-"""Runs the small Swift helper, compiling it when its source changes. Anywhere but on a Mac, `system.linux` answers instead."""
+"""Runs the small Swift helper, compiling it when its source changes. Anywhere but on a Mac, `system.linux` answers instead.
+
+Good to know:
+- A new command in `helper.swift` needs an answer in `system/linux.py`, even if it's that a server can't do it. Without one it fails with a clear message.
+- Paths go to the helper as JSON, one on each line, because a name can have a line break in it. Never join paths with one, or with a tab.
+"""
 import hashlib
 import json
 import os

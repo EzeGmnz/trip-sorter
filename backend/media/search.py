@@ -3,6 +3,16 @@
 SigLIP 2 turns a picture into numbers and words into numbers of the same kind. The closer they are, the better they match. It's never certain,
 so the best come first and nobody is told that the rest don't match. It was made for many languages, so Spanish needs no translation.
 The numbers are only ever in the database. They're never logged or sent to the browser, which only gets the order. Neither are the words.
+
+Good to know:
+- It works like finding people: off until the owner asks, after each import, without the file lock, and it steps aside (`Job.QUIET`). `Gist` has what a
+  photo shows. What's searched for goes in the body of a request, never in an address of the API, and `find` in a page's address isn't sent to the Mac.
+- Only the owner searches by what photos show. For others `find` looks only at names of files, and assistants get neither that nor collections.
+- The model is 659 MB and runs through OpenCV. Rounding the picture model to 8 bits makes it a quarter of the size and much worse. The words model may be
+  rounded, but only with the three phrasings in `WAYS`: "azulejos" alone then found no tiles. MobileCLIP may only be used for research.
+- Nothing chooses, rejects or moves a photo because of a result. `ALIKE` and `SHARE` only say how many show before "Show more". Over 35 things in English
+  and Spanish in 674 openly licensed photos, 80% and 75% of the first 10 were right, often because there were no 10.
+- Raise `METHOD` after changing the model or how pictures are shown to it. A search takes about .2 s and the words model 700 MB, for 5 minutes.
 """
 import hashlib
 import http.client

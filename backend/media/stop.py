@@ -3,6 +3,14 @@
 The import runs in the worker's main thread, and another thread keeps asking whether to stop. Long work on this disk calls `check`
 between chunks. Waiting for something else, like a slow download or a camera, happens inside `Cut`: there a signal ends the wait at once.
 Everywhere else nothing is ever interrupted, so a file that got its real name is always recorded too.
+
+Good to know:
+- Put `check` or `Cut` in anything slow that an import does, and never where a file has its real name but isn't recorded yet. `after()` is for something
+  short that comes after a file has its real name, like the JPEG of a RAW.
+- `Stopped` isn't an `Exception`, so handling errors never swallows it. The task goes from `stopping` to `stopped`, also when the app is closed in between:
+  `recover` in `worker.py` finishes it.
+- Stopping removes a half made copy and a half finished download, so importing again starts that one file over. After only an interruption, downloads go
+  on.
 """
 import logging
 import signal

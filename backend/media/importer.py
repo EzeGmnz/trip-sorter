@@ -1,4 +1,18 @@
-"""Brings files in from folders, cards, USB cameras and Google Takeout."""
+"""Brings files in from folders, cards, USB cameras and Google Takeout.
+
+Good to know:
+- A card or USB camera can use a name again after it's formatted, and many cameras make every RAW the same size. So a file is only passed over when its
+  time is the same too, and otherwise its contents are compared. On a USB camera this hasn't been tried with a real one.
+- `Lost` means the whole source stopped answering. The import fails, what arrived is prepared, and importing again goes on from there.
+- While files come in, `analysis.alongside` already gets full batches of photos ready, so sorting starts after the first 25 files and not after a whole
+  card. The analysis after the import does the rest: videos, because a Live Photo's clip can't be told from an ordinary video until its photo is there, and
+  files that couldn't be opened. A problem there is logged and never stops an import.
+- Files that couldn't be opened are tried again after every import, because a drive may have been unplugged.
+- A photo that's away (`Media.AWAY`) is passed over and not brought back: only the owner does that. An import that offers such photos doesn't count them as
+  copies but says `on_drive`. Then the Finish page offers to take them from there, which is an import with `away`, and brings back only the very same
+  contents. What a phone sends is always kept, so that photo is back.
+- A RAW and a JPEG count as one photo only when they have the same name, camera and second. Every file that's left out is listed with the reason.
+"""
 import json
 import os
 import re

@@ -1,6 +1,12 @@
 """What a file really is, whatever its name says, and what can be done with it. FORMATS.md has the whole table.
 
 Doesn't use Django, because `ffmpeg.py` runs on its own.
+
+Good to know:
+- What's inside a file decides what it is, never its name. `kind_of` only knows the name, so use `accept` or `what`.
+- `room` limits how many pixels are being opened at once, and `ahead.MOST` how many are drawn. Always take `ahead`'s first, or they could wait for each
+  other forever.
+- Never show or share HDR or log pictures as they are.
 """
 import re
 import struct

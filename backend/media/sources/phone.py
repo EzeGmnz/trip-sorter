@@ -3,6 +3,15 @@
 Files come in pieces, each with its sum, and wait in the data folder until they're whole. Then they're imported like files from a card,
 and only after that is the copy that waited removed. A file is known by its contents, so choosing the same photos again after the browser
 was closed goes on where it stopped, whatever they're called by then.
+
+Good to know:
+- A phone sends from `/send` without being paired. The code it scanned lets it add to one trip for 12 hours and nothing else. The `X-Invite` header holds
+  it, and it's after the # in the address, so it's in no log. Pieces are `PUT` as `application/octet-stream`, the only requests besides JSON that are
+  taken.
+- A phone that sends can be anyone's, so what it hears about a problem goes through `look.plain` like for assistants: errors can name folders on the Mac.
+- Files wait in `data/received`. The worker imports them when nothing else is waiting, and goes back to the same import while a phone keeps sending. A file
+  is named by its size and the sums of its first and last pieces: `fingerprint` here and `nameOf` in `lib/send.ts` have to agree.
+- A phone whose import was stopped waits, and what it sent is kept. Only the owner's "Import again", or a phone that scans a code made later, carries on.
 """
 import fcntl
 import hashlib

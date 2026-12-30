@@ -2,6 +2,8 @@
 
 It only asks the running app, at the addresses in `backend/media/assistant/views.py`, with a token the owner can take back at any time.
 It never opens the database or the photos, listens on no port, and what isn't allowed is refused by the app and not only here.
+
+The MCP Python SDK is version 2 (`MCPServer`, not `FastMCP`). Read its current documentation: most examples elsewhere are for version 1.
 """
 import json
 import os

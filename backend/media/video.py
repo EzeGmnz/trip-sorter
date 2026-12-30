@@ -1,4 +1,12 @@
-"""Opens and converts any video. macOS does most of it, because it's faster and knows Apple's formats best. FFmpeg does the rest."""
+"""Opens and converts any video. macOS does most of it, because it's faster and knows Apple's formats best. FFmpeg does the rest.
+
+Good to know:
+- A movie can say that its picture is in another file, and macOS then opens that one, wherever it is. In `helper.swift`, open videos only with `opened`,
+  which refuses those. The option for it that AVFoundation has doesn't stop exports. FFmpeg never follows them unless `enable_drefs` is on, and `ALONE` in
+  `ffmpeg.py` keeps out lists that name other files.
+- `play.mp4` goes to everyone who sorts, so it never says where a video was made. `analysis.forget_places` cleans ones from before that when the worker
+  starts.
+"""
 import json
 import logging
 import os

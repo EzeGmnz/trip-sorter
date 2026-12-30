@@ -2,6 +2,24 @@
 
 Uncertain faces are left alone, because a wrong match is worse than a missing one. What the owner corrects stays that way.
 Face data is only ever in the database. It's never logged, and only names, counts and ids are sent to the browser.
+
+Good to know:
+- Off until the owner asks. It then runs after each import, without the file lock, and goes back in line when any other task is waiting. It only reads
+  previews: cutting small faces from the originals instead barely helped (86% of pairs against 84%).
+- `Person` is someone who uses the app, and `Lookalike` is someone found in photos. `Media.faces` comes from Apple Vision and only says where faces are.
+  `Face.vector` must never be logged or sent to the browser.
+- Apple Vision looks for faces in the whole preview and in 9 overlapping parts of it, and YuNet looks as well. A face counts once YuNet sees it in a
+  closer, upright look. SFace then describes it together with its mirror image. On Linux there's only YuNet, with stricter limits.
+- The limits below are strict on purpose. On 1,101 real photos from one trip, with no corrections to check against yet, it finds 613 faces instead of 459
+  and puts about 350 in groups instead of 337: most of the new ones are strangers. A second recognizer (AuraFace, only used to measure) called 1 of 7,819
+  pairs within groups different. The 3 most alike pairs of different people sharing a photo, all above `SAME`, were unclear faces, which is what `CAUTION`
+  is for. Without it 20 more were grouped, and the second recognizer doubted 6 instead of 2. With `JOIN` at .5 it called 26 pairs different. Averaging
+  several cuts of a face made strangers more alike too.
+- Small groups have to be more alike (`FEW`), because helmets, caps and sunglasses made strangers one person. In 193 photos of a triathlon that let go of
+  10 of 12 mixed groups and none of the 16 right ones.
+- Bump `METHOD` when results change. It lets go of groups nobody named or corrected and keeps the rest.
+- One person often ends up in a few groups, with sunglasses or from the side. `people_in` says who a group may be as well (`maybe`), and the owner joins
+  them. It never does that on its own.
 """
 import math
 import os

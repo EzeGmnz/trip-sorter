@@ -5,6 +5,10 @@ the app may list what they chose and download it. Google takes the place out of 
 up to. It doesn't say that a download can go on halfway either, and two halves couldn't be checked, so one that was cut off starts over.
 
 The only thing this ever deletes is its own session, as Google asks. It has no other way to change anything there.
+
+Good to know:
+- It shares the project of `google.py` but has a sign-in of its own. Google revokes both at once, so never revoke one while the other is connected.
+- A photo from a camera can be here twice. SOURCES.md has what Google says and what only a real account can show.
 """
 import hashlib
 import http.client

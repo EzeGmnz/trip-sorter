@@ -3,6 +3,14 @@
 Apple's maps are only for looking at, so what the owner keeps and sends is drawn from these. Nothing is fetched before the owner asks for it.
 Whole areas are asked for and never one spot, so the servers learn which region a trip was in and nothing about its photos. Everything stays
 in `data/cache/journey` under names that say nothing.
+
+Good to know:
+- OpenStreetMap is one file by Protomaps, of which `Planet` reads only some squares, like `pmtiles extract`. The heights are Terrain Tiles on AWS. Both
+  need their credit: "OpenStreetMap" in a corner all the time, its address in the page and at the end of the video, and the list of height sources in the
+  page.
+- Nothing is fetched before `Trip.journey["land"]`, and never less than a square of level 11 (`AREA`), so nobody learns a spot.
+- The towns to look up a name in are a list from GeoNames that's searched here. Some of its places are far off, so the owner always confirms on the map.
+  Don't use Nominatim for names, its rules don't allow it here.
 """
 import gzip
 import hmac
