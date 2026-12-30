@@ -48,6 +48,8 @@ export function PhotoEdit({ trip, items, onClose, onDone }: Props) {
   const [framed, setFramed] = useState<Box>(before?.box ?? ALL);
   const [shape, setShape] = useState<Shape>("free");
   const [held, setHeld] = useState(false);
+  /** Shows it as it was taken until pressed again. Holding the photo does the same for as long as it lasts. */
+  const [showBefore, setShowBefore] = useState(false);
 
   const box = fitted(framed, angle, size);
   const trim = asTrim(angle, box);
@@ -55,6 +57,7 @@ export function PhotoEdit({ trip, items, onClose, onDone }: Props) {
   const trimChanged = alone && !sameTrim(trim, before);
   const adjust = (change: Partial<Tone>) => {
     setTone({ ...tone, ...change });
+    setShowBefore(false);
     setTouched(true);
   };
   const level = (to: number) => setAngle(Math.min(STEEPEST, Math.max(-STEEPEST, Math.round(to * 10) / 10)));
@@ -101,7 +104,20 @@ export function PhotoEdit({ trip, items, onClose, onDone }: Props) {
           <span className="muted small">{cropping && [size[0] * box[2], size[1] * box[3]].map((v) => number(Math.round(v))).join(" × ")}</span>
         </header>
 
-        <Stage item={item} size={size} box={box} angle={angle} tone={held ? null : tone} cropping={cropping} look={look && { src: tryUrl(item, look, "whole"), strength: item.look!.strength }} onHold={setHeld} ratio={ratioOf(shape, size)} onFrame={setFramed} />
+        <Stage
+          before={!cropping && changes(tone) ? showBefore : undefined}
+          onBefore={setShowBefore}
+          item={item}
+          size={size}
+          box={box}
+          angle={angle}
+          tone={held || showBefore ? null : tone}
+          cropping={cropping}
+          look={look && { src: tryUrl(item, look, "whole"), strength: item.look!.strength }}
+          onHold={setHeld}
+          ratio={ratioOf(shape, size)}
+          onFrame={setFramed}
+        />
 
         <div className={styles.controls}>
           {cropping ? (
@@ -193,6 +209,8 @@ type StageProps = {
   angle: number;
   tone: Tone | null;
   cropping: boolean;
+  /** Whether it shows without its light, or nothing when it has none. */ before?: boolean;
+  onBefore: (before: boolean) => void;
   look?: { src: string; strength: number };
   onHold: (held: boolean) => void;
   ratio?: number;
@@ -202,7 +220,7 @@ type StageProps = {
 const NAMES: Record<Corner, string> = { nw: "Top left", ne: "Top right", sw: "Bottom left", se: "Bottom right" };
 
 /** All of the photo with a frame on it while it's being cropped, and only what's in the frame otherwise. */
-function Stage({ item, size: [w, h], box, angle, tone, cropping, look, onHold, ratio, onFrame }: StageProps) {
+function Stage({ item, size: [w, h], box, angle, tone, cropping, before, onBefore, look, onHold, ratio, onFrame }: StageProps) {
   const ref = useRef<HTMLDivElement>(null);
   const room = useSize(ref);
   const lit = useLit(tone);
@@ -273,6 +291,11 @@ function Stage({ item, size: [w, h], box, angle, tone, cropping, look, onHold, r
             />
           )}
         </div>
+      )}
+      {before !== undefined && (
+        <Button className={tryStyles.before} aria-pressed={before} onClick={pressed(() => onBefore(!before))}>
+          Before
+        </Button>
       )}
       {(failed === whole || (look && failed === look.src)) && (
         <p className={`chip ${styles.said}`} role="status">

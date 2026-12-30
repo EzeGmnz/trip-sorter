@@ -34,11 +34,18 @@ const SETTLE = 400;
  *
  * Photoshop has to make the picture of a Lightroom preset first, once for each photo. Until then there's none, and never the plain photo in its place.
  */
-export function LookTry({ items, looks, value, onChange, trip, children }: Props) {
+export function LookTry({ items, looks, value, onChange: tell, trip, children }: Props) {
   const [at, setAt] = useState(0);
   const [held, setHeld] = useState(false);
+  /** Shows it without the look until pressed again. Holding the photo does the same for as long as it lasts. */
+  const [before, setBefore] = useState(false);
   const [ready, setReady] = useState<string>();
   const [failed, setFailed] = useState<string>();
+  const onChange = (next: Trying) => {
+    setBefore(false);
+    tell(next);
+  };
+  const plain = held || before;
   const item = items[Math.min(at, items.length - 1)];
   const look = value.follow ? trip?.look : looks.find((l) => l.id === value.id);
   const strength = value.follow ? (trip?.strength ?? 100) : value.strength;
@@ -59,7 +66,7 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
   // Asked for again once Photoshop has made it, which takes another address.
   const small = (l?: Look) => (l && !whyNot(l, item) ? tryUrl(item, l, "small") + (preset.has(tryUrl(item, l)) ? "&made=1" : "") : tryUrl(item, null, "small"));
   const pick = (id: number | null) => onChange({ id, strength: looks.some((l) => l.id === id && isWhole(l)) ? 100 : value.strength || 100 });
-  const said = failed && [src, tryUrl(item, null)].includes(failed) ? "This one can't be shown now. If its original is on a drive, connect it and try again." : reason || preset.said || (src && ready !== src ? "Putting the look on" : held && src ? "Without the look" : "");
+  const said = failed && [src, tryUrl(item, null)].includes(failed) ? "This one can't be shown now. If its original is on a drive, connect it and try again." : reason || preset.said || (src && ready !== src ? "Putting the look on" : plain && src ? "Without the look" : "");
 
   return (
     <div className={styles.try}>
@@ -84,7 +91,7 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
           <img key={item.id} src={tryUrl(item, null)} alt={item.file} draggable={false} onError={() => setFailed(tryUrl(item, null))} />
           {src && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img key={src} src={src} alt="" draggable={false} data-testid="look" style={{ opacity: held || ready !== src ? 0 : strength / 100 }} onLoad={() => setReady(src)} onError={() => setFailed(src)} />
+            <img key={src} src={src} alt="" draggable={false} data-testid="look" style={{ opacity: plain || ready !== src ? 0 : strength / 100 }} onLoad={() => setReady(src)} onError={() => setFailed(src)} />
           )}
         </button>
         {said && (
@@ -95,6 +102,11 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
         {preset.error && (
           <Button className={styles.again} onClick={preset.again}>
             Try again
+          </Button>
+        )}
+        {src && (
+          <Button className={styles.before} aria-pressed={before} onClick={pressed(() => setBefore(!before))}>
+            Before
           </Button>
         )}
         {items.length > 1 && (

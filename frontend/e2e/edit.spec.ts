@@ -33,6 +33,12 @@ test("a photo gets brighter, everywhere it shows, and goes back", async ({ page,
   expect(await table(photo)).toBeNull();
   await page.keyboard.up(" ");
   expect(await table(photo)).not.toBeNull();
+  // Or until it's pressed again, for who doesn't know about holding it.
+  const before = stage(page).getByRole("button", { name: "Before" });
+  await before.click();
+  expect(await table(photo)).toBeNull();
+  await before.click();
+  expect(await table(photo)).not.toBeNull();
   // The controls stay on screen, whatever its size.
   await expect(stage(page).getByRole("button", { name: "Save" })).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
