@@ -1,4 +1,5 @@
-import { fileUrl, type Item } from "./api";
+import { fileUrl, type Item, type Look } from "./api";
+import { tryUrl } from "./looks";
 
 /**
  * Where to cut a photo that has to fill a space of another shape, so the face stays in view. The middle of the face alone isn't enough:
@@ -11,7 +12,7 @@ export function keepInView({ face }: Pick<Item, "face">) {
 }
 
 /** The longest side of each size the Mac makes. */
-const LARGE = 2048;
+export const LARGE = 2048;
 export const PHONE = 1440;
 
 export type Source = { src: string; srcSet?: string; sizes?: string };
@@ -39,14 +40,27 @@ export function pictureOf(item: Item): Source {
 }
 
 /** The longest side of a thumbnail. */
-const SMALL = 520;
+export const SMALL = 520;
 
-/** What to load for a photo or video that's drawn this wide, as a length in CSS. A phone claims less room, like in `pictureOf`. */
+/** A phone claims less room, like in `pictureOf`. */
+export const sizesAt = (width: string) => `((max-width: 760px) or (max-height: 500px)) calc(0.7 * ${width}), ${width}`;
+
+/** The longest side of a small picture with a look. */
+const TINY = 360;
+
+/** The same with its look. `more` goes on each address. */
+export function lookAt(item: Item, look: Look, width: string, more = ""): Source {
+  const at = (size?: "small" | "large") => tryUrl(item, look, size) + more;
+  if (!item.w || !item.h) return { src: at() };
+  return { src: at(), srcSet: `${at("small")} ${widthAt(item, TINY)}w, ${at()} ${widthAt(item, PHONE)}w, ${at("large")} ${widthAt(item, LARGE)}w`, sizes: sizesAt(width) };
+}
+
+/** What to load for a photo or video that's drawn this wide, as a length in CSS. */
 export function sourceAt(item: Item, width: string): Source {
   const src = poster(item);
   const small = fileUrl(item, "thumb");
   if (!item.w || !item.h) return { src };
-  const sizes = `((max-width: 760px) or (max-height: 500px)) calc(0.7 * ${width}), ${width}`;
+  const sizes = sizesAt(width);
   if (item.kind === "video") return { src, srcSet: `${small} ${widthAt(item, SMALL)}w, ${src} ${widthAt(item, LARGE)}w`, sizes };
   return { src, srcSet: `${small} ${widthAt(item, SMALL)}w, ${fileUrl(item, "phone")} ${widthAt(item, PHONE)}w, ${src} ${widthAt(item, LARGE)}w`, sizes };
 }

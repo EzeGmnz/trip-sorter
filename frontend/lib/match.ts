@@ -1,5 +1,5 @@
 import { api, ApiError, messageOf, UNREACHABLE, type Item } from "./api";
-import { PHONE, widthAt, type Source } from "./picture";
+import { LARGE, PHONE, sizesAt, SMALL, widthAt, type Source } from "./picture";
 import type { Share, Where } from "./share";
 import { Store } from "./store";
 
@@ -26,11 +26,9 @@ export function matchOf(share: Share, item: Item, where: Where): Match | undefin
 export function matchedAt(item: Item, { ref, strength, glow, grain, made }: Match, width: string, again?: boolean): Source {
   const query = new URLSearchParams({ v: `${item.v}`, of: item.look?.key ?? "", strength: `${strength}`, glow: `${glow}`, grain: `${grain}`, made: `${made}`, ...(again && { again: "1" }) });
   const src = `/files/${item.id}/match-${ref}?${query}`;
-  return { src, srcSet: `${src}&small=1 ${widthAt(item, SMALL)}w, ${src} ${widthAt(item, PHONE)}w`, sizes: `((max-width: 760px) or (max-height: 500px)) calc(0.7 * ${width}), ${width}` };
+  return { src, srcSet: `${src}&small=1 ${widthAt(item, SMALL)}w, ${src} ${widthAt(item, PHONE)}w, ${src}&large=1 ${widthAt(item, LARGE)}w`, sizes: sizesAt(width) };
 }
 
-/** The longest side of a small one. */
-const SMALL = 520;
 /** What the Mac takes at once, with some room, and how large a picture has to be to go by. */
 const MOST = 4_500_000;
 const ENOUGH = 2048;

@@ -9,8 +9,10 @@ Good to know:
   a browser's own sums, done on a picture of 8 bits, come out a little different from the copy.
 - It isn't matching histograms. That puts a beach's tones on a night and paints skies orange. Each part moves only so far (`tanh`), and less where a photo has little
   to go by.
-- A reference full of wood and skin has warm subjects, and that's not its color balance. `tint` goes by what's nearly gray, for dark, middle and light parts of its own, and
-  trusts that only as far as there's enough of it. What's an object's own color stays with that object.
+- `tint` goes by two things. What's nearly gray is the color balance, for dark, middle and light parts of its own, trusted only as far as there's enough of it. And the mean of
+  all colors (`mood`) is what makes a picture of wood and skin feel warm, although its white is white. Without that a sea and a dune got the reference's light but none of its
+  feel, and still looked like two trips. It stops before white, spares skin and has a limit, or skies would turn orange.
+- Photoshop's own Match Color was tried on the same photos. It moves the whole picture by its mean and spread, so skies turned yellow, a sunset purple and sand pink.
 - What's burnt out in a reference, or black, isn't counted as light. Or a white sky behind somebody would burn out the next photo.
 - Skin keeps most of its own hue and strength (`SKIN`), all the more when somebody is in the photo. How light a face is moves by less than the rest.
 - A reference without color makes photos without color. In between there's no step: what's nearly gray takes nearly all of the color out.
@@ -264,7 +266,7 @@ def change(photo, wanted):
     furthest = FURTHEST * (.45 + .55 * float(between(-.2, .6, (shift[0] * .5 + shift[1] * .87) / size)))
     # A photo that's further that way already, like a sunset, isn't pulled back as much.
     back = .35 if np.hypot(*photo.mood) > np.hypot(*wanted.mood) else 1
-    move = move + shift * back * far(size, furthest) / size * (between(0, .45, became) * (1 - .85 * between(.8, .97, became)) * between(.14, .36, photo.shares[3]) * (1 - .6 * plain))[:, None]
+    move = move + shift * back * far(size, furthest) / size * (between(0, .45, became) * (1 - between(.75, .96, became)) * between(.14, .36, photo.shares[3]) * (1 - .6 * plain))[:, None]
     tint = np.stack([smooth(np.interp(LEVELS, [0, *ZONES, 1], [move[0, i] * .3, *move[:, i], move[-1, i] * .5]), .05 * STEPS) for i in (0, 1)], 1)
     # By how colorful all of it is and how colorful the strongest colors are. One of them alone mostly says what somebody took a picture of.
     strength = np.clip(((wanted.strength + .03) / (photo.strength + .03)) ** .4 * ((wanted.vivid + .05) / (photo.vivid + .05)) ** .5, .55, 1.4)
@@ -311,7 +313,7 @@ def some(rgb, how):
     # What gets darker or lighter keeps how colorful it looks.
     more *= np.sqrt(np.clip((new + .05) / (light + .05), .6, 1.5)) * (1 - how.gray)
     a, b = cv2.polarToCart(chroma * more, hue + how.turn[hue_at] * colorful * free, angleInDegrees=True)
-    tint = how.tint[at] * (1 - .45 * skin * (1 - how.gray))[..., None]
+    tint = how.tint[at] * (1 - .62 * skin * (1 - how.gray))[..., None]
     return rgb_of(cv2.merge([np.clip(new + how.lift[hue_at] * colorful * free * (1 - how.gray), 0, 1), a + tint[..., 0], b + tint[..., 1]]))
 
 

@@ -225,9 +225,9 @@ def key(how):
     return [match.VERSION, how["ref"], *(how[k] for k in CONTROLS)]
 
 
-def preview(m, how, small=False):
-    """A photo as its copy will look, as a JPEG."""
-    v = np.asarray(seen(m, "thumb" if small else "phone"), np.float32) / 255
+def preview(m, how, size="phone"):
+    """A photo as its copy will look, as a JPEG. `size` is one of its previews."""
+    v = np.asarray(seen(m, size), np.float32) / 255
     out = io.BytesIO()
     match.as_picture(dress(m, how)(v)).save(out, "JPEG", quality=88, icc_profile=files.srgb_profile())
     return out.getvalue()

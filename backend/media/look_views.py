@@ -150,7 +150,7 @@ def matched(request, media_id, ref):
     m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED).select_related("trip__lut", "lut", "clip"), id=media_id, analyzed=True, error="", kind=Media.PHOTO)
     try:
         how = {"ref": ref, **{k: min(100, max(0, int(request.GET[k]))) for k in reference.CONTROLS}}
-        data = reference.preview(m, how, "small" in request.GET)
+        data = reference.preview(m, how, "thumb" if "small" in request.GET else "view" if "large" in request.GET else "phone")
     except (KeyError, ValueError):
         return HttpResponse(status=400)
     except (OSError, UserError):

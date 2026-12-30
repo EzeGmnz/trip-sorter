@@ -20,6 +20,7 @@ from media.models import Lut, Trip
 from media.preset import CRS, crs
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
+from .test_cube import film, table, text
 
 SUBJECT = '<rdf:li crs:What="Mask/Image" crs:MaskSubType="1" crs:MaskInverted="true" crs:ErrorReason="0"/>'
 SKY = SUBJECT.replace('Type="1"', 'Type="2"')
@@ -329,6 +330,21 @@ class FinishTest(AdobeTest):
         looks.choose(self.trip, Lut.objects.get(), 50)
         self.finish()
         self.assertAlmostEqual(self.green(self.base / "Album/DSC_0001.jpg") / plain, .75, delta=.03)
+
+    def test_it_can_be_seen_as_large_as_the_photo_without_it(self):
+        write_nef(self.card / "DCIM/A.NEF", 1, (2400, 1600))
+        self.bring_in()
+        p = settings.WORKSPACE / "Travel Looks/Hill_Rec709_G24.cube"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text(table(film)))
+        m, lut, sharp = self.trip.media.get(), self.add(), looks.add(p)
+        adobe.develop(m, lut, looks.open_look(lut))
+        for one in (lut, sharp):
+            sizes = []
+            for size in ("small", "", "large"):
+                with Image.open(io.BytesIO(looks.try_on(m, one, size))) as im:
+                    sizes.append(im.width)
+            self.assertEqual(sizes, [looks.SMALL, analysis.PHONE, analysis.LARGE])
 
     def test_photos_that_were_held_upright_get_it_too(self):
         """Photoshop gives a picture back the way the sensor lies, so its shape is that of the file and not of what's seen."""

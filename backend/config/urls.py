@@ -73,6 +73,7 @@ urlpatterns = [
     path("api/references/new", k.send_reference),
     path("api/references/<slug:ref>", k.one_reference),
     path("files/<int:media_id>/match-<slug:ref>", k.matched),
+    path("files/<int:media_id>/look-<int:look_id>-large", k.picture, {"size": "large"}),
     path("api/votes", v.votes),
     path("api/media/<int:media_id>/vote", v.vote),
     path("api/media/rotate", v.rotate),

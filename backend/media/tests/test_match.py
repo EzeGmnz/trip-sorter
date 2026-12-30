@@ -93,18 +93,29 @@ class ChangeTest(SimpleTestCase):
                     self.assertLess(abs(hue[1] - hue[0]), 14)
                     self.assertLess(abs(after[0] - before[0]), .1)
 
-    def test_a_warm_subject_is_no_color_balance(self):
-        """All wood, and a wall behind it that's gray. A gray wall and a blue sea don't turn orange."""
+    def test_a_warm_subject_only_warms_so_much(self):
+        """All wood, and a wall behind it that's gray. A gray wall gets some of that warmth, but a blue sky never turns orange, and white stays white."""
         a = np.full((400, 600, 3), (.62, .36, .16), np.float32)
         a[:, 400:] = np.linspace(.2, .8, 400)[:, None, None]
         after = put_on(scene(), match.as_picture(a))
         gray, sky = lab_mean(after, (.6, .4, .95, .6)), lab_mean(after, (0, 0, 1, .15))
-        self.assertLess(np.hypot(*gray[1:]), .02)
-        self.assertLess(sky[2], -.02)
+        self.assertGreater(gray[2], .015)
+        self.assertLess(np.hypot(*gray[1:]), .055)
+        self.assertLess(sky[2], -.01)
+        white = np.full((300, 300, 3), 1, np.float32)
+        white[:, :150] = np.linspace(.1, .9, 300)[:, None, None]
+        self.assertLess(np.hypot(*lab_mean(put_on(match.as_picture(white), match.as_picture(a)), (.6, 0, 1, 1))[1:]), .012)
+
+    def test_a_color_the_reference_has_none_of_gets_calmer(self):
+        """A lot of blue in one photo would stand out between others like a reference that's all sand."""
+        sand = np.linspace((.3, .22, .14), (.9, .76, .58), 400)[:, None].repeat(600, 1).astype(np.float32)
+        before, after = (np.hypot(*lab_mean(v, (0, 0, 1, .15))[1:]) for v in (values(scene()), put_on(scene(), match.as_picture(sand))))
+        self.assertLess(after, .7 * before)
 
     def test_without_color_there_is_no_color(self):
-        v = put_on(scene(), WANTED["gray"])
-        self.assertLess((v.max(-1) - v.min(-1)).max(), .02)
+        for photo in (scene(), scene(1, .05, 1.5), scene(1, -.05, 1.5)):
+            v = put_on(photo, WANTED["gray"])
+            self.assertLess((v.max(-1) - v.min(-1)).max(), .02)
         # And a photo that has none doesn't get painted.
         v = put_on(WANTED["gray"], WANTED["warm"])
         self.assertLess(np.hypot(*lab_mean(v)[1:]), .03)

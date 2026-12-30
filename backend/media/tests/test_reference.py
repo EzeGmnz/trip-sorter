@@ -180,6 +180,8 @@ class ShowTest(ReferenceTest):
             self.assertLess(apart(**how), plain + .5)
         small = Image.open(io.BytesIO(self.picture(self.all[0], small=1).content))
         self.assertLessEqual(max(small.size), 520)
+        view, large = (Image.open(io.BytesIO(b"".join(self.client.get(at)))).size for at in (f"/files/{self.all[0].id}/view", f"/files/{self.all[0].id}/match-{self.ref}?strength=100&glow=0&grain=0&large=1"))
+        self.assertEqual(view, large)
 
     def test_a_preset_that_isnt_on_yet_has_no_picture(self):
         self.share(1)

@@ -90,6 +90,7 @@ ADDRESSES = {
     "api/references/new": {"PUT": OWNER},
     "api/references/<slug:ref>": {"GET": OWNER},
     "files/<int:media_id>/match-<slug:ref>": dict.fromkeys(READS, OWNER),
+    "files/<int:media_id>/look-<int:look_id>-large": dict.fromkeys(READS, OWNER),
     "api/media/<int:media_id>/open": {"POST": OWNER},
     "api/votes": {"POST": PEOPLE},
     "api/media/<int:media_id>/vote": {"POST": PEOPLE},
