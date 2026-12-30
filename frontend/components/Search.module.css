@@ -92,7 +92,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
+  padding: 4px 20px;
 }
 
 .progress {
@@ -100,6 +100,10 @@
   justify-content: space-between;
   gap: 12px;
   width: 100%;
+}
+
+.progress > :last-child {
+  flex: none;
 }
 
 .ask {
