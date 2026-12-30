@@ -9,7 +9,7 @@ from django.core.management import call_command
 from django.db import OperationalError, transaction
 from PIL import Image
 
-from media import analysis, files, finish, folders, importer, instagram, space, tell, undo
+from media import analysis, files, finish, folders, importer, instagram, tell, trash, undo
 from media.auth import UserError
 from media.inuse import InUse
 from media.management.commands import worker
@@ -328,7 +328,7 @@ class FinishTest(SorterTest):
                 self.vote(["album", "reject", "reject"])
                 result = finish.finish(self.trip, quiet)
                 self.assertEqual([p["problem"] for p in result["problems"]], [f"{linked[0].trip.name} uses this file where it is, so it wasn't moved to Rejects"] * 2)
-                self.assertEqual(space.trash_rejects(self.trip)["trashed"], 0)
+                self.assertEqual(trash.trash_rejects(self.trip)["trashed"], 0)
                 undo.undo_last(self.trip)
                 self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
                 Trip.objects.exclude(id=self.trip.id).delete()
@@ -380,7 +380,7 @@ class FinishTest(SorterTest):
         linked = self.link(self.base / "Rejects") + self.link(self.base / "Album")
         self.assertEqual(len(linked), 3)
         with mock.patch("media.helper.stream", side_effect=AssertionError):
-            self.assertIn("Other 1 uses DSC_0001.NEF", space.trash_rejects(self.trip)["problems"][0]["problem"])
+            self.assertIn("Other 1 uses DSC_0001.NEF", trash.trash_rejects(self.trip)["problems"][0]["problem"])
         self.assertEqual(len(undo.undo_last(self.trip)["problems"]), 3)
         self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
         # It's still this trip's photo as well, and can be kept or rejected as before.

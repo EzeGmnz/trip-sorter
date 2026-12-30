@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest import mock
 
-from media import analysis, choices, deal, files, finish, space, undo
+from media import analysis, choices, deal, files, finish, space, trash, undo
 from media.models import Decision, Group, Media, Person, Rescue, Trip, Vote
 
 from .base import SorterTest, quiet
@@ -58,7 +58,7 @@ class SplitTest(SorterTest):
 
     def trash(self):
         with mock.patch("media.helper.stream", fake_trash):
-            return space.trash_rejects(self.trip)["trashed"]
+            return trash.trash_rejects(self.trip)["trashed"]
 
     # Deciding
 
@@ -425,7 +425,7 @@ class SplitTest(SorterTest):
         self.put_in_rejects()
         self.change(self.friend, b, "maybe")
         self.assertEqual((self.decided(), Vote.objects.get(media=b, person=self.owner).choice), ({a: "album"}, "reject"))
-        self.assertEqual((space.rejects(self.trip).count(), self.trash()), (0, 0))
+        self.assertEqual((trash.rejects(self.trip).count(), self.trash()), (0, 0))
 
     def test_what_someone_rescued_never_goes_to_the_trash(self):
         a, b, *_ = self.ids
@@ -433,9 +433,9 @@ class SplitTest(SorterTest):
         self.swipe(self.owner, a, "album")
         self.swipe(self.owner, b, "reject")
         self.put_in_rejects()
-        self.assertEqual(space.rejects(self.trip).count(), 1)
+        self.assertEqual(trash.rejects(self.trip).count(), 1)
         self.change(self.friend, b, "album")
-        self.assertEqual((space.rejects(self.trip).count(), self.trash()), (0, 0))
+        self.assertEqual((trash.rejects(self.trip).count(), self.trash()), (0, 0))
         # Not after going back to the owner's own votes either, though the owner once said no.
         choices.switch(self.trip, Trip.EVERYONE)
         self.assertEqual(self.decided()[b], "reject")
@@ -475,18 +475,18 @@ class SplitTest(SorterTest):
                     Decision.objects.filter(media=b).delete()
                     self.swipe(self.owner, b, "reject")
                     self.put_in_rejects()
-                    self.assertEqual(space.rejects(self.trip).count(), 1)
+                    self.assertEqual(trash.rejects(self.trip).count(), 1)
                     self.change(self.friend, b, "album")
                     then()
                     choices.switch(self.trip, mode)
-                    self.assertEqual((space.rejects(self.trip).count(), self.trash()), (0, 0))
+                    self.assertEqual((trash.rejects(self.trip).count(), self.trash()), (0, 0))
                     self.assertTrue(self.listed(self.owner)[b]["rescued"])
                     self.assertFalse(self.listed(self.friend)[b]["rescued"])
                     # The owner looks at it again.
                     known = Decision.objects.filter(media=b).first()
                     self.send(self.owner, b, "reject", seen=[known.tag] if known else [])
                     self.assertFalse(self.listed(self.owner)[b]["rescued"])
-                    self.assertEqual(space.rejects(self.trip).count(), 1)
+                    self.assertEqual(trash.rejects(self.trip).count(), 1)
 
     def test_whoever_rescued_it_can_say_no_too(self):
         a, b, *_ = self.ids
@@ -520,15 +520,15 @@ class SplitTest(SorterTest):
             self.swipe(self.owner, i, "reject")
         self.put_in_rejects()
 
-        real = space.trash_one
+        real = trash.trash_one
 
         def rescued_meanwhile(trip, m, *more):
             # Not the last one, or no other reject is left that could be mistaken for it.
             last = Decision.objects.get(media=c)
             choices.save(self.friend, {c: choices.read_change({"choice": "album", "seen": [last.tag]})})
             return real(trip, m, *more)
-        with mock.patch("media.space.trash_one", rescued_meanwhile), mock.patch("media.helper.stream", fake_trash):
-            result = space.trash_rejects(self.trip)
+        with mock.patch("media.trash.trash_one", rescued_meanwhile), mock.patch("media.helper.stream", fake_trash):
+            result = trash.trash_rejects(self.trip)
         self.assertEqual((result["trashed"], [p["problem"] for p in result["problems"]]), (2, ["It was chosen again meanwhile, so it stays"]))
         self.assertEqual([Media.objects.get(id=i).state for i in (b, c, d)], [Media.TRASHED, Media.REJECTED, Media.TRASHED])
 
@@ -540,9 +540,9 @@ class SplitTest(SorterTest):
         self.swipe(self.friend, b, "reject")
         self.put_in_rejects()
         self.assertEqual(Media.objects.get(id=c).state, Media.REJECTED)
-        self.assertFalse(space.rejects(self.trip).exists())
+        self.assertFalse(trash.rejects(self.trip).exists())
         self.change(self.owner, b, "reject")
-        self.assertEqual(set(space.rejects(self.trip).values_list("id", flat=True)), {b, c})
+        self.assertEqual(set(trash.rejects(self.trip).values_list("id", flat=True)), {b, c})
 
     def test_everyone_reviewing_everything_stays_the_usual_way(self):
         self.assertEqual(Trip.objects.create(name="New").mode, Trip.EVERYONE)

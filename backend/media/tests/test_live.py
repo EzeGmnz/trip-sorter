@@ -11,7 +11,7 @@ import numpy as np
 from django.conf import settings
 from PIL import Image
 
-from media import analysis, files, finish, helper, space, system, undo
+from media import analysis, files, finish, helper, space, system, trash, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Action, Media, Person, Source, Vote
@@ -97,7 +97,7 @@ class LiveTest(SorterTest):
         bin_ = self.root / "bin"
         bin_.mkdir()
 
-        def trash(command, *args, lines=()):
+        def bin_it(command, *args, lines=()):
             for p in lines:
                 try:
                     os.rename(p, bin_ / Path(p).name)
@@ -121,17 +121,17 @@ class LiveTest(SorterTest):
             out = locked(path, lambda: finish.finish(self.trip, quiet))
             self.assertEqual([p["file"] for p in out["problems"]], [Path(path).name])
             self.assertEqual((now(), [Path(p).exists() for p in paths]), (paths, [True, True]))
-            with mock.patch("media.helper.stream", trash):
-                self.assertEqual(space.trash_rejects(self.trip), {"trashed": 0, "problems": []})
+            with mock.patch("media.helper.stream", bin_it):
+                self.assertEqual(trash.trash_rejects(self.trip), {"trashed": 0, "problems": []})
         self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
         there = now()
         self.assertEqual({Path(p).parent.name for p in there}, {"Rejects"})
         for path in there:
-            with mock.patch("media.helper.stream", trash):
-                out = locked(path, lambda: space.trash_rejects(self.trip))
+            with mock.patch("media.helper.stream", bin_it):
+                out = locked(path, lambda: trash.trash_rejects(self.trip))
             self.assertEqual((out["trashed"], len(out["problems"]), [Path(p).exists() for p in there], list(bin_.iterdir())), (0, 1, [True, True], []))
-        with mock.patch("media.helper.stream", trash):
-            self.assertEqual(space.trash_rejects(self.trip), {"trashed": 1, "problems": []})
+        with mock.patch("media.helper.stream", bin_it):
+            self.assertEqual(trash.trash_rejects(self.trip), {"trashed": 1, "problems": []})
         now()
         self.assertEqual((m.state, m.clip.state, len(list(bin_.iterdir()))), (Media.TRASHED, Media.TRASHED, 2))
 
@@ -160,7 +160,7 @@ class LiveTest(SorterTest):
         folders = [files.rejects_dir(self.trip, k) for k in (Media.PHOTO, Media.VIDEO)]
         bin_, at_home = self.root / "bin", clip.path
 
-        def trash(command, *args, lines=()):
+        def bin_it(command, *args, lines=()):
             for p in lines:
                 to = bin_ / Path(p).name
                 os.rename(p, to)
@@ -227,8 +227,8 @@ class LiveTest(SorterTest):
                     # Nothing is ever anywhere but in its place or in Rejects.
                     self.assertEqual(sorted(files.hash_file(p) for folder in {*folders, *(Path(p).parent for p in home)} if folder.exists() for p in folder.iterdir() if p.stem == "IMG_1"), sums)
                     if ending == "trash":
-                        with mock.patch("media.helper.stream", trash):
-                            out = space.trash_rejects(self.trip)
+                        with mock.patch("media.helper.stream", bin_it):
+                            out = trash.trash_rejects(self.trip)
                         for x in (m, clip):
                             x.refresh_from_db()
                         gone = {p.name: p for p in bin_.iterdir()}
@@ -386,18 +386,18 @@ class LiveTest(SorterTest):
 
         # A change of mind keeps both halves out of the Trash.
         Vote.objects.filter(media=self.still()).update(choice=Vote.ALBUM)
-        self.assertFalse(space.rejects(self.trip).exists())
+        self.assertFalse(trash.rejects(self.trip).exists())
         undo.undo_last(self.trip)
         self.assertEqual((clip().state, files.hash_file(clip().path)), (Media.ACTIVE, clip().sha256))
         Vote.objects.filter(media=self.still()).update(choice=Vote.REJECT)
         finish.finish(self.trip, quiet)
 
-        def trash(command, *args, lines=()):
+        def bin_it(command, *args, lines=()):
             for p in lines:
                 Path(p).unlink()
                 yield {"trashed": p}
-        with mock.patch("media.helper.stream", trash):
-            self.assertEqual(space.trash_rejects(self.trip)["trashed"], 1)
+        with mock.patch("media.helper.stream", bin_it):
+            self.assertEqual(trash.trash_rejects(self.trip)["trashed"], 1)
         self.assertEqual((clip().state, self.still().state), (Media.TRASHED, Media.TRASHED))
 
     def test_linked_live_photos_are_only_read(self):

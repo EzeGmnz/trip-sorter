@@ -8,7 +8,7 @@ from unittest import mock
 
 from PIL import Image
 
-from media import files, finish, folders, google, importer, space, titles, undo
+from media import camera, files, finish, folders, google, importer, titles, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Job, Media, Part, Source, Upload
@@ -375,7 +375,7 @@ class DivisionTest(SorterTest):
         (self.album / "02 Saturday 2 May/00 Saturday 2 May.jpg").write_bytes(b"my own title")
         os.rename(self.album / "01 Friday 1 May", self.album / "Friday")
         with self.assertRaisesMessage(UserError, "Upload the album"):
-            space.check(self.trip, quiet)
+            camera.check(self.trip, quiet)
         with self.assertRaisesMessage(UserError, "empty"):
             self.upload()
         self.assertFalse(self.verified())
@@ -389,7 +389,7 @@ class DivisionTest(SorterTest):
         self.assertEqual((self.upload()["count"], self.verified()), (5, True))
         self.google.albums["A1"].remove(Upload.objects.get(name="DSC_0000.jpg").google_id)
         with self.assertRaisesMessage(UserError, "missing"):
-            space.check(self.trip, quiet)
+            camera.check(self.trip, quiet)
 
     # In Google Photos
 

@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.conf import settings
 from django.core.management import call_command
 
-from media import analysis, files, finish, folders, google, importer, space
+from media import analysis, camera, files, finish, folders, google, importer
 from media.google import load, store
 from media.models import Job, Media, Source
 from media.sources import get
@@ -269,13 +269,13 @@ class PickerTest(SorterTest):
         (self.card / "DCIM").mkdir(parents=True)
         (self.card / "DCIM/a.jpg").write_bytes(data)
         self.bring_in()
-        self.assertFalse(space.removable(self.trip).exists())
+        self.assertFalse(camera.removable(self.trip).exists())
         # One that came from the card first has only its own copy to count on.
         write_jpeg(self.card / "DCIM/b.jpg", 2, gps=True)
         self.bring_in()
         b = self.google.add("b.jpg", write_jpeg(self.root / "b.jpg", 2).read_bytes())
         self.bring(b)
-        self.assertEqual([m.source.kind for m in space.removable(self.trip)], ["card"])
+        self.assertEqual([m.source.kind for m in camera.removable(self.trip)], ["card"])
         self.assertFalse(get(Source.GOOGLE).frees)
 
     def test_it_counts_as_already_in_google_when_finishing(self):

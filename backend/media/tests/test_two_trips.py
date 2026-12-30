@@ -4,7 +4,7 @@ from unittest import mock
 
 from django.apps import apps
 
-from media import archive, arrange, choices, files, finish, space, undo
+from media import archive, arrange, choices, files, finish, space, trash, undo
 from media.models import Device, Media, PairCode, Trip, Upload, Vote
 
 from .base import SorterTest, quiet, write_nef
@@ -41,7 +41,7 @@ class TwoTripsTest(SorterTest):
         for k in ("free", "disk", "previews"):
             used.pop(k)
         used["linked_rejects"].pop("token")
-        return {"decided": choices.decided(trip), "rejects": sorted(space.rejects(trip).values_list("id", flat=True)), "left": [choices.left(p, trip) for p in (self.owner, self.friend)],
+        return {"decided": choices.decided(trip), "rejects": sorted(trash.rejects(trip).values_list("id", flat=True)), "left": [choices.left(p, trip) for p in (self.owner, self.friend)],
                 "shown": choices.shown(self.owner, trip.media.all()), "start": choices.split_plan(trip), "space": used, "share": arrange.plan(trip).says(), "moved": arrange.changed(trip), "archive": archive.overview(trip)["sizes"]}
 
     def all_of(self, trip):
@@ -57,14 +57,14 @@ class TwoTripsTest(SorterTest):
         self.assertEqual(self.about(madrid), alone, "The other trip counts in this one")
         before, asked = self.all_of(porto), []
 
-        def trash(command, *args, lines=()):
+        def bin_it(command, *args, lines=()):
             asked.extend(lines)
             return fake_trash(command, *args, lines=lines)
 
         def rejects():
-            with mock.patch("media.helper.stream", trash):
+            with mock.patch("media.helper.stream", bin_it):
                 # Not the one that was rescued.
-                self.assertEqual(space.trash_rejects(madrid)["trashed"], 3)
+                self.assertEqual(trash.trash_rejects(madrid)["trashed"], 3)
         steps = {"back to the owner's votes": lambda: choices.switch(madrid, Trip.EVERYONE), "and to a split deck": lambda: choices.switch(madrid, Trip.SPLIT), "undo": lambda: undo.undo_last(madrid),
                  "finish": lambda: finish.finish(madrid, quiet), "the Trash": rejects, "every vote": lambda: choices.save(self.friend, {i: choices.read_change({"choice": "album"}) for i in alone["shown"]})}
         for name, step in steps.items():

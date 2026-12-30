@@ -7,7 +7,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import files, finish, google, space
+from media import camera, files, finish, google, space
 from media.auth import UserError
 from media.models import Job, Media, Part, Upload
 
@@ -139,7 +139,7 @@ class GoogleTest(SorterTest):
             r = self.upload()
             self.assertEqual((r["count"], r["uploaded"] + r["already"], r["processing"], r["problems"], self.verified()), (2, 2, 1, [], False))
             with self.assertRaisesMessage(UserError, "still processing 1 video"):
-                space.check(self.trip, quiet)
+                camera.check(self.trip, quiet)
         # Asking again sends nothing, and what the upload said stays.
         Job.objects.create(trip=self.trip, kind="upload", state="done", result=r)
         self.google.calls.clear()
@@ -217,11 +217,11 @@ class GoogleTest(SorterTest):
     def test_photo_deleted_in_google_is_noticed_before_erasing(self):
         self.finished()
         self.upload()
-        ids = space.check(self.trip, quiet)["ids"]
+        ids = camera.check(self.trip, quiet)["ids"]
         self.assertEqual(len(ids), 4)
         self.google.albums["A1"].pop()
         with self.assertRaisesMessage(UserError, "missing from the Google Photos album"):
-            space.erase(self.trip, dict.fromkeys(ids, [""]), quiet)
+            camera.erase(self.trip, dict.fromkeys(ids, [""]), quiet)
         self.assertFalse(self.verified())
         self.assertEqual(len(list((self.card / "DCIM").iterdir())), 4)
 
@@ -230,7 +230,7 @@ class GoogleTest(SorterTest):
         self.upload()
         sorted(self.album.iterdir())[0].write_bytes(b"new edit")
         with self.assertRaisesMessage(UserError, "changed since the upload"):
-            space.check(self.trip, quiet)
+            camera.check(self.trip, quiet)
 
     def test_album_deleted_in_google_starts_over(self):
         self.finished()
@@ -301,7 +301,7 @@ class GoogleTest(SorterTest):
         self.upload()
         self.google.albums["A1"].pop()
         with self.assertRaisesMessage(UserError, "missing from the Google Photos album"):
-            space.check(self.trip, quiet)
+            camera.check(self.trip, quiet)
 
     def test_sign_in(self):
         google.store("google-login.json", None)
@@ -346,5 +346,5 @@ class GoogleTest(SorterTest):
         self.upload()
         Media.objects.filter(state=Media.REJECTED).update(state=Media.TRASHED)
         self.trip.refresh_from_db()
-        found = space.check(self.trip, quiet)
+        found = camera.check(self.trip, quiet)
         self.assertEqual((len(found["ids"]), space.usage(self.trip)["only_there"]), (3, 1))

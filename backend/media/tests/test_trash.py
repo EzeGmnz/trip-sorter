@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from media import finish, helper, importer, linked, space
+from media import files, finish, helper, importer, linked, trash
 from media.models import Source
 
 from .base import quiet, write_jpeg
@@ -25,7 +25,7 @@ class RealTrashTest(DriveTest):
         return helper.run("trash", json.dumps({str(p): look for p, look in looks.items()}), lines=lines)
 
     def look(self, p):
-        return space.look_of(os.lstat(p))[1:]
+        return files.look_of(os.lstat(p))[1:]
 
     def in_trash(self):
         return sorted(p.name for p in (self.disk.at / f".Trashes/{os.getuid()}").rglob("*") if p.is_file() and p.name != ".DS_Store")
@@ -42,13 +42,13 @@ class RealTrashTest(DriveTest):
                 for n in near:
                     n.mkdir()
                     (n / "kept.jpg").write_bytes(b"kept")
-                looks = {str(p): space.look_of(os.lstat(p))}
-                moved, why = space.send("test", [str(p)], looks)
+                looks = {str(p): files.look_of(os.lstat(p))}
+                moved, why = trash.send("test", [str(p)], looks)
                 self.assertEqual((why, list(moved), p.exists()), ("", [str(p)], False))
                 self.assertTrue(moved[str(p)].startswith(str(self.disk.at / ".Trashes")), moved)
                 self.assertEqual(Path(moved[str(p)]).read_bytes(), name.encode())
                 self.assertTrue(all((n / "kept.jpg").exists() for n in near))
-                self.assertEqual((space.put_back(moved), p.read_bytes()), ([], name.encode()))
+                self.assertEqual((trash.put_back(moved), p.read_bytes()), ([], name.encode()))
 
     def test_only_what_is_on_the_list(self):
         a, b, folder = self.folder / "a.jpg", self.folder / "b.jpg", self.folder / "c"
@@ -74,9 +74,9 @@ class RealTrashTest(DriveTest):
         self.trip.refresh_from_db()
         with mock.patch("media.system.on_own_disk", lambda p: True):
             linked.in_package.cache_clear()
-            found = space.linked_places(self.trip)
+            found = trash.linked_places(self.trip)
             self.assertEqual(found["count"], 1, found)
-            self.assertEqual(space.trash_linked(self.trip, found["token"]), {"trashed": 1, "problems": []})
+            self.assertEqual(trash.trash_linked(self.trip, found["token"]), {"trashed": 1, "problems": []})
         self.assertTrue(all(p.exists() for p in others))
         self.assertFalse((self.folder / "Beach\nevening.jpg").exists())
         self.assertIn("Beach\nevening.jpg", self.in_trash())

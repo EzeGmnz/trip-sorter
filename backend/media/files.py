@@ -426,3 +426,13 @@ def sidecar_orientation(xmp):
     return int(m[1]) if m else None
 
 
+def look_of(st):
+    """What tells one file from another, and whether it was written to."""
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def look_now(path):
+    try:
+        return look_of(os.lstat(path))
+    except OSError:
+        return None

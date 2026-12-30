@@ -10,7 +10,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import analysis, archive, arrange, away, choices, drives, files, finish, folders, google, importer, looks, making, sources, space, stop, system, tell, undo
+from media import analysis, archive, arrange, away, camera, choices, drives, files, finish, folders, google, importer, looks, making, sources, stop, system, tell, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Archived, Away, Job, Media, Source, Trip, Vote
@@ -485,14 +485,14 @@ class AwayTest(AwayCase):
         a = self.archive()
         self.assertGreater(away.on_camera(self.trip), 0)
         self.remove(a)
-        self.assertIn("only on Old photos", space.lock(self.trip))
+        self.assertIn("only on Old photos", camera.lock(self.trip))
         with self.assertRaisesRegex(UserError, "only on Old photos"):
-            space.unlocked(self.trip)
+            camera.unlocked(self.trip)
         m = self.trip.media.get(filename="DSC_0001.NEF")
-        self.assertFalse(space.on_mac(m))
+        self.assertFalse(camera.on_mac(m))
         # Also not through a link to the drive.
         Path(m.path).symlink_to(self.disk.at / HOME / "Originals/DSC_0001.NEF")
-        self.assertFalse(space.on_mac(m))
+        self.assertFalse(camera.on_mac(m))
 
     def test_sorting_goes_on(self):
         a = self.archive()
@@ -592,10 +592,10 @@ class AwayTest(AwayCase):
         self.trip.refresh_from_db()
         self.assertEqual(google.upload(self.trip, quiet)["problems"], [])
         self.trip.refresh_from_db()
-        found = space.check(self.trip, quiet)
+        found = camera.check(self.trip, quiet)
         ids = [int(i) for i in found["files"]]
         self.assertGreaterEqual(len(ids), 3)
-        space.erase(self.trip, found["files"], quiet)
+        camera.erase(self.trip, found["files"], quiet)
         self.assertEqual(self.trip.media.filter(id__in=ids, source_deleted_at=None).count(), 0)
         self.disk.plug_in()
         self.asked_again()
@@ -630,11 +630,11 @@ class AwayTest(AwayCase):
         self.trip.refresh_from_db()
         self.assertEqual(google.upload(self.trip, quiet)["problems"], [])
         self.trip.refresh_from_db()
-        self.assertEqual(space.lock(self.trip), "")
+        self.assertEqual(camera.lock(self.trip), "")
         raw = self.trip.media.get(filename="DSC_0001.NEF")
-        found = space.check(self.trip, quiet)
+        found = camera.check(self.trip, quiet)
         self.assertIn(raw.id, found["ids"])
-        space.erase(self.trip, found["files"], quiet)
+        camera.erase(self.trip, found["files"], quiet)
         raw.refresh_from_db()
         self.assertTrue(raw.source_deleted_at)
         # The drive turns up after all.

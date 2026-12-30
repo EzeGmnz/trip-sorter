@@ -1,5 +1,5 @@
 """Photos that are read where they are, and when a rejected one may go to the Trash from there. Often it's the only original there is, so when anything can't
-be told, it stays. Nothing here moves a file: `space.py` does, and asks this first."""
+be told, it stays. Nothing here moves a file: `trash.py` does, and asks this first."""
 import os
 import stat
 from functools import lru_cache

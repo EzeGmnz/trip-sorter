@@ -33,7 +33,7 @@ Nothing has been tried with a real Dropbox or Google account or a real phone.
 | Disconnect | `disconnect` | Also tells the service to forget the sign-in |
 
 Each source says what it can do: `account` (sign in first), `link` (use files where they are), `nearby` (only next to the Mac) and
-`frees` (may ever be deleted from). Only cards and cameras have `frees`, and a test checks that against `space.py`, which is unchanged.
+`frees` (may ever be deleted from). Only cards and cameras have `frees`, and a test checks that against `camera.py`.
 
 ## Phones that are nearby
 

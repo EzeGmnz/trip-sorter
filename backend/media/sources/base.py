@@ -1,7 +1,7 @@
 """What every source of photos has in common.
 
 A source only finds files and hands them over. Copying them, comparing the copy and leaving out what's already in the trip is
-`importer.py`'s work, the same for a card and for a cloud. Nothing here writes to a source. Freeing a camera is up to `space.py`,
+`importer.py`'s work, the same for a card and for a cloud. Nothing here writes to a source. Freeing a camera is up to `camera.py`,
 which asks only for the kinds that say `frees`.
 """
 from ..auth import UserError
@@ -20,7 +20,7 @@ class Kind:
     account = False
     # Its files can be used where they are, without copying them.
     link = False
-    # Its files can ever be deleted. By space.py only, after everything it asks for. Never true for a cloud.
+    # Its files can ever be deleted. By `camera.py` only, after everything it asks for. Never true for a cloud.
     frees = False
 
     def about(self):

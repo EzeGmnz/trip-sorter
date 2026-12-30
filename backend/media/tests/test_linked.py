@@ -8,7 +8,7 @@ from unittest import mock
 from django.conf import settings
 from django.core import signing
 
-from media import choices, files, finish, importer, linked, space, tell, undo
+from media import choices, files, finish, importer, linked, space, tell, trash, undo
 from media.auth import UserError
 from media.models import Media, Rescue, Source, Trip, Vote
 from media.system import linux
@@ -63,7 +63,7 @@ class LinkedTest(SorterTest):
     def let_go(self, ids=None):
         """Says yes to these of the photos that were seen last. One that was never on a list is asked for all the same."""
         ids = self.ids() if ids is None else ids
-        return space.trash_linked(self.trip, space.sign_linked(self.trip, {i: self.seen.get(str(i), "never") for i in ids}))
+        return trash.trash_linked(self.trip, trash.sign_linked(self.trip, {i: self.seen.get(str(i), "never") for i in ids}))
 
     def all_ids(self):
         return list(self.trip.media.values_list("id", flat=True))
@@ -74,7 +74,7 @@ class LinkedTest(SorterTest):
         place, = space.usage(self.trip)["linked_rejects"]["places"]
         first, second = Media.objects.order_by("taken_at")[1:3]
         self.assertEqual((place["folder"], place["files"], place["size"], self.ids()), (str(self.folder), 2, first.size + second.size, [first.id, second.id]))
-        self.assertEqual(space.trash_rejects(self.trip), {"trashed": 0, "problems": []})
+        self.assertEqual(trash.trash_rejects(self.trip), {"trashed": 0, "problems": []})
         self.assertEqual(self.let_go([first.id]), {"trashed": 1, "problems": []})
         self.assertEqual(self.here(), ["DSC_0000.NEF", "DSC_0002.NEF", "DSC_0003.NEF", "DSC_0004.NEF"])
         # Asking for all of them still only takes rejects.
@@ -162,7 +162,7 @@ class LinkedTest(SorterTest):
         self.assertIn("P.xmp was changed since the app read it, so all of it stays", said["problems"][0]["problem"])
         # Looking at the folder again reads it, and then it's the owner's choice.
         self.link()
-        with mock.patch("media.space.move_to_trash", return_value=("", {})) as moves:
+        with mock.patch("media.trash.move_to_trash", return_value=("", {})) as moves:
             self.let_go()
         moves.assert_called_once()
         # From before it was noted what's in it.
@@ -200,11 +200,11 @@ class LinkedTest(SorterTest):
                     self.let_go()
                 self.assertEqual(len(self.here()), len(everything) - stop)
                 self.vote([then, "album"])
-                told, = space.recover(self.trip)
+                told, = trash.recover(self.trip)
                 self.assertIn(f"{why}" if then == "reject" else "back where it was", told["problem"])
                 tell.seen(self.trip, [told["id"]])
                 photo.refresh_from_db()
-                self.assertEqual((self.here(), photo.state, space.recover(self.trip)), (everything, Media.ACTIVE, []))
+                self.assertEqual((self.here(), photo.state, trash.recover(self.trip)), (everything, Media.ACTIVE, []))
         self.vote(["reject", "album"])
         self.assertEqual(self.let_go(), {"trashed": 1, "problems": []})
 
@@ -219,7 +219,7 @@ class LinkedTest(SorterTest):
         with mock.patch("media.helper.stream", dies), self.assertRaises(KeyboardInterrupt):
             self.let_go()
         path.write_bytes(b"new")
-        self.assertEqual(space.recover(self.trip), [])
+        self.assertEqual(trash.recover(self.trip), [])
         self.assertEqual((Media.objects.get(id=i).state, path.read_bytes()), (Media.TRASHED, b"new"))
 
     def test_where_it_has_to_stay(self):
@@ -331,12 +331,12 @@ class LinkedTest(SorterTest):
         def choose(_=None):
             choices.save(self.owner, {reject: choices.read_change({"choice": "album"})})
         # Between looking and moving, and while it moves: then it comes back.
-        real = space.to_trash
+        real = trash.to_trash
 
         def late(*args):
             choose()
             return real(*args)
-        with mock.patch("media.space.to_trash", late):
+        with mock.patch("media.trash.to_trash", late):
             self.assertIn("chosen again", self.let_go([reject])["problems"][0]["problem"])
         self.vote([None, "reject"])
         self.meanwhile = choose
@@ -345,12 +345,12 @@ class LinkedTest(SorterTest):
 
     def test_one_that_changes_while_it_goes_stays(self):
         self.linked()
-        m, real = Media.objects.get(id=self.ids()[0]), space.to_trash
+        m, real = Media.objects.get(id=self.ids()[0]), trash.to_trash
 
         def edited(*args):
             Path(m.path).write_bytes(b"edited")
             return real(*args)
-        with mock.patch("media.space.to_trash", edited):
+        with mock.patch("media.trash.to_trash", edited):
             self.assertIn("changed just now", self.let_go()["problems"][0]["problem"])
         self.assertEqual(Path(m.path).read_bytes(), b"edited")
 
@@ -388,7 +388,7 @@ class LinkedTest(SorterTest):
             with self.assertRaises(KeyboardInterrupt):
                 self.let_go([i])
             Vote.objects.filter(media=i).update(choice=then)
-            problems = space.recover(self.trip)
+            problems = trash.recover(self.trip)
             m = Media.objects.get(id=i)
             self.assertEqual((m.state, len(problems)), (Media.TRASHED, 0) if then == "reject" else (Media.ACTIVE, 1))
         self.assertIn("Put it back from there into pictures", problems[0]["problem"])
@@ -396,9 +396,9 @@ class LinkedTest(SorterTest):
             finish.finish(self.trip, quiet)
         os.rename(self.root / m.filename, m.path)
         # It's said until the owner has seen it, and not twice.
-        self.assertEqual(space.recover(self.trip), problems)
+        self.assertEqual(trash.recover(self.trip), problems)
         tell.seen(self.trip, [p["id"] for p in problems])
-        self.assertEqual(space.recover(self.trip), [])
+        self.assertEqual(trash.recover(self.trip), [])
 
     def test_where_it_is_says_who_else_has_it(self):
         home = self.root.resolve() / "home"

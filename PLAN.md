@@ -122,7 +122,7 @@ browser ── HTTPS ── web server ─┬─ /            frontend (Next)
 - Only add to a version. Removing something means a new one, so an open phone keeps working during an update.
 - Keep one address for both. The sign-in cookie then stays private to it and no other site can call the API.
 
-**Storage.** Five actions: save and check, read (also a part of it), move, list and delete. Only `space.py` may call delete. On S3 an original is
+**Storage.** Five actions: save and check, read (also a part of it), move, list and delete. Only `trash.py` and `camera.py` may call delete. On S3 an original is
 saved under its own hash, so it can't be overwritten. A rejected photo then doesn't move, it's only marked.
 Hetzner doesn't support conditional writes on buckets that keep versions, so the app checks before saving.
 
@@ -156,7 +156,7 @@ Nothing was changed in AGENTS.md. These texts would have to be, and that's for y
 |---|---|
 | 1. Never overwrite an original | Same. "Rename" becomes "record it only after reading it back" |
 | 2. Linked sources | Doesn't exist on a server. Say it's for the Mac |
-| 3. Only `space.py` removes, and only to the Mac's Trash | **Must change.** A server has no Trash, and deleting an account removes files too |
+| 3. Only a few files remove anything, and only to the Mac's Trash | **Must change.** A server has no Trash, and deleting an account removes files too |
 | 4. Emptying a camera | **Must change.** Online the app never deletes from a camera. Decision 4 replaces it. The Mac keeps the rule as it is |
 | 5. Google is no backup of a RAW | Same, and add: the server isn't one either, without a copy somewhere else |
 | 6. Never reject automatically | Same |

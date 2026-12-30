@@ -2,7 +2,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock, skipUnless
 
-from media import importer, making, sources, space, titles
+from media import camera, importer, making, sources, titles
 from media.models import Media, Source
 from media.sources.airdrop import received
 
@@ -68,7 +68,7 @@ class AirDropTest(SorterTest):
         self.assertEqual({m.filename for m in Media.objects.all()}, {"IMG_0.NEF", "IMG_1.NEF"})
         self.assertTrue(all(m.managed and "Lisbon/Originals" in m.path for m in Media.objects.all()))
         self.assertEqual(self.look(), [(9000, 1)])
-        self.assertFalse(space.removable(self.trip).exists())
+        self.assertFalse(camera.removable(self.trip).exists())
 
     def test_what_a_trip_has_isnt_offered(self):
         self.post(f"{self.url}/airdrop", {"folder": str(self.folder)})

@@ -22,7 +22,7 @@ Put new facts there too, and here only what someone has to know wherever they wo
 | How Share looks | `platforms.py` (every size and limit of Instagram: nothing else may name one), `instagram.py`, `arrange.py`, `export.py`, `clips.py` |
 | Looks from `.cube` files | `looks.py`, `cube.py` |
 | Google Photos | `google.py` uploads and confirms, `sources/picker.py` imports |
-| The Trash and freeing a camera | `space.py`, `linked.py` |
+| The Trash and freeing a camera | `trash.py` with `linked.py`, and `camera.py`. `space.py` only counts |
 | External drives | `drives.py`, `archive.py`, and `away.py` to free the Mac |
 | People, search, collections, parts, maps | `faces.py`, `search.py`, `collect.py`, `parts.py`, `maps.py` |
 | The moving map | `journey/` |
@@ -54,17 +54,17 @@ Finishing and undoing never touch them. That goes for every trip: a file that an
 
 ### 3. The Trash
 
-Only `space.py` and `away.py` remove a user's files. `away.py` does only what rule 12 says. On the Mac `space.py` can only move rejected imports to the
-Trash, and only those the owner still says no to.
+Only `trash.py`, `camera.py` and `away.py` remove a user's files. `camera.py` does only what rule 4 says, and `away.py` only what rule 12 says. On the Mac
+`trash.py` can only move rejected imports to the Trash, and only those the owner still says no to.
 
 - A choice can change after finishing, while the file is still in `Rejects`. So it's one photo at a time, with the choice asked again inside the transaction
   that votes wait for, and only if each file is still the one the app put there.
-- It's written down first, and `space.recover` settles what an interruption left.
+- It's written down first, and `trash.recover` settles what an interruption left.
 - What arrived in the Trash is compared as well. If it's another file, or one of a photo's files can't go, all of them come back.
 - The helper refuses any file it wasn't given a look of before it moves one.
-- A file that isn't at its path is only in the Trash if a note says it was sent there (`space.missing`), never because it's missing.
+- A file that isn't at its path is only in the Trash if a note says it was sent there (`trash.missing`), never because it's missing.
 
-A linked photo is often the only original, so for `space.trash_linked` all of this has to be true as well. Never widen it:
+A linked photo is often the only original, so for `trash.trash_linked` all of this has to be true as well. Never widen it:
 
 - It was there when the trip was finished and wasn't kept, it's rejected now, and the owner said yes to a signed list of exactly these files with these
   contents, with every folder that loses one. If anything about a photo is different when it goes, all of it stays.
@@ -179,7 +179,7 @@ How they go:
 - The owner says yes to exact files with exact contents, all in what was signed: anything added or changed since needs a new check.
 - Each file is in `Away` before it moves. A photo goes with its clip and the files next to it, or not at all.
 - What arrives in the Trash has to be the very file that was read, or all of it comes back: the helper looks and `away.py` looks again, with the same
-  functions as `space.py`. `away.recover` settles what an interruption left.
+  functions as `trash.py`. `away.recover` settles what an interruption left.
 - A drive's copy never counts as the Mac's for freeing a camera.
 - Bringing back copies like an import, and never replaces a file.
 - Nothing on the drive is changed or removed by any of this.

@@ -73,7 +73,7 @@ def for_instagram(trip, hdr=None):
 
 
 def finish(trip, progress, by=None, hdr=None):
-    from . import space
+    from . import trash
     undo.ready_to_move(trip)
     by, hdr = folders.division(trip) if by is None else by, keeps_hdr(trip) if hdr is None else hdr
     votes = choices.decided(trip)
@@ -296,7 +296,7 @@ def finish(trip, progress, by=None, hdr=None):
 
     # A Live Photo's clip goes wherever its photo goes.
     rejected = [m for m in live if votes.get(m.still_id or m.id) == Vote.REJECT and m.managed and m.state != Media.AWAY]
-    whole_ones = space.units(rejected)
+    whole_ones = trash.units(rejected)
     total, sizes = len(chosen) + len(whole_ones), {}
     ahead = Ahead(making.draw, pictures())
     try:

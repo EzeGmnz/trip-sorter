@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 from unittest import mock
 
-from media import archive, away, choices, drives, files, finish, space, system, undo
+from media import archive, away, camera, choices, drives, files, finish, system, undo
 from media.models import Media, Source
 
 from .base import quiet, write_jpeg
@@ -100,17 +100,17 @@ class MemoryTest(AwayCase):
         p = next((card.at / "DCIM").iterdir())
         m = Media(filename=p.name, origin=str(p), path=str(files.originals_dir(self.trip, "photo") / "card.NEF"), sha256=files.hash_file(p), size=p.stat().st_size, trip=self.trip)
         shutil.copy2(p, m.path)
-        f = space.OnCard(m, "", str(p), m.path, m.sha256, m.size)
-        self.assertTrue(space.same_as_mac(f, card.at))
+        f = camera.OnCard(m, "", str(p), m.path, m.sha256, m.size)
+        self.assertTrue(camera.same_as_mac(f, card.at))
         remember(p)
         with mock.patch("media.system.past_cache", return_value=False):
-            self.assertFalse(space.same_as_mac(f, card.at))
+            self.assertFalse(camera.same_as_mac(f, card.at))
             with self.assertRaisesRegex(OSError, "only from this Mac's memory"):
-                space.remove_from_card(f, card.at, p.stat().st_dev)
+                camera.remove_from_card(f, card.at, p.stat().st_dev)
         card.damage(p.read_bytes())
         self.assertEqual(files.hash_file(p), m.sha256)
-        self.assertFalse(space.same_as_mac(f, card.at))
-        self.assertIn("Didn't match", space.remove_from_card(f, card.at, p.stat().st_dev))
+        self.assertFalse(camera.same_as_mac(f, card.at))
+        self.assertIn("Didn't match", camera.remove_from_card(f, card.at, p.stat().st_dev))
         self.assertTrue(p.exists())
 
     def test_the_last_name_survives_a_power_cut(self):

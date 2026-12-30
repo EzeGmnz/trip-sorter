@@ -35,7 +35,7 @@ from django.core import signing
 from django.db import transaction
 from django.db.models import Q, Sum
 
-from . import archive, choices, drives, files, folders, helper, importer, linked, space, stop, system, tell
+from . import archive, camera, choices, drives, files, folders, helper, importer, linked, stop, system, tell, trash
 from .auth import UserError
 from .drives import Drive
 from .files import same
@@ -138,7 +138,7 @@ class Unit:
         if m and not m.managed:
             # A photo that's read where it is: {file: what the app read in it}, and the photos those may belong to.
             all_of_it = [m, m.clip] if hasattr(m, "clip") else [m]
-            self.linked, self.ids = space.linked_files(all_of_it), {x.id for x in all_of_it}
+            self.linked, self.ids = trash.linked_files(all_of_it), {x.id for x in all_of_it}
 
     @property
     def size(self):
@@ -245,7 +245,7 @@ class Comparing:
                 me = None if w.role == ALBUM else w.media
                 if names := self.users.who(w.source, self.trip, me):
                     return f"{names} uses {w.source.name} too", []
-                before = space.look_of(os.lstat(w.source))
+                before = files.look_of(os.lstat(w.source))
                 sha = files.hash_file(w.source)
                 if unit.linked and unit.linked[str(w.source)] != sha:
                     return f"{w.source.name} was changed since the app read it. Import the folder again and archive again first", []
@@ -260,7 +260,7 @@ class Comparing:
                 if not row:
                     return f"The copy of {w.source.name} on the drive is missing or different", []
                 copies.taken.add(row.id)
-                out.append((w, row, before, space.look_of(os.lstat(self.work.home / row.path))))
+                out.append((w, row, before, files.look_of(os.lstat(self.work.home / row.path))))
         except drives.Gone:
             raise
         except (OSError, UserError) as e:
@@ -274,7 +274,7 @@ class Comparing:
             self.held.there()
             if any(archive.new_sidecar(w.source, unit.paths() | unit.leaves) for w in unit.wishes if w.role == ORIGINAL):
                 return None
-            same_still = not self.refused(unit) and not self.held.shares([w.source for w, *_ in found]) and all((unit.linked or files.own(w.source)) and space.look_of(os.lstat(w.source)) == here and space.look_of(os.lstat(self.work.home / row.path)) == there
+            same_still = not self.refused(unit) and not self.held.shares([w.source for w, *_ in found]) and all((unit.linked or files.own(w.source)) and files.look_of(os.lstat(w.source)) == here and files.look_of(os.lstat(self.work.home / row.path)) == there
                                                         and self.held.holds(os.lstat(self.work.home / row.path)) for w, row, here, there in found)
         except OSError:
             return None
@@ -427,7 +427,7 @@ def to_trash(trip, look, unit, found, allowed):
                 look.held.there()
                 why = "It changed just now, so it stays"
             else:
-                moved, why = space.send(key, paths, looks)
+                moved, why = trash.send(key, paths, looks)
                 if not why and moved.keys() != set(paths):
                     why = "It couldn't be moved to the Trash"
                 try:
@@ -436,13 +436,13 @@ def to_trash(trip, look, unit, found, allowed):
                     # Pulled out in this very moment. The copy was fine, but both have to be sure.
                     why = why or str(e)
                 if why:
-                    why = " ".join([f"{why}. All of it stays.", *space.put_back(moved)])
+                    why = " ".join([f"{why}. All of it stays.", *trash.put_back(moved)])
                 there = {p for p, to in moved.items() if not why or os.path.lexists(to)}
             settle(trip, rows, there)
     except UserError:
         recover(trip)
         raise
-    space.forget(key)
+    trash.forget(key)
     look.held.there()
     return why
 
@@ -472,7 +472,7 @@ def settle(trip, rows, went):
 
 def waiting(trip):
     """The files that were handed to the helper and can't be looked at now."""
-    paths = [p for at in space.sent_note("x").parent.glob("away-*.json") for p in (space.sent(at.stem) or {"looks": ()})["looks"]]
+    paths = [p for at in trash.sent_note("x").parent.glob("away-*.json") for p in (trash.sent(at.stem) or {"looks": ()})["looks"]]
     return list(trip.away.filter(path__in=paths, gone=False).values_list("id", flat=True))
 
 
@@ -490,14 +490,14 @@ def states(trip, ids):
 
 def recover(trip):
     """Settle what was on its way to the Trash or back when the app closed, and see what the owner put back from the Trash."""
-    for at in sorted(space.sent_note("x").parent.glob("away-*.json")):
-        note = space.sent(at.stem) or {"looks": {}, "to": {}}
+    for at in sorted(trash.sent_note("x").parent.glob("away-*.json")):
+        note = trash.sent(at.stem) or {"looks": {}, "to": {}}
         rows = list(trip.away.filter(path__in=list(note["looks"]), gone=False).select_related("copy", "media"))
         if rows and all(r.path in note["to"] or Path(r.path).parent.is_dir() for r in rows):
-            gone, said = space.missing(note, [r.path for r in rows]), []
+            gone, said = trash.missing(note, [r.path for r in rows]), []
             if 0 < len(gone) < len(rows):
                 # A photo only goes with everything that belongs to it.
-                still = space.bring_back(note, gone)
+                still = trash.bring_back(note, gone)
                 said = [{"file": Path(rows[0].path).name, "problem": f"Moving it to the Trash was interrupted, and {' and '.join(Path(p).name for p in still)} couldn't be put back. "
                          f"It's on {names(trip.away.filter(path__in=still))}, so bring it back from there on the Finish page" if still else
                          "Moving it to the Trash was interrupted, so all of it is back where it was"}]
@@ -505,9 +505,9 @@ def recover(trip):
                 tell.say(trip, said)
                 # Only what the helper said it moved, or what isn't there. An original can also have gone right before the app closed, and another file took
                 # its place since: then that one is a file of its own.
-                settle(trip, rows, {*space.missing(note, [r.path for r in rows]), *(r.path for r in rows if r.copy.role == ORIGINAL and is_another(r.path, note["looks"]))})
+                settle(trip, rows, {*trash.missing(note, [r.path for r in rows]), *(r.path for r in rows if r.copy.role == ORIGINAL and is_another(r.path, note["looks"]))})
         if not Away.objects.filter(path__in=list(note["looks"]), gone=False).exists():
-            space.forget(at.stem)
+            trash.forget(at.stem)
     if rows := list(trip.away.filter(gone=False).exclude(id__in=waiting(trip)).select_related("copy", "media")):
         # The app closed before the helper heard of these.
         with transaction.atomic():
@@ -697,4 +697,4 @@ def offered(trip):
 
 def on_camera(trip):
     """Photos that the app could still free from a camera or card. That needs this Mac's copies, so it comes first."""
-    return space.removable(trip).exclude(state__in=[Media.TRASHED, Media.AWAY]).count()
+    return camera.removable(trip).exclude(state__in=[Media.TRASHED, Media.AWAY]).count()

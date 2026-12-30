@@ -300,7 +300,7 @@ exec sleep 60
         def slow(*args):
             time.sleep(.3)
             return real(*args)
-        with mock.patch("media.space.check", return_value={"skipped": 0}), mock.patch("media.files.save_stream", slow):
+        with mock.patch("media.camera.check", return_value={"skipped": 0}), mock.patch("media.files.save_stream", slow):
             self.work_until(job, lambda: True)
         after.refresh_from_db()
         self.assertEqual((job.state, after.state), ("stopped", "done"))

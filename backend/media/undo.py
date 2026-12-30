@@ -192,9 +192,9 @@ def once(problems):
 
 def ready_to_move(trip):
     """Before files move: the folder is this trip's alone, and what an interruption left on its way to the Trash is settled."""
-    from . import space
+    from . import trash
     folders.on_its_own(trip)
-    space.recover(trip)
+    trash.recover(trip)
 
 
 def look_of(path):

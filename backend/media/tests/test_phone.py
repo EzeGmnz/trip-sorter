@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.db import OperationalError
 
-from media import files, making, sources, space, stop, titles
+from media import camera, files, making, sources, stop, titles
 from media.management.commands import worker
 from media.models import Job, Media, Source
 from media.sources.phone import PIECE, clean, fingerprint
@@ -120,7 +120,7 @@ class PhoneTest(SorterTest):
         source = Source.objects.get()
         self.assertEqual((source.kind, source.label, source.managed), ("phone", "iPhone", True))
         self.assertEqual(Job.objects.get(kind="import").result["added"], 2)
-        self.assertFalse(space.removable(self.trip).exists())
+        self.assertFalse(camera.removable(self.trip).exists())
 
     def test_what_is_already_there_isnt_sent(self):
         p = self.photos(1, maker=write_jpeg)[0]

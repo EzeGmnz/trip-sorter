@@ -8,7 +8,7 @@ from unittest import mock, skipUnless
 
 from django.conf import settings
 
-from media import archive, importer, linked, pairs, space
+from media import archive, camera, importer, linked, pairs
 
 from .base import SorterTest, write_jpeg
 
@@ -32,7 +32,7 @@ class OtherCapitalsTest(SorterTest):
         there, here = write_jpeg(self.card / "DCIM/a.jpg", 1), write_jpeg(self.card / "trips/a.jpg", 1)
         f, root = lambda path: SimpleNamespace(path=str(path), origin=str(there)), self.card.resolve()
         away = write_jpeg(self.root / "mac/a.jpg", 1)
-        self.assertEqual([space.apart(f(p), root) for p in (away, here, str(here).replace(self.card.name, self.card.name.swapcase()))], [True, False, False])
+        self.assertEqual([camera.apart(f(p), root) for p in (away, here, str(here).replace(self.card.name, self.card.name.swapcase()))], [True, False, False])
 
     def test_a_note_with_its_accents_written_the_other_way(self):
         photo = write_jpeg(self.root / "notes" / f"{unicodedata.normalize('NFC', 'Café')}.jpg", 1)

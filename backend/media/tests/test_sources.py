@@ -1,6 +1,6 @@
 from unittest import mock
 
-from media import importer, sources, space
+from media import camera, importer, sources
 from media.models import Source
 
 from .base import SorterTest, quiet
@@ -15,12 +15,12 @@ class SourcesTest(SorterTest):
             self.assertFalse(k.account and k.frees, f"{k.name} is a cloud, so nothing in it can ever be deleted")
 
     def test_only_what_says_so_can_be_freed(self):
-        """space.py decides by itself. This makes sure that what a source says about it is true."""
+        """camera.py decides by itself. This makes sure that what a source says about it is true."""
         self.photos(1)
         self.bring_in()
         for k in sources.KINDS.values():
             Source.objects.update(kind=k.id)
-            self.assertEqual(space.removable(self.trip).exists(), k.frees, k.name)
+            self.assertEqual(camera.removable(self.trip).exists(), k.frees, k.name)
 
     def test_unknown_sources(self):
         self.sign_in()

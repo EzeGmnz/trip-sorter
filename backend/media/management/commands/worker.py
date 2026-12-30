@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import connection, transaction
 from django.db.models import Q
 
-from media import analysis, archive, away, copies, faces, files, finish, google, helper, importer, parts, search, sources, space, stop, undo
+from media import analysis, archive, away, camera, copies, faces, files, finish, google, helper, importer, parts, search, sources, stop, trash, undo
 from media.auth import UserError
 from media.journey import make as journey
 from media.models import Job, Media, Source, Trip
@@ -62,12 +62,12 @@ def run(job):
             # What was half made is gone already.
             return {}
     if job.kind == "erase":
-        return space.erase(job.trip, job.params["files"], progress)
+        return camera.erase(job.trip, job.params["files"], progress)
     if job.kind == "finish":
         return finish.finish(job.trip, progress, job.params.get("by"), job.params.get("hdr"))
     if job.kind == "upload" and job.params.get("check"):
         return google.confirm(job.trip, progress)
-    return {"upload": google.upload, "check": space.check}[job.kind](job.trip, progress)
+    return {"upload": google.upload, "check": camera.check}[job.kind](job.trip, progress)
 
 
 def may_go(job, progress):
@@ -133,11 +133,11 @@ def recover():
         for job in Job.objects.filter(kind=Job.JOURNEY, state__in=[Job.RUNNING, Job.STOPPING]):
             journey.clear(job.trip)
         for trip in Trip.objects.filter(actions__kind="trash").distinct():
-            space.recover(trip)
+            trash.recover(trip)
         for trip in Trip.objects.filter(away__isnull=False).distinct():
             away.recover(trip)
         for trip in Trip.objects.filter(Q(actions__details__done=False) | Q(actions__details__formatted=True), actions__kind="card").distinct():
-            space.recover_card(trip)
+            camera.recover_card(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
             undo.settle(trip)
     Job.objects.filter(kind__in=(Job.LAND, Job.JOURNEY, *Job.ARCHIVING), state=Job.STOPPING).update(state=Job.STOPPED, message="")
