@@ -107,8 +107,8 @@
   inset: 0 0 0 auto;
   display: flex;
   flex-direction: column;
-  width: calc(var(--panel) + var(--safe-right));
-  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
+  width: var(--panel);
+  padding: var(--safe-top) var(--notch) var(--safe-bottom) 0;
   background: var(--surface);
   outline: none;
   touch-action: pan-y;

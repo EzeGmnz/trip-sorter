@@ -34,6 +34,8 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+  /* The right edge of the screen, also inside an area that ends where the filters start. */
+  --notch: var(--safe-right);
 }
 
 /* An area with the color of a photo or a place. Everything in it follows. */
@@ -84,14 +86,15 @@
   }
 }
 
-/* Room for the filters, beside the photos or below them. */
+/* Room for the filters, beside the photos or below them. What's beside them doesn't reach the edge of the screen. */
 [data-panel] {
-  --panel: 340px;
+  --panel: calc(340px + var(--notch));
+  --safe-right: 0px;
 }
 
 @media (max-height: 560px) {
   [data-panel] {
-    --panel: 280px;
+    --panel: calc(280px + var(--notch));
   }
 }
 
