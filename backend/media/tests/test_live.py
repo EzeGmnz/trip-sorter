@@ -5,6 +5,8 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock, skipUnless
@@ -22,6 +24,7 @@ from media.models import Action, Media, Person, Source, Vote
 
 from .base import SorterTest, exif_for, picture, quiet, write_jpeg
 
+helper_stream = helper.stream
 ID = "0A1B2C3D-0000-4000-8000-00000000000{}"
 SHADES = range(20, 230, 7)
 
@@ -578,3 +581,40 @@ class HalvesTest(SorterTest):
                         self.assertNotEqual(clip.state, Media.TRASHED)
                         said = [p["problem"] for p in tell.unseen(self.trip) if p["file"] == f"IMG_1{[*unheard][0]}"]
                         self.assertTrue(said and "Put it back" in said[-1] or Path(clip.path).exists() and Path(photo.path).exists(), said)
+
+    def test_the_helper_goes_on_for_a_moment_after_the_app_closed(self):
+        """It has the clip in its hands when the app is already open again and settles what was left. Then the photo came back and its clip still went."""
+        photo, clip = self.half(".JPG", True), self.half(".MOV", True)
+        analysis.pair_live(self.trip)
+        self.choose(photo, "reject")
+        self.finish()
+        script = self.root / "helper"
+        script.write_text(f"""#!{sys.executable} -IS
+import json, os, sys, time
+paths = [json.loads(line) for line in sys.stdin]
+for n, p in enumerate(paths):
+    time.sleep(n)
+    to = os.path.join({str(self.bin)!r}, os.path.basename(p))
+    os.rename(p, to)
+    if n:
+        open(to + ".done", "w").close()
+    print(json.dumps({{"trashed": p, "to": to}}), flush=True)
+""")
+        script.chmod(0o755)
+
+        class Outlives(subprocess.Popen):
+            """Nobody is left who could stop it."""
+            def kill(self):
+                pass
+
+            def wait(self, timeout=None):
+                return 0
+        with mock.patch("media.helper.stream", helper_stream), mock.patch("media.helper.BINARY", script), mock.patch("media.helper.subprocess.Popen", Outlives), \
+                mock.patch("media.trash.is_other", side_effect=Closed), self.assertRaises(Closed):
+            trash.trash_rejects(self.trip)
+        self.choose(photo, "album")
+        trash.recover(self.trip)
+        until = time.monotonic() + 10
+        while not list(self.bin.glob("*.done")) and time.monotonic() < until:
+            time.sleep(.02)
+        self.assertFalse(self.together(photo, clip))

@@ -8,6 +8,7 @@ Good to know:
 import hashlib
 import json
 import os
+from contextlib import suppress
 from pathlib import Path
 
 from django.conf import settings
@@ -268,14 +269,15 @@ def send(key, paths, looks):
             os.fsync(f.fileno())
         os.replace(temp, at)
     save()
-    for out in helper.stream("trash", json.dumps(note["looks"]), lines=paths):
-        if (p := out.get("trashed")) in looks:
-            moved[p] = out.get("to", "")
-            save()
-            if is_other(moved[p], looks[p]):
-                why = why or f"{Path(p).name}: Another file had this name by then"
-        else:
-            why = why or f"{Path(out.get('key', paths[0])).name}: {out.get('error', 'It could not be moved to the Trash')}"
+    with helper.holding(lock()):
+        for out in helper.stream("trash", json.dumps(note["looks"]), lines=paths):
+            if (p := out.get("trashed")) in looks:
+                moved[p] = out.get("to", "")
+                save()
+                if is_other(moved[p], looks[p]):
+                    why = why or f"{Path(p).name}: Another file had this name by then"
+            else:
+                why = why or f"{Path(out.get('key', paths[0])).name}: {out.get('error', 'It could not be moved to the Trash')}"
     return moved, why
 
 
@@ -285,6 +287,17 @@ def sent(key):
         return json.loads(sent_note(key).read_text())
     except (OSError, ValueError):
         return None
+
+
+def lock():
+    """What the helper holds while it moves files."""
+    return settings.DATA_DIR / "trash.lock"
+
+
+def helper_done():
+    """Wait until no helper that the app left behind moves files anymore. Before that, looking where they are says nothing."""
+    if not helper.let_go(lock()):
+        raise UserError("The Mac is still moving files to the Trash. Wait a moment, then try again.")
 
 
 def forget(key):
@@ -308,8 +321,22 @@ def bring_back(note, paths):
             return list(files.look_of(os.lstat(note["to"][p]))[1:]) == list(note["looks"][p])
         except (OSError, KeyError):
             return False
+    note = {**note, "to": {**arrived(note, [p for p in paths if p not in note["to"]]), **note["to"]}}
     put_back({p: note["to"][p] for p in paths if same_one(p)})
     return missing(note, paths)
+
+
+def arrived(note, paths):
+    """Where files are that the helper moved without anybody left to hear it: next to the ones it did tell of, if this app may look there. By the file itself, as
+    it was noted before, and never by its name."""
+    looks, out = {tuple(note["looks"][p]): p for p in paths if p in note["looks"] and not os.path.lexists(p)}, {}
+    for folder in {Path(to).parent for to in note["to"].values() if to} if looks else ():
+        with suppress(OSError):
+            for at in os.scandir(folder):
+                with suppress(OSError):
+                    if p := looks.get(files.look_of(at.stat(follow_symlinks=False))[1:]):
+                        out[p] = at.path
+    return out
 
 
 def is_other(path, look):
@@ -333,7 +360,10 @@ def put_back(moved):
 
 def recover(trip):
     """Settle what was on its way to the Trash when the app closed or the helper stopped. Returns everything the owner has to know and hasn't seen yet."""
-    for action in trip.actions.filter(kind="trash", details__done=False).order_by("id"):
+    left = list(trip.actions.filter(kind="trash", details__done=False).order_by("id"))
+    if left:
+        helper_done()
+    for action in left:
         paths, note = action.details["files"], sent(action.id)
         if note is None and action.details.get("noted"):
             # It closed before the helper heard of them, so wherever they are, this app didn't move them.

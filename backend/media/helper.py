@@ -2,13 +2,16 @@
 
 Good to know:
 - A new command in `helper.swift` needs an answer in `system/linux.py`, even if it's that a server can't do it. Without one it fails with a clear message.
+- It can live a moment longer than the app, with a file in its hands. What settles an interruption has to wait for it (`holding`, `let_go`).
 - Paths go to the helper as JSON, one on each line, because a name can have a line break in it. Never join paths with one, or with a tab.
 """
+import fcntl
 import hashlib
 import json
 import os
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 
 from django.conf import settings
@@ -18,6 +21,8 @@ from .auth import UserError
 
 SOURCE = settings.BASE_DIR / "helper" / "helper.swift"
 BINARY = settings.DATA_DIR / "helper"
+# What a helper started by this thread holds on to.
+KEEPS = threading.local()
 
 
 def build():
@@ -36,9 +41,35 @@ def build():
 
 
 @contextmanager
+def holding(path):
+    """Whatever is started in here holds a lock on this file until it ends, also when the app closes before it. `let_go` waits for that."""
+    with open(path, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        KEEPS.fds = (f.fileno(),)
+        try:
+            yield
+        finally:
+            KEEPS.fds = ()
+
+
+def let_go(path, seconds=20):
+    """Wait until nothing holds a file anymore. Whether that's so."""
+    until = time.monotonic() + seconds
+    with open(path, "w") as f:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except BlockingIOError:
+                if time.monotonic() > until:
+                    return False
+                time.sleep(.02)
+
+
+@contextmanager
 def started(*args):
     build()
-    p = subprocess.Popen([str(BINARY), *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    p = subprocess.Popen([str(BINARY), *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, pass_fds=getattr(KEEPS, "fds", ()))
     try:
         yield p
     finally:

@@ -493,7 +493,10 @@ def states(trip, ids):
 
 def recover(trip):
     """Settle what was on its way to the Trash or back when the app closed, and see what the owner put back from the Trash."""
-    for at in sorted(trash.sent_note("x").parent.glob("away-*.json")):
+    left = sorted(trash.sent_note("x").parent.glob("away-*.json"))
+    if left:
+        trash.helper_done()
+    for at in left:
         note = trash.sent(at.stem) or {"looks": {}, "to": {}}
         rows = list(trip.away.filter(path__in=list(note["looks"]), gone=False).select_related("copy", "media"))
         if rows and all(r.path in note["to"] or Path(r.path).parent.is_dir() for r in rows):
