@@ -188,7 +188,8 @@ test.describe("on a phone", () => {
     for (const name of ["No", "Not sure", "Share", "Album", "Undo", "Download photo", "Turn photo right", "Filters", "Show the whole photo"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
     // The notes scroll sideways when they don't fit, so none of them is lost.
     await page.getByRole("button", { name: "Choose frame" }).scrollIntoViewIfNeeded();
-    await expect(page.getByRole("button", { name: "Choose frame" })).toBeInViewport({ ratio: 1 });
+    // Browsers scroll by whole pixels, so a part of one can be missing.
+    await expect(page.getByRole("button", { name: "Choose frame" })).toBeInViewport({ ratio: 0.99 });
   });
 });
 
