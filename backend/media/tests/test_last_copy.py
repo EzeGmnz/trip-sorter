@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from media import files, finish, folders, importer, tell, undo
-from media.models import Media, Source
+from media.models import Media, Source, Trip
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
 
@@ -108,6 +108,42 @@ class LastCopyTest(SorterTest):
         for again in (lambda: self.finish("album", "maybe", "album"), lambda: undo.undo_last(self.trip)):
             self.assertEqual(again().get("kept_edited", []), [])
             self.assertIn(exact, self.there("Kept copies").values())
+
+    def of_one_that_went_bad_before(self):
+        """A copy of an original that wasn't what was imported anymore, so the log can't say what it's made from. It stayed when that was undone. Returns the photo, the copy and what's in it."""
+        self.photos(2, maker=write_jpeg)
+        self.bring_in(Source.FOLDER, managed=False)
+        a, _ = self.all()
+        with files.open_photo(a.path) as im:
+            im.convert("L").save(a.path, "JPEG")
+        self.finish("album", "album")
+        name = f"Album/{Path(a.path).stem}.jpg"
+        self.assertNotIn("of", next(c for c in folders.finishes(self.trip).first().details["created"] if c["path"].endswith(name)))
+        undo.undo_last(self.trip)
+        self.assertEqual(list(self.there()), [name])
+        return a, name, self.there()[name]
+
+    def test_one_that_was_made_from_a_bad_one_and_isnt_chosen_anymore(self):
+        """Or it would be uploaded with the album."""
+        a, name, data = self.of_one_that_went_bad_before()
+        out = self.finish("reject", "album")
+        self.assertNotIn(name, self.there())
+        self.assertEqual(list(self.there("Kept copies").values()), [data])
+        self.assertIn((a.filename, True), [(p["file"], p["problem"].endswith("in Kept copies now")) for p in out["problems"]])
+
+    def test_one_that_was_made_from_a_bad_one_and_is_still_chosen(self):
+        _, name, data = self.of_one_that_went_bad_before()
+        self.finish("album", "album")
+        self.assertEqual((self.there()[name], self.there("Kept copies")), (data, {}))
+
+    def test_one_that_was_made_from_a_bad_one_and_another_trip_uses(self):
+        _, name, data = self.of_one_that_went_bad_before()
+        other = Trip.objects.create(name="Other")
+        importer.run(Source.objects.create(trip=other, kind=Source.FOLDER, location=str(self.base / "Album"), managed=False), quiet)
+        self.assertEqual(other.media.count(), 1)
+        out = self.finish("reject", "album")
+        self.assertEqual(self.there()[name], data)
+        self.assertIn("Other uses this file where it is, so it wasn't removed", [p["problem"] for p in out["problems"]])
 
     def test_one_that_went_bad_and_was_turned(self):
         """Another file takes its copy's place then."""

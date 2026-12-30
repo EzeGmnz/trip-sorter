@@ -328,12 +328,20 @@ def undo_last(trip, aside=None, work=None):
             # They stayed when that finish was undone. Now they're the app's like any other.
             last.details["making"] = work.name
             last.save()
+            originals, users = Originals(trip), InUse()
             for c in last.details["stayed"]:
+                p = Path(c["path"])
                 try:
-                    if Path(c["path"]).exists():
-                        set_aside(c, aside, work)
+                    if not p.exists():
+                        continue
+                    if names := users.who(p, trip):
+                        stuck.append({"file": p.name, "problem": f"{names} uses this file where it is, so it wasn't removed"})
+                    elif not set_aside(c, aside, work) and not (originals.missing(c, last.details) and originals.in_place(c, last.details)):
+                        # The log doesn't say what it's made from, so it can't be put back like the others. If its photo isn't chosen anymore, or its
+                        # original is good again, it doesn't belong there. `clear` gives it its place or removes it.
+                        hide(p, c["sha256"], work / leaving(c))
                 except OSError as e:
-                    stuck.append(cannot(Path(c["path"]), e))
+                    stuck.append(cannot(p, e))
         tell.say(trip, lost)
         return {"stuck": stuck} if stuck else None
     problems, album, moves, users = [], files.photo_dir(trip) / "Album", None, InUse()
