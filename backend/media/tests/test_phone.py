@@ -255,6 +255,26 @@ class PhoneTest(SorterTest):
             self.work()
             self.assertEqual(Media.objects.count(), n)
 
+    def test_an_import_goes_on_by_itself_after_a_disk_too_full_to_note_that_it_failed(self):
+        """The worker starts over then, as if the app had been closed, but it still remembered what it tried."""
+        self.give(from_iphone(self.root / "a.jpeg"))
+        full, saved = [True], worker.end
+
+        def end(*args, **how):
+            if full:
+                raise OperationalError("database or disk is full")
+            saved(*args, **how)
+
+        def wait(seconds):
+            if not full:
+                raise SystemExit
+            full.clear()
+        with mock.patch("media.helper.build"), mock.patch("media.analysis.analyze", return_value={}), mock.patch.object(worker, "end", end), \
+                mock.patch.object(worker.time, "sleep", wait), self.assertRaises(SystemExit):
+            with mock.patch("media.importer.check_space", side_effect=[OperationalError("database or disk is full"), None]):
+                call_command("worker")
+        self.assertEqual((Media.objects.count(), self.waiting()), (1, []))
+
     def test_an_import_that_was_interrupted_goes_on_by_itself(self):
         self.give(from_iphone(self.root / "a.jpeg"))
         with mock.patch("media.files.save_stream", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):

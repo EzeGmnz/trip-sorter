@@ -121,6 +121,7 @@ def end(job, **how):
 
 def recover():
     """Tidy up after the app was closed in the middle of something."""
+    copies.skip_used_numbers()
     with files.exclusive(wait=True):
         for job in Job.objects.filter(kind="import", state__in=[Job.RUNNING, Job.STOPPING]):
             importer.clear(job.trip)
@@ -175,6 +176,7 @@ class Command(BaseCommand):
                 # Like when the disk is so full that it can't even be noted. Nobody would start the worker again, so once it works this goes on as after the app was closed.
                 traceback.print_exc()
                 connection.close()
+                sources.get(Source.PHONE).tried.clear()
                 time.sleep(5)
 
     def work(self, once):

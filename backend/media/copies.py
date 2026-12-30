@@ -13,10 +13,11 @@ from datetime import datetime
 from pathlib import Path
 
 from django.conf import settings
-from django.db import connection
+from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 
 from . import files, system
+from .models import Media, Source
 
 logger = logging.getLogger(__name__)
 DAILY, BEFORE = "sorter", "before-update"
@@ -119,3 +120,18 @@ def newest_good():
     if not os.access(folder(), os.R_OK | os.X_OK):
         return None
     return next((p for p in sorted([*made(DAILY), *made(BEFORE)], key=lambda p: p.stat().st_mtime_ns, reverse=True) if not damage(p)), None)
+
+
+def skip_used_numbers():
+    """After an older copy was put back, new photos would get the numbers of ones that came after it. Previews are kept by number, here and in every browser, so
+    someone would choose for one photo while looking at another. What a phone sent waits by the number of its source."""
+    for model, folder in ((Media, settings.CACHE_DIR), (Source, settings.DATA_DIR / "received")):
+        most = max((int(p.name) for p in folder.iterdir() if re.fullmatch("[0-9]+", p.name)), default=0) if folder.is_dir() else 0
+        table = model._meta.db_table
+        with transaction.atomic(), connection.cursor() as c:
+            c.execute("SELECT seq FROM sqlite_sequence WHERE name = %s", [table])
+            last = c.fetchone()
+            if last is None:
+                c.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (%s, %s)", [table, most])
+            elif last[0] < most:
+                c.execute("UPDATE sqlite_sequence SET seq = %s WHERE name = %s", [most, table])

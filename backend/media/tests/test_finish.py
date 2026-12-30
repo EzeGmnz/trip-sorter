@@ -9,7 +9,7 @@ from django.core.management import call_command
 from django.db import OperationalError, transaction
 from PIL import Image
 
-from media import analysis, files, finish, importer, space
+from media import analysis, files, finish, importer, space, tell
 from media.auth import UserError
 from media.inuse import InUse
 from media.management.commands import worker
@@ -501,6 +501,52 @@ class FinishTest(SorterTest):
         self.assertIn("copy it again", problems[0]["problem"])
         self.assertIn("isn't the file that was imported anymore", problems[1]["problem"])
 
+    def test_a_copy_of_an_original_that_changed_is_made_again_once_the_original_is_good(self):
+        """It has the name of a file that comes out the same, so it was put back each time, and nobody heard of it again."""
+        self.photos(1, maker=write_jpeg)
+        self.bring_in()
+        self.vote(["album"])
+        original, album = Path(self.trip.media.get().path), files.photo_dir(self.trip) / "Album/DSC_0000.JPG"
+        good, changed = original.read_bytes(), write_jpeg(self.root / "other.jpg", 9).read_bytes()
+        original.write_bytes(changed)
+        self.assertEqual(len(finish.finish(self.trip, quiet)["problems"]), 1)
+        self.assertEqual((finish.finish(self.trip, quiet)["problems"], album.read_bytes()), ([], changed))
+        self.assertIn("isn't the file it was", tell.unseen(self.trip)[0]["problem"])
+        original.write_bytes(good)
+        self.assertEqual((finish.finish(self.trip, quiet)["problems"], album.read_bytes()), ([], good))
+        self.assertIn("of", finish.finishes(self.trip).first().details["created"][0])
+        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertFalse(album.exists())
+
+    def test_a_list_that_could_not_be_removed_is_written_again_later(self):
+        """It was renamed as if someone had edited it, and the log had two sums for one file. A locked one stopped the whole finish at its end."""
+        self.photos(3)
+        self.bring_in()
+        self.vote(["album", "share", "album"])
+        finish.finish(self.trip, quiet)
+        review, real = files.photo_dir(self.trip) / "Review", files.give_name
+
+        def locked(a, b):
+            if Path(a).name == "To edit.json" or review in Path(b).parents and Path(a).parent == review:
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+            real(a, b)
+        before = (review / "To edit.json").read_bytes()
+        self.vote(["album"] * 3)
+        with mock.patch("media.files.give_name", locked):
+            self.assertEqual([p["file"] for p in finish.finish(self.trip, quiet)["problems"]], ["To edit.json"])
+        self.assertEqual((review / "To edit.json").read_bytes(), before)
+        with mock.patch("media.files.give_name", locked):
+            finish.undo_last(self.trip)
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        created = {c["path"]: c["sha256"] for c in finish.finishes(self.trip).first().details["created"]}
+        self.assertEqual(len(created), len(finish.finishes(self.trip).first().details["created"]))
+        self.assertEqual({p: files.hash_file(p) for p in created}, created)
+        self.assertEqual(json.loads((review / "To edit.json").read_text())["photos"], [])
+        # An edited one still stays.
+        (review / "Picks.csv").write_text("mine")
+        finish.finish(self.trip, quiet)
+        self.assertEqual((self.names("Review"), (review / "Picks-2.csv").read_text()), (["Picks-2.csv", "Picks.csv", "To edit.json"], "mine"))
+
     def test_nothing_chosen(self):
         self.photos(1)
         self.bring_in()
@@ -632,6 +678,19 @@ class FinishTest(SorterTest):
                 self.assertEqual((Action.objects.get(id=action.id).details, Action.objects.filter(kind__startswith=Action.STEP).count()), (before, 0))
                 finish.undo_last(self.trip)
                 self.assertEqual((self.names("Album"), self.names("Rejects"), len(self.names("Originals"))), ([], [], 4))
+
+    def test_the_log_is_in_one_piece_once_the_app_was_opened_again(self):
+        """Then someone can go back to a version of the app from before it had several, which would take the newest files for edited ones and lose track of rejects."""
+        log = Action.objects.create(trip=self.trip, kind="finish", details={"created": [], "moves": []})
+        for n in range(3):
+            log.details["created"].append({"path": str(n)})
+            log.add("created")
+
+        def saved():
+            return [len(d["created"]) for d in Action.objects.filter(id=log.id).values_list("details", flat=True)], Action.objects.filter(kind__startswith=Action.STEP).count()
+        self.assertEqual(saved(), ([1], 2))
+        worker.recover()
+        self.assertEqual(saved(), ([3], 0))
 
     def test_what_was_half_made_goes_away(self):
         self.photos(1)

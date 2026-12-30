@@ -745,6 +745,7 @@ def finish(trip, progress, by=None, hdr=None):
             # The second would pass for an edited version of the first, and be left out without a word.
             raise UserError(f"Another file already got the name {path.name}, so this one wasn't made")
         given.add(same(path))
+        imported = known.pop("imported", None)
         if left and path.is_relative_to(album):
             if stays := carry(path, title):
                 return stays
@@ -769,6 +770,9 @@ def finish(trip, progress, by=None, hdr=None):
                 if not isinstance(sha, str):
                     # `write_text` says how many letters it wrote.
                     sha = files.hash_file(temp)
+                if imported and sha != imported:
+                    # Not what it says it's made from, or it would be put back also once its original is good again.
+                    del known["of"]
             path.parent.mkdir(parents=True, exist_ok=True)
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written. Saved each time, because one that's
             # forgotten in an interruption would look edited, and never be removed or updated.
@@ -811,7 +815,7 @@ def finish(trip, progress, by=None, hdr=None):
     def put(m, name, write, of):
         """Put a photo in the album, in its section if there are any. The first one brings the title picture."""
         s = section_of.get(m.id)
-        out = make((album / s["folder"] if s else album) / name, write, of=recipe(m, of), media=sources_of(m))
+        out = make((album / s["folder"] if s else album) / name, write, of=recipe(m, of), media=sources_of(m), imported=m.sha256 if of == "copy" else None)
         if not s:
             return out
         if s["key"] not in titled:
@@ -991,7 +995,7 @@ def finish(trip, progress, by=None, hdr=None):
                 m.path, m.companions, m.state = moved.get(m.path, m.path), [moved.get(c, c) for c in m.companions], Media.ACTIVE if why else Media.REJECTED
                 m.save(update_fields=["path", "companions", "state"])
         try:
-            write_lists(trip, review, rows, in_google, make)
+            write_lists(trip, review, rows, in_google, make, action, work, problems)
         except UserError as e:
             problems.append({"file": "Lists in Review", "problem": str(e)})
     finally:
@@ -1012,11 +1016,22 @@ def finish(trip, progress, by=None, hdr=None):
             "problems": problems, "folder": str(base), "edit_list": str(review / "To edit.json")}
 
 
-def write_lists(trip, review, rows, in_google, make):
-    for f in ("To edit.json", "Picks.csv"):
-        # Undoing already removed the app's own. One that's left was edited, so it stays under a new name.
-        if (review / f).exists():
-            files.give_name(review / f, files.free_path(review, f))
+def write_lists(trip, review, rows, in_google, make, action, work, problems):
+    for p in (review / "To edit.json", review / "Picks.csv"):
+        if not p.exists():
+            continue
+        # Undoing already removed the app's own, unless it was locked or the disk was full. Any other was edited, so it stays under a new name.
+        old = next((c for c in action.details["created"] if c["path"] == str(p)), None)
+        try:
+            if not old or not remove_made(p, old, work):
+                files.give_name(p, files.free_path(review, p.name))
+        except OSError as e:
+            if p.name not in [q["file"] for q in problems]:
+                problems.append({"file": p.name, "problem": files.not_moved(p, e, "it stays as it is, from an earlier finish")})
+            continue
+        if old:
+            action.details["created"].remove(old)
+            action.save()
     make(review / "To edit.json", lambda p: p.write_text(json.dumps({"trip": trip.name, "photos": [r for r in rows if r["share"]],
                                                                      "already_in_google_photos": in_google}, indent=2, ensure_ascii=False)))
 
@@ -1055,6 +1070,9 @@ def whereabouts(m, entry, old, new, users):
 def settle(trip):
     """After the app closed while files were moving, so before anything else happens: every photo says where its files really are."""
     action = finishes(trip).filter(undone_at=None).first()
+    if action and action.details.get(Action.ADDING):
+        # In one piece again, because a version of the app from before there were several would miss the newest files.
+        action.save()
     users = InUse() if action else None
     for entry in action.details["moves"] if action else []:
         m = trip.media.filter(id=entry["media"]).exclude(state__in=[Media.TRASHED, Media.AWAY]).first()
