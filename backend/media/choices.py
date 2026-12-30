@@ -62,14 +62,21 @@ def read_change(data):
 
     For an undo, `tag` is the decision to go back to and `seen` names what it takes back. `from` is there if that may never have got here: because it was
     still waiting to be sent, or because it cleared a vote, which leaves nothing with a name. It's the vote there was, or None, before any of it.
+
+    `saw` comes with a choice that waited on a phone away from the Mac: the vote of their own it was made over, and whether the phone knew somebody had
+    rescued the photo. Nothing here goes by the phone's clock, which may be wrong.
     """
-    choice, tag, seen, start = data["choice"], data.get("tag"), data.get("seen") or [], data.get("from", UNSAID)
+    choice, tag, seen, start, saw = data["choice"], data.get("tag"), data.get("seen") or [], data.get("from", UNSAID), data.get("saw")
     if choice is not None and choice not in Vote.CHOICES or start not in (UNSAID, None, *Vote.CHOICES):
         raise UserError("Unknown choice")
     if not isinstance(seen, list) or not all(isinstance(t, str) and re.fullmatch(r"[\w-]{1,40}", t) for t in [*seen, *([tag] if tag else [])]):
         raise UserError("Unknown decision")
+    if saw is not None:
+        if saw["choice"] not in (None, *Vote.CHOICES) or not isinstance(saw.get("tag", ""), str):
+            raise UserError("Unknown choice")
+        saw = SimpleNamespace(vote=(saw["choice"], saw.get("tag", "") if saw["choice"] else ""), rescued=saw.get("rescued") is True)
     undo = bool(data.get("undo"))
-    return SimpleNamespace(choice=choice, tag=tag or (None if undo else new_tag()), seen=set(seen), undo=undo, start=start)
+    return SimpleNamespace(choice=choice, tag=tag or (None if undo else new_tag()), seen=set(seen), undo=undo, start=start, saw=saw)
 
 
 def steps_of(decision):
@@ -125,8 +132,14 @@ def may_change(vote, change, steps):
     return change.start == (vote[0] if vote else None)
 
 
+def overtaken(vote, change):
+    """Whether someone chose again on another device, which this choice from a phone that was away didn't know of. Then the one that's here stays."""
+    now = vote or (None, "")
+    return bool(change.saw) and now != change.saw.vote and not (now[1] and now[1] in {change.tag, *change.seen})
+
+
 def save(person, wanted):
-    """Save one person's choices, given as {photo: change}. Returns the ids of photos where an earlier decision stood.
+    """Save one person's choices, given as {photo: change}. Returns the ids of photos where an earlier decision stood, or a newer vote of their own.
 
     Every write in SQLite waits for the one before it, so of two people deciding at once the second sees the first.
     """
@@ -143,6 +156,11 @@ def save(person, wanted):
         for i, trip_id, mode in found:
             change = wanted[i]
             touched.setdefault(trip_id, []).append(i)
+            if overtaken(mine.get(i), change):
+                # Somebody who changed their mind back, or chose the same on both, has nothing to hear.
+                if change.choice not in (mine.get(i, (None, ""))[0], change.saw.vote[0]):
+                    kept.append(i)
+                continue
             if mode == Trip.SPLIT:
                 old = before.get(i, [])
                 steps = resolve(old, change, person.id)
@@ -162,7 +180,8 @@ def save(person, wanted):
         Rescue.objects.bulk_create(rescues, update_conflicts=True, unique_fields=["media"], update_fields=["person"])
         # Once the owner looks again and says no, or whoever rescued it does, that no longer protects it. A No that came too late in a split deck was
         # said without knowing, and an undo says nothing new.
-        again = [i for i, c in votes.items() if c == Vote.REJECT and i not in kept and not wanted[i].undo]
+        # The same goes for one from a phone that was away and hadn't heard of the rescue.
+        again = [i for i, c in votes.items() if c == Vote.REJECT and i not in kept and not wanted[i].undo and (not wanted[i].saw or wanted[i].saw.rescued)]
         for ended in (Rescue.objects.filter(media__in=again), Decision.objects.filter(media__in=[i for i in again if i not in shared])):
             (ended if person.role == Person.OWNER else ended.filter(person=person)).delete()
         for trip_id, ids in touched.items():
@@ -182,15 +201,19 @@ def write_votes(person, votes, tags):
 
 
 def shown(person, media):
-    """What this person may know about who chose what: {photo: {"votes", and in a split deck "decided" and "stuck"}}.
+    """What this person may know about who chose what: {photo: {"votes", "mine", and in a split deck "decided" and "stuck"}}.
+
+    `mine` names their own vote, so a phone that goes away can say later which one it knew.
 
     Votes stay hidden from everyone but the owner until they've made their own choice. A split deck's decisions are shared.
     """
     ids = {i: mode for i, mode in media.values_list("id", "trip__mode")}
-    votes, out = {}, {}
+    votes, out, mine = {}, {}, {}
     # Not by a list of ids, which gets slow for a whole trip.
-    for media_id, person_id, choice in Vote.objects.filter(media__in=media.order_by().values("id")).values_list("media_id", "person_id", "choice"):
+    for media_id, person_id, choice, tag in Vote.objects.filter(media__in=media.order_by().values("id")).values_list("media_id", "person_id", "choice", "tag"):
         votes.setdefault(media_id, {})[person_id] = choice
+        if person_id == person.id:
+            mine[media_id] = tag
     made = {}
     if Trip.SPLIT in ids.values():
         made = {i: {"choice": c, "by": p, "tag": t} for i, c, p, t in
@@ -199,7 +222,7 @@ def shown(person, media):
     enough = min(2, len(people))
     for i, mode in ids.items():
         v = votes.get(i, {})
-        out[i] = {"votes": v if person.role == Person.OWNER or person.id in v else {}}
+        out[i] = {"votes": v if person.role == Person.OWNER or person.id in v else {}, "mine": mine.get(i, "")}
         if mode == Trip.SPLIT:
             # Two people weren't sure, so it waits for the owner instead of going round again.
             out[i].update(decided=made.get(i), stuck=i not in made and sum(c == Vote.MAYBE for p, c in v.items() if p in people) >= enough)

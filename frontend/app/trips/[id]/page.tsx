@@ -7,6 +7,7 @@ import { ContactStrip } from "@/components/ContactStrip";
 import { ChoiceLinks } from "@/components/FilterBar";
 import { BackIcon, NextIcon, PlaceIcon, PlusIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
+import { MissedChoices } from "@/components/MissedChoices";
 import { Notices } from "@/components/Notices";
 import { Page } from "@/components/Page";
 import { Picture } from "@/components/Photo";
@@ -24,6 +25,7 @@ import { looksStore, lookInWords } from "@/lib/looks";
 import { byDay, countChoices, coverOf, dayOf, groupsOf, swipesSaved } from "@/lib/media";
 import { nextSteps, stateOf } from "@/lib/next";
 import { keepInView, pictureOf } from "@/lib/picture";
+import { useTaken } from "@/lib/taken";
 import styles from "./home.module.css";
 
 const NOTHING: Item[] = [];
@@ -53,6 +55,7 @@ export default function TripPage() {
   const { items, groups, split, error: mediaError, reload: reloadMedia } = useMedia(id);
   useReloadAfterJobs(trip, reloadMedia);
   const upright = useUpright();
+  const here = useTaken()?.trips[id]?.ready;
   useTitle(trip?.name ?? "Trip");
 
   const { data: known } = useStore(looksStore);
@@ -144,6 +147,7 @@ export default function TripPage() {
               </p>
             </div>
             <Notices trip={trip} reload={reload} />
+            <MissedChoices />
             <div className={styles.go}>
               <JobProgress jobs={trip.jobs} />
               <NextLink href={`${base}/${next.href}`} left={next.left}>
@@ -246,6 +250,9 @@ export default function TripPage() {
                   {owner ? "See and arrange what you share" : "See what's shared"}
                 </Row>
               )}
+              <Row href={`${base}/take`} name="Take it with you">
+                {here ? "Ready without Wi-Fi" : "Sort without Wi-Fi"}
+              </Row>
               {owner && (
                 <Row href={`${base}/finish`} name="Finish">
                   {!trip.finished ? "Make the folders" : trip.share_changed && !changed ? "Share was arranged again" : changed ? `${count(changed, "change")} not in the folders` : trip.album_verified ? "Album is in Google Photos" : "Folders made, album not uploaded"}

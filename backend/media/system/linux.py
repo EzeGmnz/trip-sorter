@@ -86,6 +86,15 @@ def address():
     return settings.ADDRESS or "http://localhost:3000"
 
 
+def local_name():
+    """A server that phones should trust gets HTTPS from what's in front of it."""
+    return ""
+
+
+def certify(name, days):
+    raise UserError("This server can't make a certificate of its own.")
+
+
 def open_page(url):
     raise UserError("Signing in to Google isn't possible on this server yet.")
 

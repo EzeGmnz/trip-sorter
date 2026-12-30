@@ -31,5 +31,6 @@ export const make = (id: number, changes: Partial<Item> = {}): Item => ({
   in: [],
   part: null,
   votes: {},
+  mine: "",
   ...changes,
 });

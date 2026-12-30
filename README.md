@@ -37,6 +37,9 @@ The app copies its list of photos and choices to `data/copies` once a day and be
 Double-click `start.command` to run it. Phones must be on the same Wi-Fi.
 What goes to a phone isn't encrypted, so on Wi-Fi you share with strangers, like in a hotel, run `./start.command here` in Terminal. Then only this Mac can open it.
 
+To sort on a plane, open a trip on the Mac and choose "Take it with you". It shows how to set up a phone, once, with a certificate that can only vouch for this Mac.
+After that the phone keeps the trips you take along, and sends your choices when it's back on the Mac's Wi-Fi.
+
 ## AI assistants
 
 Claude, Devin and other programs that use MCP can look at your trips and suggest what to keep. Your own choices still decide. It's off until you

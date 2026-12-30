@@ -4,7 +4,9 @@ import fcntl
 import os
 import plistlib
 import re
+import secrets
 import subprocess
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -81,6 +83,51 @@ def address():
         if out:
             return f"http://{out}:3000"
     return "http://localhost:3000"
+
+
+def local_name():
+    """What this Mac is called on its own Wi-Fi. Unlike its address there, it stays the same."""
+    name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True).stdout.strip().lower()
+    return f"{name}.local" if re.fullmatch(r"[a-z0-9-]{1,63}", name) else ""
+
+
+def certify(name, days):
+    """A certificate for a page at this name, and the one a phone has to trust for it. Returns that one, and the page's together with its key.
+
+    The one a phone trusts may only vouch for this name. Its own key signs once, in memory, and is never written anywhere, so nobody can make another.
+    """
+    def openssl(*args, given=""):
+        r = subprocess.run(["/usr/bin/openssl", *args], input=given, capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            raise OSError(f"openssl: {r.stderr[-300:]}")
+        return r.stdout
+
+    root_key, key = (openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-pkeyopt", "ec_param_enc:named_curve") for _ in range(2))
+    with tempfile.TemporaryDirectory() as d:
+        rules, root_file, asked = (Path(d) / n for n in ("rules", "root.pem", "asked.pem"))
+        rules.write_text(f"""[req]
+distinguished_name=subject
+[subject]
+[root]
+basicConstraints=critical,CA:TRUE,pathlen:0
+keyUsage=critical,keyCertSign
+extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+nameConstraints=critical,permitted;DNS:{name},excluded;IP:0.0.0.0/0.0.0.0,excluded;IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0
+[page]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:{name}
+authorityKeyIdentifier=keyid
+""")
+        # Its name says which Mac, because a phone lists it by that. A certificate's name has room for 64 letters.
+        root = openssl("req", "-x509", "-new", "-key", "/dev/stdin", "-sha256", "-days", str(days), "-subj", f"/CN=Trip Sorter {name[:50]}", "-config", str(rules), "-extensions", "root", given=root_key)
+        root_file.write_text(root)
+        asked.write_text(openssl("req", "-new", "-key", "/dev/stdin", "-subj", "/CN=Trip Sorter", "-config", str(rules), given=key))
+        page = openssl("x509", "-req", "-in", str(asked), "-CA", str(root_file), "-CAkey", "/dev/stdin", "-set_serial", str(secrets.randbits(120)), "-days", str(days), "-sha256",
+                       "-extfile", str(rules), "-extensions", "page", given=root_key)
+    return root, page + key
 
 
 def open_page(url):

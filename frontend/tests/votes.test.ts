@@ -30,7 +30,7 @@ function setup(person = 1) {
     send: (id, change) =>
       new Promise<SavedVote>((resolve, reject) => {
         const { choice } = change;
-        calls.push({ id, choice, change, ok: (split) => resolve({ votes: choice ? { [person]: choice } : {}, split }), fail: (status = 0) => reject(new ApiError(status, "No")) });
+        calls.push({ id, choice, change, ok: (split) => resolve({ votes: choice ? { [person]: choice } : {}, mine: "", split }), fail: (status = 0) => reject(new ApiError(status, "No")) });
       }),
   });
   const sent = () => calls.map((c) => [c.id, c.choice]);
@@ -57,7 +57,7 @@ describe("vote queue", () => {
     await settle();
     expect(queue.state()).toEqual({ pending: 0, failing: false });
     expect(stored()).toBe(0);
-    expect(saved).toHaveBeenCalledWith(7, { votes: { 1: "album" } });
+    expect(saved).toHaveBeenCalledWith(7, { votes: { 1: "album" }, mine: "" });
   });
 
   it("retries after a failure and accepts more votes meanwhile", async () => {
@@ -328,7 +328,7 @@ describe("vote queue", () => {
       queue.push(1, { choice: "album", tag: "t1" });
       calls[0].ok(by2);
       await settle();
-      expect(stood).toHaveBeenCalledWith([{ id: 1, change: expect.objectContaining({ choice: "album" }), decided: by2.decided }]);
+      expect(stood).toHaveBeenCalledWith([{ id: 1, change: expect.objectContaining({ choice: "album" }), decided: by2.decided, late: false }]);
       queue.push(2, { choice: "reject", tag: "t2" });
       calls[1].ok(by2);
       await settle();
@@ -370,7 +370,7 @@ describe("vote queue", () => {
   describe("several at once", () => {
     function many(late: Record<string, SavedVote["split"]> = {}) {
       const calls: { ids: number[]; votes: object[]; ok: (votes?: Record<string, Votes>) => void; fail: (status?: number) => void }[] = [];
-      const single = vi.fn(async (_: number, { choice }: Change): Promise<SavedVote> => ({ votes: choice ? { 1: choice } : {} }));
+      const single = vi.fn(async (_: number, { choice }: Change): Promise<SavedVote> => ({ votes: choice ? { 1: choice } : {}, mine: "" }));
       const queue = new VoteQueue({
         person: 1,
         storage: deviceStorage(),
@@ -384,7 +384,7 @@ describe("vote queue", () => {
             calls.push({
               ids: votes.map((v) => v.id),
               votes,
-              ok: (answer = all) => resolve(Object.fromEntries(Object.entries(answer).map(([id, votes]) => [id, { votes, split: stood[id] }]))),
+              ok: (answer = all) => resolve(Object.fromEntries(Object.entries(answer).map(([id, votes]) => [id, { votes, mine: "", split: stood[id] }]))),
               fail: (status = 0) => reject(new ApiError(status, "No")),
             });
           }),
@@ -461,6 +461,100 @@ describe("vote queue", () => {
       await settle();
       expect(queue.state().pending).toBe(0);
       expect(saved).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("away from the Mac", () => {
+    const saw = { choice: "maybe" as const, tag: "m1" };
+    function phone(send = vi.fn<(id: number, change: Change) => Promise<SavedVote>>()) {
+      const queue = new VoteQueue({ person: 1, storage: deviceStorage(), away: () => true, wait: () => 1000, send });
+      const stood = vi.fn();
+      queue.onStood = stood;
+      return { queue, send, stood };
+    }
+    const off = () => Promise.reject(new ApiError(0, "No Mac"));
+
+    it("says what a choice was made over only once it has waited", async () => {
+      const { queue, send } = phone();
+      send.mockImplementationOnce(off).mockResolvedValue({ votes: {}, mine: "t1" });
+      queue.push(1, { choice: "album", tag: "t1", saw });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(send.mock.calls.map(([, change]) => change)).toEqual([{ choice: "album", tag: "t1" }, { choice: "album", tag: "t1", saw }]);
+    });
+
+    it("says the same from a page that was opened again, and for a choice that replaced it", async () => {
+      const first = phone();
+      first.send.mockImplementation(off);
+      first.queue.push(1, { choice: "album", tag: "t1", saw });
+      await settle();
+      first.queue.stop();
+      const { queue, send } = phone();
+      send.mockResolvedValue({ votes: {}, mine: "t2" });
+      queue.push(1, { choice: "reject", tag: "t2", saw: { choice: "album", tag: "t1" } });
+      await settle();
+      expect(send).toHaveBeenCalledWith(1, { choice: "reject", tag: "t2", seen: ["t1"], saw });
+    });
+
+    it("never says it on a device that took nothing along", async () => {
+      const send = vi.fn<(id: number, change: Change) => Promise<SavedVote>>().mockImplementationOnce(off).mockResolvedValue({ votes: {}, mine: "t1" });
+      const queue = new VoteQueue({ person: 1, storage: deviceStorage(), wait: () => 1000, send });
+      queue.push(1, { choice: "album", tag: "t1", saw });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(send).toHaveBeenLastCalledWith(1, { choice: "album", tag: "t1" });
+    });
+
+    it("tells which ones weren't taken, and why", async () => {
+      const { queue, send, stood } = phone();
+      send
+        .mockImplementationOnce(off)
+        .mockResolvedValueOnce({ votes: { 1: "share" }, mine: "m2", newer: true })
+        .mockRejectedValueOnce(new ApiError(404, "Not found"));
+      const refused = vi.fn();
+      queue.onRefused = refused;
+      queue.push(1, { choice: "album", tag: "t1", saw, file: "P1.jpg" });
+      queue.push(2, { choice: "reject", tag: "t2", saw, file: "P2.jpg" });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(stood.mock.calls[0][0]).toMatchObject([
+        { id: 1, newer: "share", late: true, change: { file: "P1.jpg" } },
+        { id: 2, gone: true, late: true, change: { file: "P2.jpg" } },
+      ]);
+      expect([refused.mock.calls.length, stored()]).toEqual([0, 0]);
+    });
+
+    it("says nothing about a choice that was undone before it got there", async () => {
+      const { queue, send, stood } = phone();
+      send.mockImplementationOnce(off).mockResolvedValue({ votes: { 1: "share" }, mine: "m2", newer: true });
+      queue.push(1, { choice: "album", tag: "t1", from: null, saw });
+      await settle();
+      queue.push(1, { choice: null, seen: ["t1"], undo: true });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([stood.mock.calls.length, stored()]).toEqual([0, 0]);
+    });
+
+    it("can still undo in order after the page was closed", async () => {
+      const first = phone();
+      first.send.mockImplementation(off);
+      first.queue.push(5, { choice: "album", tag: "t1", from: "maybe", file: "P5.jpg" });
+      first.queue.push(3, { choice: "reject", tag: "t2", from: null });
+      first.queue.push(4, { choice: null, seen: ["t0"], undo: true });
+      await settle();
+      first.queue.stop();
+      const { queue, send } = phone();
+      send.mockImplementation(off);
+      expect(queue.made()).toMatchObject([
+        { id: 5, choice: "album", previous: "maybe", tag: "t1", file: "P5.jpg" },
+        { id: 3, choice: "reject", previous: null, tag: "t2" },
+      ]);
+    });
+
+    it("knows when the phone is full", () => {
+      const { queue } = phone();
+      expect(queue.lasts()).toBe(true);
+      const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new DOMException("Full", "QuotaExceededError");
+      });
+      expect(queue.lasts()).toBe(false);
+      full.mockRestore();
     });
   });
 });

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SaveStatus, useSession } from "@/components/App";
 import { Dialog } from "@/components/Dialog";
+import { MissedChoices } from "@/components/MissedChoices";
 import { Picture } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink } from "@/components/ui";
@@ -38,6 +39,7 @@ export default function TripsPage() {
           {owner && <ButtonLink href="/people">People</ButtonLink>}
           {!!trips?.length && add}
         </header>
+        <MissedChoices />
         {!data && error && <ErrorNote error={error} retry={store.load} />}
         {!data && !error && <Loading label="Loading trips" />}
         {trips?.length === 0 && (

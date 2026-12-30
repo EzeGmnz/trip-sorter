@@ -1,9 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 3105;
+/** Going without the Mac only works in a build, so its tests are a run of their own: `npm run test:e2e` does both. */
+const offline = !!process.env.OFFLINE;
 
 export default defineConfig({
   testDir: "e2e",
+  [offline ? "testMatch" : "testIgnore"]: "offline.spec.ts",
   fullyParallel: true,
   workers: 4,
   timeout: 45000,
@@ -15,11 +18,11 @@ export default defineConfig({
     { name: "iPhone WebKit", use: { ...devices["iPhone 15"] } },
   ],
   webServer: {
-    // The dev server has its own output folder, so tests never replace a build that's in use.
-    command: `npx next dev --port ${PORT}`,
+    // The dev server has its own output folder, and so does this build, so tests never replace one that's in use.
+    command: offline ? `npx next build && npx next start -H 127.0.0.1 -p ${PORT}` : `npx next dev --port ${PORT}`,
     url: `http://localhost:${PORT}/pair`,
     // Every request is answered inside the tests. This makes sure none can reach a real backend.
-    env: { BACKEND_URL: "http://127.0.0.1:9", NEXT_TELEMETRY_DISABLED: "1" },
+    env: { BACKEND_URL: "http://127.0.0.1:9", NEXT_TELEMETRY_DISABLED: "1", ...(offline && { SORTER_BUILD: ".next/e2e" }) },
     timeout: 120000,
   },
 });

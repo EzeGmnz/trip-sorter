@@ -16,6 +16,8 @@ const policy = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // Only for tests, which build with a backend that isn't there.
+  ...(process.env.SORTER_BUILD && { distDir: process.env.SORTER_BUILD, typescript: { tsconfigPath: "e2e/tsconfig.json" } }),
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,

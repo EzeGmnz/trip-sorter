@@ -1,5 +1,5 @@
 import { test as base, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, Https, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -207,6 +207,7 @@ export class Mac {
       in: [],
       part: null,
       votes: {},
+      mine: "",
       o: 1,
       made: null,
       live: false,
@@ -280,7 +281,9 @@ export class Mac {
   }
 
   /** What this person may know about a photo. */
-  private seen = (m: Item): Item => (this.me.role === "owner" ? { ...m, rescued: !!m.rescued } : { ...m, votes: m.votes[this.me.id] ? m.votes : {}, rescued: false, look: null, made: null });
+  private seen = (m: Item): Item => ({ ...m, mine: this.called(m), ...(this.me.role === "owner" ? { rescued: !!m.rescued } : { votes: m.votes[this.me.id] ? m.votes : {}, rescued: false, look: null, made: null }) });
+  /** What this person's vote is called. */
+  private called = (m: Item) => (m.votes[this.me.id] ? (this.tags.get(`${this.me.id} ${m.id}`) ?? "") : "");
 
   /** How many choices were made in sets, so each has a name of its own. */
   private sets = 0;
@@ -326,9 +329,15 @@ export class Mac {
 
   /** Saves a choice by the same rules as the real one. `tests/mac.test.ts` compares them. */
   private save(item: Item, change: Change): SavedVote {
-    const { choice, tag, seen = [], undo } = change;
+    const { choice, tag, seen = [], undo, saw } = change;
     const me = this.me.id;
     const split = item.decided !== undefined;
+    const [has, name] = [item.votes[me] ?? null, this.called(item)];
+    if (saw && (has !== saw.choice || name !== (saw.choice ? saw.tag : "")) && !(name && [tag, ...seen].includes(name))) {
+      // They chose again on another device, which this phone didn't know.
+      const told = choice !== has && choice !== saw.choice;
+      return { votes: this.seen(item).votes, mine: name, ...(split && { split: { decided: item.decided!, stuck: !!item.stuck, kept: told } }), ...(told && !item.decided && { newer: true }) };
+    }
     const before = split ? this.stepsOf(item) : [];
     const after = split ? this.resolve(before, change) : before;
     const vote = item.votes[me] ?? null;
@@ -344,11 +353,11 @@ export class Mac {
     const now = after?.at(-1);
     if (split && after) item.decided = now?.choice ? { ...now, choice: now.choice } : null;
     if (after !== before && now && now.by !== OWNER.id && isKept(now.choice || null)) this.rescuer.set(item.id, now.by);
-    if (!late && after && choice === "reject" && !undo && (me === OWNER.id || this.rescuer.get(item.id) === me)) this.rescuer.delete(item.id);
+    if (!late && after && choice === "reject" && !undo && (!saw || saw.rescued) && (me === OWNER.id || this.rescuer.get(item.id) === me)) this.rescuer.delete(item.id);
     item.rescued = this.rescuer.has(item.id);
-    if (!split) return { votes: this.seen(item).votes };
+    if (!split) return { votes: this.seen(item).votes, mine: this.called(item) };
     item.stuck = !item.decided && Object.values(item.votes).filter((c) => c === "maybe").length > 1;
-    return { votes: this.seen(item).votes, split: { decided: item.decided!, stuck: item.stuck, kept: !after } };
+    return { votes: this.seen(item).votes, mine: this.called(item), split: { decided: item.decided!, stuck: item.stuck, kept: !after }, ...(!after && !item.decided && { newer: true }) };
   }
 
   sent(path: string) {
@@ -458,6 +467,8 @@ export class Mac {
     return j;
   }
 
+  https: Https = { address: "", until: null, possible: true, old: false };
+
   private answer(path: string, method: string, body: Record<string, unknown>, query: URLSearchParams): object | string {
     const [, id, action, gid] = path.split("/");
     const owner = this.me.role === "owner";
@@ -467,6 +478,11 @@ export class Mac {
       return this.me;
     }
     if (path === "me") return this.me;
+    if (path === "https") {
+      if (body.action) Object.assign(this.https, body.action === "on" ? { address: "https://my-mac.local:3443", until: "2029-03-30", old: false } : { address: "", until: null });
+      return this.https;
+    }
+    if (path === "trips/1/size") return { photos: 240000 * this.items.length, videos: 9000000 * this.items.filter((m) => m.kind === "video").length };
     if (path === "people") return method === "GET" ? { people: [{ ...OWNER, devices: 1 }], address: "http://192.168.1.5:3000" } : { person: VOTER, code: this.code, address: "http://192.168.1.5:3000" };
     if (path === "assistant") {
       const it = this.assistants;
@@ -632,15 +648,19 @@ export class Mac {
     if (path === "votes") {
       const votes: Record<string, Item["votes"]> = {};
       const split: Record<string, SavedVote["split"]> = {};
+      const mine: Record<string, string> = {};
+      const newer: number[] = [];
       for (const { id: itemId, ...change } of body.votes as ({ id: number } & Change)[]) {
-        const saved = this.save(
-          this.items.find((m) => m.id === itemId)!,
-          change,
-        );
+        const item = this.items.find((m) => m.id === itemId);
+        // A photo that's gone is only missing from the answer.
+        if (!item) continue;
+        const saved = this.save(item, change);
         votes[itemId] = saved.votes;
+        mine[itemId] = saved.mine;
+        if (saved.newer) newer.push(itemId);
         if (saved.split) split[itemId] = saved.split;
       }
-      return { votes, split };
+      return { votes, split, mine, newer };
     }
     if (path.startsWith("media/") && action === "vote")
       return this.save(
@@ -745,7 +765,7 @@ export class Mac {
     return "Not found";
   }
 
-  private handle = async (route: Route) => {
+  handle = async (route: Route) => {
     if (this.offline) return route.abort();
     const request = route.request();
     const url = new URL(request.url());

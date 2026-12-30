@@ -1,0 +1,71 @@
+.page,
+.page > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+
+.page {
+  gap: 40px;
+}
+
+.page > section {
+  gap: 16px;
+}
+
+.page h2 {
+  font-size: 30px;
+  line-height: 32px;
+  font-weight: 800;
+}
+
+.page progress,
+.row {
+  width: 100%;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.videos {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.videos input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+.steps {
+  display: grid;
+  gap: 24px;
+  counter-reset: step;
+}
+
+.steps li {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding-left: 40px;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  grid-row: 1;
+  position: absolute;
+  margin-left: -40px;
+  font: 800 24px/24px var(--display);
+}
+
+.steps svg {
+  max-width: 240px;
+}

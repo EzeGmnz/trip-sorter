@@ -1,12 +1,17 @@
-import { ApiError, type Decided, type SavedVote } from "./api";
-import type { Change } from "./media";
+import { ApiError, type Choice, type Decided, type SavedVote } from "./api";
+import type { Change, Step } from "./media";
 
 export type Storage = {
   get(key: string): string | null;
   set(key: string, value: string): void;
   remove(key: string): void;
   keys(): string[];
+  /** Whether what's written now would still be there after the page is gone. */
+  lasts(): boolean;
 };
+
+/** More than any one choice takes. */
+const ROOM = "x".repeat(2000);
 
 /** localStorage, falling back to memory when it's full or blocked. */
 export function deviceStorage(): Storage {
@@ -29,8 +34,14 @@ export function deviceStorage(): Storage {
       attempt(() => localStorage.removeItem(key), undefined);
     },
     keys: () => [...new Set([...memory.keys(), ...attempt(() => Object.keys(localStorage), [])])],
+    lasts: () => attempt(() => (localStorage.setItem("trip-sorter:room", ROOM), localStorage.removeItem("trip-sorter:room"), true), false),
   };
 }
+
+const PREFIX = "trip-sorter:vote:";
+
+/** How many choices wait on this device, whoever made them. */
+export const allWaiting = () => deviceStorage().keys().filter((key) => key.startsWith(PREFIX)).length;
 
 type Options = {
   person: number;
@@ -38,18 +49,20 @@ type Options = {
   /** Saves several votes in one request. Items that no longer exist are missing from the answer. */
   sendMany?: (votes: ({ id: number } & Change)[]) => Promise<Record<string, SavedVote>>;
   storage: Storage;
+  /** Whether choices may wait here for hours. Then one that waited says what it was made over, so it can't take the place of a newer one. */
+  away?: () => boolean;
   wait?: (failures: number) => number;
 };
 
 export type QueueState = { pending: number; failing: boolean };
 type Saved = Change & { at: number };
-/** A choice that came after somebody else's decision, which stood. */
-export type Stood = { id: number; change: Change; decided: Decided };
+/** A choice that wasn't taken: somebody else's decision stood, or a later one of their own, or the photo is gone. */
+export type Stood = { id: number; change: Change; decided?: Decided; newer?: Choice | null; gone?: true; /** It waited here, so whoever made it may not remember. */ late: boolean };
 type Entry = { id: number; key: string; raw: string; saved: Saved };
 const TOGETHER = 200;
 
 /** What the Mac needs to know of a change. */
-const wire = ({ choice, tag, seen, undo, from }: Change): Change => ({ choice, ...(tag && { tag }), ...(seen?.length && { seen }), ...(undo && { undo, ...(from !== undefined && { from }) }) });
+const wire = ({ choice, tag, seen, undo, from, saw }: Change, late: boolean): Change => ({ choice, ...(tag && { tag }), ...(seen?.length && { seen }), ...(undo && { undo, ...(from !== undefined && { from }) }), ...(late && saw && { saw }) });
 
 /**
  * Sends votes in order and keeps each in storage until the Mac confirms it. Several waiting votes go together.
@@ -67,6 +80,8 @@ export class VoteQueue {
   private listeners = new Set<() => void>();
   private confirmed = new Map<number, Saved>();
   private waiting = new Set<number>();
+  /** Made just now with the Mac there, and not tried in vain yet. */
+  private fresh = new Set<number>();
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
@@ -78,7 +93,7 @@ export class VoteQueue {
   private prefix: string;
 
   constructor(private options: Options) {
-    this.prefix = `trip-sorter:vote:${options.person}:`;
+    this.prefix = `${PREFIX}${options.person}:`;
     this.entries();
     this.update();
   }
@@ -92,6 +107,11 @@ export class VoteQueue {
 
   pending(): Map<number, Change> {
     return new Map(this.entries().map(({ id, saved }) => [id, saved]));
+  }
+
+  /** Whether a choice made now would outlive this page. Not on a phone that's full. */
+  lasts() {
+    return this.options.storage.lasts();
   }
 
   has(id: number) {
@@ -111,7 +131,10 @@ export class VoteQueue {
   }
 
   pushAll(votes: { id: number; change: Change }[]) {
-    votes.forEach(({ id, change }) => this.write(id, this.onto(id, change)));
+    votes.forEach(({ id, change }) => {
+      if (!this.snapshot.failing && !this.waiting.has(id)) this.fresh.add(id);
+      this.write(id, this.onto(id, change));
+    });
     this.update();
     if (!this.snapshot.failing) this.kick();
   }
@@ -149,6 +172,11 @@ export class VoteQueue {
     clearTimeout(this.timer);
   }
 
+  /** What was chosen here and still waits, in order, with what it takes to undo each. */
+  made(): Step[] {
+    return this.entries().flatMap(({ id, saved: { choice, from = null, tag, back, undo, file } }) => (undo || !tag ? [] : { id, choice, previous: from, tag, back, file }));
+  }
+
   /** A change that takes the place of one still waiting may also replace what that one did or was going to. */
   private onto(id: number, change: Change): Change {
     const raw = this.waiting.has(id) && this.options.storage.get(this.prefix + id);
@@ -156,7 +184,7 @@ export class VoteQueue {
     const waiting = JSON.parse(raw) as Saved;
     const seen = [...(waiting.seen ?? []), ...(waiting.tag ? [waiting.tag] : []), ...(change.seen ?? [])];
     // Nobody knows if the one that waits got there, so what there was before it is still where this starts.
-    return { ...change, ...(seen.length && { seen: [...new Set(seen)] }), from: waiting.from };
+    return { ...change, ...(seen.length && { seen: [...new Set(seen)] }), from: waiting.from, saw: waiting.saw };
   }
 
   private write(id: number, change: Change) {
@@ -168,6 +196,15 @@ export class VoteQueue {
   private clear(id: number) {
     this.options.storage.remove(this.prefix + id);
     this.waiting.delete(id);
+    this.fresh.delete(id);
+  }
+
+  private wire(id: number, change: Change) {
+    return wire(change, this.late(id));
+  }
+
+  private late(id: number) {
+    return !this.fresh.has(id) && !!this.options.away?.();
   }
 
   private entries() {
@@ -205,7 +242,7 @@ export class VoteQueue {
         // Changed or already sent by another tab since the batch was read.
         if (storage.get(key) !== raw) continue;
         try {
-          const answer = await send(id, wire(saved));
+          const answer = await send(id, this.wire(id, saved));
           this.failures = 0;
           this.weigh(id, saved, answer);
           const latest = storage.get(key) === raw;
@@ -219,16 +256,16 @@ export class VoteQueue {
           const status = e instanceof ApiError ? e.status : 0;
           if (status === 401) return;
           if (status >= 400 && status < 500) {
+            const gone = status === 404 && this.late(id);
             if (storage.get(key) === raw) this.clear(id);
             this.update();
-            this.onRefused(id, (e as ApiError).message);
+            if (gone) this.stood.push({ id, change: saved, late: true, gone });
+            else this.onRefused(id, (e as ApiError).message);
             continue;
           }
           // Move it to the back, so one item the Mac can't handle doesn't hold up the rest.
           if (status >= 500 && storage.get(key) === raw) this.write(id, saved);
-          this.failures += 1;
-          this.update(true);
-          this.timer = setTimeout(this.kick, wait(this.failures));
+          this.failed(wait);
           return;
         }
       }
@@ -238,17 +275,30 @@ export class VoteQueue {
     if (this.stood.length) this.onStood(this.stood.splice(0));
   }
 
-  private weigh(id: number, change: Change, { split }: SavedVote) {
-    if (split?.kept && split.decided && (change.undo || split.decided.choice !== change.choice)) this.stood.push({ id, change, decided: split.decided });
+  private failed(wait: (failures: number) => number) {
+    this.fresh.clear();
+    this.failures += 1;
+    this.update(true);
+    this.timer = setTimeout(this.kick, wait(this.failures));
+  }
+
+  private weigh(id: number, change: Change, { votes, split, newer }: SavedVote) {
+    // Chosen and undone before it ever got there, so nobody misses anything.
+    if (change.undo && change.from !== undefined && change.from === change.choice) return;
+    const late = this.late(id);
+    if (newer) this.stood.push({ id, change, late, newer: votes[this.options.person] ?? null });
+    else if (split?.kept && split.decided && (change.undo || split.decided.choice !== change.choice)) this.stood.push({ id, change, late, decided: split.decided });
   }
 
   /** Returns false when it has to stop and try again later. */
   private async runMany(batch: Entry[], wait: (failures: number) => number) {
     const { storage, sendMany } = this.options;
     try {
-      const answers = await sendMany!(batch.map(({ id, saved }) => ({ id, ...wire(saved) })));
+      const answers = await sendMany!(batch.map(({ id, saved }) => ({ id, ...this.wire(id, saved) })));
       this.failures = 0;
-      for (const { id, saved } of batch) if (answers[id]) this.weigh(id, saved, answers[id]);
+      for (const { id, saved } of batch)
+        if (answers[id]) this.weigh(id, saved, answers[id]);
+        else if (this.late(id)) this.stood.push({ id, change: saved, late: true, gone: true });
       const done = batch.filter(({ key, raw }) => storage.get(key) === raw);
       for (const { id, saved } of done) {
         this.clear(id);
@@ -262,9 +312,7 @@ export class VoteQueue {
       if (status === 401) return false;
       if (status >= 400) this.single = true;
       if (status >= 400 && status < 500) return true;
-      this.failures += 1;
-      this.update(true);
-      this.timer = setTimeout(this.kick, wait(this.failures));
+      this.failed(wait);
       return false;
     }
   }

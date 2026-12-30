@@ -57,7 +57,7 @@ describe("the browser tests' stand-in, compared with the real backend", () => {
     mac.notices = [{ id: 1, file: "a.jpg", problem: "It stays" }];
     got.division = ask(mac, "trips/1/finish");
     ask(mac, "trips/1/finish", {});
-    for (const [name, path] of Object.entries({ me: "me", people: "people", trips: "trips", trip: "trips/1", media: "trips/1/media", mode: "trips/1/mode", who: "trips/1/who", parts: "trips/1/parts", search: "trips/1/search", looks: "looks", share: "trips/1/share", space: "trips/1/space", instagram: "trips/1/instagram", google: "google", sources: "sources", divided: "trips/1/finish", journey: "trips/1/journey", assistant: "assistant" })) got[name] = ask(mac, path);
+    for (const [name, path] of Object.entries({ me: "me", people: "people", trips: "trips", trip: "trips/1", media: "trips/1/media", mode: "trips/1/mode", who: "trips/1/who", parts: "trips/1/parts", search: "trips/1/search", looks: "looks", share: "trips/1/share", space: "trips/1/space", instagram: "trips/1/instagram", google: "google", sources: "sources", divided: "trips/1/finish", journey: "trips/1/journey", assistant: "assistant", https: "https", size: "trips/1/size" })) got[name] = ask(mac, path);
     delete (got.assistant as { setup?: object }).setup;
     const since = mac.revision;
     got.changes = ask(mac, `trips/1/changes?since=${since}`);
@@ -102,15 +102,18 @@ describe("what a page shows before the Mac answers", () => {
     it(`is what the Mac then decides (${mode})`, () => {
       const items = new Mac(4).items.map((m): Item => (mode === "split" ? { ...m, decided: null, stuck: false } : m));
       const before = new Map<string, Item["decided"]>();
+      const called = new Map<string, string>();
       for (const { person, photo, change, answer, rescued } of real[mode]) {
         const now = items[photo - 1];
         if (change.undo) change.back = before.get(change.seen![0]);
         else before.set(change.tag!, now.decided);
         // Undoing something that never counted, or without having seen the latest: what's left then only the Mac can tell.
-        const unknown = change.undo && (change.back?.tag !== (change.tag ?? undefined) || (!now.decided && answer.split?.kept));
+        const late = !!change.saw && (change.saw.choice !== (now.votes[person] ?? null) || change.saw.tag !== (called.get(`${person} ${photo}`) ?? ""));
+        called.set(`${person} ${photo}`, answer.mine);
+        const unknown = late || (change.undo && (change.back?.tag !== (change.tag ?? undefined) || (!now.decided && answer.split?.kept)));
         if (!unknown) {
           // Only the owner hears that someone else kept it, and for an undo or a choice that came too late not before the Mac says so.
-          const mine = person === 1 && !change.undo && !answer.split?.kept;
+          const mine = person === 1 && !change.undo && !change.saw && !answer.split?.kept;
           const shown = withChange(now, person, change, person === 1);
           expect([change, shown.decided, shown.votes[person], shown.stuck, mine && !!shown.rescued]).toEqual([change, answer.split?.decided, answer.votes[person], answer.split?.stuck ?? now.stuck, mine && rescued]);
         }

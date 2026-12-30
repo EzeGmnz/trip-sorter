@@ -1,4 +1,5 @@
 import type { Color } from "./color";
+import { AWAY, forget, fromPhone, isAway, leaving, lost, taken } from "./taken";
 
 export type Choice = "share" | "album" | "maybe" | "reject";
 export type Votes = Record<string, Choice>;
@@ -9,7 +10,7 @@ export type Decided = { choice: Choice; by: number; tag: string };
 /** Everyone reviews everything and the owner decides, or the deck is split and the first decision stands. */
 export type Mode = "everyone" | "split";
 /** What the Mac answers for a choice. `kept` means an earlier decision stood. */
-export type SavedVote = { votes: Votes; split?: { decided: Decided | null; stuck: boolean; kept: boolean } };
+export type SavedVote = { votes: Votes; /** What this person's own vote is called now. */ mine: string; split?: { decided: Decided | null; stuck: boolean; kept: boolean }; /** A later choice of their own, from another device, stood. */ newer?: boolean };
 
 export type Person = { id: number; name: string; role: "owner" | "voter" | "assistant" };
 export type PersonRow = Person & { devices: number };
@@ -43,6 +44,8 @@ export type Item = {
   /** Collections it's in. */
   in: number[];
   votes: Votes;
+  /** Names this person's own vote, so a phone that was away can say which one it knew. */
+  mine: string;
   /** In a split deck only: the decision everyone shares, or null while there isn't one. */
   decided?: Decided | null;
   /** In a split deck only: two people weren't sure, so it waits for the owner. */
@@ -285,6 +288,11 @@ export type InstagramPlan = {
   changed: number;
 };
 
+/** Where phones open the app over HTTPS, which taking a trip along needs. `old` means the certificate ends soon. */
+export type Https = { address: string; until: string | null; /** This computer can make one. */ possible: boolean; old: boolean };
+/** How many bytes it is to take a trip along. Videos come on top. */
+export type TripSize = { photos: number; videos: number };
+
 /** How the album is divided: not at all, by part of the trip or by day. */
 export type Division = "" | "parts" | "days";
 /** `made` is how the folders are divided now, if there are any. `changed` counts photos whose part changed since. */
@@ -325,6 +333,15 @@ export const messageOf = (e: unknown) => (e instanceof ApiError ? e.message : NO
 
 export async function api<T>(path: string, body?: object, options: { method?: string; timeout?: number } = {}): Promise<T> {
   const method = options.method ?? (body ? "POST" : "GET");
+  const here = taken();
+  const onItsOwn = async () => {
+    const found = method === "GET" ? await fromPhone<T>(path) : undefined;
+    if (found) return found;
+    throw new ApiError(0, AWAY);
+  };
+  if (here && isAway()) return onItsOwn();
+  // Only someone who took a trip along has something to go on with, so for anyone else waiting stays as it is.
+  const signals = [...(options.timeout ? [AbortSignal.timeout(options.timeout)] : []), ...(here && method === "GET" ? [leaving()] : [])];
   let response: Response;
   try {
     response = await fetch(`/api/${path}`, {
@@ -332,12 +349,15 @@ export async function api<T>(path: string, body?: object, options: { method?: st
       headers: method === "GET" ? undefined : { "Content-Type": "application/json" },
       body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
       cache: "no-store",
-      signal: options.timeout ? AbortSignal.timeout(options.timeout) : undefined,
+      signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
     });
   } catch {
+    if (here && (await lost(path === "me"))) return onItsOwn();
     throw new ApiError(0, UNREACHABLE);
   }
   if (response.status === 401 && window.location.pathname !== "/pair") {
+    // Signed out on the Mac, so nothing of a trip stays. Choices that wait do, for when this person is back.
+    if (here) await forget();
     // A full load also clears everything the previous person had on screen.
     window.location.replace("/pair");
   }

@@ -7,6 +7,7 @@ import { finger } from "@/lib/live";
 import { GLIDE, reducedMotion } from "@/lib/motion";
 import { poster } from "@/lib/picture";
 import { decide, EXIT, type Vector } from "@/lib/swipe";
+import { useAway } from "@/lib/taken";
 import { useSpin } from "@/lib/turns";
 import { useZoomed, type LiveView } from "@/lib/view";
 import { filled, place, type Insets } from "@/lib/zoom";
@@ -57,6 +58,8 @@ export function SwipeCard({ item, name, role, toward, view, stage, insets, fill,
   const ref = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [paused, setPaused] = useState(false);
+  const away = useAway();
+  const [missing, setMissing] = useState(false);
   const mounted = useRef(false);
   const hint = useRef<Choice | null>(null);
   // These move the card without React drawing anything again.
@@ -177,10 +180,15 @@ export function SwipeCard({ item, name, role, toward, view, stage, insets, fill,
       <div className={styles.frame} style={frame as CSSProperties}>
         <ItemPicture item={item} name="view" alt={name} className={styles.photo} />
         {playing && (
-          <video ref={video} className={styles.photo} src={fileUrl(item, "play")} poster={poster(item)} aria-label={name} muted playsInline loop preload="auto" onPlay={() => setPaused(false)} onPause={() => setPaused(true)} />
+          <video ref={video} className={styles.photo} src={fileUrl(item, "play")} poster={poster(item)} aria-label={name} muted playsInline loop preload="auto" onPlay={() => setPaused(false)} onPause={() => setPaused(true)} onError={() => setMissing(true)} />
         )}
       </div>
-      {playing && paused && (
+      {playing && missing && away && (
+        <span className={styles.paused}>
+          <span className="chip">This video is only on your Mac</span>
+        </span>
+      )}
+      {playing && paused && !(missing && away) && (
         <span className={styles.paused}>
           <PlayIcon />
         </span>
