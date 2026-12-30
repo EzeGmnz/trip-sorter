@@ -106,6 +106,7 @@
 
 /* A message between the photos and the steps, which reach the edges. */
 .side > [data-ground="surface"]:not(section) {
+  width: auto;
   margin: 20px calc(20px + var(--safe-right)) 20px calc(20px + var(--safe-left));
 }
 
