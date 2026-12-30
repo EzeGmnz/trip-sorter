@@ -111,6 +111,26 @@ func look(_ image: CGImage) -> [[Double]] {
     }
 }
 
+// MARK: person: where people are in a photo, as gray pictures: one of all people, and one of each thing in front with much cleaner edges.
+// `adobe.py` picks the things that are people. Says how many things there are.
+
+func person(_ path: String, _ folder: String) throws {
+    giveUp(after: 60)
+    let handler = VNImageRequestHandler(url: URL(fileURLWithPath: path)), people = VNGeneratePersonSegmentationRequest(), front = VNGenerateForegroundInstanceMaskRequest()
+    people.qualityLevel = .accurate
+    people.outputPixelFormat = kCVPixelFormatType_OneComponent8
+    try handler.perform([people, front])
+    let context = CIContext(), gray = CGColorSpace(name: CGColorSpace.linearGray)!
+    func save(_ mask: CVPixelBuffer, _ name: String) throws {
+        try context.writePNGRepresentation(of: CIImage(cvPixelBuffer: mask), to: URL(fileURLWithPath: folder).appendingPathComponent(name), format: .L8, colorSpace: gray)
+    }
+    guard let all = people.results?.first else { emit(["things": -1]); return }
+    try save(all.pixelBuffer, "people.png")
+    let things = front.results?.first
+    for (i, one) in (things?.allInstances ?? IndexSet()).enumerated() { try save(things!.generateScaledMaskForImage(forInstances: IndexSet(integer: one), from: handler), "thing\(i).png") }
+    emit(["things": things?.allInstances.count ?? 0])
+}
+
 // MARK: still: a photo that Python can't open, like JPEG XL or a RAW without a picture inside, as a plain one with normal colors.
 
 /// Stops a damaged file from keeping everyone waiting forever. Calling it again gives more time.
@@ -611,6 +631,7 @@ let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
 case "vision": vision()
 case "faces": faces()
+case "person": do { try person(a[2], a[3]) } catch { fail(error.localizedDescription) }
 case "still": still(a[2], a[3], Int(a[4])!)
 case "video": do { try await video(a[2], a[3], Int(a[4])!) } catch { fail(error.localizedDescription) }
 case "video-share": do { try await videoShare(a[2], a[3]) } catch { fail(error.localizedDescription) }

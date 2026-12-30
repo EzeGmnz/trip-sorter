@@ -115,7 +115,7 @@ def copy_of(m, longest, quality):
     with Image.open(analysis.folder(m.id) / "view.jpg") as im:
         im = files.shrunk(im.convert("RGB"), longest)
     if m.kind == Media.PHOTO:
-        im = looks.on_photo(im, m)
+        im = looks.on_photo(im, m, full=False)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=quality, optimize=True)
     return out.getvalue()

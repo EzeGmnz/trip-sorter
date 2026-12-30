@@ -2,7 +2,7 @@
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 
-from . import looks, system
+from . import adobe, looks, system
 from .auth import UserError, api
 from .models import Lut, Media, Trip
 
@@ -20,7 +20,7 @@ def every(request):
         elif action == "pick":
             path = system.choose("look")
             # A server has one folder to load from, and nobody at it to pick a file.
-            if path and path.lower().endswith(".cube"):
+            if path and path.lower().endswith(looks.ENDINGS):
                 added = looks.add(path).id
             elif path:
                 _, problems = looks.add_all(path)
@@ -48,6 +48,16 @@ def choose(request, trip_id):
     return {"left": looks.choose(t, lut, data.get("strength", 100), ids, bool(data.get("follow")))}
 
 
+@api("POST", owner=True)
+def develop(request, media_id):
+    """Have Photoshop put a preset on a photo, so its picture can be asked for. Takes some seconds the first time. Says whether somebody was found in it."""
+    m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED), id=media_id, analyzed=True, error="")
+    lut = get_object_or_404(Lut, id=int(request.data["look"]), takes__in=adobe.KINDS)
+    if why := looks.why_not(lut, m):
+        raise UserError(why)
+    return adobe.develop(m, lut, looks.open_look(lut))
+
+
 def picture(request, media_id, look_id, small):
     """A photo with a look at full strength, for the owner to try. The app shows other strengths by laying it over the one without."""
     if not request.person:
@@ -61,5 +71,6 @@ def picture(request, media_id, look_id, small):
     try:
         data = looks.try_on(m, lut, small)
     except (OSError, UserError):
-        return HttpResponse(status=404)
+        # It may be there in a moment.
+        return HttpResponse(status=404, headers={"Cache-Control": "no-store"})
     return HttpResponse(data, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})

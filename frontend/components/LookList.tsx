@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, type Look, type Looks, type Takes } from "@/lib/api";
 import { count, inWords } from "@/lib/format";
 import { useAction } from "@/lib/hooks";
-import { looksStore, TAKES } from "@/lib/looks";
+import { byAdobe, isWhole, looksStore, TAKES } from "@/lib/looks";
 import { Confirm, Dialog } from "./Dialog";
 import { Problems } from "./Problems";
 import { Button } from "./ui";
@@ -41,6 +41,9 @@ export function LookList({ data, onAdded, onChanged }: { data: Looks; onAdded: (
       {data.looks.length > 0 && (
         <section>
           <h2>Your looks</h2>
+          {data.looks.some(byAdobe) && (
+            <p className={`muted ${styles.adobe}`}>Photoshop on your Mac puts Lightroom presets on RAW photos from a Nikon, a few seconds for each. The small pictures above show one once you&apos;ve tried it.</p>
+          )}
           <ul className={`list ${styles.looks}`}>
             {data.looks.map((look) => (
               <li key={look.id} aria-label={look.name}>
@@ -50,20 +53,8 @@ export function LookList({ data, onAdded, onChanged }: { data: Looks; onAdded: (
                     {look.file}, {look.size}
                   </span>
                 </p>
-                <label className="field">
-                  <span className="small">Made for</span>
-                  <select className="input" value={look.takes} disabled={busy} onChange={(e) => void change({ action: "takes", id: look.id, takes: e.target.value as Takes })}>
-                    {!look.takes && <option value="">Choose</option>}
-                    {Object.entries(TAKES).map(([takes, { label }]) => (
-                      <option key={takes} value={takes}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <p className="muted small">
-                  {look.takes ? TAKES[look.takes].about : "The file doesn't say clearly, and with the wrong answer its colors are wrong. Whoever made it knows."} {look.said && `${look.said}.`}
-                </p>
+                {!byAdobe(look) && <Made look={look} busy={busy} onTakes={(takes) => void change({ action: "takes", id: look.id, takes })} />}
+                {isWhole(look) && <p className="muted small">It corrects the lens, so it has no strength to set.</p>}
                 <div className="actions">
                   <Button onClick={() => setNaming(look)} disabled={busy}>
                     Rename
@@ -81,7 +72,7 @@ export function LookList({ data, onAdded, onChanged }: { data: Looks; onAdded: (
       <section>
         <h2>Add looks</h2>
         <div className="stack">
-          <p className="muted">Looks are files that end in .cube. The app keeps its own copy, so the file can move later.</p>
+          <p className="muted">Looks are files that end in .cube, or Lightroom presets, which end in .xmp. The app keeps its own copy, so the file can move later.</p>
           {problems.length > 0 && <Problems problems={problems} />}
           <div className="actions">
             <Button onClick={() => void choose("pick")} disabled={busy}>
@@ -122,9 +113,32 @@ export function LookList({ data, onAdded, onChanged }: { data: Looks; onAdded: (
               look. Folders that are already made stay as they are until you finish again.
             </p>
           )}
-          <p>Only the app&apos;s copy goes. The .cube file it came from isn&apos;t touched.</p>
+          <p>Only the app&apos;s copy goes. The file it came from isn&apos;t touched.</p>
         </Confirm>
       )}
+    </>
+  );
+}
+
+/** What a .cube file is made for, which the owner can correct. */
+function Made({ look, busy, onTakes }: { look: Look; busy: boolean; onTakes: (takes: Takes) => void }) {
+  const known = Object.entries(TAKES).find(([takes]) => takes === look.takes)?.[1];
+  return (
+    <>
+      <label className="field">
+        <span className="small">Made for</span>
+        <select className="input" value={look.takes} disabled={busy} onChange={(e) => onTakes(e.target.value as Takes)}>
+          {!look.takes && <option value="">Choose</option>}
+          {Object.entries(TAKES).map(([takes, { label }]) => (
+            <option key={takes} value={takes}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="muted small">
+        {known ? known.about : "The file doesn't say clearly, and with the wrong answer its colors are wrong. Whoever made it knows."} {look.said && `${look.said}.`}
+      </p>
     </>
   );
 }

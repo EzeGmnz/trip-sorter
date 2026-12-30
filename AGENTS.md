@@ -20,7 +20,7 @@ Put new facts there too, and here only what someone has to know wherever they wo
 | Votes and what was decided | `choices.py`, and `deal.py` for who is on which photos |
 | `Album`, `Share` and `Rejects` | `finish.py` puts it all together, `making.py` makes each file (with `ahead.py` and `titles.py`), `folders.py` knows what's in them and in which order, `undo.py` takes it back |
 | How Share looks | `platforms.py` (every size and limit of Instagram: nothing else may name one), `instagram.py`, `arrange.py`, `export.py`, `clips.py` |
-| Looks from `.cube` files | `looks.py`, `cube.py` |
+| Looks from `.cube` files and Lightroom presets | `looks.py` for both, `cube.py`, and `adobe.py` with `preset.py`, which let Photoshop put a preset on a copy |
 | Google Photos | `google.py` uploads and confirms, `sources/picker.py` imports |
 | The Trash and freeing a camera | `trash.py` with `linked.py`, and `camera.py`. `space.py` only counts |
 | External drives | `drives.py`, `archive.py`, and `away.py` to free the Mac |

@@ -242,7 +242,7 @@ export default function TripPage() {
               )}
               {owner && (
                 <Row href={`${base}/look`} name="Look">
-                  {lookInWords(looks, trip.look) || "Colors for the copies, from a .cube file"}
+                  {lookInWords(looks, trip.look) || "Colors for the copies, from a .cube file or a Lightroom preset"}
                 </Row>
               )}
               {counts.share > 0 && (

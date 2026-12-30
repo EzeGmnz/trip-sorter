@@ -160,6 +160,18 @@ def recipe(m, what, *more):
     return hashlib.sha256(json.dumps(details).encode()).hexdigest()
 
 
+def story_recipe(story, frames):
+    places = [crop_recipe(m, PLACE, *frames[m.id][PLACE]) for m in story.photos]
+    return hashlib.sha256(json.dumps([RECIPE, places, instagram.frames(story.layout, STORY, story.lines, story.gap), instagram.SPACE_COLOR]).encode()).hexdigest()
+
+
+def recipes(share, frames):
+    """{photo: names for everything its files in Share are made from}, with the whole story for one that's in a layout."""
+    whole = {m.id: story_recipe(s, frames) for s in share.stories if s.layout for m in s.photos}
+    return {m.id: [whole[m.id] if what == PLACE else crop_recipe(m, what, *frame) for what, frame in frames.get(m.id, {}).items()]
+            for m in {m.id: m for group in (*share.posts, *(s.photos for s in share.stories)) for m in group}.values() if m.kind == Media.PHOTO}
+
+
 def share_frames(share):
     """{photo or video: {what's made of it for Share: (its size, the owner's crop)}}. A photo can be made smaller, but never larger, unless it's in a layout."""
     out = {m.id: {POST: (STORY if m.kind == Media.VIDEO else FEED, share.crop(m, arrange.FEED))} for post in share.posts for m in post}
@@ -177,10 +189,14 @@ def draw(m, folder, wanted):
     Several of these run at the same time, so it doesn't ask the database or write anywhere else.
     """
     try:
-        image = looks.on_photo(upright(m), m)
+        image = upright(m)
     except Exception as e:
         return dict.fromkeys((*wanted, "size"), e)
     out = {"size": image.size}
+    try:
+        image = looks.on_photo(image, m) if wanted else image
+    except Exception as e:
+        return out | dict.fromkeys(wanted, e)
     for what, frame in wanted.items():
         path = folder / f"{m.id}-{what}.{'png' if what == PLACE else 'jpg'}"
         try:

@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import connection, transaction
 from django.db.models import Q
 
-from media import analysis, archive, away, camera, copies, faces, files, finish, google, helper, importer, parts, search, sources, stop, trash, undo
+from media import adobe, analysis, archive, away, camera, copies, faces, files, finish, google, helper, importer, parts, search, sources, stop, trash, undo
 from media.auth import UserError
 from media.journey import make as journey
 from media.models import Job, Media, Source, Trip
@@ -195,6 +195,7 @@ class Command(BaseCommand):
             if not job:
                 if once:
                     return
+                adobe.rest()
                 time.sleep(0.5)
                 continue
             if not start(job):

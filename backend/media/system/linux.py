@@ -128,6 +128,18 @@ def settle(f):
     os.fsync(f)
 
 
+def photoshop(script):
+    raise UserError("Lightroom presets need Photoshop, which only runs on a Mac.")
+
+
+def photoshop_runs():
+    return None
+
+
+def close_photoshop():
+    pass
+
+
 # What helper.swift answers on a Mac
 
 def stream(command, *args, lines=()):

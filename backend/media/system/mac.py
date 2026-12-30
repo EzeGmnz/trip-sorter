@@ -21,10 +21,12 @@ from functools import lru_cache
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
+from ..auth import UserError
+
 PROMPTS = {
     "folder": 'folder with prompt "Choose a folder of photos"',
     "zip": 'file of type {"zip"} with prompt "Choose a Google Takeout zip"',
-    "look": 'file of type {"cube"} with prompt "Choose a look, a file that ends in .cube"',
+    "look": 'file of type {"cube", "xmp"} with prompt "Choose a look, a file that ends in .cube or .xmp"',
     "looks": 'folder with prompt "Choose a folder of looks"',
     "google": 'file of type {"json"} with prompt "Choose the file you downloaded from Google"',
     "archive": 'folder with prompt "Choose a folder on the drive"',
@@ -231,3 +233,38 @@ def settle(f):
         fcntl.fcntl(f, fcntl.F_FULLFSYNC)
     except OSError:
         os.fsync(f)
+
+
+# Photoshop and its beta both go by this name.
+PHOTOSHOP = "com.adobe.Photoshop"
+WAIT = 180
+PROBLEMS = {"-1743": "This Mac doesn't let the app use Photoshop. Open System Settings, Privacy & Security, Automation, and turn on Photoshop for Terminal.",
+            "-1728": "Lightroom presets need Photoshop, and it isn't on this Mac.", "-10814": "Lightroom presets need Photoshop, and it isn't on this Mac.",
+            "-1712": "Photoshop doesn't answer. Look at it on the Mac: it may be asking something. Then try again.",
+            "-600": "Photoshop was closed. Try again.", "-609": "Photoshop was closed. Try again.", "-128": "Photoshop is asking something on the Mac. Answer it, then try again."}
+
+
+def photoshop(script):
+    said = tell_photoshop(f"with timeout of {WAIT} seconds", f'tell application id "{PHOTOSHOP}" to do javascript (item 1 of argv)', "end timeout", given=script)
+    return said.strip()
+
+
+def tell_photoshop(*lines, given=""):
+    try:
+        r = subprocess.run(["osascript", *(a for l in ("on run argv", *lines, "end run") for a in ("-e", l)), given], capture_output=True, text=True, timeout=WAIT + 60)
+    except subprocess.TimeoutExpired:
+        raise UserError(PROBLEMS["-1712"]) from None
+    if r.returncode:
+        # It ends in the number of what went wrong, in brackets. The words before it are in the Mac's language.
+        code = re.search(r"\((-?\d+)\)\s*$", r.stderr)
+        raise UserError(PROBLEMS.get(code and code[1]) or f"Photoshop couldn't do it. It says: {r.stderr.strip()[-300:]}")
+    return r.stdout
+
+
+def photoshop_runs():
+    out = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True).stdout
+    return next((int(l.split()[0]) for l in out.splitlines() if re.search(r"/MacOS/Adobe Photoshop[^/]*$", l)), None)
+
+
+def close_photoshop():
+    tell_photoshop(f'tell application id "{PHOTOSHOP}"', "if not frontmost and (count of documents) is 0 then quit", "end tell")

@@ -22,7 +22,6 @@ Good to know:
 - A Live Photo and its clip go to `Rejects` and to the Trash as one, or not at all. Finishing brings home what an undo had to leave in `Rejects`.
 """
 import csv
-import hashlib
 import json
 import os
 from contextlib import suppress
@@ -30,7 +29,7 @@ from datetime import datetime
 from functools import cache
 from pathlib import Path
 
-from . import arrange, away, choices, clips, files, folders, formats, instagram, looks, making, platforms, titles, undo
+from . import adobe, arrange, away, choices, clips, files, folders, formats, instagram, looks, making, platforms, titles, undo
 from .ahead import Ahead
 from .auth import UserError
 from .files import same
@@ -72,6 +71,17 @@ def for_instagram(trip, hdr=None):
     return {"hdr": hdr, "photos": sum(m.kind == Media.PHOTO for m in found), "feed": FEED, "story": STORY, "clips": rows, "changed": changed}
 
 
+def to_develop(trip, chosen, votes, last):
+    """The photos with a preset whose files aren't all there from the last finish. One that an interruption left somewhere else is made in its turn."""
+    chosen = [m for m in chosen if m.kind == Media.PHOTO and Path(m.path).exists()]
+    if not any((found := looks.used(m)) and looks.by_adobe(found[0]) for m in chosen):
+        return []
+    there = {c.get("of") for c in last.details["created"] if Path(c["path"]).exists()} if last else set()
+    share = arrange.plan(trip, [m for m in chosen if votes[m.id] == Vote.SHARE])
+    shared = making.recipes(share, making.share_frames(share))
+    return [m for m in chosen if not {making.recipe(m, "album"), *shared.get(m.id, [])} <= there]
+
+
 def finish(trip, progress, by=None, hdr=None):
     from . import trash
     undo.ready_to_move(trip)
@@ -98,6 +108,8 @@ def finish(trip, progress, by=None, hdr=None):
     # A look that can't be opened stops it here, while the folders are still as they were.
     for lut, strength in {looks.used(m) for m in chosen} - {None}:
         looks.open_look(lut, strength)
+    # Photoshop can be closed, busy or gone, so what it has to make is made first too.
+    looks.develop(to_develop(trip, chosen, votes, last), progress)
     # Start clean, so changed votes bring photos back from Rejects. Files that would come out the same are set aside and put back.
     aside, work = {}, undo.workshop(trip)
     undone = undo.undo_last(trip, aside, work) or {}
@@ -272,15 +284,11 @@ def finish(trip, progress, by=None, hdr=None):
         ext, look = formats.travels(m.path, m.kind), looks.used(m)
         return ext, look, bool(ext) and not look and (m.kind == Media.VIDEO or (m.orientation_source != "manual" and m.frame is None))
 
-    def story_recipe(story):
-        places = [making.crop_recipe(m, making.PLACE, *frames[m.id][making.PLACE]) for m in story.photos]
-        return hashlib.sha256(json.dumps([making.RECIPE, places, instagram.frames(story.layout, STORY, story.lines, story.gap), instagram.SPACE_COLOR]).encode()).hexdigest()
-
     def missing(m):
         """What still has to be drawn of a photo for Share, because it isn't set aside."""
         return {what: frame for what, frame in frames[m.id].items() if (story_recipes[m.id] if what == making.PLACE else making.crop_recipe(m, what, *frame)) not in aside}
 
-    story_recipes = {m.id: of for s in share.stories if s.layout for of in [story_recipe(s)] for m in s.photos}
+    story_recipes = {m.id: of for s in share.stories if s.layout for of in [making.story_recipe(s, frames)] for m in s.photos}
 
     def pictures():
         """What to draw a little ahead. It only guesses: an edited file is found later, and a problem shows when its turn comes."""
@@ -313,6 +321,10 @@ def finish(trip, progress, by=None, hdr=None):
                     found = begun.result() if begun else {}
                     if what not in found:
                         found = making.draw(m, work, {what: frames.get(m.id, {}).get(what)} if what != "size" else {})
+                    if isinstance(found[what], adobe.NotYet):
+                        # Its look changed after Photoshop was asked.
+                        looks.develop([m])
+                        found = making.draw(m, work, {what: frames.get(m.id, {}).get(what)})
                     if isinstance(found[what], Exception):
                         raise found[what]
                     return found[what]
@@ -446,12 +458,13 @@ def finish(trip, progress, by=None, hdr=None):
         problems += undo.once(lost)
         looks.every_color.cache_clear()
     folders.tidy(trip)
+    adobe.tidy(live)
     trip.finished_at, trip.album_verified_at = datetime.now(), None
     trip.save(update_fields=["finished_at", "album_verified_at"])
     choices.touch(trip.id)
     progress(total, total, "")
     return {"album": sum(bool(r["album_file"]) for r in rows), "share": sum(r["share"] for r in rows), "rejected": sum(not m.still_id for m in rejected),
-            "check_crop": sum("crop" in r["note"] and "check" in r["note"] for r in rows), "in_google": in_google,
+            "check_crop": sum("crop" in r["note"] and "check" in r["note"] for r in rows), "in_google": in_google, "nobody": looks.nobody_in(chosen),
             "problems": problems, "folder": str(base), "edit_list": str(review / "To edit.json")}
 
 

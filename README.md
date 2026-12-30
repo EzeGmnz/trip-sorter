@@ -8,7 +8,8 @@ It also says what to do if something goes wrong.
 1. Import from a phone, camera, card, folder, Dropbox, Google Photos or Google Takeout. You can start sorting while the rest comes in.
 2. Swipe right for the album, up for the best, down if unsure, left for no.
 3. Choose between similar shots.
-4. If you like, give the copies a look from a `.cube` file, such as one for DaVinci Resolve. It's under **Look** in the trip.
+4. If you like, give the copies a look from a `.cube` file, such as one for DaVinci Resolve, or from a Lightroom preset. It's under **Look** in the trip.
+   Presets go on RAW photos from a Nikon, and need Photoshop on the Mac. The app opens it, and gives it copies only.
 5. If you like, search in the grid for people, places, days or what photos show, like "tiles", and put what you find together. It gets an album of its own.
 6. See what you share as Instagram will show it, in Stories and feed. Move a photo or video in its frame, put several photos in one story or post, and change the order.
 7. Finish to create `Album`, and `Share` with `Feed`, `Reels` and `Stories`, as you saw them and in the sizes Instagram takes.

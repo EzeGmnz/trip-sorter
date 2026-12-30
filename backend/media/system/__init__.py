@@ -17,6 +17,9 @@
     reveal(path)          show something in the Finder to the person at the computer
     past_cache(f)         read and write an open file on its disk itself, not in memory. False means that what's read next may come from memory after all
     settle(f)             wait until what was written to an open file is on its disk
+    photoshop(script)     run a script in Photoshop, starting it if needed, and return what it says. `UserError` when that can't be done, with what to do
+    photoshop_runs()      the number of the process if it's open, or None
+    close_photoshop()     close it, unless someone is using it
 
 Pictures, video, places, cameras and the Trash go through `helper.py`, which asks `helper.swift` on a Mac and
 `linux.stream` anywhere else. Both take the same commands and give the same answers.

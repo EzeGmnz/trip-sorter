@@ -79,7 +79,7 @@ export default function LookPage() {
             </LookTry>
           </section>
         )}
-        {!data.looks.length && <p>A look gives the copies in Album and Share other colors, like a preset. Add one to try it on your photos.</p>}
+        {!data.looks.length && <p>A look gives the copies in Album and Share other colors, from a .cube file or a Lightroom preset. Add one to try it on your photos.</p>}
         <LookList data={data} onAdded={(added) => setPicked({ id: added, strength: 100 })} onChanged={() => void Promise.all([reload(), reloadMedia()])} />
       </div>
     </Page>

@@ -69,7 +69,10 @@ export type Item = {
 };
 
 /** What a look is made for. Nothing until the owner says, when its file doesn't. */
-export type Takes = "" | "rec709" | "srgb" | "applelog" | "other";
+/** The last two are Lightroom presets, which Photoshop puts on. `adobelens` also corrects the lens. */
+export type Takes = "" | "rec709" | "srgb" | "applelog" | "other" | "adobe" | "adobelens";
+/** What Photoshop made of a photo: whether a person was found, or null if the preset doesn't ask, and whether the photo stayed as it was for lack of one. */
+export type Developed = { person: boolean | null; plain: boolean };
 /** `key` changes with the file, `said` are the words in it about what it's made for, and `trips` and `photos` how many were given it. */
 export type Look = { id: number; key: string; name: string; file: string; takes: Takes; said: string; size: string; trips: number; photos: number };
 export type Looks = { looks: Look[]; /** On the Mac, not loaded yet. */ nearby: { path: string; file: string; folder: string }[]; problems: Problem[]; added: number | null };
@@ -109,6 +112,7 @@ export type JobResult = {
   rejected?: number;
   check_crop?: number;
   in_google?: string[];
+  /** Photos whose preset works around a person, and nobody was found. */ nobody?: string[];
   folder?: string;
   ids?: number[];
   skipped?: number;

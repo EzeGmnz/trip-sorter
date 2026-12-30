@@ -63,6 +63,7 @@ urlpatterns = [
     path("api/trips/<int:trip_id>/size", o.size),
     path("api/looks", k.every),
     path("api/trips/<int:trip_id>/look", k.choose),
+    path("api/media/<int:media_id>/develop", k.develop),
     path("files/<int:media_id>/look-<int:look_id>", k.picture, {"small": False}),
     path("files/<int:media_id>/look-<int:look_id>-small", k.picture, {"small": True}),
     path("api/votes", v.votes),

@@ -5,6 +5,7 @@ const lookOver = "[data-testid=look]";
 test("a look is tried on, held away and used for the trip", async ({ page, mac }) => {
   mac.addLook({ name: "Meadow" });
   for (let i = 0; i < 8; i++) mac.addLook({ takes: "srgb" });
+  mac.addLook({ name: "Background Mist medium" });
   await page.goto("/trips/1");
   await page.getByRole("link", { name: /^Look/ }).click();
   const looks = page.getByRole("radiogroup", { name: "Look" });
@@ -12,6 +13,8 @@ test("a look is tried on, held away and used for the trip", async ({ page, mac }
   await expect(page.getByRole("button", { name: "The trip has no look" })).toBeDisabled();
 
   await looks.getByRole("radio", { name: "Meadow" }).click();
+  // Looks that start the same can be told apart.
+  expect(await looks.getByRole("radio", { name: "Background Mist medium" }).locator("span").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   // Many looks scroll in their own row and never make the page wider.
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await expect(page.getByText("without HDR, motion or a Live Photo's video")).toBeVisible();
@@ -66,6 +69,7 @@ test("one photo gets another look, or none, and goes back to the trip's", async 
 test("the photo stays where it is, whatever look is tried", async ({ page, mac }) => {
   mac.addLook({ name: "Meadow" });
   mac.addLook({ name: "Haze", takes: "applelog" });
+  mac.addLook({ name: "Mist", takes: "adobe" });
   mac.look = { id: 1, strength: 70 };
   for (const [width, height] of [
     [390, 780],
@@ -83,7 +87,7 @@ test("the photo stays where it is, whatever look is tried", async ({ page, mac }
       }
       await page.getByRole("button", { name: "Look", exact: true }).click();
       const seen = [];
-      for (const name of ["Like the trip", "No look", "Meadow", "Haze"]) {
+      for (const name of ["Like the trip", "No look", "Meadow", "Haze", "Mist"]) {
         await page.getByRole("radio", { name }).click();
         await expect(page.getByRole("radio", { name })).toBeChecked();
         seen.push(await page.getByRole("button", { name: "Hold to see the photo without the look" }).boundingBox());
@@ -132,10 +136,65 @@ test("looks are added, explained, renamed and removed", async ({ page, mac }) =>
   await page.getByRole("textbox", { name: "Name" }).fill("Golden");
   await page.getByRole("dialog").getByRole("button", { name: "Rename" }).click();
   await page.getByRole("listitem", { name: "Golden" }).getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText("The .cube file it came from isn't touched")).toBeVisible();
+  await expect(page.getByText("The file it came from isn't touched")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("listitem", { name: "Golden" })).toBeHidden();
   expect(mac.requests.map((r) => r.body.action)).toEqual(["takes", "add", "name", "remove"]);
+});
+
+test("a Lightroom preset shows once Photoshop has put it on", async ({ page, mac }) => {
+  mac.addLook({ name: "Mist", file: "Mist.xmp", takes: "adobe", said: "", size: "Lightroom preset" });
+  mac.addLook({ name: "Lines", file: "Lines.xmp", takes: "adobelens", said: "", size: "Lightroom preset" });
+  for (const id of [1, 2, 3]) mac.change(id, { file: `P${id}.NEF`, votes: { 1: "album" } });
+  mac.photoshop = "Something is open in Photoshop. Save and close it there, then try again.";
+  await page.goto("/trips/1/grid?photo=2");
+  await page.getByRole("button", { name: "Look", exact: true }).click();
+  await page.getByRole("radio", { name: "Mist" }).click();
+  await expect(page.getByText("Photoshop is putting it on")).toBeVisible();
+  await expect(page.locator(lookOver)).toHaveCount(0);
+  await expect(page.getByText("Save and close it there")).toBeVisible();
+  // Until then its small picture is the photo as it is, and not a broken one.
+  await expect(page.getByRole("radio", { name: "Mist" }).locator("img")).toHaveAttribute("src", /look-0-small/);
+  mac.photoshop = "";
+  await page.getByRole("radio", { name: "Mist" }).focus();
+  await page.getByRole("button", { name: "Try again" }).evaluate((b: HTMLElement) => b.click());
+  await expect(page.locator(lookOver)).toHaveCSS("opacity", "1");
+  await expect(page.getByRole("radio", { name: "Mist" })).toBeFocused();
+  await expect(page.getByRole("radio", { name: "Mist" }).locator("img")).toHaveAttribute("src", /look-1-small/);
+  await page.getByRole("button", { name: "70%" }).click();
+  await expect(page.locator(lookOver)).toHaveCSS("opacity", "0.7");
+  expect(mac.requests).toEqual(Array(2).fill({ path: "media/2/develop", body: { look: 1 } }));
+
+  // One that corrects the lens is all or nothing.
+  await page.getByRole("radio", { name: "Lines" }).click();
+  await expect(page.getByRole("slider", { name: "Strength" })).toBeDisabled();
+  await expect(page.locator(lookOver)).toHaveCSS("opacity", "1");
+  await page.getByRole("button", { name: "Use this look" }).click();
+  await expect(page.getByRole("dialog").getByText("2 of 6")).toBeVisible();
+  expect(mac.requests.at(-1)?.body).toEqual({ look: 2, strength: 100, ids: [2], follow: false });
+
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("First Photoshop puts a preset on one photo, which takes about a minute.")).toBeVisible();
+});
+
+test("a preset for people says when there's nobody, and going through photos only asks for the last", async ({ page, mac }) => {
+  mac.addLook({ name: "Mist", takes: "adobe" });
+  mac.look = { id: 1, strength: 100 };
+  for (const m of mac.items) mac.change(m.id, { file: `P${m.id}.NEF` });
+  for (const m of mac.items) mac.nobody.add(m.id);
+  await page.goto("/trips/1/look");
+  await expect(page.getByText("No person was found. This look works around one, so the photo stays as it is")).toBeVisible();
+  await expect(page.locator(lookOver)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Hold to see the photo without the look" })).toBeDisabled();
+  expect(mac.requests.length).toBe(1);
+  const next = page.getByRole("button", { name: "Try it on the next one" });
+  const little = page.getByRole("radio", { name: "Mist" }).locator("img");
+  await expect(little).toHaveAttribute("src", /look-1-small/);
+  for (let i = 0; i < 3; i++) await next.click();
+  await expect.poll(() => mac.requests.length).toBe(2);
+  await expect(little).toHaveAttribute("src", /look-1-small.*made/);
+  await expect(page.getByText("puts Lightroom presets on RAW photos from a Nikon")).toBeVisible();
+  await expect(page.getByRole("listitem", { name: "Mist" }).getByLabel("Made for")).toHaveCount(0);
 });
 
 test("a look changed after finishing shows the folders as out of date", async ({ page, mac }) => {

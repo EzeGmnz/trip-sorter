@@ -24,12 +24,12 @@ class PairCode(models.Model):
 
 
 class Lut(models.Model):
-    """A look the owner loaded, from a .cube file. The app keeps its own copy, named by its sum."""
+    """A look the owner loaded, from a .cube file or a Lightroom preset. The app keeps its own copy, named by its sum."""
     name = models.CharField(max_length=80)
     sha256 = models.CharField(max_length=64, unique=True)
     # The name of the file it came from.
     file = models.CharField(max_length=255)
-    # What it's made for, as in `cube.TAKES`. Empty until the owner says, when the file doesn't. And the words in the file about it.
+    # What it's made for, as in `cube.TAKES` or `adobe.KINDS`. Empty until the owner says, when the file doesn't. And the words in the file about it.
     takes = models.CharField(max_length=10, blank=True)
     said = models.CharField(max_length=300, blank=True)
     size = models.CharField(max_length=20)

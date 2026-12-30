@@ -70,6 +70,11 @@ class SorterTest(TestCase):
                               PHOTO_TRIPS=ws / "Photos/02 Trips", VIDEO_TRIPS=ws / "Videos/02 Trips")
         o.enable()
         self.addCleanup(o.disable)
+        # No test opens the real Photoshop. Those about presets put a stand-in there.
+        for name in ("photoshop", "photoshop_runs", "close_photoshop"):
+            p = mock.patch(f"media.system.{name}", side_effect=AssertionError("A test asked for Photoshop"))
+            p.start()
+            self.addCleanup(p.stop)
         for d in (settings.CACHE_DIR, settings.PHOTO_TRIPS, settings.VIDEO_TRIPS):
             d.mkdir(parents=True)
         self.card = self.root / "CARD"

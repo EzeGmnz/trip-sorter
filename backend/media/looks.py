@@ -1,6 +1,6 @@
-"""The owner's looks: loading .cube files, which look each photo and video gets, and trying one on.
+"""The owner's looks: loading .cube files and Lightroom presets, which look each photo and video gets, and trying one on.
 
-The colors are worked out in `cube.py`. A look only ever goes in the copies for Album and Share. Nothing here writes to an original,
+The colors of a .cube are worked out in `cube.py`, and Photoshop puts on a preset (`adobe.py`). A look only ever goes in the copies for Album and Share. Nothing here writes to an original,
 or to the file a look came from.
 
 Good to know:
@@ -9,6 +9,7 @@ Good to know:
   so its strength changes without asking the Mac.
 - A photo from Google that gets a look is copied, because Google has it without. With a look, what Google gets isn't a backup of the original, like the
   JPEG of a RAW. `key` names what a look does to a photo, and is in `used` like the rotation.
+- `on_photo` never asks Photoshop for one at full size, because it runs on several threads. `develop` has to come before it.
 """
 import hashlib
 import io
@@ -25,11 +26,12 @@ from django.db import transaction
 from django.db.models import Count
 from PIL import Image
 
-from . import analysis, away, choices, cube, files, formats, system, video
+from . import adobe, analysis, away, choices, cube, files, formats, preset, stop, system, video
 from .auth import UserError
 from .models import Lut, Media, Trip
 
-# How far to look for .cube files near the trips, and where not to: those folders hold photos.
+ENDINGS = (".cube", ".xmp")
+# How far to look for looks near the trips, and where not to: those folders hold photos.
 DEPTH, MOST_FOLDERS, MOST_FOUND = 7, 5000, 60
 AWAY = {"01 Inbox", "02 Trips", "node_modules", "Library", "data"}
 # The frame of a video that looks are tried on is the one that stands for it everywhere, as a share of its length.
@@ -55,21 +57,25 @@ def short_name(name):
 def add(path):
     """Keep a checked copy of a look. One that's already here stays as the owner has it."""
     path = Path(path)
-    if path.suffix.lower() != ".cube" or not system.may_import(path):
-        raise UserError("That isn't a .cube file")
+    ending = path.suffix.lower()
+    if ending not in ENDINGS or not system.may_import(path):
+        raise UserError("That isn't a .cube file or a Lightroom preset")
     try:
         with open(path, "rb") as f:
             data = f.read(cube.MOST_BYTES + 1)
-        found = cube.read(data)
-    except cube.Broken as e:
+        found = cube.read(data) if ending == ".cube" else preset.read(data)
+    except (cube.Broken, preset.Broken) as e:
         raise UserError(f"{path.name} can't be used. {e}") from None
     except OSError:
         raise UserError(f"{path.name} can't be read. If it's on a drive, connect it and try again.") from None
     sha = hashlib.sha256(data).hexdigest()
-    kept = folder() / f"{sha}.cube"
+    kept = folder() / f"{sha}{ending}"
     if kept.exists() and files.hash_file(kept) != sha:
         kept.unlink()
     files.save_stream(io.BytesIO(data), folder(), kept.name)
+    if ending == ".xmp":
+        about = {"name": found.name[:80] or short_name(path.name), "file": path.name[:255], "takes": adobe.kind_of(found), "size": "Lightroom preset"}
+        return Lut.objects.get_or_create(sha256=sha, defaults=about)[0]
     takes, said = cube.says(found, path.name)
     size = f"{found.points} points, {'curves' if found.curves else '3D'}"
     return Lut.objects.get_or_create(sha256=sha, defaults={"name": short_name(path.name), "file": path.name[:255], "takes": takes, "said": said[:300], "size": size})[0]
@@ -79,9 +85,9 @@ def add_all(path):
     """Every look in a folder. Returns (how many are here now, [{"file", "problem"}])."""
     if not system.may_import(path):
         raise UserError("Looks can't be loaded from there")
-    found, problems = cubes_in(Path(path)), []
+    found, problems = files_in(Path(path)), []
     if not found:
-        raise UserError("There are no .cube files in that folder")
+        raise UserError("There are no .cube files or Lightroom presets in that folder")
     for p in found:
         try:
             add(p)
@@ -90,7 +96,18 @@ def add_all(path):
     return len(found) - len(problems), problems
 
 
-def cubes_in(top):
+def is_look(path):
+    """Lightroom also keeps the edits of each photo in an .xmp, so only the start of one says whether it's a preset."""
+    if path.suffix.lower() != ".xmp":
+        return path.suffix.lower() == ".cube"
+    try:
+        with open(path, "rb") as f:
+            return b"PresetType" in f.read(4096)
+    except OSError:
+        return False
+
+
+def files_in(top):
     out, seen = [], 0
     for home, inside, names in os.walk(top):
         seen += 1
@@ -98,15 +115,15 @@ def cubes_in(top):
             break
         deep = len(Path(home).relative_to(top).parts)
         inside[:] = sorted(d for d in inside if not d.startswith(".") and d not in AWAY and deep < DEPTH and Path(home, d) != folder())
-        out += [Path(home) / n for n in sorted(names) if n.lower().endswith(".cube") and not n.startswith(".")]
+        out += [Path(home) / n for n in sorted(names) if n.lower().endswith(ENDINGS) and not n.startswith(".") and is_look(Path(home, n))]
     return out[:MOST_FOUND]
 
 
 def nearby():
-    """Looks next to the trips that aren't loaded yet. They're only listed: nothing is opened until the owner picks one."""
+    """Looks next to the trips that aren't loaded yet. They're only listed, and nothing but the start of a preset is read until the owner picks one."""
     have, top = set(Lut.objects.values_list("file", flat=True)), settings.INBOX or settings.WORKSPACE
     # The newest first, because older versions of a look often stay around.
-    found = sorted((p for p in cubes_in(top) if p.name not in have and p.exists()), key=lambda p: -p.stat().st_mtime)
+    found = sorted((p for p in files_in(top) if p.name not in have and p.exists()), key=lambda p: -p.stat().st_mtime)
     # A look is often kept in more than one place. One of each is enough.
     found = list({(p.name, p.stat().st_size): p for p in reversed(found)}.values())[::-1]
     return [{"path": str(p), "file": p.name, "folder": str(p.parent.relative_to(top))} for p in found]
@@ -115,7 +132,7 @@ def nearby():
 def listed():
     """The owner's looks for the app, with how many trips and photos were given each."""
     found = Lut.objects.annotate(on_trips=Count("trips", distinct=True), on_media=Count("media", distinct=True)).order_by("name", "id")
-    return [{"id": x.id, "key": x.sha256[:12], "name": x.name, "file": x.file, "takes": x.takes, "said": x.said, "size": x.size, "trips": x.on_trips, "photos": x.on_media} for x in found]
+    return [{"id": x.id, "key": f"{x.sha256[:12]}{f'-{adobe.VERSION}' if by_adobe(x) else ''}", "name": x.name, "file": x.file, "takes": x.takes, "said": x.said, "size": x.size, "trips": x.on_trips, "photos": x.on_media} for x in found]
 
 
 def rename(lut, name):
@@ -129,6 +146,8 @@ def correct(lut, takes):
     """What a look is made for, when its file doesn't say or says it wrong."""
     if takes not in cube.TAKES:
         raise UserError("Unknown kind of look")
+    if by_adobe(lut):
+        raise UserError("A Lightroom preset only goes on RAW photos")
     using = users(lut)
     Lut.objects.filter(id=lut.id).update(takes=takes)
     for trip_id in using:
@@ -143,9 +162,19 @@ def remove(lut):
     """Forget a look and the app's own copy of it. The file it came from isn't touched. What used it has no look from then on."""
     using = users(lut)
     lut.delete()
-    (folder() / f"{lut.sha256}.cube").unlink(missing_ok=True)
+    kept(lut).unlink(missing_ok=True)
+    if by_adobe(lut):
+        adobe.forget(lut)
     for trip_id in using:
         choices.touch(trip_id)
+
+
+def by_adobe(lut):
+    return lut.takes in adobe.KINDS
+
+
+def kept(lut):
+    return folder() / f"{lut.sha256}{'.xmp' if by_adobe(lut) else '.cube'}"
 
 
 @lru_cache(8)
@@ -158,10 +187,11 @@ def table_of(sha256):
 
 
 def open_look(lut, strength=100):
+    """What a look does: a `cube.Look`, or a `preset.Preset`."""
     try:
-        return cube.Look(table_of(lut.sha256), lut.takes, strength)
+        return adobe.preset_of(str(kept(lut)), lut.sha256) if by_adobe(lut) else cube.Look(table_of(lut.sha256), lut.takes, strength)
     except (OSError, ValueError):
-        raise UserError(f"The app's copy of the look {lut.name} is missing or damaged. Load its .cube file again.") from None
+        raise UserError(f"The app's copy of the look {lut.name} is missing or damaged. Load its file again.") from None
 
 
 # Which look each one gets
@@ -183,6 +213,10 @@ def why_not(lut, m):
         return "Say what this look is made for first"
     if lut.takes == cube.OTHER:
         return "This look is made for a kind of picture the app can't give it"
+    if by_adobe(lut) and m.kind != Media.PHOTO:
+        return "Lightroom presets only work on photos"
+    if by_adobe(lut) and formats.ending(m.filename) not in adobe.RAW:
+        return "Lightroom presets only work on RAW photos from a Nikon for now"
     if lut.takes == cube.APPLE and (m.kind == Media.PHOTO or log_of(m) != "apple"):
         return "This look only works on Apple Log video"
     return ""
@@ -202,7 +236,7 @@ def used(m):
 def key(m):
     """Names exactly what a look does to this one, to tell whether a copy that was made still matches."""
     found = used(m)
-    return f"{found[0].sha256[:16]}:{found[0].takes}:{found[1]}" if found else ""
+    return f"{found[0].sha256[:16]}:{found[0].takes}:{found[1]}{f':{adobe.VERSION}' if by_adobe(found[0]) else ''}" if found else ""
 
 
 def as_json(m):
@@ -226,6 +260,9 @@ def choose(trip, lut, strength, ids=None, follow=False):
     """Pick a look for a trip, or for some of its photos. `follow` gives those what the trip has. Returns how many it can't go on."""
     if lut and not lut.takes:
         raise UserError("Say what this look is made for first")
+    if lut and lut.takes == adobe.LENS and level(strength):
+        # Mixed with the photo as it is, edges would show twice.
+        strength = 100
     with transaction.atomic():
         if ids is None:
             Trip.objects.filter(id=trip.id).update(lut=lut, lut_strength=level(strength))
@@ -251,12 +288,31 @@ def every_color(sha256, takes, strength):
     return cube.Look(table_of(sha256), takes, strength).table()
 
 
-def on_photo(im, m):
-    """A full-size photo in normal colors with its look."""
+def develop(media, progress=lambda *args: None):
+    """Have Photoshop make those of these photos that get a preset, at full size. If one can't be made it stops there, before anything else changes."""
+    media = [m for m in media if (found := used(m)) and by_adobe(found[0])]
+    for n, m in enumerate(media):
+        lut, _ = used(m)
+        progress(n, len(media), "" if adobe.is_made(m, lut, True) else f"Photoshop is editing {m.filename}")
+        stop.check()
+        adobe.develop(m, lut, open_look(lut), full=True)
+
+
+def nobody_in(media):
+    """The names of those whose preset works around a person, and nobody was found."""
+    return [m.filename for m in media if (found := used(m)) and by_adobe(found[0]) and (adobe.about(m, found[0]) or {}).get("person") is False]
+
+
+def on_photo(im, m, full=True):
+    """A photo in normal colors with its look, at full size or as its preview. Photoshop is only asked for a preview."""
     found = used(m)
     if not found:
         return im
     lut, strength = found
+    if by_adobe(lut):
+        if not full:
+            adobe.develop(m, lut, open_look(lut))
+        return adobe.on_photo(im, m, lut, strength, full)
     # Photos are drawn several at a time, and one table is enough for all of them.
     with TABLES:
         colors = every_color(lut.sha256, lut.takes, strength)
@@ -298,11 +354,15 @@ def stored_frame(m):
 
 
 def try_on(m, lut, small):
-    """A JPEG of a photo, or of a frame of a video, with a look at full strength. Without a look it's the same picture as it is."""
-    look = lut and open_look(lut)
+    """A JPEG of a photo, or of a frame of a video, with a look at full strength. Without a look it's the same picture as it is.
+
+    A preset has to be on it already (`adobe.develop`)."""
+    look = None if lut and by_adobe(lut) else lut and open_look(lut)
     if m.kind == Media.PHOTO:
         with Image.open(analysis.folder(m.id) / "thumb.jpg" if small else analysis.phone_view(m)) as im:
             im = files.shrunk(im.convert("RGB"), SMALL) if small else im.convert("RGB")
+        if lut and by_adobe(lut):
+            im = adobe.on_photo(im, m, lut, 100, full=False)
         v = np.asarray(im, np.float32) / 255
         v = look.on_photo(v) if look else v
     else:

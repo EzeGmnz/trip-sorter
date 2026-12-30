@@ -81,6 +81,7 @@ ADDRESSES = {
     "api/looks": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/look": {"POST": OWNER},
     "api/trips/<int:trip_id>/instagram": {"GET": OWNER, "POST": OWNER},
+    "api/media/<int:media_id>/develop": {"POST": OWNER},
     "files/<int:media_id>/look-<int:look_id>": dict.fromkeys(READS, OWNER),
     "files/<int:media_id>/look-<int:look_id>-small": dict.fromkeys(READS, OWNER),
     "api/votes": {"POST": PEOPLE},

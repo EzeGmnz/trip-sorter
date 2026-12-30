@@ -1,5 +1,5 @@
 import { test as base, type Locator, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Downloads, Folder, Google, Https, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Developed, Division, Divisions, Downloads, Folder, Google, Https, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -117,6 +117,10 @@ export class Mac {
   /** The moving map. Its page is made for real by the backend, so here it only says that it's there. */
   journey: Journey = { land: false, missing: 21, near: "near", places: [], left: { photos: 0, loose: 0, lost: 0, nowhere: [] }, seconds: 30, video: true, made: [], job: null };
   looks: Look[] = [];
+  /** Photos and presets Photoshop already put together, as "photo-look". And what it says instead, or about a photo without a person. */
+  developed = new Set<string>();
+  photoshop = "";
+  nobody = new Set<number>();
   nearby: Looks["nearby"] = [];
   look: Trip["look"] = { id: null, strength: 100 };
   splitting: PartsAnswer["job"] | "off" = "off";
@@ -256,7 +260,7 @@ export class Mac {
   private dress(m: Item) {
     const picked = m.look!.own ? m.look! : this.look!;
     const look = this.looks.find((l) => l.id === picked.id);
-    m.look = { ...picked, own: m.look!.own, key: look && picked.strength && (look.takes === "applelog" ? m.log === "apple" : look.takes) ? `${look.key}:${picked.strength}` : "" };
+    m.look = { ...picked, own: m.look!.own, key: look && picked.strength && (look.takes === "applelog" ? m.log === "apple" : look.takes.startsWith("adobe") ? m.file.endsWith(".NEF") : look.takes) ? `${look.key}${look.takes.startsWith("adobe") ? `:${look.takes}` : ""}:${picked.strength}` : "" };
   }
 
   private lookAnswer(body: Record<string, unknown>) {
@@ -693,6 +697,11 @@ export class Mac {
       return { media: [this.turned(item)] };
     }
     if (path.startsWith("media/") && action === "prepare") return this.missing.has(Number(id)) ? "The original isn't available on the Mac. If it's on a drive, connect it and try again." : { ok: true };
+    if (path.startsWith("media/") && action === "develop") {
+      if (this.photoshop) return this.photoshop;
+      this.developed.add(`${id}-${body.look}`);
+      return { person: !this.nobody.has(Number(id)), plain: this.nobody.has(Number(id)) } satisfies Developed;
+    }
     if (path === "media/rotate")
       return this.turn(
         this.items.filter((m) => (body.ids as number[]).includes(m.id)),
@@ -791,6 +800,8 @@ export class Mac {
       const [, , id, name] = url.pathname.split("/");
       if (!url.searchParams.has("v")) throw new Error(`No version in ${url}`);
       if (name === "play" || this.broken.has(Number(id))) return route.fulfill({ status: 404 });
+      const look = this.looks.find((l) => l.id === Number(name.split("-")[1]));
+      if (name.startsWith("look-") && look?.takes.startsWith("adobe") && !this.developed.has(`${id}-${look.id}`)) return route.fulfill({ status: 404 });
       return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(id), name) });
     }
     const path = url.pathname.replace("/api/", "");

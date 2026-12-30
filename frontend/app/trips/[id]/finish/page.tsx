@@ -15,7 +15,7 @@ import { Kept } from "@/components/Kept";
 import { Notices } from "@/components/Notices";
 import { Page } from "@/components/Page";
 import { reviewLink } from "@/components/ReviewLists";
-import { Problems } from "@/components/Problems";
+import { Files, Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
 import { Stop, StopAction } from "@/components/Stop";
 import { Button, ButtonLink, Message } from "@/components/ui";
@@ -24,6 +24,7 @@ import { inReview } from "@/lib/filter";
 import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { changedCopies, changedSince, countChoices, decision, finishPlan, hadBefore, isKept } from "@/lib/media";
+import { developing } from "@/lib/looks";
 import { Store } from "@/lib/store";
 import styles from "./finish.module.css";
 
@@ -229,6 +230,7 @@ export default function FinishPage() {
                   {space.data?.album_verified ? ", then upload the album again." : "."}
                 </p>
               )}
+              {urgent && !finishing && plan.presets > 0 && <InPhotoshop n={plan.presets} />}
               {urgent && (
                 <Button kind="primary" big onClick={() => void finish()} disabled={busy || !!active || nothing}>
                   Finish again
@@ -285,6 +287,7 @@ export default function FinishPage() {
                   {unseen > 0 && <Unseen trip={id} n={unseen} split />}
                   {division && <AlbumDivision trip={id} divisions={division} value={by!} onChange={setPicked} />}
                   {share && <ForInstagram trip={id} plan={share} hdr={hdr!} onHdr={setColors} />}
+                  {plan.presets > 0 && <InPhotoshop n={plan.presets} />}
                 </>
               )}
               <p className="muted small">{nothing ? "Mark at least one photo as Album or Share first." : split ? "What was decided for each photo counts, whoever decided it. You can undo this." : "Only your choices count. You can undo this."}</p>
@@ -393,6 +396,15 @@ const KeptEdited = ({ files }: { files: string[] }) => (
   </Message>
 );
 
+/** What to expect while Photoshop puts presets on, which is most of the time a finish takes then. */
+function InPhotoshop({ n }: { n: number }) {
+  return (
+    <p>
+      First Photoshop puts {n === 1 ? "a preset on one photo" : `presets on ${number(n)} photos`}, which takes {developing(n)}. Have nothing open in it, and let it work until it&apos;s done.
+    </p>
+  );
+}
+
 function Result({ result }: { result: JobResult }) {
   return (
     <>
@@ -421,6 +433,7 @@ function Result({ result }: { result: JobResult }) {
           </ul>
         </details>
       )}
+      {!!result.nobody?.length && <Files files={result.nobody.map((file) => ({ file, problem: "its look works around a person, so that part was left out" }))} title={(files) => `No person was found in ${files}`} />}
       {!!result.problems?.length && <Problems problems={result.problems} />}
     </>
   );
