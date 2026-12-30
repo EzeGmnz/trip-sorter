@@ -75,7 +75,7 @@ def made_here(folder):
 
 class Item:
     """One photo or video waiting to be imported."""
-    def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None, fetch=nullcontext, same=None, left="", leave=None, beside=()):
+    def __init__(self, name, origin, opener, mtime=None, companions=(), extra=None, path=None, size=None, fetch=nullcontext, same=None, left="", leave=None, beside=(), packed=False):
         self.name, self.origin, self.opener, self.mtime = name, origin, opener, mtime
         self.companions, self.extra, self.path, self.size = list(companions), extra or {}, path, size
         # Being worked out ahead of time, for linked files.
@@ -88,6 +88,8 @@ class Item:
         self.left, self.kind = left, None
         # Tells the source that it stays out, and why, so it isn't offered again and again.
         self.leave = leave
+        # It's in a zip. Those get the name of an earlier one, so where it was says nothing about what it is.
+        self.packed = packed
 
     def whole(self, size):
         """Raises if what was read isn't the file that was listed: cut off, still being written, or changed meanwhile."""
@@ -231,7 +233,7 @@ def takeout_items(location):
                 if info.filename.endswith(".json") and info.file_size < DETAILS:
                     entries.append((info.filename, lambda a=archive, i=info: a.read(i)))
                 else:
-                    media.append((info.filename, f"{z}::{info.filename}", lambda a=archive, i=info: a.open(i), info.file_size))
+                    media.append((info.filename, f"{z}::{info.filename}", lambda a=archive, i=info: a.open(i), info.file_size, True))
         if location.is_dir():
             for p in visible_files(location, left):
                 if p in zips:
@@ -239,9 +241,9 @@ def takeout_items(location):
                 if p.suffix.lower() == ".json" and p.stat().st_size < DETAILS:
                     entries.append((p.as_posix(), p.read_bytes))
                 else:
-                    media.append((p.as_posix(), str(p), lambda p=p: open(p, "rb"), p.stat().st_size))
+                    media.append((p.as_posix(), str(p), lambda p=p: open(p, "rb"), p.stat().st_size, False))
         index = takeout_index(entries)
-        yield [Item(PurePosixPath(path).name, origin, opener, extra=match(index, path), size=size) for path, origin, opener, size in media] + list(left_items(location, left))
+        yield [Item(PurePosixPath(path).name, origin, opener, extra=match(index, path), size=size, packed=packed) for path, origin, opener, size, packed in media] + list(left_items(location, left))
     finally:
         for a in opened:
             a.close()
@@ -555,6 +557,15 @@ class Importer:
     def here(self, item):
         """The photo that this very file was imported as before, or nothing. RAW files can all have one size, so a file on a disk needs the same time too, or it's compared by its contents."""
         known = self.origins.get((item.origin, item.size), [])
+        if known and item.packed:
+            try:
+                with item.opener() as f:
+                    sha = files.hash_open(f)
+            except Exception:
+                # `attempt` says what's wrong with it.
+                return None
+            same = set(self.trip.media.filter(id__in=[media for *_, media in known], sha256=sha).values_list("id", flat=True))
+            known = [k for k in known if k[2] in same]
         # Cards keep times in steps of two seconds.
         return next((media for path, _, media in known if (not item.path and media not in self.gone) or item.path == Path(path) or any(abs(t - item.mtime) <= 2 for t in saved(path))), None)
 

@@ -10,7 +10,7 @@ from .. import importer, system
 from ..assistant.look import plain
 from ..auth import UserError, api
 from ..models import Job, Person, Source, Trip
-from . import get, offered
+from . import downloads, get, offered
 from .phone import PIECE, Paused
 
 
@@ -79,6 +79,12 @@ def airdrop(request, trip_id):
     if request.method == "POST":
         kind.use(str(request.data.get("folder", "")))
     return {"folder": kind.folder, "deliveries": kind.new(trip)}
+
+
+@api("GET", owner=True)
+def downloaded(request, trip_id):
+    """What the owner downloaded from Google Photos' website and this trip doesn't have yet."""
+    return downloads.look(get_object_or_404(Trip, id=trip_id))
 
 
 @api("POST", owner=True)

@@ -88,10 +88,18 @@ class AirDrop(Kind):
 def received(path):
     """When a file arrived by AirDrop, or nothing if it came some other way. macOS notes it as "flags;time in hex;program;id"."""
     try:
-        read = ctypes.CDLL(None, use_errno=True).getxattr
-        note = ctypes.create_string_buffer(1024)
-        size = read(str(path).encode(), b"com.apple.quarantine", note, len(note), 0, 0)
-        parts = note.raw[:size].decode().split(";") if size > 0 else []
+        parts = note(path, "com.apple.quarantine").decode().split(";")
         return int(parts[1], 16) if len(parts) > 2 and parts[2] == AGENT else None
-    except (AttributeError, UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError):
         return None
+
+
+def note(path, name):
+    """One of the notes macOS keeps with a file, as it is. Empty when there's none, and anywhere else."""
+    try:
+        read = ctypes.CDLL(None, use_errno=True).getxattr
+        found = ctypes.create_string_buffer(1 << 14)
+        size = read(str(path).encode(), name.encode(), found, len(found), 0, 0)
+        return found.raw[:size] if size > 0 else b""
+    except AttributeError:
+        return b""

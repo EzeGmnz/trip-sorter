@@ -1,5 +1,5 @@
 import { test as base, type Locator, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, Https, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Downloads, Folder, Google, Https, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -95,6 +95,7 @@ export class Mac {
     "id:2": { folders: [{ id: "id:3", name: "Lisbon" }], photos: 0 },
     "id:3": { folders: [], photos: 1 },
   };
+  downloads: Downloads = { folder: "Downloads", days: ["2026-05-01", "2026-05-03"], found: [] };
   airdrop: AirDrop = { folder: "", deliveries: [] };
   importResult: Job["result"] = { added: 4, duplicates: 1, problems: [] };
   /** What phones sent, by its ID, and what to say about it. */
@@ -598,6 +599,7 @@ export class Mac {
       if (method === "POST") this.airdrop = { ...this.airdrop, folder: (body.folder as string) || "/Users/sam/Downloads" };
       return this.airdrop.folder ? this.airdrop : { folder: "", deliveries: [] };
     }
+    if (path === "trips/1/downloads") return this.downloads;
     if (path === "trips/1/invite") return { address: "http://192.168.1.5:3000/send?trip=1#pass" };
     if (path === "trips/1/send") {
       if (!this.inviteWorks) return "This link has expired. Scan the code on the Mac again.";

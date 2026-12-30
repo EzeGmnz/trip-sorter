@@ -22,10 +22,16 @@ const TurnOn = () => (
   </>
 );
 
-/** Which of the two ways to get photos out of Google Photos. */
-export const FromGoogle = ({ busy, onPick, onTakeout, onClose }: { busy: boolean; onPick: () => void; onTakeout: () => void; onClose: () => void }) => (
+/** Which of the ways to get photos out of Google Photos. */
+export const FromGoogle = ({ busy, onDates, onPick, onTakeout, onClose }: { busy: boolean; /** Only on the computer that runs the app, where the download ends up. */ onDates?: () => void; onPick: () => void; onTakeout: () => void; onClose: () => void }) => (
   <Dialog title="From Google Photos" onClose={onClose}>
     <div className={`list ${styles.folders}`}>
+      {onDates && (
+        <button className={styles.option} disabled={busy} onClick={onDates}>
+          <strong>Find them by date or search</strong>
+          <span className="muted small">Opens Google Photos at the days of the trip. You download them there, and they come in from this Mac.</span>
+        </button>
+      )}
       <button className={styles.option} disabled={busy} onClick={onPick}>
         <strong>Choose some photos</strong>
         <span className="muted small">Quick, for up to 2,000 at a time. They come without the place where they were taken, and videos aren&apos;t the originals.</span>

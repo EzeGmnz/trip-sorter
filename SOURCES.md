@@ -14,6 +14,7 @@ What each service really allows, what is built, and what you need to decide. Che
 | Dropbox, first time | Connect, Allow at Dropbox, folder, Import | 4 for a folder at the top, after a setup of about 5 minutes that's done once |
 | Dropbox, later | Folder, Import. "Import again" for the same folder is 1 | 3 |
 | Google Photos | Open Google Photos, choose, Done | 4 plus choosing, and 2 more the first time to sign in. After a setup of about 5 minutes that's done once |
+| Google Photos' website | Dates or a search, select there, Shift and D, Add | 5, for up to 500 at a time |
 | Folder, Google Takeout | As before | Folder the same, Takeout 1 more |
 
 Nothing has been tried with a real Dropbox or Google account or a real phone.
@@ -157,7 +158,11 @@ It doesn't count videos. A photo you chose before is known by its ID and isn't f
 Going back the other way: [an app can only put what it uploaded itself in an album](https://developers.google.com/photos/library/reference/rest/v1/albums/batchAddMediaItems). So photos from here aren't in the trip's album, and the Finish page shows which ones to add
 [in Google Photos yourself](https://support.google.com/photos/answer/6128849). The app can't see what you add there, so it never takes it out either. Uploading them again would usually make second copies, because what Google hands out has no location.
 
-**From a phone** it works too, if the phone is signed in to the same Google account. Signing in the first time has to be on the Mac.
+**From its website.** The add page opens Google Photos at the days of the trip, other days, or a search, and finds the zip that's downloaded there (`sources/downloads.py`). It needs no setup. `after:` and `before:` in the search,
+Shift and D, and 500 at a time are what [others](https://www.androidpolice.com/google-photos-search-date-lost-images/) [report](https://www.androidauthority.com/p-3547199): Google's help doesn't say. Not tried with a real account: whether the days themselves count
+(the app asks for one more on each side), and whether places, original videos and Live Photos survive. The owner does the clicking. Google's [robots.txt](https://photos.google.com/robots.txt) closes search to programs, so nothing here should open that by itself.
+
+**From a phone** choosing works too, if the phone is signed in to the same Google account. Signing in the first time has to be on the Mac.
 
 Only a real account can show: whether HEIC and RAW come as they are, whether two downloads of one photo are the same bytes, whether converted videos keep their date and how large they are, how long a choice lasts, whether downloads get redirected (the app follows one only within
 `googleusercontent.com`), whether an expired address answers 403, what `/autoclose` does in Safari, and whether the Google Photos app on a phone opens the page.

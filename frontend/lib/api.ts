@@ -191,6 +191,8 @@ export type Picking = { page: string; session: string; picked: boolean; every: n
 export type Folder = { folders: { id: string; name: string }[]; /** Directly in it. */ photos: number };
 /** What AirDrop brought together that isn't in a trip yet. */
 export type Delivery = { from: number; to: number; at: string; count: number };
+/** Zips from Google Photos' website that aren't in the trip yet, and the first and last day the trip has. */
+export type Downloads = { folder: string; days: string[]; found: { path: string; name: string; count: number; size: number; at: string }[] };
 export type AirDrop = { folder: string; deliveries: Delivery[] };
 export type TripRow = { id: number; name: string; total: number; /** How many this person still has to look at. */ left: number; cover: Turned | null; finished: boolean; /** The album is confirmed in Google Photos. */ uploaded: boolean };
 export type Trip = {

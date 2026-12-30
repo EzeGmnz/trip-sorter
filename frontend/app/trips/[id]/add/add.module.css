@@ -140,6 +140,19 @@
   flex: 1 1 240px;
 }
 
+.days {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  width: 100%;
+}
+
+/* Safari makes these as wide as their text. */
+.days input {
+  min-width: 0;
+  appearance: none;
+}
+
 .ways {
   display: flex;
 }

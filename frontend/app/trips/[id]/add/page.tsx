@@ -20,12 +20,13 @@ import { Store } from "@/lib/store";
 import { Cable } from "./Cable";
 import { ChooseFolder, SetUp, type Cloud } from "./Cloud";
 import { Deliveries, FromPhone } from "./FromPhone";
+import { GoogleDates } from "./GoogleDates";
 import { FromGoogle, GooglePicker } from "./GooglePicker";
 import { Row } from "./Row";
 import type { Import } from "./start";
 import styles from "./add.module.css";
 
-const KIND: Record<SourceKind, string> = { folder: "Folder", card: "Card", camera: "Cable", takeout: "Google Takeout", google: "Google Photos", dropbox: "Dropbox", phone: "Wi-Fi", airdrop: "AirDrop" };
+const KIND: Record<SourceKind, string> = { folder: "Folder", card: "Card", camera: "Cable", takeout: "Google download", google: "Google Photos", dropbox: "Dropbox", phone: "Wi-Fi", airdrop: "AirDrop" };
 
 /** What went wrong with a sign-in, by the word the Mac adds to the address on the way back. */
 const PROBLEM: Record<string, string> = {
@@ -44,8 +45,8 @@ const PATIENCE = 5 * 60000;
 
 const places = new Store(() => api<{ sources: Place[] }>("sources"));
 
-/** `both` is the choice between the two ways to get photos from Google. */
-type Open = "phone" | "cable" | "both" | SourceKind;
+/** `both` is the choice between the ways to get photos from Google, and `dates` the one on its website. */
+type Open = "phone" | "cable" | "both" | "dates" | SourceKind;
 
 export default function AddPage() {
   const id = useTripId();
@@ -103,6 +104,13 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
     void run(async () => {
       setOpen(undefined);
       setCame({ from: null, problem: null });
+      await api(`trips/${id}/import`, source);
+      await reload();
+    });
+
+  /** Starts one and leaves the dialog open, because there may be more to add. */
+  const add = (source: Import) =>
+    run(async () => {
       await api(`trips/${id}/import`, source);
       await reload();
     });
@@ -221,7 +229,7 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
             Copy them, or use them where they are
           </Row>
           <Row title="In Google Photos" onClick={() => setOpen(google ? "both" : "takeout")} disabled={blocked}>
-            {google ? "Choose some, or download everything first" : "Download them from Google first"}
+            {google ? "By date or search, or choose some" : "Download them from Google first"}
           </Row>
         </ul>
       )}
@@ -307,7 +315,8 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
           onDisconnect={() => disconnect(cloud.kind)}
         />
       )}
-      {open === "both" && <FromGoogle busy={blocked} onPick={() => setOpen("google")} onTakeout={() => setOpen("takeout")} onClose={() => setOpen(undefined)} />}
+      {open === "both" && <FromGoogle busy={blocked} onDates={nearby && !onPhone ? () => setOpen("dates") : undefined} onPick={() => setOpen("google")} onTakeout={() => setOpen("takeout")} onClose={() => setOpen(undefined)} />}
+      {open === "dates" && <GoogleDates trip={id} busy={blocked} add={add} onZip={() => void choose(true, (path) => start({ kind: "takeout", location: path }))} onClose={() => setOpen(undefined)} />}
       {open === "google" && google && (
         <GooglePicker
           cloud={google}

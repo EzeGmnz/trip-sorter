@@ -110,12 +110,52 @@ test("Takeout is still there for everything in Google Photos", async ({ page }) 
   await expect(page.getByText(/Added \d+ items/)).toBeVisible();
 });
 
+test("Google Photos opens at the days of the trip or a search, and what's downloaded there comes in", async ({ page, mac, context, isMobile }) => {
+  test.skip(isMobile, "The download has to end up on the Mac");
+  await context.route("https://photos.google.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Google Photos</title>" }));
+  await add(page);
+  await page.getByRole("button", { name: /In Google Photos/ }).click();
+  await page.getByRole("button", { name: /Find them by date or search/ }).click();
+  const dialog = page.getByRole("dialog");
+  const link = dialog.getByRole("link", { name: "Open Google Photos" });
+  const search = async () => decodeURIComponent((await link.getAttribute("href"))!);
+  await expect.poll(search).toBe("https://photos.google.com/search/after:2026-04-30 before:2026-05-04");
+  await dialog.getByLabel("From").fill("2026-05-02");
+  await dialog.getByLabel("Search, if you like").fill("beach");
+  await expect.poll(search).toBe("https://photos.google.com/search/beach after:2026-05-01 before:2026-05-04");
+  const other = context.waitForEvent("page");
+  await link.click();
+  await (await other).close();
+  await expect(dialog.getByText("Waiting for the download in Downloads")).toBeVisible();
+  const file = (n: number, files: number) => ({ path: `/Users/sam/Downloads/Photos-00${n}.zip`, name: `Photos-00${n}.zip`, count: files, size: 2.1e9, at: "2026-05-09T14:32:00" });
+  mac.downloads.found = [file(2, 40), file(1, 312)];
+  await dialog.getByRole("button", { name: "Add 312 files from Photos-001.zip" }).click();
+  await expect(dialog.getByRole("button", { name: /Photos-001/ })).toBeHidden();
+  mac.downloads.found = [file(2, 40)];
+  await dialog.getByRole("button", { name: "Add 40 files from Photos-002.zip" }).click();
+  await expect(dialog).toBeHidden();
+  expect(mac.sent("trips/1/import")).toEqual([1, 2].map((n) => ({ kind: "takeout", location: `/Users/sam/Downloads/Photos-00${n}.zip`, label: "Google Photos, beach" })));
+});
+
+test("dates can be cleared to search by words only", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The download has to end up on the Mac");
+  await add(page);
+  await page.getByRole("button", { name: /In Google Photos/ }).click();
+  await page.getByRole("button", { name: /Find them by date or search/ }).click();
+  await expect(page.getByLabel("From")).toHaveValue("2026-05-01");
+  await page.getByLabel("From").fill("");
+  await page.getByLabel("To", { exact: true }).fill("");
+  await page.getByLabel("Search, if you like").fill("Lisbon trams");
+  await expect(page.getByRole("link", { name: "Open Google Photos" })).toHaveAttribute("href", "https://photos.google.com/search/Lisbon%20trams");
+});
+
 test.describe("on a phone", () => {
   test.use({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)" });
   test("Google Photos opens there too, for the same account", async ({ page, mac }) => {
     mac.picker = { ...mac.picker, connected: true };
     await add(page);
     await page.getByRole("button", { name: /In Google Photos/ }).click();
+    await expect(page.getByRole("button", { name: /Find them by date/ })).toBeHidden();
     await page.getByRole("button", { name: /Choose some photos/ }).click();
     await expect(page.getByText("signed in to the same Google account as the Mac")).toBeVisible();
     await expect(page.getByRole("link", { name: "Open Google Photos" })).toHaveAttribute("href", "https://photos.google.com/picker/1");
