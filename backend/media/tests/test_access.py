@@ -36,6 +36,7 @@ ADDRESSES = {
     "api/sources": {"GET": OWNER},
     "api/jobs/<int:job_id>/stop": {"POST": OWNER},
     "api/trips/<int:trip_id>/airdrop": {"GET": OWNER, "POST": OWNER},
+    "api/trips/<int:trip_id>/picker": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/invite": {"POST": OWNER},
     "api/trips/<int:trip_id>/send": {"POST": SENDERS},
     "api/trips/<int:trip_id>/send/<slug:key>": {"PUT": SENDERS},

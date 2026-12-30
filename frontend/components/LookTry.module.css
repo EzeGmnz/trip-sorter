@@ -157,22 +157,62 @@
   color: var(--muted);
 }
 
+.strength[data-off] {
+  color: var(--muted);
+}
+
+.strength[data-off] button {
+  color: var(--off);
+}
+
+.strength[data-off] input {
+  opacity: 0.4;
+}
+
+.about {
+  display: grid;
+}
+
+/* Takes the room of the longest text there can be. */
+.about::after {
+  content: attr(data-longest);
+  visibility: hidden;
+}
+
+.about > *,
+.about::after {
+  grid-area: 1 / 1;
+}
+
 .strength button[aria-pressed="true"] {
   background: var(--control-down);
   color: var(--text);
 }
 
-/* The Mac's keyboard and mouse get by with the slider. On a narrow phone the usual strengths go below it. */
-@media (max-width: 480px) {
-  .strength {
-    flex-wrap: wrap;
+/* One row on a phone too, because each one is taken from the photo. */
+@media (max-width: 480px), (orientation: landscape) and (max-height: 560px) {
+  .strength label > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
-  .strength label {
-    flex-basis: calc(100% - 56px);
+  .strength button {
+    padding: 0 12px;
   }
+}
 
-  .strength > div {
-    width: 100%;
+@media (orientation: landscape) and (max-height: 560px) {
+  .looks img {
+    height: 52px;
+  }
+}
+
+/* The smallest phone only has room for what's pressed. */
+@media (orientation: landscape) and (max-height: 325px) {
+  .about {
+    display: none;
   }
 }

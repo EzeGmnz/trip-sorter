@@ -865,6 +865,10 @@ class Life:
             chosen = {i for i, m in media.items() if votes.get(i) in wanted and not m["still_id"] and not m["error"] and m["state"] in ("active", "rejected")}
             for i in chosen - made.keys():
                 name = details["names"].get(str(i), "")
+                # One that was there before the log knew of it, after an older copy of the database was put back, stays as it is.
+                same = {media[i]["sha256"], *(c["sha256"] for d in self.finishes() for c in d["created"] if c.get("media") == [i])}
+                if any(plain(p.stem) == plain(name) and sha_of(p.read_bytes()) in same for p in self.ours(folder)):
+                    continue
                 if media[i]["filename"] not in said and plain(name) not in edited and not any(e.endswith(plain(name)) for e in edited):
                     bad.append(f"{media[i]['filename']} ({i}) is chosen and not in {folder}")
             for i in made.keys() - chosen:

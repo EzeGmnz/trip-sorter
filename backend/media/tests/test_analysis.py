@@ -448,6 +448,9 @@ class AnalysisTest(SorterTest):
             self.assertEqual({m.changed > 0 for m in ready}, {True})
             importer.run(source, lambda *a: None)
             analysis.STARTED[self.trip.id] = early
+            # The one that's waiting for its batch is being opened. On a busy Mac that may not even have started.
+            for _, opening in early.waiting:
+                opening.result()
             # The rest go on where it stopped, and nothing is made twice.
             opened = []
             real = analysis.prepare

@@ -66,6 +66,13 @@ def callback(request, kind):
 
 
 @api("GET", "POST", owner=True)
+def picker(request, trip_id):
+    """A page of Google Photos where the owner chooses photos for this trip, and whether they're done there, which is asked every few seconds."""
+    trip, kind = get_object_or_404(Trip, id=trip_id), get(Source.GOOGLE)
+    return kind.begin(trip) if request.method == "POST" else kind.look(trip)
+
+
+@api("GET", "POST", owner=True)
 def airdrop(request, trip_id):
     """What AirDrop brought that isn't in a trip yet, and the folder to look in."""
     trip, kind = get_object_or_404(Trip, id=trip_id), get(Source.AIRDROP)

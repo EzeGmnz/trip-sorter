@@ -28,6 +28,7 @@ export default function WhoPage() {
   const [answer, setAnswer] = useState<WhoAnswer>();
   const [error, setError] = useState<ApiError>();
   const [open, setOpen] = useState<number>();
+  const [choosing, setChoosing] = useState<number>();
   const [deleting, setDeleting] = useState(false);
   const { busy, run } = useAction();
 
@@ -108,11 +109,7 @@ export default function WhoPage() {
             <ul className="list">
               {named.map((p) => (
                 <li key={p.id}>
-                  <button className={styles.person} onClick={() => setOpen(p.id)}>
-                    <Face id={p.faces[0]} />
-                    <strong>{p.name}</strong>
-                    <span className="muted small">{count(p.media, "photo")}</span>
-                  </button>
+                  <Person person={p} onClick={() => setOpen(p.id)} />
                 </li>
               ))}
             </ul>
@@ -126,7 +123,7 @@ export default function WhoPage() {
               <AnimatePresence mode="popLayout" initial={false}>
                 {suggested.map((p) => (
                   <motion.li key={p.id} layout="position" exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }} transition={GLIDE}>
-                    <Suggestion person={p} maybe={answer.people.find((o) => o.id === p.maybe)} names={named.map((n) => n.name)} busy={busy} onName={(name) => void correct("name", { who: p.id, name })} onOpen={() => setOpen(p.id)} onIgnore={() => void correct("ignore", { who: p.id })} onSame={() => void correct("merge", { who: p.id, into: p.maybe })} />
+                    <Suggestion person={p} maybe={answer.people.find((o) => o.id === p.maybe)} names={named.map((n) => n.name)} busy={busy} onName={(name) => void correct("name", { who: p.id, name })} onOpen={() => setOpen(p.id)} onIgnore={() => void correct("ignore", { who: p.id })} onSame={() => void correct("merge", { who: p.id, into: p.maybe })} onChoose={() => setChoosing(p.id)} />
                   </motion.li>
                 ))}
               </AnimatePresence>
@@ -146,6 +143,18 @@ export default function WhoPage() {
       </div>
 
       {shown && <PersonFaces key={shown.id} trip={id} person={shown} others={answer.people.filter((p) => p !== shown)} busy={busy} correct={correct} onClose={() => setOpen(undefined)} />}
+      {suggested.some((p) => p.id === choosing) && (
+        <Dialog title="Who is this?" onClose={() => setChoosing(undefined)}>
+          <ul className={`list ${styles.known}`}>
+            {named.map((p) => (
+              <li key={p.id}>
+                <Person person={p} disabled={busy} onClick={() => void correct("merge", { who: choosing, into: p.id }).then((ok) => ok && setChoosing(undefined))} />
+              </li>
+            ))}
+          </ul>
+          <Button onClick={() => setChoosing(undefined)}>Cancel</Button>
+        </Dialog>
+      )}
       {deleting && (
         <Confirm
           title="Delete all face data?"
@@ -169,9 +178,17 @@ export default function WhoPage() {
   );
 }
 
-type SuggestionProps = { person: Found; maybe?: Found; names: string[]; busy: boolean; onName: (name: string) => void; onOpen: () => void; onIgnore: () => void; onSame: () => void };
+const Person = ({ person, disabled, onClick }: { person: Found; disabled?: boolean; onClick: () => void }) => (
+  <button className={styles.person} disabled={disabled} onClick={onClick}>
+    <Face id={person.faces[0]} />
+    <strong>{person.name}</strong>
+    <span className="muted small">{count(person.media, "photo")}</span>
+  </button>
+);
 
-function Suggestion({ person, maybe, names, busy, onName, onOpen, onIgnore, onSame }: SuggestionProps) {
+type SuggestionProps = { person: Found; maybe?: Found; names: string[]; busy: boolean; onName: (name: string) => void; onOpen: () => void; onIgnore: () => void; onSame: () => void; onChoose: () => void };
+
+function Suggestion({ person, maybe, names, busy, onName, onOpen, onIgnore, onSame, onChoose }: SuggestionProps) {
   const [name, setName] = useState("");
   return (
     <form
@@ -207,6 +224,11 @@ function Suggestion({ person, maybe, names, busy, onName, onOpen, onIgnore, onSa
           Save
         </Button>
       </div>
+      {names.length > 0 && (
+        <Button type="button" className={styles.choose} disabled={busy} onClick={onChoose}>
+          Choose someone you named
+        </Button>
+      )}
       <Button type="button" kind="text" disabled={busy} onClick={onIgnore}>
         Don&apos;t show this person
       </Button>
