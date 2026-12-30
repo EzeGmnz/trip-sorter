@@ -209,6 +209,32 @@ class ImportTest(SorterTest):
         with self.assertRaisesMessage(UserError, "connect it again"):
             self.bring_in(location=self.root / "gone")
 
+    def test_a_card_that_is_pulled_out_halfway(self):
+        """It's said once, and not as a problem with each photo that was still on it."""
+        self.photos(4)
+        real, away = importer.Importer.save, self.root / "pulled out"
+
+        def save(imp, item):
+            real(imp, item)
+            if imp.added == 2:
+                (self.card / "DCIM").rename(away)
+        with mock.patch.object(importer.Importer, "save", save), self.assertRaisesMessage(importer.Lost, "Test was disconnected. 2 added so far. Import again to carry on."):
+            self.bring_in()
+        self.assertEqual(Source.objects.get().skipped, [])
+        away.rename(self.card / "DCIM")
+        result = self.bring_in()
+        self.assertEqual((result["added"], result["problems"], Media.objects.count()), (2, [], 4))
+
+    def test_a_photo_that_goes_away_does_not_stop_the_rest(self):
+        paths, real = self.photos(4), importer.Importer.save
+
+        def save(imp, item):
+            real(imp, item)
+            paths[2].unlink(missing_ok=True)
+        with mock.patch.object(importer.Importer, "save", save):
+            result = self.bring_in()
+        self.assertEqual((result["added"], [p["file"] for p in result["problems"]]), (3, ["DSC_0002.NEF"]))
+
     def test_camera_download(self):
         data = self.photos(3)[0].read_bytes()
 

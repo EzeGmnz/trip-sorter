@@ -17,6 +17,9 @@ class Folder(Kind):
         if importer.made_here(location):
             raise UserError("The app makes that folder, and changes what's in it. Choose the folder with the originals instead")
 
+    def gone(self, source):
+        return not Path(source.location).exists()
+
     def items(self, source):
         return nullcontext(list(importer.folder_items(source.location)))
 
@@ -24,6 +27,10 @@ class Folder(Kind):
 class Card(Folder):
     id, name, choose, link, frees = Source.CARD, "Card", "attached", False, True
     nearby = True
+
+    def gone(self, source):
+        # What was its own folder can stay on the Mac as an empty one.
+        return not (Path(source.location) / "DCIM").is_dir()
 
     def attached(self):
         return importer.cards()

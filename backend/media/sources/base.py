@@ -45,6 +45,10 @@ class Kind:
 
     # Importing
 
+    def gone(self, source):
+        """Whether all of it went away, like a card that was pulled out, so trying its other files is no use."""
+        return False
+
     def seen(self, source):
         """Which photos of a trip came from the same place, so what it offers again is known by where it came from."""
         return {"source__location": source.location}

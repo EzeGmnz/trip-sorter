@@ -593,6 +593,9 @@ class Importer:
         except Lost:
             raise
         except Exception as e:
+            from . import sources
+            if sources.get(self.source.kind).gone(self.source):
+                raise Lost(f"{self.source.label} was disconnected.") from e
             self.problems.append({"file": item.name, "problem": str(e) or type(e).__name__})
 
     def from_camera(self):
