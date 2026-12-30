@@ -29,7 +29,7 @@ from datetime import datetime
 from functools import cache
 from pathlib import Path
 
-from . import adobe, analysis, arrange, away, choices, clips, files, folders, formats, instagram, looks, making, platforms, titles, undo
+from . import adobe, analysis, arrange, away, choices, clips, files, folders, formats, instagram, looks, making, platforms, reference, titles, undo
 from .ahead import Ahead
 from .auth import UserError
 from .files import same
@@ -61,7 +61,7 @@ def for_instagram(trip, hdr=None):
         try:
             if m.kind == Media.VIDEO and m.id in places:
                 facts = making.facts_of(m)
-                job = making.clip_job(m, platforms.REEL, places[m.id].get(making.POST, (None, None))[1], hdr=hdr)
+                job = making.clip_job(m, platforms.REEL, places[m.id].get(making.POST, (None, None, None))[1], hdr=hdr)
                 rows.append({"id": m.id, "file": m.filename, "seconds": round(clips.length(facts, m.slow), 1), "size": job["size"], "hdr": job["hdr"], "can_hdr": clips.stays_hdr(facts, True, looks.for_video(m)),
                              "fast": facts["rate"] >= clips.FAST, "slow": clips.pace(facts, m.slow)[1] > 1, "stories": len(clips.pieces(facts, platforms.STORY, m.slow)), "says": clips.warnings(facts, m.slow)})
             changed += bool(action) and ((before or {}).get(str(m.id)) or []) != making.shared_from(m, places.get(m.id, {}), hdr)
@@ -111,6 +111,9 @@ def finish(trip, progress, by=None, hdr=None):
     # A look that can't be opened stops it here, while the folders are still as they were.
     for lut, strength in {looks.used(m) for m in chosen} - {None}:
         looks.open_look(lut, strength)
+    # So does a picture to match that's gone.
+    matched = arrange.plan(trip, [m for m in chosen if votes[m.id] == Vote.SHARE])
+    reference.check({how["ref"] for frames in making.share_frames(matched).values() for *_, how in frames.values() if how})
     # Photoshop can be closed, busy or gone, so what it has to make is made first too.
     looks.develop(to_develop(trip, chosen, votes, last), progress)
     # Start clean, so changed votes bring photos back from Rejects. Files that would come out the same are set aside and put back.
@@ -370,7 +373,7 @@ def finish(trip, progress, by=None, hdr=None):
                     for what, folder, called, where in ((making.POST, feed, feed_names, arrange.FEED), (making.ALONE, stories, alone, arrange.STORY)):
                         if what not in places:
                             continue
-                        of, (size, crop) = making.crop_recipe(m, what, *places[what]), places[what]
+                        of, (size, crop, _) = making.crop_recipe(m, what, *places[what]), places[what]
                         cut = aside[of]["cut"] if of in aside else instagram.cuts_a_face(*drawn("size"), size, analysis.subjects(m)[0], crop)
                         if cut:
                             notes.append(f"check {where} crop")

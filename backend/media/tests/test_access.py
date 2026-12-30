@@ -5,7 +5,7 @@ from django.db import transaction
 from django.test import override_settings
 
 from config.urls import urlpatterns
-from media import maps
+from media import maps, reference
 from media.assistant import access
 from media.auth import UserError
 from media.google import load
@@ -86,6 +86,10 @@ ADDRESSES = {
     "files/<int:media_id>/look-<int:look_id>": dict.fromkeys(READS, OWNER),
     "files/<int:media_id>/look-<int:look_id>-small": dict.fromkeys(READS, OWNER),
     "files/<int:media_id>/look-<int:look_id>-whole": dict.fromkeys(READS, OWNER),
+    "api/references": {"GET": OWNER, "POST": OWNER},
+    "api/references/new": {"PUT": OWNER},
+    "api/references/<slug:ref>": {"GET": OWNER},
+    "files/<int:media_id>/match-<slug:ref>": dict.fromkeys(READS, OWNER),
     "api/media/<int:media_id>/open": {"POST": OWNER},
     "api/votes": {"POST": PEOPLE},
     "api/media/<int:media_id>/vote": {"POST": PEOPLE},
@@ -127,7 +131,7 @@ class AddressesTest(SorterTest):
         drawn.parent.mkdir(parents=True, exist_ok=True)
         drawn.write_bytes(b"map")
         self.ids = {"person_id": spare.id, "job_id": job.id, "trip_id": self.trip.id, "key": "abc", "kind": Source.DROPBOX, "who_id": lookalike.id, "face_id": face.id,
-                    "group_id": Group.objects.create(trip=self.trip).id, "media_id": media.id, "look_id": 0, "name": "thumb"}
+                    "group_id": Group.objects.create(trip=self.trip).id, "media_id": media.id, "look_id": 0, "name": "thumb", "ref": reference.from_photo(media)}
         square = paint.path(1, 0, 1)
         square.parent.mkdir(parents=True, exist_ok=True)
         square.write_bytes(b"map")

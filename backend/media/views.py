@@ -12,7 +12,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, arrange, auth, away, choices, collect, deal, faces, files, google, looks, maps, search, system, tell
+from . import analysis, arrange, auth, away, choices, collect, deal, faces, files, google, looks, maps, reference, search, system, tell
 from . import folders, making, finish as finishing, undo as undoing
 from . import parts as splitting
 from . import camera, space as storage, trash as trashing
@@ -576,11 +576,16 @@ def share(request, trip_id):
             arrange.order(t, data["seen"], **{what: data[what] for what in ("posts", "stories") if what in data})
         elif data.get("action") == "pick":
             arrange.pick(t, data.get("where"), data["seen"], data["ids"])
+        elif data.get("action") == "match":
+            reference.save(t, data.get("where"), data["seen"], data["match"])
+        elif data.get("action") == "leave":
+            reference.leave_out(t, data.get("where"), data["seen"], int(data["id"]), data["out"] is True)
         else:
             raise UserError("Unknown action")
     elif not arrange.may_look(request.person, t):
         return {"wait": True}
-    return arrange.as_json(t)
+    # Like looks, only the owner sees what a place is matched to.
+    return {**arrange.as_json(t), "match": reference.of_trip(t) if request.person.role == Person.OWNER else dict.fromkeys(arrange.WHERE)}
 
 
 @api("POST", owner=True)

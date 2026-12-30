@@ -12,7 +12,7 @@ import re
 
 from PIL import Image
 
-from . import export, platforms
+from . import export, match, platforms
 from .platforms import around_whole, whole_box, whole_number
 
 FEED, STORY = platforms.LIMITS[platforms.FEED].photo, platforms.LIMITS[platforms.STORY].photo
@@ -114,19 +114,23 @@ def cuts_a_face(width, height, target, faces, crop=None):
     return not is_whole(crop) and crop_box(width, height, target, faces, crop)[1]
 
 
-def picture(im, size, boxes, crop=None, around="#000000", exact=False):
+def picture(im, size, boxes, crop=None, around="#000000", exact=False, dress=None):
     """What a frame shows of a photo, at this size or less when the photo has less. `around` is what's next to one that shows whole.
 
-    A place in a layout has to be `exact`, because the others are at that size too.
+    A place in a layout has to be `exact`, because the others are at that size too. `dress` changes the photo once it's cut and at its size, as `reference.dress` says.
     """
+    def cut(box, to):
+        if not dress:
+            return export.resized(im, box, to)
+        return match.as_picture(dress(export.values(im, box, to), tuple(v / side for v, side in zip(box, (*im.size, *im.size)))))
     if not is_whole(crop):
         # Exact for the owner's, so it's what they saw.
         box = (crop_place if crop else crop_box)(*im.size, size, boxes, crop)[0]
-        return export.resized(im, box, size if exact else platforms.fit(size, box[2] - box[0], box[3] - box[1]))
+        return cut(box, size if exact else platforms.fit(size, box[2] - box[0], box[3] - box[1]))
     size = size if exact else platforms.fit(size, *around_whole(*im.size, size))
     left, top, right, bottom = whole_box(*im.size, size)
     out = Image.new("RGB", size, around)
-    out.paste(export.resized(im, (0, 0, *im.size), (right - left, bottom - top)), (left, top))
+    out.paste(cut((0, 0, *im.size), (right - left, bottom - top)), (left, top))
     return out
 
 

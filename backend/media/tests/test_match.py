@@ -1,0 +1,180 @@
+"""The sums that bring a photo closer to a reference: what they may change, and what never."""
+import cv2
+import numpy as np
+from django.test import SimpleTestCase
+from PIL import Image
+
+from media import match
+
+
+def scene(light=1., warm=0., color=1., seed=1, size=(600, 400)):
+    """A sky, a gray wall, a face and some plants, with soft edges, brighter or warmer than usual."""
+    w, h = size
+    a = np.zeros((h, w, 3), np.float32)
+    a[:h // 3] = np.linspace((.35, .55, .85), (.7, .8, .92), h // 3)[:, None]
+    a[h // 3:] = (.5, .5, .5)
+    a[h // 3:, :w // 4] = np.linspace((.08,) * 3, (.9,) * 3, h - h // 3)[:, None]
+    a[2 * h // 3:, w // 2:] = (.25, .45, .15)
+    cv2.circle(a, (w // 2, h // 2), h // 7, (.78, .56, .44), -1)
+    a = cv2.GaussianBlur(a, (0, 0), 1.5)
+    lab = match.lab_of(a)
+    lab[..., 0] = np.clip(lab[..., 0] * light, 0, 1)
+    lab[..., 1:] = lab[..., 1:] * color + np.float32((warm * .2, warm)) * (lab[..., :1] * (1 - lab[..., :1]) * 4)
+    return match.as_picture(match.rgb_of(lab))
+
+
+FACE = [[.42, .4, .16, .22]]
+WANTED = {"warm": scene(1, .035), "cold": scene(.95, -.035, .7), "dark": scene(.7), "light": scene(1.2, .01, .6), "gray": scene(1, 0, 0)}
+
+
+def values(im):
+    return np.asarray(im, np.float32) / 255
+
+
+def put_on(im, wanted, strength=1., glow=0., grain=0., faces=()):
+    photo = match.feel(im, faces)
+    return match.finished(values(im), photo, match.change(photo, match.feel(wanted)), strength, glow, grain, "a")
+
+
+def lab_mean(v, box=(0, 0, 1, 1)):
+    h, w = v.shape[:2]
+    return match.lab_of(v[int(box[1] * h):int(box[3] * h), int(box[0] * w):int(box[2] * w)].copy()).reshape(-1, 3).mean(0)
+
+
+class ChangeTest(SimpleTestCase):
+    def test_a_picture_matched_to_itself_stays_as_it_is(self):
+        for im in (scene(), *WANTED.values()):
+            self.assertLess(np.abs(put_on(im, im) - values(im)).mean() * 255, 1.5)
+
+    def test_photos_get_closer_to_the_reference_and_to_each_other(self):
+        photos = [scene(l, w, c) for l, w, c in ((.8, -.03, 1.2), (1.1, .03, 1), (1, 0, .6), (.9, .02, 1.3))]
+
+        def apart(means):
+            return np.linalg.norm(np.array(means) - np.mean(means, 0), axis=1).mean()
+        for name, wanted in WANTED.items():
+            goal = lab_mean(values(wanted))
+            before, after = [lab_mean(values(p)) for p in photos], [lab_mean(put_on(p, wanted)) for p in photos]
+            with self.subTest(name):
+                self.assertLess(np.linalg.norm(np.array(after) - goal, axis=1).mean(), .8 * np.linalg.norm(np.array(before) - goal, axis=1).mean())
+                self.assertLess(apart(after), .85 * apart(before))
+
+    def test_light_never_swaps_places_and_nothing_gets_steps(self):
+        ramp = Image.fromarray(np.repeat(np.linspace(0, 255, 1200)[None, :, None], 200, 0).repeat(3, 2).astype(np.uint8))
+        for name, wanted in WANTED.items():
+            for im in (ramp, scene(.5), scene(1.3)):
+                how = match.change(match.feel(im), match.feel(wanted))
+                with self.subTest(name):
+                    steps = np.diff(how.tone)
+                    self.assertGreaterEqual(steps.min(), 0)
+                    self.assertLess(steps.max() * match.STEPS, 2.2)
+                    # From each level that a photo can have to the next one.
+                    v = match.changed(np.arange(256, dtype=np.uint8)[None, :, None].repeat(3, 2), how)
+                    self.assertLess(np.abs(np.diff(v[0], axis=0)).max() * 255, 2.4)
+
+    def test_black_stays_dark_and_white_stays_light(self):
+        ends = np.float32([[[0, 0, 0], [1, 1, 1]]])
+        for name, wanted in WANTED.items():
+            v = match.changed(ends, match.change(match.feel(scene()), match.feel(wanted)))[0]
+            with self.subTest(name):
+                self.assertLess(v[0].max(), .22)
+                self.assertGreater(v[1].min(), .82)
+
+    def test_skin_stays_skin(self):
+        for name, wanted in WANTED.items():
+            if name == "gray":
+                continue
+            for tone in ((.95, .78, .68), (.78, .56, .44), (.55, .37, .27), (.32, .21, .15)):
+                a = values(scene()).copy()
+                cv2.circle(a, (300, 200), 60, tone, -1)
+                im = match.as_picture(a)
+                before, after = (lab_mean(v, (.46, .44, .54, .56)) for v in (values(im), put_on(im, wanted, faces=FACE)))
+                hue = [np.degrees(np.arctan2(c[2], c[1])) for c in (before, after)]
+                with self.subTest(f"{name} {tone}"):
+                    self.assertLess(abs(hue[1] - hue[0]), 14)
+                    self.assertLess(abs(after[0] - before[0]), .1)
+
+    def test_a_warm_subject_is_no_color_balance(self):
+        """All wood, and a wall behind it that's gray. A gray wall and a blue sea don't turn orange."""
+        a = np.full((400, 600, 3), (.62, .36, .16), np.float32)
+        a[:, 400:] = np.linspace(.2, .8, 400)[:, None, None]
+        after = put_on(scene(), match.as_picture(a))
+        gray, sky = lab_mean(after, (.6, .4, .95, .6)), lab_mean(after, (0, 0, 1, .15))
+        self.assertLess(np.hypot(*gray[1:]), .02)
+        self.assertLess(sky[2], -.02)
+
+    def test_without_color_there_is_no_color(self):
+        v = put_on(scene(), WANTED["gray"])
+        self.assertLess((v.max(-1) - v.min(-1)).max(), .02)
+        # And a photo that has none doesn't get painted.
+        v = put_on(WANTED["gray"], WANTED["warm"])
+        self.assertLess(np.hypot(*lab_mean(v)[1:]), .03)
+
+    def test_a_night_stays_a_night(self):
+        night = scene(.3)
+        self.assertLess(lab_mean(put_on(night, WANTED["light"]))[0] - lab_mean(values(night))[0], .06)
+
+    def test_strength_mixes_with_the_photo(self):
+        im = scene()
+        none, half, all_ = (put_on(im, WANTED["warm"], s) for s in (0, .5, 1))
+        np.testing.assert_allclose(none, values(im), atol=1e-6)
+        np.testing.assert_allclose(half, (values(im) + all_) / 2, atol=1e-5)
+
+    def test_odd_pictures(self):
+        for size in ((1, 1), (3, 900), (900, 3), (64, 64)):
+            for color in ((0, 0, 0), (255, 255, 255), (255, 0, 0), (127, 127, 127)):
+                v = put_on(Image.new("RGB", size, color), WANTED["warm"], 1, 1, 1)
+                self.assertTrue(np.isfinite(v).all() and v.min() >= -.001 and v.max() <= 1.001, (size, color))
+        put_on(scene(), Image.new("RGB", (64, 64)), 1, 1, 1)
+
+
+class LayersTest(SimpleTestCase):
+    def test_a_part_gets_the_same_as_all_of_it(self):
+        """A copy is a part of a photo at full size, and its preview is all of it."""
+        im = scene(size=(1800, 1200))
+        photo = match.feel(im)
+        how = match.change(photo, match.feel(WANTED["warm"]))
+        whole = match.finished(values(im), photo, how, .8, .7, .5, "a")
+        x, y, w, h = 540, 240, 720, 900
+        part = match.finished(values(im)[y:y + h, x:x + w], photo, how, .8, .7, .5, "a", (x / 1800, y / 1200, (x + w) / 1800, (y + h) / 1200))
+        self.assertLess(np.abs(part - whole[y:y + h, x:x + w]).max() * 255, 2)
+
+    def test_glow_only_adds_light_and_mostly_near_it(self):
+        a = np.full((400, 600, 3), .15, np.float32)
+        cv2.circle(a, (300, 200), 25, (1, 1, 1), -1)
+        im = match.as_picture(a)
+        more = put_on(im, im, 0, 1) - values(im)
+        self.assertGreaterEqual(more.min(), -1e-6)
+        self.assertGreater(more[200, 340].mean(), 4 * more[200, 560].mean())
+        self.assertGreater(more[200, 340].mean() * 255, 4)
+        # It gets less with every step, so nothing goes around it like a ring.
+        self.assertLess(np.diff(more[200, 330:].mean(-1)).max() * 255, .1)
+
+    def test_grain_is_in_the_middle_tones_and_the_same_each_time(self):
+        def rough(level, amount=1.):
+            im = Image.new("RGB", (1440, 1800), (level,) * 3)
+            return put_on(im, im, 0, 0, amount)
+        dark, middle, white = (rough(n).std() for n in (12, 128, 253))
+        self.assertGreater(middle, 5 * dark)
+        self.assertGreater(middle, 20 * white)
+        self.assertAlmostEqual(float(rough(128).mean()), 128 / 255, delta=.002)
+        np.testing.assert_array_equal(rough(128), rough(128))
+        self.assertNotEqual(match.start_of("a"), match.start_of("b"))
+        # All three colors move together.
+        self.assertLess(np.ptp(rough(128), axis=-1).max(), 1e-6)
+
+    def test_grain_is_as_large_in_a_small_picture(self):
+        im = Image.new("RGB", (1440, 1800), (128,) * 3)
+        photo = match.feel(im)
+        how = match.change(photo, photo)
+        large = match.finished(values(im), photo, how, 0, 0, 1, "a")
+        small = match.finished(np.full((900, 720, 3), 128 / 255, np.float32), photo, how, 0, 0, 1, "a")
+        want = cv2.resize(large, (720, 900), interpolation=cv2.INTER_AREA)
+        self.assertGreater(np.corrcoef(small[..., 0].ravel(), want[..., 0].ravel())[0, 1], .9)
+
+    def test_a_photo_with_grain_gets_no_more_than_the_reference_has(self):
+        im = Image.new("RGB", (1440, 1800), (128,) * 3)
+        amount = .4
+        grainy = match.as_picture(put_on(im, im, 0, 0, amount))
+        found = match.feel(grainy).grain
+        self.assertAlmostEqual(found, amount, delta=.08)
+        self.assertLess(put_on(grainy, im, 0, 0, amount).std(), 1.15 * values(grainy).std())

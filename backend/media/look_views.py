@@ -1,8 +1,8 @@
-"""What the app asks about looks. Only the owner sees and chooses them."""
-from django.http import HttpResponse
+"""What the app asks about looks, and about pictures that the feed is matched to. Only the owner sees and chooses them."""
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 
-from . import adobe, editors, looks, system
+from . import adobe, editors, looks, match, reference, system
 from .auth import UserError, api
 from .models import Lut, Media, Trip
 
@@ -94,3 +94,66 @@ def picture(request, media_id, look_id, size):
         # It may be there in a moment.
         return HttpResponse(status=404, headers={"Cache-Control": "no-store"})
     return HttpResponse(data, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+FOREVER = {"Cache-Control": "private, max-age=31536000, immutable"}
+
+
+@api("GET", "POST", owner=True)
+def references(request):
+    """Pictures that a feed was matched to before, and keeping a photo of a trip as another one."""
+    if request.method == "POST":
+        m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED).select_related("trip"), id=int(request.data["media"]))
+        return {**reference.as_json(reference.from_photo(m)), "made": match.VERSION}
+    return {"references": [{**r, "made": match.VERSION} for r in reference.offered() if not r["gone"]]}
+
+
+def send_reference(request):
+    """Keep a picture that comes from the Mac or a phone, as it is."""
+    if request.method != "PUT":
+        return HttpResponse(status=405)
+    if not request.person:
+        return HttpResponse(status=401)
+    if request.person.role != request.person.OWNER:
+        return HttpResponse(status=404)
+    try:
+        if int(request.headers.get("Content-Length") or 0) > reference.MOST_BYTES:
+            raise UserError("That picture is too large")
+        return JsonResponse({**reference.as_json(reference.from_file(request.read())), "made": match.VERSION})
+    except UserError as e:
+        return JsonResponse({"error": str(e)}, status=400)
+    except OSError:
+        return JsonResponse({"error": "That picture couldn't be saved. The Mac's disk may be full."}, status=400)
+
+
+def one_reference(request, ref):
+    """A picture that something is matched to, to see."""
+    if request.method != "GET":
+        return HttpResponse(status=405)
+    if not request.person:
+        return HttpResponse(status=401)
+    if request.person.role != request.person.OWNER:
+        return HttpResponse(status=404)
+    try:
+        data = reference.path(ref).read_bytes()
+    except (OSError, UserError):
+        return HttpResponse(status=404, headers={"Cache-Control": "no-store"})
+    return HttpResponse(data, content_type="image/jpeg", headers=FOREVER)
+
+
+def matched(request, media_id, ref):
+    """A photo the way its copy will look in a place that's matched to this picture. How strongly is in the address, so other strengths can be tried."""
+    if not request.person:
+        return HttpResponse(status=401)
+    if request.person.role != request.person.OWNER:
+        return HttpResponse(status=404)
+    m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED).select_related("trip__lut", "lut", "clip"), id=media_id, analyzed=True, error="", kind=Media.PHOTO)
+    try:
+        how = {"ref": ref, **{k: min(100, max(0, int(request.GET[k]))) for k in reference.CONTROLS}}
+        data = reference.preview(m, how, "small" in request.GET)
+    except (KeyError, ValueError):
+        return HttpResponse(status=400)
+    except (OSError, UserError):
+        # Its preset may be there in a moment.
+        return HttpResponse(status=404, headers={"Cache-Control": "no-store"})
+    return HttpResponse(data, content_type="image/jpeg", headers=FOREVER)

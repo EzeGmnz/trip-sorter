@@ -5,8 +5,8 @@ their shape. All of it is worked out in OKLab, where equal steps look equally di
 
 Good to know:
 - What's measured is measured on a small copy (`SMALL`), so a preview and a copy at full size come out the same. The same function makes both.
-- How strong it is only mixes the result with the photo, as a browser does with `opacity`. Glow is laid over it as `mix-blend-mode: screen` and grain as `overlay`.
-  So a page can change all three without asking the Mac, and `finished` does the same sums for a copy.
+- How strong it is mixes the result with the photo. Glow and grain go on after that, so they're as strong as their own controls say. A page only shows what this made:
+  a browser's own sums, done on a picture of 8 bits, come out a little different from the copy.
 - It isn't matching histograms. That puts a beach's tones on a night and paints skies orange. Each part moves only so far (`tanh`), and less where a photo has little
   to go by.
 - A reference full of wood and skin has warm subjects, and that's not its color balance. `tint` goes by what's nearly gray, for dark, middle and light parts of its own, and
@@ -18,6 +18,7 @@ Good to know:
   Instagram makes pictures 1080 wide and compresses them, and finer grain turns to mud there.
 """
 import hashlib
+import math
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -25,7 +26,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import color
+from . import color, platforms
 from .analysis import CONES, OKLAB
 
 # Part of what every picture is made from. It goes up when the same reference on the same photo comes out differently.
@@ -38,7 +39,7 @@ SHARES = (2, 10, 25, 50, 75, 90, 98)
 REACH = np.float32((.07, .10, .115, .12, .11, .08, .05))
 GENTLEST, STEEPEST = .5, 1.65
 # Where color balance is looked at, from dark to light, and how far it can go.
-ZONES = np.float32((.12, .27, .42, .57, .72, .86, .96))
+ZONES = np.float32((.06, .2, .35, .5, .66, .82, .95))
 CAST = .035
 HUES = 12
 # The hue of skin of every color, how wide that is, and how much of a change it's spared.
@@ -62,24 +63,35 @@ def smooth(table, width, around=False):
 
 # Between a screen's values and OKLab
 
+def decode(v):
+    """What a screen's values from 0 to 1 are as amounts of light."""
+    return np.where(v <= .04045, v / 12.92, cv2.pow((np.maximum(v, 0) + .055) / 1.055, 2.4).reshape(v.shape)).astype(np.float32)
+
+
+def encode(light):
+    return np.where(light <= .0031308, light * 12.92, 1.055 * cv2.pow(np.maximum(light, 0), 1 / 2.4).reshape(light.shape) - .055).astype(np.float32)
+
+
 def lab_of(rgb):
-    """RGB as 8 bits, or as floats from 0 to 1, in OKLab."""
-    if rgb.dtype == np.uint8:
-        light = cv2.LUT(rgb, LINEAR)
-    else:
-        light = np.where(rgb <= .04045, rgb / 12.92, cv2.pow((np.maximum(rgb, 0) + .055) / 1.055, 2.4))
-    return cv2.transform(cv2.pow(np.maximum(cv2.transform(light.astype(np.float32), TO_CONES), 0), 1 / 3), TO_LAB)
+    """RGB as 8 bits, or as floats from 0 to 1, in OKLab, but with the value that a gray as light as this has on a screen for its lightness.
+
+    OKLab's own is so steep near black that shadows made brighter would come apart in bands."""
+    light = cv2.LUT(rgb, LINEAR) if rgb.dtype == np.uint8 else decode(rgb)
+    lab = cv2.transform(cv2.pow(np.maximum(cv2.transform(light, TO_CONES), 0), 1 / 3), TO_LAB)
+    lab[..., 0] = encode(lab[..., 0] ** 3)
+    return lab
 
 
 def rgb_of(lab):
     """OKLab as RGB from 0 to 1. A color a screen can't show gets less strength and keeps its hue, so nothing is cut off."""
-    light = np.clip(lab[..., 0], 0, 1) ** 3
+    lab = lab.copy()
+    light = decode(np.clip(lab[..., 0], 0, 1))
+    lab[..., 0] = cv2.pow(light, 1 / 3).reshape(light.shape)
     cones = cv2.transform(lab, FROM_LAB)
     rgb = cv2.transform(cones * cones * cones, FROM_CONES)
     least, most = rgb.min(-1), rgb.max(-1)
     share = np.minimum(1, np.minimum(light / np.maximum(light - least, 1e-6), (1 - light) / np.maximum(most - light, 1e-6)))
-    rgb = np.clip(light[..., None] + (rgb - light[..., None]) * share[..., None], 0, 1)
-    return np.where(rgb <= .0031308, rgb * 12.92, 1.055 * cv2.pow(rgb, 1 / 2.4) - .055).astype(np.float32)
+    return encode(np.clip(light[..., None] + (rgb - light[..., None]) * share[..., None], 0, 1))
 
 
 # Measuring
@@ -95,9 +107,12 @@ class Feel:
     vivid: float
     # For each hue how much of the picture has it, how strong it is, how light, and where in it.
     hues: np.ndarray
-    grain: float = 0
-    glow: float = 0
-    small: np.ndarray = field(default=None, repr=False)
+    grain: float
+    glow: float
+    # How light the faces in it are, or nothing without any.
+    faces: float
+    # All of it, small, to work out where light spreads.
+    small: np.ndarray = field(repr=False)
 
 
 def small_of(im):
@@ -124,8 +139,15 @@ def around_hue(hue):
     return near
 
 
-def feel(im):
-    """Measure a picture the way it looks."""
+def face_light(lab, faces):
+    """How light the middle of the faces is, as the larger ones have it. Hair and what's behind them doesn't count."""
+    h, w = lab.shape[:2]
+    found = [lab[int((y + .25 * tall) * h):int((y + .8 * tall) * h) + 1, int((x + .25 * wide) * w):int((x + .75 * wide) * w) + 1, 0].ravel() for x, y, wide, tall in faces]
+    return float(np.median(np.concatenate(found))) if found else None
+
+
+def feel(im, faces=()):
+    """Measure a picture the way it looks. `faces` are boxes in shares of it. For grain it has to be large (`GRAIN_AT`)."""
     small = small_of(im)
     lab = lab_of(small)
     h, w = small.shape[:2]
@@ -134,7 +156,7 @@ def feel(im):
     middle = np.exp(-1.2 * (((x + .5) / w - .5) ** 2 + ((y + .5) / h - .5) ** 2) * 2).ravel()
     light, a, b = lab.reshape(-1, 3).T
     # Not what's burnt out or black, unless that's nearly all there is.
-    seen = middle * (.02 + between(.005, .03, light) * (1 - between(.965, .995, light)))
+    seen = middle * (.02 + between(.003, .02, light) * (1 - between(.955, .99, light)))
     shares = at_shares(light, seen, SHARES)
     ends = tuple(float(v) for v in np.percentile(light, (.4, 99.7)))
     in_zone, chroma = zones(light), np.hypot(a, b)
@@ -142,12 +164,12 @@ def feel(im):
     much, some = in_zone.T @ gray, in_zone.sum(0)
     found = np.stack([in_zone.T @ (gray * a), in_zone.T @ (gray * b)], 1) / np.maximum(much, 1e-3)[:, None]
     # Only as far as there's enough that's nearly gray, of the picture and of what's this light.
-    sure = between(.002, .03, much / len(light)) * between(.05, .45, much / np.maximum(some, 1e-3))
+    sure = between(.002, .02, much / len(light)) * between(.03, .25, much / np.maximum(some, 1e-3))
     cast = found * sure[:, None]
     ta, tb = (np.interp(light, ZONES, c) for c in cast.T)
     a, b = a - ta, b - tb
     own, hue = np.hypot(a, b), np.degrees(np.arctan2(b, a)) % 360
-    counted = middle * (1 - between(.93, .99, light)) * between(.04, .12, light)
+    counted = middle * (1 - between(.92, .98, light)) * between(.02, .1, light)
     counted = counted if counted.sum() > .01 * len(light) else middle
     strength = float((own * counted).sum() / counted.sum())
     vivid = float(at_shares(own, counted, [95])[0])
@@ -155,7 +177,7 @@ def feel(im):
     much = near.sum(0)
     turn = np.radians((hue[:, None] - np.arange(HUES) * 360 / HUES + 180) % 360 - 180)
     hues = np.stack([much / counted.sum(), *((near * v).sum(0) / np.maximum(much, 1e-3) for v in (own[:, None], light[:, None], np.degrees(turn)))], 1)
-    return Feel(shares, ends, cast, strength, vivid, hues, small=small)
+    return Feel(shares, ends, cast, strength, vivid, hues, grain_of(im), glow_of(small), face_light(lab, faces), small)
 
 
 # Working out the change
@@ -181,12 +203,12 @@ def far(v, reach):
 def tone_for(photo, wanted, faces):
     reach = REACH.copy()
     # A night stays a night: what's dark in it is dark on purpose, and full of noise.
-    night = 1 - between(.22, .45, photo.shares[3])
+    night = 1 - between(.14, .36, photo.shares[3])
     up = 1 - .75 * night
     move = far(wanted.shares - photo.shares, reach)
     move = np.where(move > 0, move * up, move)
     # Black is only lifted, and white only toned down, if the reference has neither.
-    low = .85 * max(0, wanted.ends[0] - max(.09, photo.ends[0]))
+    low = .85 * max(0, wanted.ends[0] - max(.05, photo.ends[0]))
     high = -.8 * max(0, min(.95, photo.ends[1]) - wanted.ends[1])
     at = np.concatenate([[0], np.maximum.accumulate(photo.shares) + np.arange(len(SHARES)) * 1e-4, [1.001]])
     table = np.interp(LEVELS, at, [min(low, .16), *move, max(high, -.12)])
@@ -199,7 +221,7 @@ def tone_for(photo, wanted, faces):
     steps = np.clip(np.diff(curve) * (STEPS - 1), GENTLEST, STEEPEST)
     new = np.concatenate([[0], np.cumsum(steps)]) / (STEPS - 1)
     # It passes through where the middle was meant to go, and whatever would leave the ends is pressed together and not cut.
-    middle = int(np.clip(photo.shares[3], .1, .9) * (STEPS - 1))
+    middle = int(np.clip(photo.shares[3], .08, .9) * (STEPS - 1))
     new += curve[middle] - new[middle]
     bottom, top = max(0, curve[0]), min(1, curve[-1])
     under, over = LEVELS[:middle + 1] / LEVELS[middle], (LEVELS[middle:] - LEVELS[middle]) / (1 - LEVELS[middle])
@@ -208,9 +230,9 @@ def tone_for(photo, wanted, faces):
     return np.maximum.accumulate(np.clip(new, 0, 1)).astype(np.float32)
 
 
-def change(photo, wanted, faces=None, people=False):
-    """How a photo gets closer to a reference. `faces` is how light the faces in it are, and `people` whether there are any."""
-    tone = tone_for(photo, wanted, faces)
+def change(photo, wanted):
+    """How a photo gets closer to a reference."""
+    tone = tone_for(photo, wanted, photo.faces)
     # Without color itself, a reference takes it away. And a photo without any only gets a little of its tint.
     gray = 1 - float(between(.012, .03, wanted.vivid))
     plain = 1 - float(between(.008, .02, photo.vivid))
@@ -221,17 +243,18 @@ def change(photo, wanted, faces=None, people=False):
     size = np.hypot(*move.T)[:, None]
     move = move * far(size, CAST) / np.maximum(size, 1e-6) * (1 - .6 * plain)
     tint = np.stack([smooth(np.interp(LEVELS, [0, *ZONES, 1], [move[0, i] * .3, *move[:, i], move[-1, i] * .5]), .05 * STEPS) for i in (0, 1)], 1)
-    strength = np.clip(((wanted.strength + .02) / (photo.strength + .02)) ** .7, .55, 1.35)
+    # By how colorful all of it is and how colorful the strongest colors are. One of them alone mostly says what somebody took a picture of.
+    strength = np.clip(((wanted.strength + .03) / (photo.strength + .03)) ** .35 * ((wanted.vivid + .05) / (photo.vivid + .05)) ** .35, .6, 1.35)
     # Hues that both have come closer to each other. By how much depends on how much of them there is.
     both = np.minimum(photo.hues[:, 0], wanted.hues[:, 0])
     sure = between(.01, .10, both)
     more = np.clip((wanted.hues[:, 1] + .02) / (photo.hues[:, 1] + .02) / strength, .72, 1.3) - 1
     lift = far((wanted.hues[:, 2] - np.interp(photo.hues[:, 2], LEVELS, tone)) * .5, .04)
-    turn = far(wanted.hues[:, 3] - photo.hues[:, 3], 12)
+    turn = far(wanted.hues[:, 3] - photo.hues[:, 3], 8)
 
     def by_hue(v):
         return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*(v * sure), (v * sure)[0]]), 12, around=True).astype(np.float32)
-    return Change(tone, tint.astype(np.float32), by_hue(turn), by_hue(more), by_hue(lift), float(strength), gray, .8 if people else .5)
+    return Change(tone, tint.astype(np.float32), by_hue(turn), by_hue(more), by_hue(lift), float(strength), gray, .5 if photo.faces is None else .8)
 
 
 def changed(rgb, how):
@@ -253,7 +276,7 @@ def some(rgb, how):
     at, hue_at = np.clip(light * (STEPS - 1) + .5, 0, STEPS - 1).astype(np.int32), np.clip(hue, 0, 360).astype(np.int32)
     new = how.tone[at] + (light - LEVELS[at])
     colorful = between(.01, .05, chroma)
-    skin = SKIN_HUE[hue_at] * between(.015, .045, chroma) * (1 - between(.14, .2, chroma)) * between(.2, .35, light) * how.spared
+    skin = SKIN_HUE[hue_at] * between(.015, .045, chroma) * (1 - between(.14, .2, chroma)) * between(.1, .25, light) * how.spared
     free = 1 - skin
     more = how.strength * (1 + how.more[hue_at] * colorful * free)
     # Stronger colors gain less, and skin loses or gains less than anything else.
@@ -284,7 +307,7 @@ def light_of(small):
 def glow_of(small):
     """How much light bright parts of a picture spread already, from 0 to 1, by how gently it gets darker right next to them."""
     light = lab_of(small)[..., 0]
-    bright = np.float32(light > max(.78, .93 * float(np.percentile(light, 99.5))))
+    bright = np.float32(light > max(.75, .93 * float(np.percentile(light, 99.5))))
     if not .0005 < bright.mean() < .6:
         return 0.
     far_off = cv2.distanceTransform(1 - bright.astype(np.uint8), cv2.DIST_L2, 5) / max(light.shape)
@@ -298,13 +321,15 @@ def glow_of(small):
 # Grain
 
 TILE = 512
+# How large a post is, which is what grain is measured by.
+POST = platforms.LIMITS[platforms.FEED].photo
 # What the noise is worth at 100%, as the share of what's there in the middle tones.
 MOST = .16
 
 
 @lru_cache(1)
 def noise():
-    """A square of noise that fits itself on every side, as 8 bits around 128. The same on every Mac, because the page shows it as well."""
+    """A square of noise that fits itself on every side, as 8 bits around 128. The same on every Mac, so a copy that's made again is the same file."""
     a = np.frombuffer(hashlib.shake_256(b"grain").digest(TILE * TILE), np.uint8).reshape(TILE, TILE).astype(np.float32) - 127.5
     a = np.pad(a, 32, "wrap")
     # As coarse as what's left at the size Instagram shows, and without anything larger, which would show when it repeats.
@@ -318,26 +343,36 @@ def start_of(name):
     return a / 256, b / 256
 
 
-def grain_over(v, amount, start, scale):
-    """Grain on a picture from 0 to 1, as `overlay` mixes it: most in the middle, and none in black or white. `scale` is how large it is in this picture, from what it is at full size."""
-    h, w = v.shape[:2]
+@lru_cache(4)
+def smaller_noise(times):
+    """The noise from -1 to 1, this many times smaller. What averages out is gone, as when a picture is made smaller."""
     tile = noise().astype(np.float32) / 127.5 - 128 / 127.5
-    x, y = start[0] * TILE, start[1] * TILE
-    if scale == 1:
-        x, y = round(x), round(y)
-        there = tile[np.ix_((np.arange(h) + y) % TILE, (np.arange(w) + x) % TILE)]
+    return cv2.resize(tile, None, fx=1 / times, fy=1 / times, interpolation=cv2.INTER_AREA) if times > 1 else tile
+
+
+def grain_over(v, amount, start, scale, at=(0, 0)):
+    """Grain on a picture from 0 to 1: most in the middle tones, and none in black or white. `scale` is how large it is in this picture, from what it is in a post at full size.
+    `at` is where the picture starts in its photo, in its own pixels, so a part of a photo has the same grain as all of it."""
+    h, w = v.shape[:2]
+    times = next((n for n in (8, 4, 2) if scale * n <= 1), 1)
+    tile, step = smaller_noise(times), 1 / (scale * times)
+    side = len(tile)
+    x, y = start[0] * side + at[0] * step, start[1] * side + at[1] * step
+    if abs(step - 1) < .01:
+        there = tile[np.ix_((np.arange(h) + round(y)) % side, (np.arange(w) + round(x)) % side)]
     else:
-        # Enough of it to cut the part from that's made smaller.
-        rows, cols = int(h / scale) + 4, int(w / scale) + 4
-        large = tile[np.ix_((np.arange(rows) + round(y)) % TILE, (np.arange(cols) + round(x)) % TILE)]
-        there = cv2.warpAffine(cv2.GaussianBlur(large, (0, 0), max(.01, .45 * (1 / scale - 1))) if scale < .95 else large, np.float32([[1 / scale, 0, .5 / scale - .5], [0, 1 / scale, .5 / scale - .5]]), (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+        x, y = x % side, y % side
+        rows, cols = int(y + h * step) + 3, int(x + w * step) + 3
+        large = tile[np.ix_(np.arange(rows) % side, np.arange(cols) % side)]
+        # From the middle of one pixel to the middle of another.
+        there = cv2.warpAffine(large, np.float32([[step, 0, x + step / 2 - .5], [0, step, y + step / 2 - .5]]), (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
     return v + amount * np.minimum(v, 1 - v) * there[..., None]
 
 
 def grain_of(im):
     """How much grain or noise a picture has already, on the scale of `grain_over`. In its flattest parts, because anywhere else it can't be told from detail."""
     a = np.asarray(im.convert("L"))
-    if max(a.shape) < 700:
+    if max(a.shape) < 700 or min(a.shape) < 64:
         # Too small to still have any.
         return 0.
     scale = GRAIN_AT / max(a.shape)
@@ -350,7 +385,7 @@ def grain_of(im):
 
     def blocks(x):
         return x[:rows * n, :cols * n].reshape(rows, n, cols, n).swapaxes(1, 2).reshape(rows * cols, -1)
-    middle, room = blocks(v).mean(1), None
+    middle = blocks(v).mean(1)
     room = np.minimum(middle, 1 - middle)
     # Black and white have none to go by.
     usable = room > .12
@@ -362,3 +397,51 @@ def grain_of(im):
 
 # The size a picture is looked at for grain, and what `grain_over` comes to there at 100%.
 GRAIN_AT, WORTH = 2048, .24
+
+
+# All of it
+
+def start_glow(reference):
+    """Where the control for glow starts, from 0 to 100."""
+    return round(20 * between(.3, .8, reference.glow) * min(1, reference.glow)) * 5
+
+
+def start_grain(reference):
+    """The same for grain. What any camera has isn't a look."""
+    return round(20 * min(1, reference.grain)) * 5 if reference.grain > .09 else 0
+
+
+def spread_over(light, size, box):
+    """The part of a small picture that `box` says, at this size."""
+    (h, w), (wide, tall), (left, top, right, bottom) = light.shape[:2], size, box
+    x, y = (right - left) * w / wide, (bottom - top) * h / tall
+    return cv2.warpAffine(light, np.float32([[x, 0, left * w + x / 2 - .5], [0, y, top * h + y / 2 - .5]]), size, flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+
+
+def finished(v, photo, how, strength, glow, grain, name="", box=(0, 0, 1, 1)):
+    """A picture of a photo, or of a part of it, with everything from a reference. Values and amounts are from 0 to 1. `box` is which part, in shares, and `name` says which grain it gets."""
+    def mixed(a):
+        return a + (changed(a, how) - a) * np.float32(strength) if strength else a
+    h, w = v.shape[:2]
+    v = v.astype(np.float32, copy=False)
+    out = mixed(v)
+    if glow:
+        # Worked out from all of the photo, so moving the frame doesn't change it.
+        light = light_of(mixed(photo.small.astype(np.float32) / 255))
+        out = 1 - (1 - out) * (1 - np.float32(glow) * spread_over(light, (w, h), box))
+    # Only what it doesn't have yet. Two kinds of noise add up by their squares, and what's measured is a little low.
+    more = math.sqrt(max(0, grain ** 2 - (1.25 * photo.grain) ** 2))
+    if more:
+        whole = w / (box[2] - box[0]), h / (box[3] - box[1])
+        # As large as it is in the part of the photo that a post shows of its own accord.
+        scale = min(whole[0], whole[1] * POST[0] / POST[1]) / POST[0]
+        out = grain_over(out, np.float32(more), start_of(name), scale, (box[0] * whole[0], box[1] * whole[1]))
+    return out
+
+
+def as_picture(v):
+    """Values from 0 to 1 as an image. Less than one level of noise keeps a sky from getting bands."""
+    h, w = v.shape[:2]
+    tile = smaller_noise(1) / MOST
+    dots = tile[np.ix_(np.arange(h) % TILE, np.arange(w) % TILE)][..., None]
+    return Image.fromarray(np.clip(v * 255 + .5 + np.clip(dots * .3, -.5, .5), 0, 255).astype(np.uint8))

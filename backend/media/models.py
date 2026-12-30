@@ -212,6 +212,8 @@ class Arrangement(models.Model):
     crops = models.JSONField(default=dict)
     # {"feed" or "story": photos}, for what the owner chose from everything that's Share. All of them are in one that isn't here.
     picks = models.JSONField(default=dict)
+    # {"feed" or "story": {"ref", "strength", "glow", "grain", "out"}}: the picture that a place looks like, as `reference.py` keeps it, and the photos that stay as they are.
+    matches = models.JSONField(default=dict)
     # Goes up with every change, so an older page can't undo what another device did.
     revision = models.IntegerField(default=0)
 

@@ -10,6 +10,7 @@ Good to know:
 - Share is the list to choose from. Without a choice (`picks`) all of it is in both the feed and the stories. With one, what becomes Share later isn't in
   there until the owner picks it, and what's left out keeps its crop and stays in Album.
 - Picking another frame of a Live Photo goes back to the automatic crops (`forget`).
+- A place can look like a picture (`matches`). `reference.py` keeps and changes that, and `Plan.match` says which photos get it: every one there, also those picked later, without the ones left out.
 - Others may see Stories and feed only when it can't tell them a choice they may not know yet (`may_look`).
 """
 import json
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from django.db import transaction
 
-from . import analysis, choices, files, instagram, platforms
+from . import analysis, choices, files, instagram, match, platforms
 from .auth import UserError
 from .files import same
 from .models import Arrangement, Media, Vote
@@ -52,6 +53,25 @@ class Plan:
     crops: dict = field(default_factory=dict)
     # Where the owner put things in an order. Only there the names of the files have to say it.
     ordered: tuple = ()
+    # The picture each place looks like, as it was saved.
+    matches: dict = field(default_factory=dict)
+
+    def match(self, m, where):
+        """The picture this one is made to look like there, and how strongly, or nothing."""
+        found = self.matches.get(where)
+        if not found or m.kind != Media.PHOTO or m.id in found["out"] or not any(found[k] for k in ("strength", "glow", "grain")):
+            return None
+        return {k: v for k, v in found.items() if k != "out"}
+
+    def matched(self):
+        """The same for all of them, and only what makes a difference, to tell whether the folders still match."""
+        there = {FEED: [m for post in self.posts for m in post], STORY: [m for s in self.stories for m in s.photos]}
+        out = {}
+        for where, media in there.items():
+            if found := next((how for m in media if (how := self.match(m, where))), None):
+                left = self.matches[where]["out"]
+                out[where] = [match.VERSION, found, sorted(m.id for m in media if m.id in left)]
+        return out
 
     def crop(self, m, where):
         """The owner's crop as a part of the photo the way it stands now, or nothing for the automatic one."""
@@ -67,9 +87,11 @@ class Plan:
         stems = {m.id: Path(m.filename).stem for m in media}
         # The same order can be in the names or not, when it was put back to how it was taken.
         named = [where for where, groups in ((FEED, self.posts), (STORY, [s.photos for s in self.stories])) if groups and numbered(groups, stems, where in self.ordered)[0][0] != stems[groups[0][0].id]]
-        ids = {str(m.id) for m in media }
+        ids, matched = {str(m.id) for m in media}, self.matched()
         return json.loads(json.dumps({"posts": [[m.id for m in post] for post in self.posts], "stories": [[[m.id for m in s.photos], s.layout, s.layout and [s.lines or instagram.usual_lines(s.layout), s.gap]] for s in self.stories], "named": named,
-                                      "crops": {where: {i: c for i, c in sorted(self.crops.get(where, {}).items()) if i in ids} for where in WHERE}}))
+                                      "crops": {where: {i: c for i, c in sorted(self.crops.get(where, {}).items()) if i in ids} for where in WHERE},
+                                      # Only when there is one, so folders from before this still match.
+                                      **({"match": matched} if matched else {})}))
 
 
 def shared(trip):
@@ -141,7 +163,7 @@ def plan(trip, media=None):
     posts = merged([(ids, True) for ids in saved.posts] if saved else [], picked(saved, FEED, media))
     stories = merged([(s["photos"], s) for s in saved.stories] if saved else [], picked(saved, STORY, media))
     return Plan([post for photos, _ in posts for post in as_posts(photos)], [s for photos, known in stories for s in as_stories(photos, known)], saved.crops if saved else {},
-                tuple(where for where, found in ((FEED, saved and saved.posts), (STORY, saved and saved.stories)) if found))
+                tuple(where for where, found in ((FEED, saved and saved.posts), (STORY, saved and saved.stories)) if found), saved.matches if saved else {})
 
 
 def numbered(groups, names, ordered):
@@ -176,7 +198,7 @@ def changed(trip):
     if "share" not in action.details:
         # Made before anything could be arranged.
         saved = Arrangement.objects.filter(trip=trip).first()
-        return bool(saved and (saved.posts or saved.stories or saved.picks or any(saved.crops.values())))
+        return bool(saved and (saved.posts or saved.stories or saved.picks or saved.matches or any(saved.crops.values())))
     return action.details["share"] != plan(trip).says()
 
 

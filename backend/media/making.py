@@ -12,7 +12,7 @@ import threading
 
 from PIL import Image
 
-from . import analysis, arrange, away, clips, export, files, formats, instagram, looks, platforms, trim, video
+from . import analysis, arrange, away, clips, export, files, formats, instagram, looks, platforms, reference, trim, video
 from .auth import UserError
 from .instagram import FEED, STORY, crop_box
 from .models import Media
@@ -129,8 +129,9 @@ def shared_from(m, places, hdr):
     return [crop_recipe(m, what, *place) for what, place in places.items()]
 
 
-def crop_recipe(m, what, size, crop):
-    return recipe(m, what, arrange.subject(m), export.VERSION, size, crop, instagram.is_whole(crop) and instagram.around(m.color))
+def crop_recipe(m, what, size, crop, how=None):
+    # A photo that isn't matched to a picture is named as before there was that, so it isn't made again.
+    return recipe(m, what, arrange.subject(m), export.VERSION, size, crop, instagram.is_whole(crop) and instagram.around(m.color), *([reference.key(how), analysis.subjects(m)[0]] if how else []))
 
 
 def album_video(m, out):
@@ -176,18 +177,18 @@ def recipes(share, frames):
 
 
 def share_frames(share):
-    """{photo or video: {what's made of it for Share: (its size, the owner's crop)}}. A photo can be made smaller, but never larger, unless it's in a layout."""
-    out = {m.id: {POST: (STORY if m.kind == Media.VIDEO else FEED, share.crop(m, arrange.FEED))} for post in share.posts for m in post}
+    """{photo or video: {what's made of it for Share: (its size, the owner's crop, the picture it's made to look like)}}. A photo can be made smaller, but never larger, unless it's in a layout."""
+    out = {m.id: {POST: (STORY if m.kind == Media.VIDEO else FEED, share.crop(m, arrange.FEED), share.match(m, arrange.FEED))} for post in share.posts for m in post}
     for story in share.stories:
         for m, (left, top, right, bottom) in story.frames(STORY):
-            out.setdefault(m.id, {})[PLACE if story.layout else ALONE] = (right - left, bottom - top), share.crop(m, arrange.STORY)
+            out.setdefault(m.id, {})[PLACE if story.layout else ALONE] = (right - left, bottom - top), share.crop(m, arrange.STORY), share.match(m, arrange.STORY)
     return out
 
 
 def draw(m, folder, wanted):
     """Make the pictures of one photo that are wanted, under hidden names. Each of them, and the photo's "size", is a path or what went wrong.
 
-    `wanted` is {what: its size and the owner's crop}, or nothing for the album, which isn't cropped.
+    `wanted` is {what: its size, the owner's crop and the picture it's made to look like}, or nothing for the album, which isn't cropped.
 
     Several of these run at the same time, so it doesn't ask the database or write anywhere else.
     """
@@ -206,8 +207,8 @@ def draw(m, folder, wanted):
             if what == "album":
                 save_jpeg(image, m, path, place=True)
             else:
-                size, crop = frame
-                cropped = instagram.picture(image, size, arrange.subject(m), crop, instagram.around(m.color), exact=what == PLACE)
+                size, crop, how = frame
+                cropped = instagram.picture(image, size, arrange.subject(m), crop, instagram.around(m.color), exact=what == PLACE, dress=how and reference.dress(m, how, image))
                 # A place in a story is only encoded once, with the rest of that story.
                 cropped.save(path, compress_level=1) if what == PLACE else save_jpeg(cropped, m, path, place=False, target=platforms.FEED if what == POST else platforms.STORY)
             out[what] = path
