@@ -10,15 +10,39 @@ import type { Cloud } from "./Cloud";
 import type { Start } from "./start";
 import styles from "./add.module.css";
 
-const Away = ({ href, children }: { href: string; children: string }) => (
+export const Away = ({ href, children }: { href: string; children: string }) => (
   <a href={href} target="_blank" rel="noreferrer">
     {children}
   </a>
 );
 
-const TurnOn = () => (
+const APIS = { photospicker: "Google Photos Picker API", drive: "Google Drive API" };
+
+export const TurnOn = ({ api }: { api: keyof typeof APIS }) => (
   <>
-    For the same project, turn on the <Away href="https://console.cloud.google.com/apis/library/photospicker.googleapis.com">Google Photos Picker API</Away>
+    For the same project, turn on the <Away href={`https://console.cloud.google.com/apis/library/${api}.googleapis.com`}>{APIS[api]}</Away>
+  </>
+);
+
+/** Making a project at Google, which its owner does once for everything of Google's. */
+export const GoogleSteps = ({ api, has, choosing }: { api: keyof typeof APIS; /** What's in the account to use. */ has: string; choosing: boolean }) => (
+  <>
+    <p>Set this up once, in about 5 minutes.</p>
+    <ol className={styles.steps}>
+      <li>
+        Open <Away href="https://console.cloud.google.com/auth/overview/personal">Google&apos;s setup for personal use</Away>, signed in to the Google account that has {has}
+      </li>
+      <li>Choose &ldquo;Desktop app&rdquo;, continue, then choose &ldquo;Download JSON&rdquo;</li>
+      <li>
+        <TurnOn api={api} />
+      </li>
+      <li>Come back here and choose that file</li>
+    </ol>
+    {choosing && (
+      <p role="status" className="muted small">
+        A window opened on your Mac. Choose the file there to continue.
+      </p>
+    )}
   </>
 );
 
@@ -69,30 +93,11 @@ export function GooglePicker({ cloud, trip, busy, waiting, onPhone, start, onCon
   return (
     <Dialog title="Choose in Google Photos" onClose={onClose}>
       <p>Photos come without the place where they were taken, and videos are converted copies, not the originals. Takeout has everything.</p>
-      {!configured && (
-        <>
-          <p>Set this up once, in about 5 minutes.</p>
-          <ol className={styles.steps}>
-            <li>
-              Open <Away href="https://console.cloud.google.com/auth/overview/personal">Google&apos;s setup for personal use</Away>, signed in to the Google account that has your photos
-            </li>
-            <li>Choose &ldquo;Desktop app&rdquo;, continue, then choose &ldquo;Download JSON&rdquo;</li>
-            <li>
-              <TurnOn />
-            </li>
-            <li>Come back here and choose that file</li>
-          </ol>
-          {choosing && (
-            <p role="status" className="muted small">
-              A window opened on your Mac. Choose the file there to continue.
-            </p>
-          )}
-        </>
-      )}
+      {!configured && <GoogleSteps api="photospicker" has="your photos" choosing={choosing} />}
       {configured && !connected && (
         <>
           <p>
-            If you only used Google for uploading so far, one step is missing. <TurnOn />.
+            If you only used Google for uploading so far, one step is missing. <TurnOn api="photospicker" />.
           </p>
           <p>Then sign in. Trip Sorter can only see what you choose, and uploading stays as it is.</p>
           {waiting && <p role="status">Finish signing in on your Mac, in the browser window that opened.</p>}
@@ -183,7 +188,7 @@ function Choosing({ trip, onPhone, start }: { trip: number; onPhone: boolean; st
         <ErrorNote error={error} retry={again} />
         {error.message.includes("Picker API") && (
           <p>
-            <TurnOn />.
+            <TurnOn api="photospicker" />.
           </p>
         )}
       </>

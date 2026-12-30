@@ -7,7 +7,7 @@ up to. It doesn't say that a download can go on halfway either, and two halves c
 The only thing this ever deletes is its own session, as Google asks. It has no other way to change anything there.
 
 Good to know:
-- It shares the project of `google.py` but has a sign-in of its own. Google revokes both at once, so never revoke one while the other is connected.
+- It shares the project of `google.py` but has a sign-in of its own. Google revokes all of the project's at once, so never revoke one while another is connected.
 - A photo from a camera can be here twice. SOURCES.md has what Google says and what only a real account can show.
 """
 import hashlib
@@ -87,9 +87,9 @@ class GooglePhotos(Cloud):
         return super().trade(client_secret=(load("google-app.json") or {}).get("client_secret", ""), **form)
 
     def revoke(self):
-        """Google takes back everything it gave this app at once, so while uploading is connected this sign-in is only forgotten here."""
+        """Google takes back everything it gave this app at once, so while another sign-in is connected this one is only forgotten here."""
         login = load(google.PICKER)
-        if login and not load("google-login.json"):
+        if login and not google.others(google.PICKER):
             form = urllib.parse.urlencode({"token": login["refresh_token"]}).encode()
             self.persist(lambda: urllib.request.Request(self.revoking, form), lambda r: r.read(), tries=1)
 

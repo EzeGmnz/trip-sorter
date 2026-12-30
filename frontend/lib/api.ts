@@ -184,7 +184,7 @@ export type Journey = {
 /** A town and where it is, as shares of the world's width and height on a web map. */
 export type Town = { name: string; country: string; /** A larger town, to tell places with the same name apart. */ near: string; at: [number, number] };
 
-export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google" | "dropbox" | "phone" | "airdrop";
+export type SourceKind = "folder" | "card" | "camera" | "takeout" | "google" | "dropbox" | "drive" | "phone" | "airdrop";
 /** Several files can come from one message, which is seen as a whole. */
 export type Notice = { id: number; file: string; problem: string };
 export type Source = { id: number; kind: SourceKind; label: string; managed: boolean; count: number; problems: Problem[]; /** There may be more to import from it. */ again?: boolean };
@@ -194,7 +194,7 @@ export type Account = { configured: boolean; connected: boolean; name: string; c
 export type Place = { kind: SourceKind; name: string; account?: Account };
 /** How far the owner is with choosing in Google's own page. `every` is how many seconds Google wants between questions. */
 export type Picking = { page: string; session: string; picked: boolean; every: number } | { /** Google stopped waiting. */ over: true };
-export type Folder = { folders: { id: string; name: string }[]; /** Directly in it. */ photos: number };
+export type Folder = { folders: { id: string; name: string }[]; /** Directly in it. */ photos: number; /** It only shows what's in it, so it can't be imported as a whole. */ whole?: false; /** Where a link that was pasted leads. */ id?: string; name?: string };
 /** What AirDrop brought together that isn't in a trip yet. */
 export type Delivery = { from: number; to: number; at: string; count: number };
 /** Zips from Google Photos' website that aren't in the trip yet, and the first and last day the trip has. */

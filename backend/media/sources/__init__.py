@@ -6,12 +6,13 @@ from .. import system
 from ..auth import UserError
 from . import lost
 from .airdrop import AirDrop
+from .drive import Drive
 from .dropbox import Dropbox
 from .local import Camera, Card, Folder, Takeout
 from .phone import Phone
 from .picker import GooglePhotos
 
-KINDS = {k.id: k for k in (Phone(), AirDrop(), Card(), Camera(), Dropbox(), Folder(), GooglePhotos(), Takeout())}
+KINDS = {k.id: k for k in (Phone(), AirDrop(), Card(), Camera(), Dropbox(), Drive(), Folder(), GooglePhotos(), Takeout())}
 
 
 def get(kind):

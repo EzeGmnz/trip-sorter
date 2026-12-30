@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { BackIcon } from "@/components/Icons";
 import { ErrorNote, Loading } from "@/components/States";
@@ -8,6 +8,7 @@ import { Button, IconButton } from "@/components/ui";
 import { api, type Account, type ApiError, type Folder, type Place } from "@/lib/api";
 import { count } from "@/lib/format";
 import { useAction } from "@/lib/hooks";
+import { TurnOn } from "./GooglePicker";
 import { Row } from "./Row";
 import type { Start } from "./start";
 import styles from "./add.module.css";
@@ -74,6 +75,9 @@ type ChooseProps = { cloud: Cloud; busy: boolean; start: Start; onClose: () => v
 export function ChooseFolder({ cloud, busy, start, onClose, onDisconnect }: ChooseProps) {
   const [trail, setTrail] = useState<{ id: string; name: string }[]>([]);
   const here = trail.at(-1);
+  // Some places in Google Drive only show what's in them.
+  const [whole, setWhole] = useState<string>();
+  const drive = cloud.kind === "drive";
   return (
     <Dialog title={here?.name ?? cloud.name} onClose={onClose}>
       {here && (
@@ -81,10 +85,13 @@ export function ChooseFolder({ cloud, busy, start, onClose, onDisconnect }: Choo
           <BackIcon />
         </IconButton>
       )}
-      <Inside key={here?.id} cloud={cloud} at={here?.id ?? ""} open={(folder) => setTrail([...trail, folder])} />
+      <Inside key={here?.id} cloud={cloud} at={here?.id ?? ""} open={(folder) => setTrail([...trail, folder])} onFound={(found) => setWhole(found.whole === false ? undefined : here?.id)} />
+      {!here && drive && <PasteLink cloud={cloud} open={(folder) => setTrail([folder])} />}
       {!here && (
         <p className={styles.account}>
-          <span className="muted small">{cloud.account.name ? `Signed in as ${cloud.account.name}` : `Signed in to ${cloud.name}`}. Nothing there is ever changed or deleted.</span>
+          <span className="muted small">
+            {cloud.account.name ? `Signed in as ${cloud.account.name}` : `Signed in to ${cloud.name}`}. {cloud.kind === "drive" ? "Importing changes nothing there." : "Nothing there is ever changed or deleted."}
+          </span>
           <Button kind="text" className="small" onClick={onDisconnect} disabled={busy}>
             Disconnect
           </Button>
@@ -94,7 +101,7 @@ export function ChooseFolder({ cloud, busy, start, onClose, onDisconnect }: Choo
         <Button data-autofocus onClick={onClose}>
           Cancel
         </Button>
-        {here && (
+        {here && whole === here.id && (
           <Button kind="primary" disabled={busy} onClick={() => start({ kind: cloud.kind, location: here.id, label: here.name })}>
             Import this folder
           </Button>
@@ -104,14 +111,49 @@ export function ChooseFolder({ cloud, busy, start, onClose, onDisconnect }: Choo
   );
 }
 
-function Inside({ cloud, at, open }: { cloud: Cloud; at: string; open: (folder: { id: string; name: string }) => void }) {
+/** The other way to a folder, when somebody sent a link or it's open in another tab. */
+function PasteLink({ cloud, open }: { cloud: Cloud; open: (folder: { id: string; name: string }) => void }) {
+  const { busy, run } = useAction();
+  const [link, setLink] = useState("");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(async () => {
+          const { id, name } = await api<Folder>(`sources/${cloud.kind}/folder?at=${encodeURIComponent(link.trim())}`);
+          if (id && name) open({ id, name });
+        });
+      }}
+    >
+      <label className="field">
+        <span>Or paste the link of a folder</span>
+        <span className={styles.key}>
+          <input className="input" type="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://drive.google.com/…" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+          <Button disabled={busy || !link.trim()}>Open</Button>
+        </span>
+      </label>
+    </form>
+  );
+}
+
+type InsideProps = { cloud: Cloud; at: string; open: (folder: { id: string; name: string }) => void; onFound: (found: Folder) => void };
+
+function Inside({ cloud, at, open, onFound }: InsideProps) {
   const [found, setFound] = useState<Folder>();
   const [error, setError] = useState<ApiError>();
   const [attempt, setAttempt] = useState(0);
+  const tell = useRef(onFound);
+  useEffect(() => {
+    tell.current = onFound;
+  });
   useEffect(() => {
     let current = true;
     api<Folder>(`sources/${cloud.kind}/folder?at=${encodeURIComponent(at)}`).then(
-      (folder) => current && setFound(folder),
+      (folder) => {
+        if (!current) return;
+        setFound(folder);
+        tell.current(folder);
+      },
       (e) => current && setError(e),
     );
     return () => {
@@ -120,18 +162,25 @@ function Inside({ cloud, at, open }: { cloud: Cloud; at: string; open: (folder: 
   }, [cloud.kind, at, attempt]);
   if (error)
     return (
-      <ErrorNote
-        error={error}
-        retry={() => {
-          setError(undefined);
-          setAttempt(attempt + 1);
-        }}
-      />
+      <>
+        <ErrorNote
+          error={error}
+          retry={() => {
+            setError(undefined);
+            setAttempt(attempt + 1);
+          }}
+        />
+        {error.message.includes("Google Drive API") && (
+          <p>
+            <TurnOn api="drive" />.
+          </p>
+        )}
+      </>
     );
   if (!found) return <Loading label="Loading folders" />;
   return (
     <>
-      {at && (
+      {at && found.whole !== false && (
         <p className="muted" role="status">
           {found.photos ? `${count(found.photos, "photo or video", "photos and videos")} here.` : "No photos directly in here."}
           {found.folders.length > 0 && " Folders inside are imported too."}
@@ -144,7 +193,7 @@ function Inside({ cloud, at, open }: { cloud: Cloud; at: string; open: (folder: 
           ))}
         </ul>
       )}
-      {!at && !found.folders.length && <p role="status">There are no folders in this {cloud.name}. Put the photos in one first.</p>}
+      {(!at || found.whole === false) && !found.folders.length && <p role="status">{at ? "There are no folders here." : `There are no folders in this ${cloud.name}. Put the photos in one first.`}</p>}
     </>
   );
 }

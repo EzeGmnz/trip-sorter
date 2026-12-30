@@ -282,6 +282,8 @@ def importable(t, source_id):
         raise UserError("This trip has no such source")
     if s.kind == Source.AIRDROP:
         raise UserError("The owner picks what comes from AirDrop, in the app")
+    if s.kind == Source.DRIVE:
+        raise UserError("Only the owner imports from Google Drive, in the app")
     if s.kind == Source.PHONE and kinds.get(s.kind).paused(s):
         raise UserError("This phone's import was stopped. Only the owner can carry on with it, in the app.")
     kinds.get(s.kind).check(s.location)

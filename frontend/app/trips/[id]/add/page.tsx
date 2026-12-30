@@ -21,12 +21,13 @@ import { Cable } from "./Cable";
 import { ChooseFolder, SetUp, type Cloud } from "./Cloud";
 import { Deliveries, FromPhone } from "./FromPhone";
 import { GoogleDates } from "./GoogleDates";
+import { GoogleDrive } from "./GoogleDrive";
 import { FromGoogle, GooglePicker } from "./GooglePicker";
 import { Row } from "./Row";
 import type { Import } from "./start";
 import styles from "./add.module.css";
 
-const KIND: Record<SourceKind, string> = { folder: "Folder", card: "Card", camera: "Cable", takeout: "Google download", google: "Google Photos", dropbox: "Dropbox", phone: "Wi-Fi", airdrop: "AirDrop" };
+const KIND: Record<SourceKind, string> = { folder: "Folder", card: "Card", camera: "Cable", takeout: "Google download", google: "Google Photos", dropbox: "Dropbox", drive: "Google Drive", phone: "Wi-Fi", airdrop: "AirDrop" };
 
 /** What went wrong with a sign-in, by the word the Mac adds to the address on the way back. */
 const PROBLEM: Record<string, string> = {
@@ -39,6 +40,7 @@ const GOOGLE_PROBLEM: Record<string, string> = {
   permissions: "Trip Sorter needs to be allowed to see the photos you choose. Sign in again and leave that permission on.",
   failed: "The sign-in didn't work. Try again, and check that you use the Google account that made the project.",
 };
+const DRIVE_PROBLEM: Record<string, string> = { ...GOOGLE_PROBLEM, permissions: "Trip Sorter needs to be allowed to see your files in Google Drive. Sign in again and leave that permission on." };
 
 const POLL = 2000;
 const PATIENCE = 5 * 60000;
@@ -139,6 +141,12 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
       if (page) window.location.assign(page);
       else setSigning({ kind, until: Date.now() + PATIENCE });
     });
+  /** The file that Google offers for download, which is for everything of Google's. */
+  const setUp = (kind: SourceKind) =>
+    run(async () => {
+      await api(`sources/${kind}`, { action: "setup" });
+      await places.load();
+    });
   const disconnect = (kind: SourceKind) =>
     void run(async () => {
       await api(`sources/${kind}`, { action: "disconnect" });
@@ -188,7 +196,7 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
       )}
       {came.problem && (
         <p role="alert" className={styles.note}>
-          {(came.from === "google" ? GOOGLE_PROBLEM : PROBLEM)[came.problem] ?? PROBLEM.failed}
+          {(came.from === "google" ? GOOGLE_PROBLEM : came.from === "drive" ? DRIVE_PROBLEM : PROBLEM)[came.problem] ?? PROBLEM.failed}
         </p>
       )}
       {airdrop && airdrop.deliveries.length > 0 && !open && (
@@ -221,7 +229,7 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
             </Row>
           )}
           {clouds.map((c) => (
-            <Row key={c.kind} title={`In ${c.name}`} onClick={() => (c.account.connected || !c.account.configured ? setOpen(c.kind) : connect(c.kind))} disabled={blocked}>
+            <Row key={c.kind} title={`In ${c.name}`} onClick={() => (c.account.connected || !c.account.configured || c.kind === "drive" ? setOpen(c.kind) : connect(c.kind))} disabled={blocked}>
               {c.account.connected ? "Choose a folder" : c.account.configured ? "Sign in, then choose a folder" : "Set it up once, then choose a folder"}
             </Row>
           ))}
@@ -295,7 +303,10 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
           </div>
         </Dialog>
       )}
-      {cloud && !cloud.account.configured && (
+      {cloud?.kind === "drive" && !cloud.account.connected && (
+        <GoogleDrive cloud={cloud} busy={blocked} waiting={waiting} onConnect={() => connect("drive")} onSetUp={() => setUp("drive")} onClose={() => setOpen(undefined)} />
+      )}
+      {cloud && cloud.kind !== "drive" && !cloud.account.configured && (
         <SetUp
           cloud={cloud}
           onClose={() => setOpen(undefined)}
@@ -326,12 +337,7 @@ function Add({ trip, reload }: { trip: NonNullable<ReturnType<typeof useTrip>["t
           onPhone={onPhone}
           start={start}
           onConnect={() => connect("google")}
-          onSetUp={() =>
-            run(async () => {
-              await api("sources/google", { action: "setup" });
-              await places.load();
-            })
-          }
+          onSetUp={() => setUp("google")}
           onDisconnect={() => disconnect("google")}
           onClose={() => setOpen(undefined)}
         />

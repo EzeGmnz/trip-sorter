@@ -22,8 +22,9 @@ def same_shot(raw, ready):
     return bool(a.get("taken_at")) and a["taken_at"].replace(microsecond=0) == (b.get("taken_at") or a["taken_at"].min).replace(microsecond=0) and a["camera"] == b["camera"]
 
 
-def together(paths):
-    """(file, the files that belong to it) for each file. A RAW and the JPEG or HEIC of the same shot count as one photo, and notes on edits go with their photo."""
+def together(paths, same_shot=same_shot):
+    """(file, the files that belong to it) for each file. A RAW and the JPEG or HEIC of the same shot count as one photo, and notes on edits go with their photo.
+    `same_shot` tells, for files that aren't here to look at."""
     sets = defaultdict(list)
     for p in paths:
         sets[p.parent, stem(p)].append(p)

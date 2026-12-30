@@ -43,6 +43,52 @@ test("Dropbox is set up once with its key", async ({ page, mac }) => {
   expect(mac.sent("sources/dropbox").map((b) => b.action)).toEqual(["setup", "connect"]);
 });
 
+test("Google Drive is set up once, says when it's off at Google, and opens with its folders", async ({ page, mac }) => {
+  mac.drive = { ...mac.drive, configured: false };
+  mac.driveProblem = "The Google Drive API isn't on yet for your project at Google. Turn it on, wait a few minutes and try again.";
+  await add(page);
+  await page.getByRole("button", { name: /In Google Drive/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("ol").getByRole("listitem")).toHaveCount(4);
+  await dialog.getByText("If Google shows a warning").click();
+  await expect(dialog.getByText("signs you out every 7 days")).toBeVisible();
+  await dialog.getByRole("button", { name: "Choose the file" }).click();
+  await dialog.getByRole("button", { name: "Sign in to Google" }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: "isn't on yet" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Google Drive API" })).toHaveAttribute("href", "https://console.cloud.google.com/apis/library/drive.googleapis.com");
+  mac.driveProblem = "";
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await dialog.getByRole("button", { name: "Shared with me" }).click();
+  await expect(dialog.getByText("There are no folders here.")).toBeVisible();
+  // It only shows what others shared, so there's nothing to import as a whole.
+  await expect(dialog.getByRole("button", { name: "Import this folder" })).toBeHidden();
+  await dialog.getByRole("button", { name: "Back to Google Drive" }).click();
+  await dialog.getByRole("button", { name: "My Drive" }).click();
+  await dialog.getByRole("button", { name: "Lisbon" }).click();
+  await expect(dialog.getByText("212 photos and videos here. Folders inside are imported too.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Import this folder" }).click();
+  await expect(page.getByText("Added 4 items")).toBeVisible();
+  expect(mac.sent("trips/1/import")).toEqual([{ kind: "drive", location: "1lisbon", label: "Lisbon" }]);
+  expect(mac.sent("sources/drive").map((b) => b.action)).toEqual(["setup", "connect"]);
+});
+
+test("a folder in Google Drive can be opened with its link", async ({ page, mac }) => {
+  mac.drive = { ...mac.drive, connected: true, name: "sam@example.com" };
+  await add(page);
+  await page.getByRole("button", { name: /In Google Drive/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Signed in as sam@example.com. Importing changes nothing there.")).toBeVisible();
+  const link = dialog.getByLabel("Or paste the link of a folder");
+  await link.fill("https://example.com/folder");
+  await dialog.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByText("That isn't a link to Google Drive")).toBeVisible();
+  await link.fill("https://drive.google.com/drive/folders/1lisbon");
+  await dialog.getByRole("button", { name: "Open" }).click();
+  await expect(dialog.getByRole("heading", { name: "Lisbon" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Import this folder" }).click();
+  await expect.poll(() => mac.sent("trips/1/import")).toEqual([{ kind: "drive", location: "1lisbon", label: "Lisbon" }]);
+});
+
 test("a sign-in that was cancelled says so, once", async ({ page }) => {
   await page.goto("/trips/1/add?connected=dropbox&problem=cancelled");
   await expect(page.getByRole("alert").filter({ hasText: "cancelled" })).toBeVisible();

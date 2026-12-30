@@ -13,6 +13,8 @@ What each service really allows, what is built, and what you need to decide. Che
 | Camera or card | As before | 2 |
 | Dropbox, first time | Connect, Allow at Dropbox, folder, Import | 4 for a folder at the top, after a setup of about 5 minutes that's done once |
 | Dropbox, later | Folder, Import. "Import again" for the same folder is 1 | 3 |
+| Google Drive, first time | Sign in, Allow at Google, My Drive, folder, Import. Or paste the folder's link | 5, after a setup of about 5 minutes that's done once for everything of Google's |
+| Google Drive, later | My Drive, folder, Import. "Import again" for the same folder is 1 | 4 |
 | Google Photos | Open Google Photos, choose, Done | 4 plus choosing, and 2 more the first time to sign in. After a setup of about 5 minutes that's done once |
 | Google Photos' website | Dates or a search, select there, Shift and D, Add | 5, for up to 500 at a time |
 | Folder, Google Takeout | As before | Folder the same, Takeout 1 more |
@@ -89,8 +91,8 @@ have deleted a HEIC the Mac never had. A phone imported before this won't match 
 
 | | Dropbox | Google Drive | OneDrive | Google Photos | iCloud Photos |
 | --- | --- | --- | --- | --- | --- |
-| Possible | **Built** | Yes | Yes | **Built**: only what you pick, and not originals | **Not online** |
-| Sign-in | OAuth and PKCE | OAuth | OAuth | The app's own Google sign-in, then Google's picker | None for the web |
+| Possible | **Built** | **Built**, for you alone | Yes | **Built**: only what you pick, and not originals | **Not online** |
+| Sign-in | OAuth and PKCE | The app's own Google sign-in, one more that only reads | OAuth | The app's own Google sign-in, then Google's picker | None for the web |
 | Folders | Yes | Yes, with a restricted permission | Yes | No, up to 2,000 items at a time | No |
 | Original files | Yes | Yes | Yes | Photos: not promised. Videos: no | Should be, on a Mac |
 | Location and dates | Kept | Kept | Kept | Location removed, dates kept | Should be, on a Mac |
@@ -110,7 +112,7 @@ so check whether the Dropbox app on your phone converts photos when it uploads t
 lists which kinds of apps may ask. The simple permission, `drive.file`, only covers files picked one by one: people report that
 [picking a folder doesn't include what's in it](https://www.eghuro.cz/posts/google-drive-file-picker-folder-empty-list/). For you alone, [Personal mode](https://support.google.com/cloud/answer/15549945) needs no review.
 [Downloads can resume](https://developers.google.com/workspace/drive/api/guides/manage-downloads) and files have [a SHA-256](https://developers.google.com/workspace/drive/api/reference/rest/v3/files).
-[Limits](https://developers.google.com/workspace/drive/api/guides/limits) are far above what a trip needs.
+[Limits](https://developers.google.com/workspace/drive/api/guides/limits) are far above what a trip needs. More in "Google Drive in detail" below.
 
 **OneDrive.** [`Files.Read`](https://learn.microsoft.com/en-us/graph/api/driveitem-get-content?view=graph-rest-1.0) is enough, and downloads can resume. [Files have hashes](https://learn.microsoft.com/en-us/graph/api/resources/onedrive?view=graph-rest-1.0).
 Registering an app [needs an Azure account with a subscription](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app). Many work accounts can't agree to an app without a
@@ -130,12 +132,26 @@ By how useful it is for the work it takes:
 
 1. **Phone over Wi-Fi** and **Dropbox**. Done.
 2. **Photos library on the Mac.** Everything from an iPhone with iCloud Photos, whole and without a cable. Only on a Mac. Medium work, and the most useful one left.
-3. **Google Drive, for you alone.** Small, because signing in, folders and resuming are shared with Dropbox. Not for other people because of the assessment.
+3. **Google Drive, for you alone.** Done. Not for other people because of the assessment.
 4. **OneDrive.** Also small, but only worth it if one of you uses it.
 5. **Google Photos Picker.** Done. It loses location and video quality, so only for photos nobody has another way.
 6. iCloud online: no.
 
 Showing Dropbox team folders would help more than another service.
+
+## Google Drive in detail
+
+What Google says, on 30 December 2026:
+
+- **Permission.** Only [`drive.readonly`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), which sees everything in Drive and can change nothing. There's no permission for one folder.
+- **How long a sign-in lasts.** In [Personal mode](https://support.google.com/cloud/answer/15549945) it doesn't end after 7 days and there's no warning, but only the account that made the project can sign in. An older project in Testing signs out after 7 days and
+  only lets in its test users. One in production shows a warning, because Google hasn't checked it. A sign-in also ends when it's [not used for 6 months](https://developers.google.com/identity/protocols/oauth2).
+- **Three sign-ins, one project.** Uploading, choosing in Google Photos and Drive each have their own. Google takes back all of them at once, so Disconnect only forgets one here while another is connected.
+- **What's left out, and said so:** shortcuts, because what they lead to is in another folder, Google's own documents, files that may not be downloaded, and folders that Trip Sorter made there. Of two photos with one name both come in, but notes on edits next to them don't.
+- **A RAW and its JPEG** count as one photo once Google knows when and with which camera both were taken. It works that out some time after they're uploaded, and until then both show.
+- **Checks.** Google gives [a SHA-256](https://developers.google.com/workspace/drive/api/reference/rest/v3/files) "if available", and otherwise the MD5 is used. A file without either is left out.
+
+Only a real account can show: whether RAW files get a time and camera, whether every file has a SHA-256, whether downloads get redirected (the app doesn't follow one), and whether a folder that somebody shared with a link has to be opened in Drive once before an app sees what's in it.
 
 ## Google Photos in detail
 
@@ -177,6 +193,10 @@ The add page shows these steps. If uploading works already, only step 3 is left.
 4. Choose the file in Trip Sorter and sign in.
 
 Online this doesn't work: Google sends people back to a desktop app only on their own computer. A website needs another kind of client and a review.
+
+## Setting up Google Drive
+
+The same project and file as for Google Photos. If either works already, only turn on the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) for that project and sign in. There's no address to add: a desktop app doesn't need one.
 
 ## Setting up Dropbox
 

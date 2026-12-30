@@ -10,10 +10,11 @@ from django.core.management import call_command
 from media import files, importer, stop
 from media.google import store
 from media.management.commands import worker
-from media.models import Job, Media, Source
+from media.models import DriveFile, Job, Media, Source
 from media.sources import get
 
-from .base import SorterTest, without_early_previews, write_nef
+from .base import SorterTest, without_early_previews, write_jpeg, write_nef
+from .fake_drive import READING, FakeDrive
 from .fake_dropbox import FakeDropbox
 from .fake_picker import SCOPE, FakePicker
 
@@ -175,7 +176,46 @@ class StopTest(SorterTest):
             self.assertEqual(Media.objects.count(), 2)
         self.assertGreater(self.everywhere(choose, again), 8)
 
+    def drive(self):
+        fake = FakeDrive()
+        fake.refresh["lasting"] = READING
+        self.addCleanup(fake.close)
+        p = fake.pretend()
+        p.start()
+        self.addCleanup(p.stop)
+        get(Source.DRIVE).access = ("", "", 0)
+        store("google-app.json", {"client_id": "id", "client_secret": "s"})
+        store("drive-login.json", {"refresh_token": "lasting", "name": ""})
+        return fake, fake.add("Lisbon")
+
+    def test_google_drive_at_every_point(self):
+        fake, folder = self.drive()
+        shot = {"imageMediaMetadata": {"time": "2026:05:01 10:00:00", "cameraMake": "TEST", "cameraModel": "TEST CAM"}}
+        for name in ("A.NEF", "A.JPG", "B.NEF"):
+            make = write_nef if name.endswith("NEF") else write_jpeg
+            fake.add(name, make(self.root / name, name == "B.NEF").read_bytes(), folder, **(shot if name[0] == "A" else {}))
+
+        def again():
+            self.add(Source.DRIVE, folder)
+            self.work()
+            self.assertEqual((Media.objects.count(), DriveFile.objects.count()), (2, 3))
+        self.assertGreater(self.everywhere(lambda: self.add(Source.DRIVE, folder), again), 8)
+        self.assertEqual(fake.forbidden, [])
+
     # While it waits for something else
+
+    def test_in_the_middle_of_a_download_from_drive_that_hangs(self):
+        fake, folder = self.drive()
+        fake.add("a.jpg", write_jpeg(self.root / "a.jpg").read_bytes(), folder, modifiedTime="2026-04-01T09:00:00.000Z")
+        fake.add("huge.mov", os.urandom(3_000_000), folder)
+        hanging, done = threading.Event(), threading.Event()
+        self.addCleanup(done.set)
+        fake.hang = (1_000_000, hanging, done)
+        job = self.add(Source.DRIVE, folder)
+        self.assertLess(self.work_until(job, hanging.is_set), SOON)
+        self.check_clean(job)
+        # What did arrive is known.
+        self.assertEqual((job.result["added"], DriveFile.objects.count()), (1, 1))
 
     def dropbox(self):
         fake = FakeDropbox()

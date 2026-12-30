@@ -1,6 +1,6 @@
 """What the clouds have in common: signing in with OAuth and PKCE, asking again when a connection drops, and downloads that go on where they stopped.
 
-Clouds are read-only. A `Cloud` asks for permission to read and nothing else, and has no code to change or delete anything there.
+Importing only reads. A `Cloud` asks for permission to read and nothing else, and has no code to change or delete anything there.
 Its sign-in stays in a private file in the data folder. It's never logged, and the browser only hears whether there is one.
 
 Good to know:
@@ -101,6 +101,18 @@ class Cloud(Kind):
     def digest(self, path):
         """What the service would say a file here adds up to."""
         raise NotImplementedError
+
+    def busy(self, status, answer):
+        """Whether the service asks to slow down."""
+        return status == 429
+
+    def matches(self, file, path):
+        """Whether what's here is what the service says it has."""
+        return self.digest(path) == file.digest
+
+    def one_shot(self, raw, ready):
+        """Whether a RAW and a JPEG with one name were taken together, by what the service says. Neither is here to look at yet."""
+        return False
 
     def problem(self, status, answer):
         """What went wrong, in words, from the service's answer."""
@@ -221,10 +233,11 @@ class Cloud(Kind):
                     return use(r)
             except urllib.error.HTTPError as e:
                 status, answer = e.code, read(e)
-                if status == 429 and not last:
+                busy = self.busy(status, answer)
+                if busy and not last:
                     after = e.headers.get("Retry-After", "")
                     wait = min(int(after), 300) if after.isdigit() else 30 * (attempt + 1)
-                elif status == 429 or status == 503 and last:
+                elif busy or status == 503 and last:
                     raise Lost(f"{self.name} is too busy right now.")
                 elif status < 500 or last:
                     raise CloudError(self.problem(status, answer), status)
@@ -274,7 +287,7 @@ class Cloud(Kind):
         folder = self.folder(source)
         folder.mkdir(parents=True, exist_ok=True)
         found = {f.path: f for f in self.files(source.location)}
-        items = [self.item(found[p], [found[c] for c in companions], folder) for p, companions in together(found)]
+        items = [self.item(found[p], [found[c] for c in companions], folder) for p, companions in together(found, lambda raw, ready: self.one_shot(found[raw], found[ready]))]
         # Parts of files that were deleted or changed since are of no use.
         wanted = {self.spot(f, folder) for f in found.values()}
         for p in folder.iterdir():
@@ -311,7 +324,7 @@ class Cloud(Kind):
             finally:
                 for p in here:
                     p.unlink(missing_ok=True)
-        same = (lambda path: self.digest(path) == file.digest) if file.digest else None
+        same = (lambda path: self.matches(file, path)) if file.digest else None
         item = Item(file.path.name, file.origin, None, file.mtime, size=file.size, fetch=fetch, same=same, beside=[(c.path.suffix, c.size) for c in companions])
         return item
 
@@ -326,7 +339,7 @@ class Cloud(Kind):
                     raise Lost(str(e))
                 raise
             self.bad = 0
-            if path.stat().st_size == file.size and (not file.digest or self.digest(path) == file.digest):
+            if path.stat().st_size == file.size and (not file.digest or self.matches(file, path)):
                 if file.mtime:
                     os.utime(path, (file.mtime, file.mtime))
                 return

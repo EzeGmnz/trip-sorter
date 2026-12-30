@@ -65,7 +65,7 @@ class Trip(models.Model):
 
 
 class Source(models.Model):
-    FOLDER, CARD, CAMERA, TAKEOUT, GOOGLE, DROPBOX, PHONE, AIRDROP = "folder", "card", "camera", "takeout", "google", "dropbox", "phone", "airdrop"
+    FOLDER, CARD, CAMERA, TAKEOUT, GOOGLE, DROPBOX, DRIVE, PHONE, AIRDROP = "folder", "card", "camera", "takeout", "google", "dropbox", "drive", "phone", "airdrop"
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="sources")
     kind = models.CharField(max_length=10)
     label = models.CharField(max_length=200)
@@ -162,6 +162,25 @@ class Media(models.Model):
     class Meta:
         ordering = ["taken_at", "filename", "id"]
         constraints = [models.UniqueConstraint(fields=["trip", "sha256"], name="one_copy_per_trip")]
+
+
+class DriveFile(models.Model):
+    """The file in Google Drive that a photo, or a file next to it, was imported from. `sources/drive.py` writes these."""
+    media = models.ForeignKey(Media, models.CASCADE, related_name="in_drive")
+    source = models.ForeignKey(Source, models.CASCADE, related_name="in_drive")
+    # Its ID in Drive, and what it's called there.
+    file = models.CharField(max_length=200, db_index=True)
+    name = models.TextField()
+    # Empty for the photo itself, otherwise the ending of the file next to it, as in `Media.beside`.
+    ending = models.CharField(max_length=10, blank=True)
+    # What Drive said of exactly what was imported: what it adds up to, its size, the number of its version, and the ID of the folder it was in.
+    digest = models.CharField(max_length=64)
+    size = models.BigIntegerField()
+    version = models.CharField(max_length=30, blank=True)
+    folder = models.CharField(max_length=200)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["media", "file"], name="one_note_per_drive_file")]
 
 
 class Collection(models.Model):

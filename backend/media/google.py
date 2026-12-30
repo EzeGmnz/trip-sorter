@@ -39,6 +39,10 @@ SCOPES = [f"https://www.googleapis.com/auth/photoslibrary.{s}" for s in ("append
 BATCH = 20
 # The sign-in for choosing photos (sources/picker.py). It's for the same app at Google, but only allows that.
 PICKER = "picker-login.json"
+# The one for reading a folder in Drive (sources/drive.py).
+DRIVE = "drive-login.json"
+# Every sign-in of that app. Google takes back all of them when it takes back one.
+LOGINS = ("google-login.json", PICKER, DRIVE)
 TRIES = 5
 
 
@@ -69,6 +73,11 @@ def load(name):
         return None
 
 
+def others(name):
+    """Whether another sign-in than this one is connected, so taking this one back at Google would end that too."""
+    return any(load(n) for n in LOGINS if n != name)
+
+
 def status():
     return {"configured": bool(load("google-app.json")), "connected": bool(load("google-login.json")), "account": ""}
 
@@ -81,8 +90,8 @@ def configure(path):
     except (OSError, ValueError, KeyError, TypeError):
         raise UserError("That isn't the right file. Choose the JSON file for a \"Desktop app\" that you downloaded from Google.")
     store("google-app.json", app)
-    store("google-login.json", None)
-    store(PICKER, None)
+    for name in LOGINS:
+        store(name, None)
 
 
 def start_login():
@@ -118,7 +127,8 @@ def disconnect():
     store("google-login.json", None)
     if login:
         # Google takes back everything it gave this app at once.
-        store(PICKER, None)
+        for name in LOGINS:
+            store(name, None)
         try:
             post_form(REVOKE, {"token": login["refresh_token"]})
         except GoogleError:

@@ -75,7 +75,7 @@ Nothing is hidden because of its name alone.
 | Pair | How it's recognised | What happens |
 | --- | --- | --- |
 | Live Photo | The same Apple ID in both files | One item, as described in `AGENTS.md` |
-| RAW with a JPEG or HEIC | The same name, camera and second | One item. If any of them differs or is missing, both show. From Dropbox both always show, because they can't be compared before they're here |
+| RAW with a JPEG or HEIC | The same name, camera and second | One item. If any of them differs or is missing, both show. From Dropbox both always show, because they can't be compared before they're here. Google Drive says it itself, once it has looked at both |
 | Motion photo | It's one file | One item. The clip can't be watched or picked from yet |
 | `.MP` clips in Google Takeout | They're MP4s | Each is a video of its own, because nothing in them says which photo they're from |
 | AAE and XMP | The same name. They aren't photos, so nothing is hidden | They move with their photo. Edits made in Apple's Photos aren't applied, so the original shows |

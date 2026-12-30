@@ -91,6 +91,18 @@ export class Mac {
   picker: Account = { configured: true, connected: false, name: "", callback: "http://127.0.0.1:8000/api/sources/google/callback" };
   picking: Picking = { page: "https://photos.google.com/picker/1", session: "s1", picked: false, every: 0.1 };
   pickerProblem = "";
+  drive: Account = { configured: true, connected: false, name: "", callback: "http://127.0.0.1:8000/api/sources/drive/callback" };
+  /** Why Google Drive doesn't answer, or nothing. */
+  driveProblem = "";
+  /** Folders in Google Drive by their ID or link. Nothing is the top. */
+  inDrive: Record<string, Folder> = {
+    "": { folders: [{ id: "root", name: "My Drive" }, { id: "shared", name: "Shared with me" }], photos: 0, whole: false },
+    shared: { folders: [], photos: 0, whole: false },
+    root: { folders: [{ id: "1lisbon", name: "Lisbon" }], photos: 0 },
+    "1lisbon": { folders: [{ id: "1day2", name: "Day 2" }], photos: 212 },
+    "1day2": { folders: [], photos: 40 },
+    "https://drive.google.com/drive/folders/1lisbon": { folders: [], photos: 212, id: "1lisbon", name: "Lisbon" },
+  };
   /** Folders in Dropbox by their ID. Nothing is the top. */
   cloud: Record<string, Folder> = {
     "": { folders: [{ id: "id:1", name: "Camera Uploads" }, { id: "id:2", name: "Trips" }], photos: 0 },
@@ -636,7 +648,7 @@ export class Mac {
     if (path === "trips/1/import") return { job: this.job("import", this.importResult) };
     if (path === "sources") {
       const about = { choose: "", link: false, frees: false };
-      return { sources: [...(["phone", "airdrop", "card", "camera", "folder", "takeout"] as const).map((kind): Place => ({ ...about, kind, name: kind })), { ...about, kind: "dropbox", name: "Dropbox", account: this.dropbox }, { ...about, kind: "google", name: "Google Photos", account: this.picker }] };
+      return { sources: [...(["phone", "airdrop", "card", "camera", "folder", "takeout"] as const).map((kind): Place => ({ ...about, kind, name: kind })), { ...about, kind: "dropbox", name: "Dropbox", account: this.dropbox }, { ...about, kind: "drive", name: "Google Drive", account: this.drive }, { ...about, kind: "google", name: "Google Photos", account: this.picker }] };
     }
     if (path === "sources/dropbox") {
       if (body.action === "setup") this.dropbox = { ...this.dropbox, configured: true };
@@ -657,6 +669,17 @@ export class Mac {
       if (this.pickerProblem) return this.pickerProblem;
       if (method === "POST" && "over" in this.picking) this.picking = { page: "https://photos.google.com/picker/2", session: "s2", picked: false, every: 0.1 };
       return this.picking;
+    }
+    if (path === "sources/drive") {
+      if (body.action === "setup") this.drive = { ...this.drive, configured: true };
+      if (body.action === "disconnect") this.drive = { ...this.drive, connected: false, name: "" };
+      if (body.action !== "connect") return this.drive;
+      this.drive = { ...this.drive, connected: true, name: "sam@example.com" };
+      return { page: "/trips/1/add?connected=drive" };
+    }
+    if (path === "sources/drive/folder") {
+      const found = this.driveProblem ? undefined : this.inDrive[query.get("at") ?? ""];
+      return found ?? (this.driveProblem || "That isn't a link to Google Drive. Open the folder there and copy its address");
     }
     if (path === "sources/dropbox/folder") return this.cloud[query.get("at") ?? ""];
     if (path.startsWith("jobs/")) {

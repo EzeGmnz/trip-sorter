@@ -1,7 +1,7 @@
 # Trip Sorter
 
 A local web app for sorting trip photos and videos. It imports from a phone, camera, card, folder, Dropbox,
-Google Photos or Google Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
+Google Drive, Google Photos or Google Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
 It runs on one Mac. There is no cloud server. The basics also run on Linux in containers, to try out only: `PLAN.md` says what's missing.
 
 Read this whole. Then read the top of each file you're going to change: what it does, and what cost someone time there, is written in it.
@@ -25,6 +25,7 @@ Put new facts there too, and here only what someone has to know wherever they wo
 | Brightness, contrast, curves, cropping and straightening | `tone.py` and `trim.py`. `frontend/lib/tone.ts` and `trim.ts` do the same sums for the screen, and `tests/tones.json` and `trims.json` hold both to it |
 | Opening a photo in Lightroom, Photoshop or Finder | `editors.py`: always a copy, and Finder only shows the original |
 | Google Photos | `google.py` uploads and confirms, `sources/picker.py` imports |
+| Google Drive | `sources/drive.py` imports, and notes which file there each photo came from |
 | The Trash and freeing a camera | `trash.py` with `linked.py`, and `camera.py`. `space.py` only counts |
 | External drives | `drives.py`, `archive.py`, and `away.py` to free the Mac |
 | People, search, collections, parts, maps | `faces.py`, `search.py`, `collect.py`, `parts.py`, `maps.py` |
