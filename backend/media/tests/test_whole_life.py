@@ -139,6 +139,8 @@ class Life:
         # What the owner's things hold as far as nobody but the owner changed them, and what they held when they were last seen.
         self.on_card, self.on_camera, self.on_drive, self.last_seen = {}, {}, {}, {}
         self.said, self.typical, self.did, self.before, self.bad = {}, {}, collections.Counter(), {}, set()
+        # What became of each photo in the app, step by step, and the ones something's wrong with.
+        self.past, self.wrong = collections.defaultdict(list), set()
         helper = folder / "helper"
         helper.write_text(f"#!{sys.executable} -IS\n{(HERE / 'stage_helper.py').read_text()}")
         helper.chmod(0o755)
@@ -769,6 +771,36 @@ class Life:
                 self.on_card |= {plain(p): sha for p, sha in made.items()}
         return True
 
+    def remember(self):
+        """Note what changed about each photo since the last step. The story alone never says how a photo got where it is."""
+        said = {(v["media_id"], v["role"]): v["choice"] for v in self.rows("select v.media_id, v.choice, p.role from media_vote v join media_person p on p.id = v.person_id")}
+        for m in self.rows("select m.*, s.kind as via, s.location from media_media m join media_source s on s.id = m.source_id"):
+            path = Path(m["path"])
+            now = {"state": m["state"], "at": str(path.relative_to(self.folder)) if self.folder in path.parents else str(path), "there": path.exists(), "copied": bool(m["managed"]), "from": f"{m['via']} {Path(m['location']).name}",
+                   "clip of": m["still_id"], "owner": said.get((m["id"], "owner")), "friend": said.get((m["id"], "voter"))}
+            before = self.past[m["id"]][-1][2] if self.past[m["id"]] else {}
+            if now != before:
+                self.past[m["id"]].append((len(self.story), {k: v for k, v in now.items() if before.get(k, "") != v}, now))
+
+    def history(self):
+        """All that happened to the photos something's wrong with, and to their other halves."""
+        media = {m["id"]: m for m in self.rows("select id, filename, trip_id, still_id, sha256, path from media_media")}
+        ids = self.wrong | {m["still_id"] for i, m in media.items() if i in self.wrong and m["still_id"]} | {i for i, m in media.items() if m["still_id"] in self.wrong}
+        out, steps = [], [n for n, line in enumerate(self.story) if line.startswith("-- ")]
+        for i in sorted(ids & media.keys()):
+            out.append(f"{i} is {media[i]['filename']} of trip {media[i]['trip_id']}, {media[i]['sha256'][:8]}:")
+            for n, change, _ in self.past[i]:
+                step = max((k for k in steps if k < n), default=0)
+                out.append(f"    {' | '.join(self.story[step:n])[:300] if self.story else ''}: {change}")
+        paths = {media[i]["path"] for i in ids & media.keys()}
+        for a in self.rows("select id, kind, trip_id, undone_at, details from media_action where kind in ('trash', 'finish') order by id"):
+            details = json.loads(a["details"])
+            if a["kind"] == "trash" and (ids & set(details["media"]) or paths & set(details["files"])):
+                out.append(f"  trash {a['id']} of trip {a['trip_id']}: {details}")
+            elif moves := [e for e in details.get("moves", []) if e["media"] in ids]:
+                out.append(f"  finish {a['id']} of trip {a['trip_id']}, {'undone' if a['undone_at'] else 'standing'}: {moves}")
+        return out
+
     # What has to be true, whatever happened
 
     def trips(self):
@@ -787,6 +819,7 @@ class Life:
         bad, there = [], self.where()
         media = self.rows("select * from media_media")
         owner = {r["media_id"]: r["choice"] for r in self.rows("select v.media_id, v.choice from media_vote v join media_person p on p.id = v.person_id where p.role = 'owner'")}
+        self.wrong = set()
         in_trash = {m["sha256"] for m in media if m["state"] == "trashed"} | {b["sha"] for m in media if m["state"] == "trashed" for b in json.loads(m["beside"]).values() if "sha" in b}
         notes = [sha for sha, path in self.edits.items() if path.lower().endswith(".xmp")]
 
@@ -797,10 +830,12 @@ class Life:
                 continue
             at = [p for p in there.get(sha, []) if not half(p)]
             if not at:
+                self.wrong |= {m["id"] for m in media if sha in m["beside"] or sha == m["sha256"]}
                 was = [str(p.relative_to(self.folder)) for p in self.before.get(sha, [])]
                 bad.append(f"LOST: {name} ({sha[:8]}) is nowhere. It was at {was}. The app has {[(m['id'], m['trip_id'], m['state'], m['path'], owner.get(m['id'])) for m in media if sha in (m['sha256'], *re.findall('[0-9a-f]{64}', m['beside']))]}")
             elif all(self.trash in p.parents for p in at) and sha not in in_trash and sha not in notes:
                 bad.append(f"LOST: {name} ({sha[:8]}) is only in the Trash, and nobody rejected it")
+                self.wrong |= {m["id"] for m in media if sha in m["beside"] or sha == m["sha256"]}
         # The card and the camera lose nothing that isn't here, as a file with a name in the trip's own folders.
         for what, seen in ((self.on_card, self.last_seen["card"] if self.card.device else None), (self.on_camera, self.last_seen["camera"])):
             seen = seen if seen is None else {plain(p): s for p, s in seen.items()}
@@ -828,10 +863,13 @@ class Life:
                     # It closed before the Mac said where it went, and someone chose it since. The owner heard that it has to be put back.
                     continue
                 other.append([d for k, d in actions if k == "trash" and m["path"] in d["files"]])
+                self.wrong.add(m["id"])
                 bad.append(f"UNKNOWN: the app says {name} is {m['state']} at {m['path']}, but {'something else is' if sha else 'nothing is'} there. It's at {other}")
             if m["state"] == "away" and m["sha256"] not in drive:
+                self.wrong.add(m["id"])
                 bad.append(f"AWAY: {name} should be on the drive")
             if m["state"] == "trashed" and owner.get(m["still_id"] or m["id"]) != "reject":
+                self.wrong.add(m["id"])
                 bad.append(f"TRASH: {name} was {owner.get(m['still_id'] or m['id'])}")
         self.before = there
         for (who, i), could in self.votes.items():
@@ -942,12 +980,18 @@ class WholeLifeTest(TestCase):
 
     def fail_with(self, bad):
         story = "\n  ".join(self.life.story[-40:])
+        try:
+            story += "\n" + "\n".join(["What became of them:", *self.life.history()]) if self.life.wrong else ""
+        except (sqlite3.Error, OSError, ValueError) as e:
+            story += f"\nWhat became of them can't be told: {e}"
         self.life.log.flush()
         errors = Path(self.life.log.name).read_text()[-30000:] if os.environ.get("SORTER_RANDOM") else ""
         self.fail("\n".join([f"seed {self.seed}, step {sum(self.done.values())}:", *bad, "What happened:", f"  {story}", errors]))
 
     def check(self, more=()):
-        if bad := [*more, *self.life.problems()]:
+        bad = [*more, *self.life.problems()]
+        self.life.remember()
+        if bad:
             self.fail_with(bad)
 
     def step(self, act, trip, fault):
@@ -1310,4 +1354,5 @@ class WholeLifeTest(TestCase):
         originals = {m["id"]: m for m in life.rows("select id, path, sha256 from media_media")}
         last = {c["path"] for d in life.finishes() for c in [*d["created"], *d.get("stayed", [])]
                 if any(not Path(m["path"]).exists() or sha_of(Path(m["path"]).read_bytes()) != m["sha256"] for m in (originals[i] for i in c.get("media", ())))}
-        self.assertEqual([p for p in life.ours("Album", "Share") if sha_of(p.read_bytes()) not in {**life.edits, **life.originals} and str(p) not in last], [])
+        if left := [str(p.relative_to(life.ws)) for p in life.ours("Album", "Share") if sha_of(p.read_bytes()) not in {**life.edits, **life.originals} and str(p) not in last]:
+            self.fail_with([f"LEFT: {p} was made by the app, and undoing didn't take it back" for p in left])
