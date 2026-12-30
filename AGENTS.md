@@ -142,7 +142,8 @@ In both:
 ### 9. The log
 
 Log a file move before making it, so an interruption at any point can be undone. Save the log after each file made too: one that's missing from it looks
-edited, so it would never be updated or removed. Closing the window counts. What settling an interruption finds goes to `tell.say`, because nobody may be
+edited, so it would never be updated or removed. After a power cut the database can know of moves that the disk doesn't: call `files.settled()` before the save
+that ends the need for a log. Closing the window counts. What settling an interruption finds goes to `tell.say`, because nobody may be
 looking right then.
 
 ### 10. One at a time
@@ -183,7 +184,7 @@ How they go:
 - The owner says yes to exact files with exact contents, all in what was signed: anything added or changed since needs a new check.
 - Each file is in `Away` before it moves. A photo goes with its clip and the files next to it, or not at all.
 - What arrives in the Trash has to be the very file that was read, or all of it comes back: the helper looks and `away.py` looks again, with the same
-  functions as `trash.py`. `away.recover` settles what an interruption left.
+  functions as `trash.py`. One that an app saves right after that comes back too. `away.recover` settles what an interruption left.
 - A drive's copy never counts as the Mac's for freeing a camera.
 - Bringing back copies like an import, and never replaces a file.
 - Nothing on the drive is changed or removed by any of this.
