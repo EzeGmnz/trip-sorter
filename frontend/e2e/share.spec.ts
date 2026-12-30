@@ -14,7 +14,7 @@ test.beforeEach(({ mac }) => {
 
 test("stories play by themselves, stop while held, and go on by tap and key", async ({ page }) => {
   await page.goto(PAGE);
-  await page.getByRole("button", { name: "Play the stories" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(dialog(page)).toHaveAccessibleName("Story 1 of 6");
   await expect(page.getByTestId("covered")).toBeVisible();
   await page.getByRole("button", { name: "Hide covered parts" }).click();
@@ -45,8 +45,8 @@ test("stories play by themselves, stop while held, and go on by tap and key", as
 test("someone who wants less movement starts the stories themselves", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(PAGE);
-  await page.getByRole("button", { name: "Play the stories" }).click();
-  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(dialog(page).getByRole("button", { name: "Play", exact: true })).toBeVisible();
   await page.waitForTimeout(1500);
   await expect(dialog(page)).toHaveAccessibleName("Story 1 of 6");
 });
@@ -225,7 +225,7 @@ test("posts with several photos, the feed and the profile", async ({ page, mac }
   await expect.poll(() => mac.posts![0]).toEqual([4, 3, 1]);
   await page.getByRole("button", { name: "Close" }).click();
 
-  await page.getByRole("button", { name: "See the feed" }).click();
+  await page.getByRole("button", { name: "See it" }).click();
   const post = page.getByRole("article", { name: "Post 1" });
   await expect(post.getByText("1/3")).toBeVisible();
   await post.getByRole("button", { name: "The next one" }).click();
@@ -251,7 +251,7 @@ test("a video is a reel and a story, moved in each, and says how its copy is mad
   await page.getByRole("button", { name: "Larger" }).click();
   await expect.poll(() => mac.crops.story[1]).toMatchObject({ z: 1.25 });
   await page.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "Play the stories" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.getByText(/copy (stays that way|is HDR)/)).toBeVisible();
   await page.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: /^Feed/ }).click();
@@ -316,7 +316,7 @@ test("the feed and the stories each get their own choice from what's shared", as
   await page.goto(PAGE);
   await page.getByRole("radio", { name: "Feed 6" }).or(page.getByRole("button", { name: "Feed 6" })).first().click();
   await expect(page.getByText("All 6 you marked Share are in the feed.")).toBeVisible();
-  await page.getByRole("button", { name: "Choose the feed" }).click();
+  await page.getByRole("button", { name: "Choose photos" }).click();
   const all = dialog(page).getByRole("listitem");
   await expect(all).toHaveCount(6);
   await expect(dialog(page).getByRole("button", { name: "Use these" })).toBeDisabled();
@@ -339,7 +339,7 @@ test("the feed and the stories each get their own choice from what's shared", as
   await expect(dialog(page)).toHaveAccessibleName("Post 1 of 1");
   expect(bodies(mac).at(-1)).toEqual({ action: "pick", where: "feed", ids: [5], seen: 1 });
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Choose the feed" }).click();
+  await page.getByRole("button", { name: "Choose photos" }).click();
   await expect(dialog(page).locator("[aria-pressed=true]")).toHaveCount(1);
   await dialog(page).getByRole("button", { name: "Pick all" }).click();
   await dialog(page).getByRole("button", { name: "Use 6 items" }).click();
@@ -364,7 +364,7 @@ test("Photoshop puts presets on the photos that show, and they appear by themsel
   await expect(page.getByText(/without their Lightroom preset|still editing/)).toHaveCount(0);
   await expect(page.getByText("Photoshop is done.")).toBeVisible();
   // Each once, also for the other places that show them.
-  await page.getByRole("button", { name: "Choose the stories" }).click();
+  await page.getByRole("button", { name: "Choose photos" }).click();
   await expect(dialog(page).getByRole("listitem").nth(2).getByTestId("look")).toBeVisible();
   // The first is whichever picture the browser missed first.
   const [first, ...rest] = mac.requests.filter((r) => r.path.endsWith("/develop")).map((r) => r.path);
@@ -497,7 +497,7 @@ test("a matched video plays once its copy is there, says so when there's none, a
   mac.copies = "being made";
   await page.goto(PAGE);
   await expect(tile(page, 0).getByTestId("matched")).toHaveCSS("opacity", "1");
-  const play = () => page.getByRole("button", { name: "Play the stories" }).click();
+  const play = () => page.getByRole("button", { name: "Play", exact: true }).click();
   const video = dialog(page).locator("video");
   await play();
   // Its picture stays, and not the video in its old colors.
@@ -578,7 +578,7 @@ test("a look is as sharp as the photo under it, wherever that's shown", async ({
     return is;
   };
   await enough(tile(page, 0).getByTestId("look"));
-  await page.getByRole("button", { name: "See the feed" }).click();
+  await page.getByRole("button", { name: "See it" }).click();
   expect(await enough(dialog(page).getByTestId("look").first())).not.toContain("-small");
 
   // And matched to a picture.
@@ -587,6 +587,6 @@ test("a look is as sharp as the photo under it, wherever that's shown", async ({
   await page.reload();
   await page.getByText(/^Feed 6/).click();
   await enough(tile(page, 0).getByTestId("matched"));
-  await page.getByRole("button", { name: "See the feed" }).click();
+  await page.getByRole("button", { name: "See it" }).click();
   expect(await enough(dialog(page).getByTestId("matched").first())).not.toContain("small=1");
 });

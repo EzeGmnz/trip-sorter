@@ -59,15 +59,19 @@
   gap: 16px;
 }
 
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+/* What someone does depends on what they have in their hand. */
+.finger {
+  display: none;
 }
 
-.head > :first-child {
-  flex: 1 1 260px;
+@media (pointer: coarse) {
+  .mouse {
+    display: none;
+  }
+
+  .finger {
+    display: inline;
+  }
 }
 
 .tiles {

@@ -20,6 +20,7 @@ import { Empty, ErrorNote, Loading } from "@/components/States";
 import { Button, ButtonLink, Message, Segmented } from "@/components/ui";
 import { fileUrl, type Item } from "@/lib/api";
 import { useShare } from "@/lib/arrange";
+import { useOnStories } from "@/lib/fit";
 import { count, duration, number } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore } from "@/lib/looks";
@@ -39,7 +40,8 @@ export default function SharePage() {
   const { share, wait, error: shareError, reload: reloadShare, crop, order, reset, pick, match, leave } = useShare(id, items, saved);
   const { data: known } = useStore(looksStore);
   const presets = usePresets();
-  const [where, setWhere] = useState<Where>("story");
+  const [onStories, toggle] = useOnStories();
+  const where: Where = onStories ? "story" : "feed";
   const [open, setOpen] = useState<Open>();
   /** Suggestions that were turned down, until the page is loaded again. */
   const [no, setNo] = useState<ReadonlySet<string>>(new Set());
@@ -150,47 +152,31 @@ export default function SharePage() {
       <ShownProvider value={shown}>
         <div className={styles.page}>
           <JobProgress jobs={trip.jobs} kinds={["finish"]} />
-          <div className={styles.head}>
-            <Segmented
-              label="Show"
-              value={where}
-              onChange={setWhere}
-              options={[
-                { value: "story", label: `Stories ${number(stories.length)}` },
-                { value: "feed", label: `Feed ${number(posts.length)}` },
-              ]}
-            />
-            <div className={`panel ${styles.short}`}>
-              {story ? (
-                <Button disabled={!stories.length} onClick={() => setOpen({ what: "play", at: 0 })}>
-                  Play the stories
-                </Button>
-              ) : (
-                <>
-                  <Button disabled={!posts.length} onClick={() => setOpen({ what: "browse", view: "feed" })}>
-                    See the feed
-                  </Button>
-                  <Button disabled={!posts.length} onClick={() => setOpen({ what: "browse", view: "profile" })}>
-                    See the profile
-                  </Button>
-                </>
-              )}
-              {owner && tiles.length > 1 && <Button onClick={() => setOpen({ what: "pick" })}>{story ? "Put photos in one story" : "Put photos in one post"}</Button>}
-            </div>
-          </div>
-          {owner && (
-            <div className={styles.which}>
+          <Segmented
+            label="Show"
+            value={where}
+            onChange={(to) => to !== where && toggle()}
+            options={[
+              { value: "story", label: `Stories ${number(stories.length)}` },
+              { value: "feed", label: `Feed ${number(posts.length)}` },
+            ]}
+          />
+          <div className={styles.which}>
+            {owner && (
               <p>
                 {share.chosen[where] ? `${number(inIt.length)} of the ${number(share.shared.length)} you marked Share` : `All ${number(share.shared.length)} you marked Share`} {(share.chosen[where] ? inIt.length : share.shared.length) === 1 ? "is" : "are"} in the {story ? "stories" : "feed"}.
               </p>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {like && !like.gone && <img src={referenceUrl(like)} alt={`The ${story ? "stories are" : "feed is"} matched to this picture`} />}
-              <div className={`panel ${styles.short}`}>
-                <Button onClick={() => setOpen({ what: "choose" })}>{story ? "Choose the stories" : "Choose the feed"}</Button>
-                {tiles.length > 0 && <Button onClick={() => setOpen({ what: "match" })}>{like ? "Change the match" : "Match a picture"}</Button>}
-              </div>
+            )}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {like && !like.gone && <img src={referenceUrl(like)} alt={`The ${story ? "stories are" : "feed is"} matched to this picture`} />}
+            <div className={`panel ${styles.short}`}>
+              <Button disabled={!tiles.length} onClick={() => setOpen(story ? { what: "play", at: 0 } : { what: "browse", view: "feed" })}>
+                {story ? "Play" : "See it"}
+              </Button>
+              {owner && <Button onClick={() => setOpen({ what: "choose" })}>Choose photos</Button>}
+              {owner && tiles.length > 0 && <Button onClick={() => setOpen({ what: "match" })}>{like ? "Change the match" : "Match a picture"}</Button>}
             </div>
-          )}
+          </div>
           {like?.gone && (
             <Message
               role="status"
@@ -226,6 +212,12 @@ export default function SharePage() {
               </div>
             </section>
           )}
+          {owner && tiles.length > 0 && (
+            <p className="muted small">
+              Press one to change it. <span className={styles.mouse}>Drag it to change the order.</span>
+              <span className={styles.finger}>Hold and drag it to change the order.</span>
+            </p>
+          )}
           {tiles.length ? (
             <Tiles
               label={story ? "Stories in order" : "Posts in order"}
@@ -237,13 +229,11 @@ export default function SharePage() {
           ) : (
             <p className="muted">Nothing here yet.</p>
           )}
-          {owner && tiles.length > 0 && (
-            <p className="muted small">
-              Press one to move the photo in it. Drag one, or hold it on a phone, to change the order.{" "}
-              <Button kind="text" onClick={() => void reset(where)}>
-                Put them back in the order they were taken
-              </Button>
-            </p>
+          {owner && tiles.length > 1 && (
+            <div className="actions">
+              <Button onClick={() => setOpen({ what: "pick" })}>{story ? "Put photos in one story" : "Put photos in one post"}</Button>
+              <Button onClick={() => void reset(where)}>Put them back in the order taken</Button>
+            </div>
           )}
           <p className="muted small">
             {count(share.posts.flat().length, "item")} in the feed and {count(files, "story", "stories")}. Finishing makes the files like this. Nothing is posted for you.
