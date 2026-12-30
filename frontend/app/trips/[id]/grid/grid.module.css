@@ -17,6 +17,13 @@
   padding-bottom: calc(272px + var(--safe-bottom));
 }
 
+/* There the bar is one row less high, and with that much room the last photos would be gone at the end. */
+@media (max-height: 560px) {
+  .page:has(> .bar) main {
+    padding-bottom: calc(148px + var(--safe-bottom));
+  }
+}
+
 /* On a phone the buttons float over the places as they go by. The title is only read out. */
 .page main > header {
   position: fixed;
@@ -122,6 +129,8 @@
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
+    /* Any closer, and the dots of the first line that's left out can be seen below. */
+    line-height: 29px;
   }
 }
 
