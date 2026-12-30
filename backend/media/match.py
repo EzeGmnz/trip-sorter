@@ -36,11 +36,18 @@ STEPS = 1024
 LEVELS = np.linspace(0, 1, STEPS, dtype=np.float32)
 SHARES = (2, 10, 25, 50, 75, 90, 98)
 # How far each of those can move.
-REACH = np.float32((.07, .10, .115, .12, .11, .08, .05))
+REACH = np.float32((.11, .17, .20, .21, .19, .13, .07))
 GENTLEST, STEEPEST = .5, 1.65
 # Where color balance is looked at, from dark to light, and how far it can go.
 ZONES = np.float32((.06, .2, .35, .5, .66, .82, .95))
-CAST = .035
+CAST = .05
+# How much of the difference between the means of all colors is taken over, and how far that goes. A picture that's all wood and skin has a warm mean, which is what makes it feel
+# that way, but a photo of the sea can only follow so far.
+MOOD, FURTHEST = .8, .055
+# How much calmer a color gets that a photo has a lot of and the reference has none of, or it would stand out in a feed.
+CALMER = .38
+# Warm light on a blue sky would make it mauve. On film it leans to teal, so blue is turned that way, by this many degrees at most.
+BLUE, TEAL = 255, -24
 HUES = 12
 # The hue of skin of every color, how wide that is, and how much of a change it's spared.
 SKIN, WIDE = 52, 26
@@ -102,6 +109,8 @@ class Feel:
     shares: np.ndarray
     ends: tuple
     cast: np.ndarray
+    # The mean of all of its colors, with everything in it.
+    mood: np.ndarray
     # How strong its colors are without that, and how colorful the most colorful tenth is.
     strength: float
     vivid: float
@@ -167,6 +176,9 @@ def feel(im, faces=()):
     sure = between(.002, .02, much / len(light)) * between(.06, .45, much / np.maximum(some, 1e-3))
     cast = found * sure[:, None]
     ta, tb = (np.interp(light, ZONES, c) for c in cast.T)
+    told = middle * between(.02, .15, light) * (1 - between(.93, .985, light))
+    told = told if told.sum() > .01 * len(light) else middle
+    mood = np.array([(told * v).sum() / told.sum() for v in (a, b)])
     a, b = a - ta, b - tb
     own, hue = np.hypot(a, b), np.degrees(np.arctan2(b, a)) % 360
     counted = middle * (1 - between(.92, .98, light)) * between(.02, .1, light)
@@ -177,7 +189,7 @@ def feel(im, faces=()):
     much = near.sum(0)
     turn = np.radians((hue[:, None] - np.arange(HUES) * 360 / HUES + 180) % 360 - 180)
     hues = np.stack([much / counted.sum(), *((near * v).sum(0) / np.maximum(much, 1e-3) for v in (own[:, None], light[:, None], np.degrees(turn)))], 1)
-    return Feel(shares, ends, cast, strength, vivid, hues, grain_of(im), glow_of(small), face_light(lab, faces), small)
+    return Feel(shares, ends, cast, mood, strength, vivid, hues, grain_of(im), glow_of(small), face_light(lab, faces), small)
 
 
 # Working out the change
@@ -215,7 +227,7 @@ def tone_for(photo, wanted, faces):
     if faces is not None:
         # A face takes about half of it.
         there = float(np.interp(faces, LEVELS, table))
-        allowed = far(there * .6, .055)
+        allowed = far(there * .7, .085)
         table = table + (allowed - there) * np.exp(-.5 * ((LEVELS - faces) / .16) ** 2)
     curve = LEVELS + smooth(table, .045 * STEPS)
     steps = np.clip(np.diff(curve) * (STEPS - 1), GENTLEST, STEEPEST)
@@ -245,19 +257,30 @@ def change(photo, wanted):
     move = wanted.cast - own * (1 - gray)
     size = np.hypot(*move.T)[:, None]
     move = move * far(size, CAST) / np.maximum(size, 1e-6) * (1 - .6 * plain)
+    # Most in the middle. White stays clean, and a night only gets a little.
+    shift = (wanted.mood - photo.mood * (1 - gray)) * MOOD
+    size = max(float(np.hypot(*shift)), 1e-6)
+    # Warm light is a feeling. Green or blue all over is mostly what somebody took a picture of, a hill or the sea, and looks ill on people.
+    furthest = FURTHEST * (.45 + .55 * float(between(-.2, .6, (shift[0] * .5 + shift[1] * .87) / size)))
+    # A photo that's further that way already, like a sunset, isn't pulled back as much.
+    back = .35 if np.hypot(*photo.mood) > np.hypot(*wanted.mood) else 1
+    move = move + shift * back * far(size, furthest) / size * (between(0, .45, became) * (1 - .85 * between(.8, .97, became)) * between(.14, .36, photo.shares[3]) * (1 - .6 * plain))[:, None]
     tint = np.stack([smooth(np.interp(LEVELS, [0, *ZONES, 1], [move[0, i] * .3, *move[:, i], move[-1, i] * .5]), .05 * STEPS) for i in (0, 1)], 1)
     # By how colorful all of it is and how colorful the strongest colors are. One of them alone mostly says what somebody took a picture of.
-    strength = np.clip(((wanted.strength + .03) / (photo.strength + .03)) ** .22 * ((wanted.vivid + .05) / (photo.vivid + .05)) ** .3, .65, 1.35)
+    strength = np.clip(((wanted.strength + .03) / (photo.strength + .03)) ** .4 * ((wanted.vivid + .05) / (photo.vivid + .05)) ** .5, .55, 1.4)
     # Hues that both have come closer to each other. By how much depends on how much of them there is.
     both = np.minimum(photo.hues[:, 0], wanted.hues[:, 0])
     sure = between(.01, .10, both)
     more = np.clip((wanted.hues[:, 1] + .02) / (photo.hues[:, 1] + .02) / strength, .72, 1.3) - 1
+    alone = (1 - between(.004, .05, wanted.hues[:, 0])) * between(.01, .08, photo.hues[:, 0]) * (1 - gray)
+    warmer = float(between(.004, .03, shift[1] * back))
+    toward = TEAL * warmer * np.exp(-.5 * ((np.arange(HUES) * 360 / HUES - BLUE) / 32) ** 2) * (1 - gray)
     lift = far((wanted.hues[:, 2] - np.interp(photo.hues[:, 2], LEVELS, tone)) * .5, .04)
     turn = far(wanted.hues[:, 3] - photo.hues[:, 3], 8)
 
     def by_hue(v):
-        return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*(v * sure), (v * sure)[0]]), 12, around=True).astype(np.float32)
-    return Change(tone, tint.astype(np.float32), by_hue(turn), by_hue(more), by_hue(lift), float(strength), gray, .5 if photo.faces is None else .8)
+        return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*v, v[0]]), 12, around=True).astype(np.float32)
+    return Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .5 if photo.faces is None else .8)
 
 
 def changed(rgb, how):
