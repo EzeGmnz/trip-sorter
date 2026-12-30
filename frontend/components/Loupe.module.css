@@ -5,6 +5,7 @@
 }
 
 .large {
+  container-type: inline-size;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -80,6 +81,17 @@
   font-weight: 600;
   white-space: nowrap;
   transform: translateX(-50%);
+}
+
+/* Between the buttons that turn it there's only room for the arrows. The rings beside it say which one is open. */
+@container (max-width: 299px) {
+  .which p {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .shots {
@@ -173,8 +185,12 @@
   color: var(--on-light);
 }
 
+/* As wide as the button and never wider, also with someone's name in it. */
 .shots p {
+  width: 0;
+  min-width: 100%;
   margin-top: 4px;
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 20px;
   text-align: center;
@@ -204,5 +220,11 @@
   .shots {
     gap: 8px;
     padding: 8px;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 480px) and (max-width: 799px) and (max-height: 560px) {
+  .shots {
+    grid-template-columns: auto;
   }
 }

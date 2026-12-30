@@ -44,8 +44,10 @@
 }
 
 .stage :global(.state) {
+  justify-content: safe center;
   min-height: 0;
   height: 100%;
+  overflow-y: auto;
 }
 
 .bottom {
