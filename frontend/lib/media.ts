@@ -262,16 +262,23 @@ export const changedCopies = (items: Item[]) => items.filter((m) => isKept(m.mad
 
 export type FinishPlan = { album: number; feedAndStories: number; shareVideos: number; /** Copies that get a look. */ looks: number; inGoogle: number; rejectsMoved: number; rejectsLeft: number };
 
+/** What's chosen for the album but was in Google Photos before, so it gets no copy. Like `copied` in `folders.py`. */
+export function hadBefore(items: Item[], sources: Trip["sources"], me: number): Item[] {
+  const theirs = new Set(sources.filter((s) => s.kind === "takeout" || s.kind === "google").map((s) => s.id));
+  return items.filter((m) => !m.error && theirs.has(m.source) && m.frame === null && !m.look?.key && decision(m, me) === "album");
+}
+
 /** What the Mac does with what was decided when the trip is finished. */
 export function finishPlan(items: Item[], sources: Trip["sources"], me: number): FinishPlan {
   const plan: FinishPlan = { album: 0, feedAndStories: 0, shareVideos: 0, looks: 0, inGoogle: 0, rejectsMoved: 0, rejectsLeft: 0 };
   const byId = new Map(sources.map((s) => [s.id, s]));
+  const before = new Set(hadBefore(items, sources, me));
   for (const item of items) {
     const vote = decision(item, me);
     const source = byId.get(item.source);
     if (vote === "reject") plan[source?.managed ? "rejectsMoved" : "rejectsLeft"] += 1;
     if (item.error || !isKept(vote)) continue;
-    if (vote === "album" && item.frame === null && !item.look?.key && (source?.kind === "takeout" || source?.kind === "google")) plan.inGoogle += 1;
+    if (before.has(item)) plan.inGoogle += 1;
     else plan.album += 1;
     if (item.look?.key) plan.looks += 1;
     if (vote === "share") plan[item.kind === "video" ? "shareVideos" : "feedAndStories"] += 1;

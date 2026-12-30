@@ -154,6 +154,9 @@ What Google says, on 30 December 2026:
 What happens next to photos that are here already: exactly the same bytes are left out. Google's copy usually has other bytes, because the place is gone, so it comes in next to yours. The app counts those with the same name, camera and second and says so, and never picks one.
 It doesn't count videos. A photo you chose before is known by its ID and isn't fetched again, also if you edited it at Google since. Nothing from Google counts for freeing a camera.
 
+Going back the other way: [an app can only put what it uploaded itself in an album](https://developers.google.com/photos/library/reference/rest/v1/albums/batchAddMediaItems). So photos from here aren't in the trip's album, and the Finish page shows which ones to add
+[in Google Photos yourself](https://support.google.com/photos/answer/6128849). The app can't see what you add there, so it never takes it out either. Uploading them again would usually make second copies, because what Google hands out has no location.
+
 **From a phone** it works too, if the phone is signed in to the same Google account. Signing in the first time has to be on the Mac.
 
 Only a real account can show: whether HEIC and RAW come as they are, whether two downloads of one photo are the same bytes, whether converted videos keep their date and how large they are, how long a choice lasts, whether downloads get redirected (the app follows one only within

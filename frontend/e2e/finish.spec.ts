@@ -281,6 +281,32 @@ test("the album can be divided by part or by day", async ({ page, mac }) => {
   expect(mac.sent("trips/1/finish").at(-1)).toEqual({ by: "" });
 });
 
+test("shows which photos to add to the album yourself, because Google Photos had them before", async ({ page, mac }) => {
+  const mine = page.getByText("1 item to add to the album yourself");
+  mac.google = { configured: true, connected: true, account: "" };
+  mac.sources.push({ id: 9, kind: "google", label: "Chosen", managed: true, count: 2, problems: [] });
+  // Only what's in the album alone: a share has a copy, and so it's uploaded.
+  mac.change(1, { source: 9 });
+  mac.change(2, { source: 9 });
+  await page.goto("/trips/1/finish");
+  await expect(page.getByText("1 more item is already in Google Photos, so it isn't copied. After uploading, you see here how to add it to the album.")).toBeVisible();
+  await page.getByRole("button", { name: "Finish trip" }).click();
+  await expect(page.getByRole("button", { name: "Upload album" })).toBeVisible();
+  // There's no album yet to add it to.
+  await expect(mine).toBeHidden();
+  await page.getByRole("button", { name: "Upload album" }).click();
+  await mine.click();
+  await expect(page.getByText("It was in your Google Photos library before, so it wasn't uploaded again.")).toBeVisible();
+  const picture = page.getByRole("img", { name: "P2.jpg" });
+  await picture.scrollIntoViewIfNeeded();
+  await expect(picture).toBeInViewport();
+  // In its place in the list, and not over the page.
+  const box = (await picture.boundingBox())!;
+  expect([box.width === box.height, box.width > 80 && box.width < 180]).toEqual([true, true]);
+  await expect(page.getByRole("img", { name: "P1.jpg" }).and(page.locator("details img"))).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open the album" })).toBeVisible();
+});
+
 test("says when photos changed part since the folders were made", async ({ page, mac }) => {
   mac.trip.finished = true;
   mac.google = { configured: true, connected: true, account: "" };

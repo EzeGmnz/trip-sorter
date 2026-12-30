@@ -106,7 +106,7 @@ on it, so don't use the one with your trips.
 ## Once this works
 
 - **Take it with you**: sort without Wi-Fi, like on a plane.
-- **In Google Photos**: add older photos from there.
+- **In Google Photos**: add older photos from there. They aren't uploaded again. After uploading the album, the Finish page shows which ones to add to it yourself.
 - **People**: let someone else sort too.
 - **Look**: give the copies the colors of a `.cube` file.
 - **Find the places and activities**: an album for each part of the trip, and search by them in **Grid**.

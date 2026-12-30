@@ -23,7 +23,7 @@ import { api, type Division, type JobResult, type Problem, type Space } from "@/
 import { inReview } from "@/lib/filter";
 import { count, formatSize, number } from "@/lib/format";
 import { isActive, useAction, useLoadWhenVisible, useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
-import { changedCopies, changedSince, countChoices, decision, finishPlan, isKept } from "@/lib/media";
+import { changedCopies, changedSince, countChoices, decision, finishPlan, hadBefore, isKept } from "@/lib/media";
 import { Store } from "@/lib/store";
 import styles from "./finish.module.css";
 
@@ -268,7 +268,7 @@ export default function FinishPage() {
                   </details>
                   <p>
                     Nothing is deleted.
-                    {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already in Google Photos, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied.`}
+                    {plan.inGoogle > 0 && ` ${count(plan.inGoogle, "more item is", "more items are")} already in Google Photos, so ${plan.inGoogle === 1 ? "it isn't" : "they aren't"} copied. After uploading, you see here how to add ${plan.inGoogle === 1 ? "it" : "them"} to the album.`}
                     {plan.rejectsLeft > 0 && ` ${count(plan.rejectsLeft, "linked file")} that ${plan.rejectsLeft === 1 ? "was" : "were"} rejected ${plan.rejectsLeft === 1 ? "stays" : "stay"} in place. After finishing, you can choose to move the ones on this Mac to the Trash.`}
                   </p>
                   {(counts.todo > 0 || counts.maybe > 0) && (
@@ -297,7 +297,7 @@ export default function FinishPage() {
           )}
 
           {trip.finished && space.data ? (
-            <GooglePhotos trip={trip} space={space.data} wait={urgent} reload={reload} />
+            <GooglePhotos trip={trip} space={space.data} before={hadBefore(items, trip.sources, me.id)} wait={urgent} reload={reload} />
           ) : (
             <Stop title="Upload to Google Photos" state="later">
               <p className="muted">{trip.finished ? "Adding up sizes" : "Once the folders are made."}</p>
