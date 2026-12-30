@@ -176,6 +176,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def whole(self):
+        """What was sent. When the app is killed in the middle of it there's nothing to answer, as with a real server."""
+        size = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(size)
+        if len(body) < size:
+            raise ConnectionResetError
+        return body
+
     def do_GET(self):
         at = urlsplit(self.path)
         if at.path == "/o/oauth2/v2/auth":
@@ -185,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         at = urlsplit(self.path)
         if at.path in ("/token", "/revoke"):
-            form = dict(parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))
+            form = dict(parse_qsl(self.whole().decode()))
             return self.trade(form) if at.path == "/token" else self.revoke(form)
         self.endpoint("POST", at)
 
@@ -240,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def endpoint(self, method, at):
         fake, q = self.server, dict(parse_qsl(at.query))
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = self.whole()
         rest = at.path.removeprefix("/drive/v3/")
         name, id = self.which(method, at.path, rest, q)
         fake.calls.append(name)

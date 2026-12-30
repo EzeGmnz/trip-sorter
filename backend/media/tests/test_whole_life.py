@@ -592,6 +592,9 @@ class Life:
         return self.wait(*self.ask("POST", f"/api/trips/{trip}/import", {"kind": kind, "location": str(at), "managed": managed, "label": Path(at).name}))
 
     def from_drive(self, trip):
+        # Something new most of the time, or soon there's nothing left to tidy.
+        if self.dice.random() < .7:
+            self.shoot(places=["drive"])
         # What another trip uses always stays in Drive, so that's rare here.
         return self.bring_in(2 if self.dice.random() < .02 else 1, ("drive", self.shelf, True))
 
@@ -876,7 +879,7 @@ class Life:
         """New photos on the card, in the camera and in the owner's folder. A few on a card that has some already."""
         for place in places or self.dice.sample(["card", "pictures", "camera", "drive"], 2):
             if place == "drive":
-                if len(self.in_cloud) < 24:
+                if len(self.in_cloud) < 60:
                     made = self.folder / "for the cloud"
                     made.mkdir()
                     for p in self.new_shots(made, 2):
