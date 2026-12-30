@@ -69,6 +69,10 @@
   cursor: pointer;
 }
 
+.places svg {
+  flex: none;
+}
+
 .places span {
   color: var(--soft);
   font-size: 14px;

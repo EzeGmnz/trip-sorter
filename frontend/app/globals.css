@@ -637,6 +637,10 @@ select.input {
   max-width: 40ch;
 }
 
+.state .actions {
+  justify-content: center;
+}
+
 .state .button.big {
   max-width: 400px;
 }

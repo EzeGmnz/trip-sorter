@@ -52,6 +52,7 @@
 
 .link {
   max-width: 100%;
+  padding-block: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
 }

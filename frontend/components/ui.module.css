@@ -26,6 +26,12 @@
   transition: background-color var(--quick) var(--ease);
 }
 
+@media (max-width: 359px) {
+  .segmented button {
+    padding: 0 10px;
+  }
+}
+
 .segmented button + button {
   border-left-width: 1px;
 }

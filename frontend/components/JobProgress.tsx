@@ -108,7 +108,9 @@ export function JobProgress({ jobs, kinds }: { jobs: Job[]; kinds?: Job["kind"][
             <>
               <p style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                 <span>{DOING[job.kind]}</span>
-                <span className="muted">{job.state === "stopping" ? "Stopping" : job.state === "queued" ? "Waiting" : job.total > 0 && `${number(job.done)} of ${number(job.total)}`}</span>
+                <span className="muted" style={{ flex: "none" }}>
+                  {job.state === "stopping" ? "Stopping" : job.state === "queued" ? "Waiting" : job.total > 0 && `${number(job.done)} of ${number(job.total)}`}
+                </span>
               </p>
               <progress aria-label={DOING[job.kind]} max={job.total || 1} value={job.done} />
               {owner && STOPPING[job.kind] && <Stop job={job} />}
