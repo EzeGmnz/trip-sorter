@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type CSSProperties, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type CSSProperties, type ReactNode } from "react";
 import { useSession } from "@/components/App";
 import { ChoiceBar, numberChoice, pressed, release } from "@/components/ChoiceBar";
 import { Dialog } from "@/components/Dialog";
@@ -17,20 +17,20 @@ import { PartPicker } from "@/components/PartPicker";
 import { PhotoMap } from "@/components/PhotoMap";
 import { BackIcon, CheckIcon, ChoiceIcon, CloseIcon, FilterIcon, LargerIcon, NextIcon, SearchIcon, SelectIcon, SmallerIcon, UndoIcon } from "@/components/Icons";
 import { Page } from "@/components/Page";
+import { Slides } from "@/components/Slides";
 import { Search } from "@/components/Search";
-import { ItemPicture, Shot, toggleZoom } from "@/components/Photo";
+import { ItemPicture, toggleZoom } from "@/components/Photo";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { TurnButtons } from "@/components/TurnButtons";
 import { ContactStrip } from "@/components/ContactStrip";
 import { Button, IconButton, Segmented } from "@/components/ui";
-import { fileUrl, type Choice, type Item, type PickedLook } from "@/lib/api";
+import { type Choice, type Item, type PickedLook } from "@/lib/api";
 import { applyFilter, describeFilter, EVERYTHING, filterQuery, hasMore, reviewFlags, similarGroups, TO_SORT, type ReviewFlag } from "@/lib/filter";
 import { toneStyle } from "@/lib/color";
 import { land } from "@/lib/focus";
 import { clock, count, dayName, duration, number, shortDay } from "@/lib/format";
 import { ARROWS, neighbor, piecesOf, shapeOf, SIZES, useNear, useTiles, useWidth } from "@/lib/grid";
 import { GLIDE } from "@/lib/motion";
-import { poster } from "@/lib/picture";
 import { hasModifier, isUndo, nameOf, useFilter, useFound, useKeys, useMedia, useReloadAfterJobs, useTrip, useTripId, useTurn } from "@/lib/hooks";
 import { byDay, CHOICES, coverOf, decision, differs, isKept, opinions, ORDERS, ownVote, photoName, undoing, untouched, type Step } from "@/lib/media";
 import { say } from "@/lib/say";
@@ -253,6 +253,12 @@ export default function GridPage() {
     setSteps(visible.map((m) => m.id));
     pushed.current = true;
     write(withPhoto(photoId), true);
+  }
+
+  function stepBy(by: number) {
+    // From the address, which is ahead of this page when someone presses quickly.
+    const next = path[path.indexOf(Number(new URLSearchParams(window.location.search).get("photo"))) + by];
+    if (next !== undefined) write(withPhoto(next));
   }
 
   function close() {
@@ -682,9 +688,11 @@ export default function GridPage() {
           others={opinions(shown, me.id).map(([person, c]) => `${nameOf(person)}: ${CHOICES[c].label}`)}
           place={path.length > 1 && step >= 0 ? `${number(step + 1)} of ${number(path.length)}` : ""}
           onTurn={(turns) => void turn([shown.id], turns)}
+          before={byId.get(path[step - 1])}
+          after={byId.get(path[step + 1])}
           first={step <= 0}
           last={step === path.length - 1}
-          onStep={(by) => path[step + by] !== undefined && write(withPhoto(path[step + by]))}
+          onStep={stepBy}
           onChoose={(choice) => chooseOpen(shown, choice)}
           onUndo={undo}
           canUndo={!!history.at(-1)?.open}
@@ -710,6 +718,9 @@ type DetailProps = {
   others: string[];
   place: string;
   onTurn: (turns: 1 | 3) => void;
+  /** The ones at its sides. */
+  before?: Item;
+  after?: Item;
   first: boolean;
   last: boolean;
   onStep: (by: number) => void;
@@ -720,14 +731,11 @@ type DetailProps = {
   onClose: () => void;
 };
 
-const sideways = (x: number, y: number) => Math.abs(x) > 40 && Math.abs(x) > 2 * Math.abs(y);
-
-function Detail({ trip, look, owner, mappable, item, name, choice, others, place, onTurn, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
+function Detail({ trip, look, owner, mappable, item, name, choice, others, place, onTurn, before, after, first, last, onStep, onChoose, onUndo, canUndo, onConfirmTurn, onClose }: DetailProps) {
   const view = useLiveView();
   const [framing, setFraming] = useState(false);
   const [mapping, setMapping] = useState(false);
   const [looking, setLooking] = useState(false);
-  const start = useRef<{ x: number; y: number }>(undefined);
   useLayoutEffect(() => view.set(WHOLE), [item.id, view]);
   const told = useRef(item.id);
   const tell = useEffectEvent(() => say([name, choice ? CHOICES[choice].label : "not sorted", place].filter(Boolean).join(", ")));
@@ -758,12 +766,6 @@ function Detail({ trip, look, owner, mappable, item, name, choice, others, place
     e.preventDefault();
   }, true);
 
-  function lift(e: PointerEvent) {
-    const from = start.current;
-    start.current = undefined;
-    if (from && sideways(e.clientX - from.x, e.clientY - from.y)) onStep(e.clientX < from.x ? 1 : -1);
-  }
-
   if (framing) return <FramePicker trip={trip} item={item} onClose={() => setFraming(false)} />;
   if (looking) return <LookPicker trip={trip} items={[item]} usual={look} onClose={() => setLooking(false)} />;
   if (mapping) return <PhotoMap trip={trip} item={item} onClose={() => setMapping(false)} />;
@@ -789,15 +791,7 @@ function Detail({ trip, look, owner, mappable, item, name, choice, others, place
           </div>
         </header>
         <div className={styles.large}>
-          {item.error ? (
-            <p className={styles.problem}>This file couldn&apos;t be opened. {item.error}</p>
-          ) : item.kind === "video" ? (
-            <div onPointerDown={(e) => (start.current = { x: e.clientX, y: e.clientY })} onPointerUp={lift}>
-              <video key={item.id} src={fileUrl(item, "play")} poster={poster(item)} aria-label={name} controls playsInline autoPlay muted loop />
-            </div>
-          ) : (
-            <Shot key={item.id} item={item} view={view} onTap={() => toggleZoom(view)} swipe={{ move: () => {}, cancel: () => {}, end: (by) => sideways(by.x, by.y) && onStep(by.x < 0 ? 1 : -1) }} />
-          )}
+          <Slides item={item} name={name} before={before} after={after} view={view} onStep={onStep} />
           {turnable && <TurnButtons onTurn={turnIt} over="corners" />}
         </div>
         <ChoiceBar value={choice} onChoose={onChoose} onUndo={onUndo} canUndo={canUndo} disabled={!!item.error} keys="numbers" />

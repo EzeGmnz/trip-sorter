@@ -171,7 +171,7 @@ Based on the "unslop" skill by Damir Sokolovsky (@heydamir, CC BY 4.0).
 - Photos show whole, in rows of one height (`shapeOf`). Where one has to be cut, `keepInView` keeps the face or the subject.
   In Stories and feed they're cut exactly as their copies are, with `Frame` in `components/share`. While one is dragged only its transform changes.
 - Movement explains where something went: a card leaves the way it was thrown and undo brings it back from there, and the shot
-  that's kept stays while the next comes in. It never delays input. Whatever is next takes presses at once.
+  that's kept stays while the next comes in. An open photo in the grid has the next one at its side (`components/Slides.tsx`). It never delays input. Whatever is next takes presses at once.
 - On photos, animate only transform and opacity. Values that follow a finger live in Motion values or `LiveView`, never in
   React state of a page. Reduced motion is respected by `MotionConfig`, and by `reducedMotion()` for animations started in code.
 - What others see happen is told with `say` (`lib/say.ts`), and `photoName` is what a photo is called. When what had the keyboard goes away or gets disabled, `land` or

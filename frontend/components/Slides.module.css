@@ -1,0 +1,30 @@
+.frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.track,
+.slide {
+  position: absolute;
+  inset: 0;
+}
+
+.track {
+  will-change: transform;
+}
+
+.slide video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.problem {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+}
