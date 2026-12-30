@@ -120,6 +120,28 @@ class ChangeTest(SimpleTestCase):
         v = put_on(WANTED["gray"], WANTED["warm"])
         self.assertLess(np.hypot(*lab_mean(v)[1:]), .03)
 
+    def test_a_toned_black_and_white_has_no_color_and_a_muted_picture_does(self):
+        gray = values(WANTED["gray"])
+        sepia = match.as_picture(gray ** np.float32((.85, 1, 1.25)))
+        self.assertLess(match.colors_in(match.lab_of(values(sepia))), .008)
+        v = put_on(scene(), sepia)
+        blue, green = lab_mean(v, (0, 0, 1, .15)), lab_mean(v, (.6, .8, .95, .95))
+        self.assertLess(np.linalg.norm(blue[1:] - green[1:]), .02)
+        v = put_on(scene(), scene(.8, -.01, .3))
+        self.assertGreater(np.linalg.norm(lab_mean(v, (0, 0, 1, .15))[1:] - lab_mean(v, (.6, .8, .95, .95))[1:]), .03)
+
+    def test_sand_gets_the_reference_and_somebody_in_it_keeps_their_skin(self):
+        """Both have the same color, and only a face says which is which."""
+        a = np.full((600, 480, 3), (.72, .5, .42), np.float32) * np.linspace(.75, 1.2, 600)[:, None, None].astype(np.float32)
+        im = match.as_picture(a)
+        gold = np.full((400, 600, 3), (.8, .58, .2), np.float32) * np.linspace(.6, 1.15, 400)[:, None, None].astype(np.float32)
+        before = values(im)
+        after = put_on(im, match.as_picture(gold), faces=[[.1, .1, .12, .1]])
+        there, away = (np.linalg.norm((lab_mean(after, b) - lab_mean(before, b))[1:]) for b in ((.12, .13, .2, .19), (.7, .1, .95, .3)))
+        self.assertLess(there, .75 * away)
+        # And there's no line where one ends.
+        self.assertLess(np.abs(np.diff(after[150], axis=0)).max() * 255, 3)
+
     def test_a_night_stays_a_night(self):
         night = scene(.3)
         self.assertLess(lab_mean(put_on(night, WANTED["light"]))[0] - lab_mean(values(night))[0], .06)
@@ -203,3 +225,59 @@ class LayersTest(SimpleTestCase):
         found = match.feel(grainy).grain
         self.assertAlmostEqual(found, amount, delta=.08)
         self.assertLess(put_on(grainy, im, 0, 0, amount).std(), 1.15 * values(grainy).std())
+
+
+def outside(sky=(.45, .6, .85), low=(.7, .78, .9), size=(600, 400), branches=True):
+    """A sky that gets lighter further down, sand under it, and thin branches in front of both."""
+    w, h = size
+    a = np.zeros((h, w, 3), np.float32)
+    line = h * 6 // 10
+    a[:line] = np.linspace(sky, low, line)[:, None]
+    a[line:] = (.6, .42, .3) + np.random.default_rng(1).normal(0, .03, (h - line, w, 1))
+    if branches:
+        for x in range(20, w, 45):
+            cv2.line(a, (x, 0), (x + 90, line + 20), (.15, .11, .08), 2, cv2.LINE_AA)
+    return match.as_picture(a)
+
+
+class SkyTest(SimpleTestCase):
+    PALE = outside((.78, .93, .92), (.86, .95, .93))
+
+    def test_a_sky_is_found_and_only_a_sky(self):
+        found = match.feel(outside())
+        self.assertGreater(found.sky[:60, 5:-5, 0].mean(), .9)
+        self.assertLess(found.sky[-60:, :, 0].max(), .05)
+        # Nothing smooth at the top, a sunset, a night, and a wall behind somebody's face.
+        rough = Image.fromarray(np.random.default_rng(1).integers(90, 200, (400, 600, 3), np.uint8))
+        for im in (rough, outside((.9, .6, .3), (.95, .75, .45)), outside((.03, .04, .1), (.08, .09, .16))):
+            self.assertIsNone(match.feel(im).sky)
+        wall = Image.new("RGB", (600, 400), (178, 180, 182))
+        self.assertIsNotNone(match.feel(wall).sky)
+        self.assertIsNone(match.feel(wall, [[.4, .3, .2, .3]]).sky)
+
+    def test_a_sky_gets_closer_to_the_other_sky_and_what_is_in_front_of_it_doesnt(self):
+        im, wanted = outside(), self.PALE
+        photo, goal = match.feel(im), match.feel(wanted)
+        how = match.change(photo, goal)
+        with_sky = match.finished(values(im), photo, how, 1, 0, 0)
+        how.sky = None
+        without = match.finished(values(im), photo, how, 1, 0, 0)
+        far = [np.linalg.norm(lab_mean(v, (0, 0, 1, .5)) - goal.sky_color) for v in (with_sky, without)]
+        self.assertLess(far[0], .75 * far[1])
+        # Branches and sand are the same to the level, so nothing has a halo.
+        moved = np.abs(with_sky - without).max(-1) * 255
+        self.assertLess(moved[260:].max(), 1)
+        self.assertLess(moved[values(im).max(-1) < .2].max(), 1)
+        self.assertGreater(moved[20:180, 20:-20].mean(), 5)
+
+    def test_a_part_of_a_photo_has_the_same_sky_as_all_of_it(self):
+        im = outside(size=(1200, 800))
+        photo = match.feel(im)
+        how = match.change(photo, match.feel(self.PALE))
+        whole = match.finished(values(im), photo, how, 1, 0, 0)
+        part = match.finished(values(im)[100:700, 300:900], photo, how, 1, 0, 0, box=(.25, .125, .75, .875))
+        self.assertLess(np.abs(part - whole[100:700, 300:900]).max() * 255, 1.5)
+
+    def test_without_a_sky_in_the_reference_or_the_photo_nothing_is_added(self):
+        self.assertIsNone(match.change(match.feel(outside()), match.feel(Image.new("RGB", (600, 400), (150, 100, 60)))).sky)
+        self.assertIsNone(match.change(match.feel(Image.new("RGB", (600, 400), (150, 100, 60))), match.feel(self.PALE)).sky)

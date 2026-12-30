@@ -1,6 +1,6 @@
 """What a picture feels like, as numbers, and how to bring other pictures closer to it: light, color, glow and grain. `reference.py` knows which picture that is.
 
-It does what a person would do in Lightroom with the reference next to it, and nothing that depends on where something is in the picture, so faces and bodies keep
+It does what a person would do in Lightroom with the reference next to it. Only light and color change and nothing moves, so faces and bodies keep
 their shape. All of it is worked out in OKLab, where equal steps look equally different, and in floats until the end.
 
 Good to know:
@@ -14,8 +14,13 @@ Good to know:
   feel, and still looked like two trips. It stops before white, spares skin and has a limit, or skies would turn orange.
 - Photoshop's own Match Color was tried on the same photos. It moves the whole picture by its mean and spread, so skies turned yellow, a sunset purple and sand pink.
 - What's burnt out in a reference, or black, isn't counted as light. Or a white sky behind somebody would burn out the next photo.
-- Skin keeps most of its own hue and strength (`SKIN`), all the more when somebody is in the photo. How light a face is moves by less than the rest.
-- A reference without color makes photos without color. In between there's no step: what's nearly gray takes nearly all of the color out.
+- Skin keeps most of its own hue and strength (`SKIN`) where a face says somebody is. Sand, wood and brick have the same color, so elsewhere that's less, and less again when a
+  photo is full of it. Or dunes stay pink next to a reference that's all gold. How light a face is moves by less than the rest.
+- A sky takes the color of the reference's sky (`sky_of`), because that's what stands out first between two photos in a feed. It's the only thing that goes by where something is.
+  Its edges go by color: whatever isn't like the sky around it isn't touched, so there's no halo around a branch or a hat. Sunsets and nights stay as they are.
+- Colors move to the nearest ones in the reference (`KIND`), not to the ones in the same slice of the color wheel. With slices, sand at 44 degrees never met gold at 46.
+- A reference without color makes photos without color, also when it's toned. In between there's no step. Little color isn't none: a gray station with a blue wall has a look,
+  and only counts as black and white if things as light as each other have the same color (`colors_in`).
 - Grain is one square of noise that's repeated, always as large in its frame, and starts at another spot for each photo. It's as fine as a real scan of 35 mm film is at that size:
   a little coarser looked like dirt next to it, and finer turns to mud when Instagram compresses it.
 """
@@ -32,7 +37,7 @@ from . import color, platforms
 from .analysis import CONES, OKLAB
 
 # Part of what every picture is made from. It goes up when the same reference on the same photo comes out differently.
-VERSION = 1
+VERSION = 2
 SMALL = 256
 STEPS = 1024
 LEVELS = np.linspace(0, 1, STEPS, dtype=np.float32)
@@ -50,7 +55,12 @@ MOOD, FURTHEST = .8, .055
 CALMER = .38
 # Warm light on a blue sky would make it mauve. On film it leans to teal, so blue is turned that way, by this many degrees at most.
 BLUE, TEAL = 255, -24
-HUES = 12
+HUES = 36
+AROUND = np.arange(HUES) * 360 / HUES
+# Colors that are this near to each other, in degrees, count as the same kind of color, and how far one can be turned to another.
+KIND, TURN = 20, 14
+# How far a sky can get closer to another one, in light and in color.
+SKY_LIGHT, SKY_COLOR = .13, .055
 # The hue of skin of every color, how wide that is, and how much of a change it's spared.
 SKIN, WIDE = 52, 26
 TO_CONES, FROM_CONES = CONES, np.linalg.inv(CONES).astype(np.float32)
@@ -124,6 +134,14 @@ class Feel:
     faces: float
     # All of it, small, to work out where light spreads.
     small: np.ndarray = field(repr=False)
+    # Its sky, if there's one: how sure that is and its color at each spot of `small`, and all of it as one color.
+    sky: np.ndarray | None = field(default=None, repr=False)
+    sky_color: np.ndarray | None = None
+    # Where people are, from 0 to 1, or nothing without any, and how much of the picture has the color of skin.
+    people: np.ndarray | None = field(default=None, repr=False)
+    like_skin: float = 0
+    # How much colors differ where it's as light. Next to nothing means black and white, also when all of it is toned brown or blue.
+    colorful: float = 1
 
 
 def small_of(im):
@@ -144,9 +162,14 @@ def zones(light):
     return np.exp(-.5 * ((light[:, None] - ZONES) / .085) ** 2)
 
 
+def turned(hue, other):
+    """How far one hue is from another, from -180 to 180."""
+    return (hue - other + 180) % 360 - 180
+
+
 def around_hue(hue):
     """The same for hues. They add up to 1."""
-    near = np.maximum(0, 1 - np.abs((hue[:, None] - np.arange(HUES) * 360 / HUES + 180) % 360 - 180) / (360 / HUES))
+    near = np.maximum(0, 1 - np.abs(turned(hue[:, None], AROUND)) / (360 / HUES))
     return near
 
 
@@ -155,6 +178,71 @@ def face_light(lab, faces):
     h, w = lab.shape[:2]
     found = [lab[int((y + .25 * tall) * h):int((y + .8 * tall) * h) + 1, int((x + .25 * wide) * w):int((x + .75 * wide) * w) + 1, 0].ravel() for x, y, wide, tall in faces]
     return float(np.median(np.concatenate(found))) if found else None
+
+
+def colors_in(lab):
+    light, *colors = lab.reshape(-1, 3).T
+    level = np.clip(light * 48, 0, 47).astype(int)
+    much = np.maximum(np.bincount(level, minlength=48), 1)
+    own = [c - (np.bincount(level, c, 48) / much)[level] for c in colors]
+    return float(np.percentile(np.hypot(*own), 98))
+
+
+def skin_of(chroma, hue):
+    """How much a color is like skin. Sand, wood and brick are too."""
+    return np.exp(-.5 * (turned(hue, SKIN) / WIDE) ** 2) * between(.015, .045, chroma) * (1 - between(.14, .2, chroma))
+
+
+def people_of(lab, faces):
+    """Where somebody's face, arms and body can be, going by how large each face is, with soft edges."""
+    if not len(faces):
+        return None
+    h, w = lab.shape[:2]
+    out = np.zeros((h, w), np.float32)
+    for x, y, wide, tall in faces:
+        left, right, top, bottom = ((x - 1.6 * wide) * w, (x + 2.6 * wide) * w, (y - .4 * tall) * h, (y + 6 * tall) * h)
+        cv2.rectangle(out, (round(left), round(top)), (round(right), round(bottom)), 1, -1)
+    return cv2.GaussianBlur(out, (0, 0), max(h, w) * .025)
+
+
+def sky_of(lab, faces=()):
+    """Where a small picture has sky, and its color. Only a sky by day that's blue, gray or pale: a sunset or a night is what a photo is about.
+
+    It goes by what a sky is like: smooth, cool or gray, not dark, and there at the top edge. A plain gray wall can be like that too, which is why skies only move so far."""
+    h, w = lab.shape[:2]
+    light, a, b = cv2.split(lab.astype(np.float32))
+    chroma, hue = np.hypot(a, b), np.degrees(np.arctan2(b, a)) % 360
+    mean = cv2.blur(light, (5, 5))
+    rough = np.sqrt(np.maximum(cv2.blur(light * light, (5, 5)) - mean * mean, 0))
+    cool = (chroma < .03) | ((hue > 165) & (hue < 315))
+    could = (cool & (rough < .014) & (light > .33) & (light < .975)).astype(np.uint8)
+    n, parts, stats, _ = cv2.connectedComponentsWithStats(could, connectivity=4)
+    # What goes over somebody's face is a wall or the face itself.
+    over = set()
+    for x, y, wide, tall in faces:
+        there = parts[int((y + .2 * tall) * h):int((y + .8 * tall) * h) + 1, int((x + .2 * wide) * w):int((x + .8 * wide) * w) + 1]
+        over |= {int(i) for i in np.flatnonzero(np.bincount(there.ravel(), minlength=n) > .1 * there.size)}
+    if n < 2:
+        return None, None
+    means = np.stack([np.bincount(parts.ravel(), c.ravel(), n) / np.maximum(stats[:, cv2.CC_STAT_AREA], 1) for c in (light, a, b)], 1)
+    top = [i for i in range(1, n) if i not in over and stats[i, cv2.CC_STAT_TOP] <= max(3, .04 * h) and stats[i, cv2.CC_STAT_AREA] > .004 * h * w]
+    if not top:
+        return None, None
+    main = max(top, key=lambda i: stats[i, cv2.CC_STAT_AREA])
+    low = max(stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT] for i in top)
+    # What branches cut off belongs to it as well, if it looks the same.
+    same = [i for i in range(1, n) if i not in over and np.linalg.norm((means[i] - means[main]) * (.5, 1, 1)) < .05 and (i in top or stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT] < low)]
+    found = np.isin(parts, same).astype(np.float32)
+    share = float(found.mean())
+    if share < .05 or found[:max(4, h // 20)].mean() < .2:
+        return None, None
+    # The color it has around each spot, also a little outside of it, so its edge can be told by color and not by where it is.
+    wide = max(h, w) * .03
+    much = cv2.GaussianBlur(found, (0, 0), wide)
+    local = np.stack([cv2.GaussianBlur(c * found, (0, 0), wide) / np.maximum(much, 1e-4) for c in (light, a, b)], 2)
+    color = np.array([(c * found).sum() for c in (light, a, b)]) / found.sum()
+    sure = between(.05, .3, much) * between(.05, .12, share)
+    return np.dstack([sure, np.where(much[..., None] > 1e-3, local, color)]).astype(np.float32), color
 
 
 def feel(im, faces=()):
@@ -181,6 +269,7 @@ def feel(im, faces=()):
     told = middle * between(.02, .15, light) * (1 - between(.93, .985, light))
     told = told if told.sum() > .01 * len(light) else middle
     mood = np.array([(told * v).sum() / told.sum() for v in (a, b)])
+    hues_of = np.degrees(np.arctan2(b, a)) % 360
     a, b = a - ta, b - tb
     own, hue = np.hypot(a, b), np.degrees(np.arctan2(b, a)) % 360
     counted = middle * (1 - between(.92, .98, light)) * between(.02, .1, light)
@@ -189,9 +278,9 @@ def feel(im, faces=()):
     vivid = float(at_shares(own, counted, [95])[0])
     near = around_hue(hue) * (counted * between(.012, .035, own))[:, None]
     much = near.sum(0)
-    turn = np.radians((hue[:, None] - np.arange(HUES) * 360 / HUES + 180) % 360 - 180)
-    hues = np.stack([much / counted.sum(), *((near * v).sum(0) / np.maximum(much, 1e-3) for v in (own[:, None], light[:, None], np.degrees(turn)))], 1)
-    return Feel(shares, ends, cast, mood, strength, vivid, hues, grain_of(im), glow_of(small), face_light(lab, faces), small)
+    turn = turned(hue[:, None], AROUND)
+    hues = np.stack([much / counted.sum(), *((near * v).sum(0) / np.maximum(much, 1e-3) for v in (own[:, None], light[:, None], turn))], 1)
+    return Feel(shares, ends, cast, mood, strength, vivid, hues, grain_of(im), glow_of(small), face_light(lab, faces), small, *sky_of(lab, faces), people_of(lab, faces), float((skin_of(chroma, hues_of) * middle).sum() / middle.sum()), colors_in(lab))
 
 
 # Working out the change
@@ -207,6 +296,10 @@ class Change:
     strength: float
     gray: float
     spared: float
+    # The same for what's like skin where nobody is.
+    elsewhere: float
+    # What's added to a sky.
+    sky: np.ndarray | None = None
 
 
 def far(v, reach):
@@ -248,8 +341,8 @@ def change(photo, wanted):
     """How a photo gets closer to a reference."""
     tone = tone_for(photo, wanted, photo.faces)
     # Without color itself, a reference takes it away. And a photo without any only gets a little of its tint.
-    gray = 1 - float(between(.012, .03, wanted.vivid))
-    plain = 1 - float(between(.008, .02, photo.vivid))
+    # A picture that's all wood has one color as well, but a strong one.
+    gray, plain = (1 - max(float(between(low, 2 * low, x.colorful)), float(between(.022, .04, x.vivid))) for low, x in ((.008, wanted), (.0065, photo)))
     became = np.interp(ZONES, LEVELS, tone)
     # The photo's own balance, where its tones are after the change.
     own = np.stack([np.interp(ZONES, became, c) for c in photo.cast.T], 1)
@@ -270,26 +363,39 @@ def change(photo, wanted):
     tint = np.stack([smooth(np.interp(LEVELS, [0, *ZONES, 1], [move[0, i] * .3, *move[:, i], move[-1, i] * .5]), .05 * STEPS) for i in (0, 1)], 1)
     # By how colorful all of it is and how colorful the strongest colors are. One of them alone mostly says what somebody took a picture of.
     strength = np.clip(((wanted.strength + .03) / (photo.strength + .03)) ** .4 * ((wanted.vivid + .05) / (photo.vivid + .05)) ** .5, .55, 1.4)
-    # Hues that both have come closer to each other. By how much depends on how much of them there is.
-    both = np.minimum(photo.hues[:, 0], wanted.hues[:, 0])
-    sure = between(.01, .10, both)
-    more = np.clip((wanted.hues[:, 1] + .02) / (photo.hues[:, 1] + .02) / strength, .72, 1.3) - 1
-    alone = (1 - between(.004, .05, wanted.hues[:, 0])) * between(.01, .08, photo.hues[:, 0]) * (1 - gray)
+    # Colors come closer to the ones of the same kind in the reference, by the means around each hue, so an orange that's between two others has no step.
+    kind = np.exp(-.5 * (turned(AROUND[:, None], AROUND) / KIND) ** 2)
+
+    def by_kind(hues):
+        much = kind @ hues[:, 0]
+        at = turned(AROUND + hues[:, 3], AROUND[:, None])
+        return much, *((kind * hues[:, 0] * v).sum(1) / np.maximum(much, 1e-4) for v in (at, hues[:, 1], hues[:, 2]))
+    mine, his = by_kind(photo.hues), by_kind(wanted.hues)
+    sure = between(.01, .10, np.minimum(mine[0], his[0]))
+    more = np.clip((his[2] + .02) / (mine[2] + .02) / strength, .72, 1.35) - 1
+    alone = (1 - between(.004, .05, his[0])) * between(.01, .08, mine[0]) * (1 - gray)
     warmer = float(between(.004, .03, shift[1] * back))
-    toward = TEAL * warmer * np.exp(-.5 * ((np.arange(HUES) * 360 / HUES - BLUE) / 32) ** 2) * (1 - gray)
-    lift = far((wanted.hues[:, 2] - np.interp(photo.hues[:, 2], LEVELS, tone)) * .5, .04)
-    turn = far(wanted.hues[:, 3] - photo.hues[:, 3], 8)
+    toward = TEAL * warmer * np.exp(-.5 * (turned(AROUND, BLUE) / 32) ** 2) * (1 - gray)
+    lift = far((his[3] - np.interp(mine[3], LEVELS, tone)) * .5, .04)
+    lift = np.where(lift > 0, lift * float(between(.1, .4, photo.shares[3])), lift)
+    turn = far(his[1] - mine[1], TURN)
 
     def by_hue(v):
-        return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*v, v[0]]), 12, around=True).astype(np.float32)
-    return Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .5 if photo.faces is None else .8)
+        return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*v, v[0]]), 8, around=True).astype(np.float32)
+    how = Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .8, .5 * (1 - .55 * float(between(.1, .35, photo.like_skin))))
+    if photo.sky is not None and wanted.sky is not None:
+        now = lab_of(changed(rgb_of(np.float32(photo.sky_color)[None, None]), how))[0, 0]
+        light, *colors = wanted.sky_color - now
+        size = max(float(np.hypot(*colors)), 1e-6)
+        how.sky = np.float32([far(light, SKY_LIGHT), *(np.array(colors) * far(size, SKY_COLOR) / size * (1 - gray))])
+    return how
 
 
-def changed(rgb, how):
-    """A picture with a change, as floats from 0 to 1. A strip at a time, because that stays in the processor's own memory."""
+def changed(rgb, how, sky=None, people=None):
+    """A picture with a change, as floats from 0 to 1. A strip at a time, because that stays in the processor's own memory. `sky` and `people` are the ones of `Feel` at its size."""
     out = np.empty(rgb.shape, np.float32)
     for i in range(0, len(rgb), 64):
-        out[i:i + 64] = some(rgb[i:i + 64], how)
+        out[i:i + 64] = some(rgb[i:i + 64], how, *(None if m is None else m[i:i + 64] for m in (sky, people)))
     return out
 
 
@@ -297,14 +403,14 @@ BY_HUE = np.arange(361) % 360
 SKIN_HUE = np.exp(-.5 * (((BY_HUE - SKIN + 180) % 360 - 180) / WIDE) ** 2).astype(np.float32)
 
 
-def some(rgb, how):
+def some(rgb, how, sky=None, people=None):
     lab = lab_of(rgb)
     light, a, b = cv2.split(lab)
     chroma, hue = cv2.cartToPolar(a, b, angleInDegrees=True)
     at, hue_at = np.clip(light * (STEPS - 1) + .5, 0, STEPS - 1).astype(np.int32), np.clip(hue, 0, 360).astype(np.int32)
     new = how.tone[at] + (light - LEVELS[at])
     colorful = between(.01, .05, chroma)
-    skin = SKIN_HUE[hue_at] * between(.015, .045, chroma) * (1 - between(.14, .2, chroma)) * between(.1, .25, light) * how.spared
+    skin = SKIN_HUE[hue_at] * between(.015, .045, chroma) * (1 - between(.14, .2, chroma)) * between(.1, .25, light) * (how.elsewhere if people is None else how.elsewhere + (how.spared - how.elsewhere) * people)
     free = 1 - skin
     more = how.strength * (1 + how.more[hue_at] * colorful * free)
     # Stronger colors gain less, and skin loses or gains less than anything else.
@@ -314,7 +420,14 @@ def some(rgb, how):
     more *= np.sqrt(np.clip((new + .05) / (light + .05), .6, 1.5)) * (1 - how.gray)
     a, b = cv2.polarToCart(chroma * more, hue + how.turn[hue_at] * colorful * free, angleInDegrees=True)
     tint = how.tint[at] * (1 - .62 * skin * (1 - how.gray))[..., None]
-    return rgb_of(cv2.merge([np.clip(new + how.lift[hue_at] * colorful * free * (1 - how.gray), 0, 1), a + tint[..., 0], b + tint[..., 1]]))
+    new = new + how.lift[hue_at] * colorful * free * (1 - how.gray)
+    a, b = a + tint[..., 0], b + tint[..., 1]
+    if sky is not None:
+        # What's near it and has its color is sky, so every branch and roof keeps its own.
+        off = lab - sky[..., 1:]
+        there = sky[..., 0] * np.exp(-((off[..., 0] / .11) ** 2 + (off[..., 1] ** 2 + off[..., 2] ** 2) / .035 ** 2))
+        new, a, b = (c + there * by for c, by in zip((new, a, b), how.sky))
+    return rgb_of(cv2.merge([np.clip(new, 0, 1), a, b]))
 
 
 # Glow
@@ -448,23 +561,26 @@ def start_grain(reference):
     return round(20 * min(1, reference.grain)) * 5 if reference.grain > .09 else 0
 
 
-def spread_over(light, size, box):
+def spread_over(light, size, box, how=cv2.INTER_CUBIC):
     """The part of a small picture that `box` says, at this size."""
     (h, w), (wide, tall), (left, top, right, bottom) = light.shape[:2], size, box
     x, y = (right - left) * w / wide, (bottom - top) * h / tall
-    return cv2.warpAffine(light, np.float32([[x, 0, left * w + x / 2 - .5], [0, y, top * h + y / 2 - .5]]), size, flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    return cv2.warpAffine(light, np.float32([[x, 0, left * w + x / 2 - .5], [0, y, top * h + y / 2 - .5]]), size, flags=how | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
 
 
 def finished(v, photo, how, strength, glow, grain, name="", box=(0, 0, 1, 1)):
     """A picture of a photo, or of a part of it, with everything from a reference. Values and amounts are from 0 to 1. `box` is which part, in shares, and `name` says which grain it gets."""
-    def mixed(a):
-        return a + (changed(a, how) - a) * np.float32(strength) if strength else a
+    def mixed(a, box):
+        if not strength:
+            return a
+        sky, people = (None if m is None else spread_over(m, a.shape[1::-1], box, cv2.INTER_LINEAR) for m in (None if how.sky is None else photo.sky, photo.people))
+        return a + (changed(a, how, sky, people) - a) * np.float32(strength)
     h, w = v.shape[:2]
     v = v.astype(np.float32, copy=False)
-    out = mixed(v)
+    out = mixed(v, box)
     if glow:
         # Worked out from all of the photo, so moving the frame doesn't change it.
-        light = light_of(mixed(photo.small.astype(np.float32) / 255))
+        light = light_of(mixed(photo.small.astype(np.float32) / 255, (0, 0, 1, 1)))
         out = 1 - (1 - out) * (1 - np.float32(glow) * spread_over(light, (w, h), box))
     # Only what it doesn't have yet. Two kinds of noise add up by their squares, and what's measured is a little low.
     more = math.sqrt(max(0, grain ** 2 - (1.25 * photo.grain) ** 2))
