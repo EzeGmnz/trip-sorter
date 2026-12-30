@@ -12,6 +12,9 @@ Good to know:
   a match is worked out for those. What macOS makes of HDR for the previews is about 10 levels off from what `ffmpeg.py` makes of it for the copy. So those, log and looks are measured
   and shown on frames that went the copy's way (`looks.stored_frames`).
 - One that no place uses is offered for a month, and then goes.
+- What takes long in a preview is light and color, not the amounts: at 1440 pixels it's most of a fifth of a second, and mixing in a strength, glow and grain is a quarter of that. So `changed`
+  keeps it for a moment. A page asks for all of its pictures on each stop of a control, so those that nobody waits for anymore aren't made (`NobodyWaits`).
+- To make any of it quicker, compare every byte of what comes out with what came out before: `cv2.pow` and NumPy's `**` round a little differently by how many values they get at once.
 """
 import errno
 import hashlib
@@ -265,7 +268,7 @@ def key(how):
 
 # Pictures that amounts are being tried on, each with all of the change, so another strength, glow or grain only has to be mixed. They're large, so only this many bytes of them are
 # kept, and none once nobody asked for this many seconds.
-TRYING, ROOM, REST, SORTING = OrderedDict(), 300_000_000, 90, threading.Lock()
+TRYING, ROOM, REST, SORTING = OrderedDict(), 250_000_000, 90, threading.Lock()
 # A page asks for all of its pictures again, in the same order. If it has more than there's room for, the first ones stay: with only the last ones, none would be there when it's their turn.
 STAYS = 10
 # How many are made at once. More wouldn't be there any sooner, and someone's choice would wait for them to be saved.
@@ -277,21 +280,22 @@ class NobodyWaits(Exception):
 
 
 class Tried:
-    def __init__(self, feel, im, full):
-        self.feel, self.im, self.full, self.asked = feel, im, full, time.monotonic()
+    def __init__(self, feel, plain, full):
+        self.feel, self.plain, self.full, self.asked = feel, plain, full, time.monotonic()
+        self.size = plain.nbytes + full.nbytes
 
 
 def changed(m, feel, ref, size):
-    """(a preview of a photo, the same with all of the change), the way they were worked out before if that was a moment ago."""
+    """(a preview of a photo as an array, the same with all of the change), the way they were worked out before if that was a moment ago."""
     name = m.id, size, m.version, m.frame, looks.key(m), ref
     with SORTING:
         # Measured again means that something about the photo is different.
         if (was := TRYING.get(name)) and was.feel is feel:
             was.asked = time.monotonic()
             TRYING.move_to_end(name)
-            return was.im, was.full
-    im = seen(m, size)
-    made = Tried(feel, im, match.all_of_it(np.asarray(im, np.float32) / 255, feel, match.change(feel, measured(ref))))
+            return was.plain, was.full
+    plain = np.array(seen(m, size))
+    made = Tried(feel, plain, match.all_of_it(np.asarray(plain, np.float32) / 255, feel, match.change(feel, measured(ref))))
     with SORTING:
         if not TRYING:
             later(REST)
@@ -299,10 +303,10 @@ def changed(m, feel, ref, size):
         for old in [other for other in TRYING if other[:2] == name[:2]]:
             del TRYING[old]
         TRYING[name] = made
-        while len(TRYING) > 1 and sum(one.full.nbytes for one in TRYING.values()) > ROOM:
+        while len(TRYING) > 1 and sum(one.size for one in TRYING.values()) > ROOM:
             oldest = next(iter(TRYING))
             del TRYING[name if TRYING[oldest].asked > made.asked - STAYS else oldest]
-    return im, made.full
+    return plain, made.full
 
 
 def later(seconds):
@@ -327,10 +331,10 @@ def preview(m, how, size="phone", gone=lambda: False):
             raise NobodyWaits
         # The same as `dress`, but most of it is only done once.
         feel, wanted = about(m), measured(how["ref"])
-        im, full = changed(m, feel, how["ref"], size) if how["strength"] else (seen(m, size), None)
+        plain, full = changed(m, feel, how["ref"], size) if how["strength"] else (seen(m, size), None)
         if gone():
             raise NobodyWaits
-        v = match.finished(np.asarray(im, np.float32) / 255, feel, match.change(feel, wanted), *amounts(m, how), name=m.sha256, full=full)
+        v = match.finished(np.asarray(plain, np.float32) / 255, feel, match.change(feel, wanted), *amounts(m, how), name=m.sha256, full=full)
         out = io.BytesIO()
         match.as_picture(v).save(out, "JPEG", quality=88, icc_profile=files.srgb_profile())
         return out.getvalue()

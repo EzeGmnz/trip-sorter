@@ -12,6 +12,8 @@
 Good to know:
 - PyAV and OpenCV both contain FFmpeg, so only this file and tests import `av`.
 - It has to write something every second or so, or `video.py` stops it. Damaged videos have made it wait forever.
+- In `share` nearly all of the time goes to the filters: 11 ms for a frame in 1080p and 20 to 40 for one in 4K HDR, against 1 to 2 for reading it. They already use about five cores, and
+  several chains of them side by side weren't any quicker. The Mac's encoder makes another file each time from the same frames, so compare frames and never files.
 - Videos for Instagram have no edit list, so nothing hides the 1024 samples of silence AAC starts with. `share` drops as many from the start of the sound
   to keep it in time. `test_instagram_videos.broken_limits` checks a finished file against every limit. Use it for any change there.
 """

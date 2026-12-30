@@ -219,7 +219,7 @@ class ShowTest(ReferenceTest):
         reference.TRYING.clear()
         with mock.patch("media.reference.later") as later:
             self.picture(self.all[0])
-            most = next(iter(reference.TRYING.values())).full.nbytes
+            most = next(iter(reference.TRYING.values())).size
             kept = lambda: [name[0] for name in reference.TRYING]
             with mock.patch("media.reference.ROOM", 2 * most):
                 # A page with one too many. The first ones stay, or none would be there the next time.

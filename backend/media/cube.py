@@ -14,10 +14,11 @@ Good to know:
   match. Resolve writes gamma 2.4 there, so the same clip from Resolve has somewhat higher numbers in its middle tones.
 - `Look.table` works a look out for all 16.7 million colors a photo can have (1 to 2 s, once for each look and strength) and then only looks pixels up:
   about .3 s for 24 megapixels instead of 8, with exactly the same numbers. `test_cube.py` compares everything with FFmpeg's `lut3d` and prints the
-  difference.
+  difference. A preview has far fewer colors, so `Look.on_image` only works out those, once each: 67 ms instead of 294, and also the same numbers.
 - FFmpeg ignores where a look's range starts, so `Look.filter` writes those again from 0 to 1. Don't hand it the owner's file.
 """
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -208,6 +209,10 @@ class Shot:
         return coded(lit(code, takes), REC709 if self.normal else SRGB)
 
 
+# Each takes up to 80 MB.
+AT_ONCE = threading.BoundedSemaphore(2)
+
+
 class Look:
     """A cube with what it takes and how strongly it's used, from 0 to 100."""
 
@@ -229,6 +234,10 @@ class Look:
 
     def on_image(self, im):
         """The same for all of an RGB image. A photo has most of its colors many times, and each is only worked out once."""
+        with AT_ONCE:
+            return self.on_each_color(im)
+
+    def on_each_color(self, im):
         a = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2RGBA).view("<u4")[..., 0] & 0xFFFFFF
         # With a fourth byte each color is one number: its place in the table. Only what a photo has is written there, so most of its memory is never used.
         there, table = np.zeros(1 << 24, bool), np.empty(1 << 24, "<u4")
