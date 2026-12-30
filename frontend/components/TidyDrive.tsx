@@ -36,6 +36,8 @@ export function TidyDrive({ trip, changed, reload }: { trip: Trip; changed: bool
   const { busy, run } = useAction();
   const params = useSearchParams();
   const [problem, setProblem] = useState(() => PROBLEM[params.get("drive") ?? ""]);
+  /** Someone just came back from Google's page, and would be at the top of this one. */
+  const [arrived] = useState(() => params.has("drive"));
   const [until, setUntil] = useState<number>();
   // Only a list that was made here can be agreed to, so an old one is never used again.
   const [listId, setListId] = useState<number>();
@@ -72,7 +74,7 @@ export function TidyDrive({ trip, changed, reload }: { trip: Trip; changed: bool
 
   const done = !!data?.connected && !changed && data.folders.every((f) => !f.rejected && f.finished?.files === data.album);
   return (
-    <Stop title="Tidy Google Drive" state={done ? "done" : "later"}>
+    <Stop title="Tidy Google Drive" state={done ? "done" : "later"} here={arrived && !!data}>
       <JobProgress jobs={trip.jobs} kinds={[...KINDS]} />
       {!data && (error ? <ErrorNote error={error} retry={store.load} /> : <Loading label="Checking Google Drive" />)}
       {problem && <p role="alert">{problem}</p>}

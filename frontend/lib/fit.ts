@@ -17,6 +17,9 @@ export const useFill = () => useRemembered("trip-sorter:fit", "fill", "whole");
 /** Whether similar shots are compared with the loupe, or next to each other. */
 export const useLoupe = () => useRemembered("trip-sorter:similar", "loupe", "pairs");
 
+/** Whether Stories and feed shows the stories. Someone who comes back a day later goes on where they were. */
+export const useOnStories = () => useRemembered("trip-sorter:share", "story", "feed");
+
 const MAC = "(min-width: 900px) and (min-height: 561px)";
 const ON_ITS_SIDE = "(orientation: landscape) and (min-width: 480px) and (max-height: 560px)";
 const besideNow = () => (window.matchMedia(MAC).matches ? "mac" : window.matchMedia(ON_ITS_SIDE).matches ? "phone" : undefined);

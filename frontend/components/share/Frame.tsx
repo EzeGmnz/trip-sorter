@@ -129,6 +129,7 @@ function WithLook({ item, look, width, lazy, onReady }: { item: Item; look: Look
       {...source}
       loading={lazy ? "lazy" : undefined}
       data-testid="look"
+      data-next
       style={{ opacity: item.look!.strength / 100 }}
       onLoad={settle}
       onError={() => {
@@ -160,6 +161,7 @@ function Matched({ item, match, look, width, lazy, onWithout, onReady }: Matched
       {...source}
       loading={lazy ? "lazy" : undefined}
       data-testid="matched"
+      data-next={source.src === next.src || undefined}
       style={{ opacity: source.src === shown?.src ? 1 : 0 }}
       onLoad={(e) => {
         if (source.src !== next.src) return;

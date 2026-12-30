@@ -4,7 +4,7 @@ import { useCallback, useEffect } from "react";
 import { useSession } from "@/components/App";
 import { api, messageOf, type Item } from "./api";
 import { useLoadWhenVisible, useStore } from "./hooks";
-import type { Amounts, Reference } from "./match";
+import type { Match } from "./match";
 import type { Crop, Share, ShareAnswer, Story, Where } from "./share";
 import { Store } from "./store";
 
@@ -104,11 +104,11 @@ export function useShare(trip: number, items: Item[] | undefined, onSaved: () =>
       (share) => share,
       () => ({ action: "pick", where, ids }),
     );
-  /** Matches a place to a picture, or to nothing. Photos that stay as they are keep doing that. */
-  const match = (where: Where, how: (Reference & Amounts) | null) =>
+  /** Matches a place to a picture, or to nothing. */
+  const match = (where: Where, how: Match | null) =>
     change(
-      (share) => ({ ...share, match: { ...share.match, [where]: how && { ...how, out: share.match[where]?.out ?? [] } } }),
-      () => ({ action: "match", where, match: how && { ref: how.ref, strength: how.strength, glow: how.glow, grain: how.grain } }),
+      (share) => ({ ...share, match: { ...share.match, [where]: how } }),
+      () => ({ action: "match", where, match: how && { ref: how.ref, strength: how.strength, glow: how.glow, grain: how.grain, out: how.out } }),
     );
   /** Leaves one photo as it is there, or matches it again. */
   const leave = (id: number, where: Where, out: boolean) =>

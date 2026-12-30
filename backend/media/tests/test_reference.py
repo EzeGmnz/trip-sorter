@@ -140,9 +140,15 @@ class ShowTest(ReferenceTest):
         # Another picture leaves that one as it is too.
         answer = self.post(t, {"action": "match", "where": "feed", "seen": 2, "match": {"ref": self.ref, "strength": 80, "glow": 10, "grain": 5}}).json()
         self.assertEqual(answer["match"]["feed"]["out"], self.ids[:1])
-        self.assertIsNone(self.post(t, {"action": "match", "where": "feed", "seen": 3, "match": None}).json()["match"]["feed"])
+        # Unless it's said which ones stay as they are now. One that isn't in the trip can't.
+        how = {"ref": self.ref, "strength": 80, "glow": 10, "grain": 5}
+        answer = self.post(t, {"action": "match", "where": "feed", "seen": 3, "match": {**how, "out": [self.ids[1], self.ids[1], 999999]}}).json()
+        self.assertEqual(answer["match"]["feed"]["out"], [self.ids[1]])
+        for bad in ("1", [True], ["1"], None):
+            self.assertEqual(self.post(t, {"action": "match", "where": "feed", "seen": 4, "match": {**how, "out": bad}}).status_code, 400)
+        self.assertIsNone(self.post(t, {"action": "match", "where": "feed", "seen": 4, "match": None}).json()["match"]["feed"])
         for bad in ({"ref": self.ref}, {"ref": self.ref, "strength": 101, "glow": 0, "grain": 0}, {"ref": self.ref, "strength": True, "glow": 0, "grain": 0}, {"ref": "0" * 24, "strength": 1, "glow": 0, "grain": 0}, []):
-            self.assertEqual(self.post(t, {"action": "match", "where": "feed", "seen": 4, "match": bad}).status_code, 400)
+            self.assertEqual(self.post(t, {"action": "match", "where": "feed", "seen": 5, "match": bad}).status_code, 400)
 
     def test_two_devices(self):
         self.share(2)

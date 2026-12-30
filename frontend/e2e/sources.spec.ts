@@ -9,8 +9,11 @@ test("Dropbox comes straight back with its folders open", async ({ page, mac }) 
   await page.getByRole("button", { name: "Trips" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Folders inside are imported too")).toBeVisible();
+  // Not what stands out while there are only more folders.
+  await expect(dialog.getByRole("button", { name: "Import all of Trips" })).not.toHaveClass(/primary/);
   await dialog.getByRole("button", { name: "Lisbon" }).click();
   await expect(dialog.getByText("1 photo or video here.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Import this folder" })).toHaveClass(/primary/);
   await dialog.getByRole("button", { name: "Import this folder" }).click();
   await expect(page.getByText("Added 4 items")).toBeVisible();
   expect(mac.sent("trips/1/import")).toEqual([{ kind: "dropbox", location: "id:3", label: "Lisbon" }]);

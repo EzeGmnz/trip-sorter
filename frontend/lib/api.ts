@@ -1,6 +1,7 @@
 import type { Tone } from "./tone";
 import type { Trim } from "./trim";
 import type { Color } from "./color";
+import type { ClockHint } from "./clock";
 import { AWAY, forget, fromPhone, isAway, leaving, lost, taken } from "./taken";
 
 export type Choice = "share" | "album" | "maybe" | "reject";
@@ -66,8 +67,10 @@ export type Item = {
   look: ItemLook | null;
   /** The kind of log a video is in, or nothing. */
   log: string;
-  /** The choice, rotation, frame and look the folders were made from. Nothing if the trip isn't finished or it isn't known. */
-  made: [Choice | "", number, number | null, string] | null;
+  /** How many seconds later it was taken than its camera says, because the owner put the clock right. `taken` has that already. */
+  shift: number;
+  /** The choice, rotation, frame, look and `shift` the folders were made from. Nothing if the trip isn't finished or it isn't known. */
+  made: [Choice | "", number, number | null, string, number?] | null;
 };
 
 /** What a look is made for. Nothing until the owner says, when its file doesn't. */
@@ -235,6 +238,7 @@ export type Trip = {
   /** Places and activities, in the order they were visited. */ parts: Named[];
   /** What the owner put together under a name, like "Portugal tiles". */ collections: Named[];
   /** The parts changed since their albums were last uploaded. */ parts_changed: boolean;
+  /** A camera whose clock looks wrong. Only the owner knows. */ clock: ClockHint | null;
   /** Only the owner knows. */ look: PickedLook | null;
   /** What's in Share was arranged another way since the folders were made. Only the owner knows. */ share_changed?: boolean;
   sources: Source[];

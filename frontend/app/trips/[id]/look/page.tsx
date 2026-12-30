@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useSession } from "@/components/App";
 import { LookList } from "@/components/LookList";
@@ -31,7 +32,9 @@ export default function LookPage() {
     const videos = readable.filter((m) => m.kind === "video");
     return [...highlights(readable, me.id, SOME), ...videos.filter((m) => m.log).slice(0, 2), ...videos.filter((m) => !m.log).slice(0, 2)];
   }, [readable, me.id]);
-  const back = { href: `/trips/${id}`, label: "trip" };
+  // Someone who came from a photo goes back to where it is.
+  const from = useSearchParams().get("from");
+  const back = from === "share" ? { href: `/trips/${id}/share`, label: "stories and feed" } : from === "grid" ? { href: `/trips/${id}/grid`, label: "grid" } : { href: `/trips/${id}`, label: "trip" };
 
   if (!owner)
     return (

@@ -59,7 +59,7 @@ for (const color of [...HARD, null])
     mac.finding = { state: "done", done: 6, total: 6, error: "" };
     mac.assistants.on = true;
     mac.change(1, { part: 1 });
-    for (const path of ["/", "/trips/1", "/trips/1/sort", "/trips/1/grid", "/trips/1/duplicates", "/trips/1/compare", "/trips/1/parts", "/trips/1/finish", "/trips/1/look", "/trips/1/who", "/trips/1/add", "/people", "/assistants", "/trips/1/grid?photo=1"]) {
+    for (const path of ["/", "/trips/1", "/trips/1/sort", "/trips/1/grid", "/trips/1/duplicates", "/trips/1/compare", "/trips/1/parts", "/trips/1/clock", "/trips/1/finish", "/trips/1/look", "/trips/1/who", "/trips/1/add", "/people", "/assistants", "/trips/1/grid?photo=1"]) {
       await page.goto(path);
       await expect(page.locator(".loading")).toHaveCount(0);
       await expect(page.getByRole("main").locator("img, form, h2, .stack").filter({ visible: true }).first()).toBeVisible();

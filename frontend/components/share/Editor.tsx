@@ -8,13 +8,19 @@ import { say } from "@/lib/say";
 import { fitting, framesOf, holds, isWhole, leavePost, leaveStory, linesOf, moveCrop, moved, moveLine, spotOf, swapped, type Crop, type Line, type Lines, type Place, type Size, type Story, type Where } from "@/lib/share";
 import type { Vector } from "@/lib/swipe";
 import { Dialog } from "../Dialog";
-import { BackIcon, CloseIcon, FitIcon, LargerIcon, NextIcon, PlusIcon, SmallerIcon, SwapIcon } from "../Icons";
+import { BackIcon, CloseIcon, FitIcon, LargerIcon, NextIcon, SmallerIcon, SwapIcon } from "../Icons";
 import { LookPicker } from "../LookPicker";
 import { OpenIn } from "../OpenIn";
 import { PhotoEdit } from "../PhotoEdit";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, Segmented } from "../ui";
 import { clipSays, Frame, isCut, isReel, partsOf, placeAt, postSize, shotOf, useShown } from "./Frame";
 import styles from "./share.module.css";
+import { Working } from "./Working";
+
+/** What the controls are about. A phone shows one group at a time, so the photo gets the room. */
+const GROUPS = { frame: "Frame", photo: "Look and edit", order: "Order" };
+export type Group = keyof typeof GROUPS;
+type Over = "look" | "edit" | "open";
 
 type Props = {
   trip: number;
@@ -22,6 +28,8 @@ type Props = {
   where: Where;
   /** The photo it's on. The story or post around it follows. */ open: number;
   onOpen: (id: number) => void;
+  /** Stays from one photo to the next. */ group: Group;
+  onGroup: (group: Group) => void;
   onClose: () => void;
   onCrop: (item: Item, crop: Crop | null) => void;
   onStories: (stories: Story[]) => void;
@@ -39,12 +47,14 @@ const NUDGE = 0.04;
 const MIDDLE = { x: 0.5, y: 0.5 };
 
 /** One story or post, to move what's in it. */
-export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd, onLeave, onUnmatched, onEdited }: Props) {
+export function Editor({ trip, usual, where, open, onOpen, group, onGroup, onClose, onCrop, onStories, onPosts, onAdd, onLeave, onUnmatched, onEdited }: Props) {
   const shown = useShown();
   const { share, itemOf, nameOf } = shown;
   const { sizes, posts, stories } = share;
   const [swapping, setSwapping] = useState(false);
-  const [over, setOver] = useState<"look" | "edit" | "open">();
+  const [over, setOver] = useState<Over>();
+  /** What was open last, which has the keyboard again after. */
+  const [was, setWas] = useState<Over>();
   const isStory = where === "story";
   const at = isStory ? stories.findIndex((s) => s.photos.includes(open)) : posts.findIndex((p) => p.includes(open));
   const item = itemOf(open)!;
@@ -114,8 +124,17 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
       ]
         .filter(Boolean)
         .join(" ") || (ids.length > 1 ? "Press a photo to move it. Drag and pinch it in its frame." : "Drag and pinch it in its frame.");
+  const place = isStory ? "stories" : "feed";
+  const matches = match && !match.gone;
+  // A video has no Edit. Its look goes in Album as well.
+  const reach = `${item.kind === "photo" ? "Look and Edit change" : "Look changes"} Album too${matches ? `, Match only the ${place}` : ""}.`;
 
+  const show = (what: Over) => {
+    setOver(what);
+    setWas(what);
+  };
   const back = () => setOver(undefined);
+  const first = (what: Over) => was === what || undefined;
   if (over === "look") return <LookPicker trip={trip} items={[item]} usual={usual} onClose={back} onDone={onEdited} />;
   if (over === "edit") return <PhotoEdit trip={trip} items={[item]} onClose={back} onDone={onEdited} />;
   if (over === "open") return <OpenIn item={item} onClose={back} />;
@@ -139,32 +158,34 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
           </div>
         </div>
         <div className={styles.stage}>
-          <div className={styles.canvas} style={{ "--ratio": ratio, background: story?.layout ? sizes.space_color : undefined } as React.CSSProperties} data-testid="canvas">
-            {parts.map(({ id, target, spot }) => {
-              const one = itemOf(id);
-              return (
-                one && (
-                  <div key={id} className={styles.part} style={placeAt(spot)}>
-                    <Cropper
-                      item={one}
-                      where={where}
-                      target={target}
-                      crop={share.crops[where][id]}
-                      width={`calc(${width} * ${spot.width.toFixed(3)})`}
-                      on={parts.length > 1 && id === open}
-                      still={swapping}
-                      onPick={() => pick(id)}
-                      onCrop={(made) => {
-                        onCrop(one, made);
-                        if (id !== open) onOpen(id);
-                      }}
-                    />
-                  </div>
-                )
-              );
-            })}
-            {story?.layout && !swapping && <Dividers key={story.layout} story={story} onChange={(lines) => replace({ ...story, lines })} />}
-          </div>
+          <Working says="Getting it ready">
+            <div className={styles.canvas} style={{ "--ratio": ratio, background: story?.layout ? sizes.space_color : undefined } as React.CSSProperties} data-testid="canvas">
+              {parts.map(({ id, target, spot }) => {
+                const one = itemOf(id);
+                return (
+                  one && (
+                    <div key={id} className={styles.part} style={placeAt(spot)}>
+                      <Cropper
+                        item={one}
+                        where={where}
+                        target={target}
+                        crop={share.crops[where][id]}
+                        width={`calc(${width} * ${spot.width.toFixed(3)})`}
+                        on={parts.length > 1 && id === open}
+                        still={swapping}
+                        onPick={() => pick(id)}
+                        onCrop={(made) => {
+                          onCrop(one, made);
+                          if (id !== open) onOpen(id);
+                        }}
+                      />
+                    </div>
+                  )
+                );
+              })}
+              {story?.layout && !swapping && <Dividers key={story.layout} story={story} onChange={(lines) => replace({ ...story, lines })} />}
+            </div>
+          </Working>
         </div>
         <div className={styles.controls}>
           {!isStory && ids.length > 1 && (
@@ -183,85 +204,100 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
               })}
             </ul>
           )}
-          {story?.layout && (
-            <div className={styles.layouts} role="group" aria-label="Layout">
-              {fitting(ids.map((id) => shotOf(shown, id)), share)
-                .sort((a, b) => share.layouts.findIndex((l) => l.key === a.key) - share.layouts.findIndex((l) => l.key === b.key))
-                .map(({ key, bands, cells }) => (
-                  <button key={key} aria-pressed={key === story.layout} aria-label={inWords(key)} onClick={() => key !== story.layout && replace({ ...story, layout: key, lines: { bands, cells } })}>
-                    <Drawing layout={key} lines={{ bands, cells }} shape={sizes.story} />
-                  </button>
-                ))}
-            </div>
-          )}
-          <p className="small" role="status">
-            {says}
-          </p>
-          <div className={`panel ${styles.short}`} role="group" aria-label="Crop">
-            <IconButton aria-label="Smaller" disabled={isWhole(crop) || (crop?.z ?? 1) <= 1} onClick={() => zoom(1 / STEP)}>
-              <SmallerIcon />
-            </IconButton>
-            <IconButton aria-label="Larger" disabled={!isWhole(crop) && (crop?.z ?? 1) >= sizes.closest} onClick={() => zoom(STEP)}>
-              <LargerIcon />
-            </IconButton>
-            <Button aria-pressed={!crop} onClick={() => crop && onCrop(item, null)}>
-              Automatic
-            </Button>
-            <Button aria-pressed={isWhole(crop)} onClick={() => onCrop(item, isWhole(crop) ? null : { whole: true })}>
-              <FitIcon />
-              All of it
-            </Button>
-          </div>
-          <div className={`panel ${styles.short}`} role="group" aria-label={item.kind === "photo" ? "Photo" : "Video"}>
-            <Button onClick={() => setOver("look")}>Look</Button>
-            {item.kind === "photo" && <Button onClick={() => setOver("edit")}>Edit</Button>}
-            {match && !match.gone && (
-              <Button aria-pressed={!match.out.includes(open)} onClick={() => onUnmatched(open, !match.out.includes(open))}>
-                Match
-              </Button>
-            )}
-            <Button onClick={() => setOver("open")}>{item.kind === "photo" ? "Open in" : "Show in Finder"}</Button>
-          </div>
-          <div className={`panel ${styles.short}`} role="group" aria-label="Order">
-            {ids.length > 1 && !isStory ? (
-              <>
-                <Button disabled={!inPost} onClick={() => onPosts(posts.map((p, i) => (i === at ? moved(p, inPost, inPost - 1) : p)))}>
-                  Photo earlier
+          <Segmented label="What to change" value={group} onChange={onGroup} options={Object.entries(GROUPS).map(([value, label]) => ({ value: value as Group, label }))} />
+          <div className={styles.groups} data-on={group}>
+            <section aria-label={GROUPS.frame}>
+              <h3>{GROUPS.frame}</h3>
+              <p className="small" role="status">
+                {says}
+              </p>
+              {story?.layout && (
+                <div className={styles.layouts} role="group" aria-label="Layout">
+                  {fitting(ids.map((id) => shotOf(shown, id)), share)
+                    .sort((a, b) => share.layouts.findIndex((l) => l.key === a.key) - share.layouts.findIndex((l) => l.key === b.key))
+                    .map(({ key, bands, cells }) => (
+                      <button key={key} aria-pressed={key === story.layout} aria-label={inWords(key)} onClick={() => key !== story.layout && replace({ ...story, layout: key, lines: { bands, cells } })}>
+                        <Drawing layout={key} lines={{ bands, cells }} shape={sizes.story} />
+                      </button>
+                    ))}
+                </div>
+              )}
+              <div className={`panel ${styles.short}`} role="group" aria-label="Crop">
+                <IconButton aria-label="Smaller" disabled={isWhole(crop) || (crop?.z ?? 1) <= 1} onClick={() => zoom(1 / STEP)}>
+                  <SmallerIcon />
+                </IconButton>
+                <IconButton aria-label="Larger" disabled={!isWhole(crop) && (crop?.z ?? 1) >= sizes.closest} onClick={() => zoom(STEP)}>
+                  <LargerIcon />
+                </IconButton>
+                <Button aria-pressed={!crop} onClick={() => crop && onCrop(item, null)}>
+                  Automatic
                 </Button>
-                <Button disabled={inPost === ids.length - 1} onClick={() => onPosts(posts.map((p, i) => (i === at ? moved(p, inPost, inPost + 1) : p)))}>
-                  Photo later
+                <Button aria-pressed={isWhole(crop)} onClick={() => onCrop(item, isWhole(crop) ? null : { whole: true })}>
+                  <FitIcon />
+                  All of it
                 </Button>
-              </>
-            ) : null}
-            <Button disabled={at === 0} onClick={() => go(-1)}>
-              {ids.length > 1 ? `${isStory ? "Story" : "Post"} earlier` : "Earlier"}
-            </Button>
-            <Button disabled={at === all - 1} onClick={() => go(1)}>
-              {ids.length > 1 ? `${isStory ? "Story" : "Post"} later` : "Later"}
-            </Button>
-            {ids.length > 1 && (
-              <>
-                {story && (
+              </div>
+              {story && ids.length > 1 && (
+                <div className={`panel ${styles.short}`}>
                   <Button aria-pressed={story.gap} onClick={() => replace({ ...story, gap: !story.gap })}>
                     Space between
                   </Button>
-                )}
-                {isStory && (
                   <Button aria-pressed={swapping} onClick={() => setSwapping(!swapping)}>
                     <SwapIcon />
                     Swap
                   </Button>
+                </div>
+              )}
+            </section>
+            <section aria-label={GROUPS.photo}>
+              <h3>{GROUPS.photo}</h3>
+              <p className="small">{reach}</p>
+              <div className={`panel ${styles.short}`} role="group" aria-label={item.kind === "photo" ? "Photo" : "Video"}>
+                <Button data-autofocus={first("look")} onClick={() => show("look")}>
+                  Look
+                </Button>
+                {item.kind === "photo" && (
+                  <Button data-autofocus={first("edit")} onClick={() => show("edit")}>
+                    Edit
+                  </Button>
                 )}
-                <Button onClick={leave}>Take out</Button>
-              </>
-            )}
-            {(!isStory || item.kind === "photo") && all > 1 && (
-              <Button onClick={() => onAdd(ids)}>
-                <PlusIcon />
-                {ids.length > 1 ? "Change photos" : "Add photos"}
-              </Button>
-            )}
-            <Button onClick={leaveAll}>{isStory ? "Leave out of the stories" : "Leave out of the feed"}</Button>
+                {matches && (
+                  <Button aria-pressed={!match.out.includes(open)} onClick={() => onUnmatched(open, !match.out.includes(open))}>
+                    Match
+                  </Button>
+                )}
+                <Button data-autofocus={first("open")} onClick={() => show("open")}>
+                  {item.kind === "photo" ? "Open in" : "Show in Finder"}
+                </Button>
+              </div>
+            </section>
+            <section aria-label={GROUPS.order}>
+              <h3>{GROUPS.order}</h3>
+              <p className="small">{`When it comes in the ${place}, and what's with it.`}</p>
+              <div className={`panel ${styles.short}`}>
+                {ids.length > 1 && !isStory && (
+                  <>
+                    <Button disabled={!inPost} onClick={() => onPosts(posts.map((p, i) => (i === at ? moved(p, inPost, inPost - 1) : p)))}>
+                      Photo earlier
+                    </Button>
+                    <Button disabled={inPost === ids.length - 1} onClick={() => onPosts(posts.map((p, i) => (i === at ? moved(p, inPost, inPost + 1) : p)))}>
+                      Photo later
+                    </Button>
+                  </>
+                )}
+                <Button disabled={at === 0} onClick={() => go(-1)}>
+                  {ids.length > 1 ? `${isStory ? "Story" : "Post"} earlier` : "Earlier"}
+                </Button>
+                <Button disabled={at === all - 1} onClick={() => go(1)}>
+                  {ids.length > 1 ? `${isStory ? "Story" : "Post"} later` : "Later"}
+                </Button>
+                {ids.length > 1 && <Button onClick={leave}>On its own</Button>}
+                {(!isStory || item.kind === "photo") && all > 1 && <Button onClick={() => onAdd(ids)}>{ids.length > 1 ? "Change photos" : "Add photos"}</Button>}
+                <Button aria-label={`Leave out of the ${place}`} onClick={leaveAll}>
+                  Leave out
+                </Button>
+              </div>
+            </section>
           </div>
         </div>
       </div>

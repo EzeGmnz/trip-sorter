@@ -1,4 +1,5 @@
 """Finishing draws several photos at once. What comes out, and what's safe, must not depend on that."""
+import itertools
 import random
 import threading
 import time
@@ -146,10 +147,11 @@ class DrawTest(SorterTest):
     def test_several_are_drawn_at_once(self):
         self.trip_of(["album"] * 6)
         together, real = threading.Barrier(ahead.THREADS), making.upright
-        met = []
+        met, came = [], itertools.count()
 
         def wait(m):
-            if len(met) < ahead.THREADS:
+            # By who came and not by who met: a quick one can be back before the others have said that they did, and would wait for nobody.
+            if next(came) < ahead.THREADS:
                 met.append(together.wait(20))
             return real(m)
         with mock.patch("media.making.upright", wait):

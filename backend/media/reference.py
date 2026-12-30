@@ -176,10 +176,18 @@ def clean(sent):
     """What was sent to match, or nothing to take it off."""
     if sent is None:
         return None
-    if not isinstance(sent, dict) or set(sent) != {"ref", *CONTROLS} or any(type(sent[k]) is not int or not 0 <= sent[k] <= 100 for k in CONTROLS):
+    if not isinstance(sent, dict) or set(sent) - {"out"} != {"ref", *CONTROLS} or any(type(sent[k]) is not int or not 0 <= sent[k] <= 100 for k in CONTROLS):
         raise UserError("Strength, glow and grain go from 0 to 100")
     measured(sent["ref"])
     return {k: sent[k] for k in ("ref", *CONTROLS)}
+
+
+def left_out(trip, ids):
+    """Which of these can stay as they are: photos and videos of this trip."""
+    if not isinstance(ids, list) or any(type(i) is not int for i in ids):
+        raise UserError("Unknown photo")
+    here = set(trip.media.filter(id__in=ids, still=None).values_list("id", flat=True))
+    return [i for i in dict.fromkeys(ids) if i in here]
 
 
 # Putting it on
@@ -347,15 +355,16 @@ def of_trip(trip):
 
 
 def save(trip, where, seen_, sent):
-    """Match a place to a reference, or stop doing that. Photos that were left as they are stay that way."""
+    """Match a place to a reference, or stop doing that. Photos that were left as they are stay that way, unless `out` says which ones do now."""
     if where not in arrange.WHERE:
         raise UserError("Unknown place")
     how = clean(sent)
+    out = left_out(trip, sent["out"]) if how and "out" in sent else None
 
     def change(found):
         arrange.check(found, seen_)
         rest = {w: x for w, x in found.matches.items() if w != where}
-        found.matches = {**rest, where: {**how, "out": found.matches.get(where, {}).get("out", [])}} if how else rest
+        found.matches = {**rest, where: {**how, "out": found.matches.get(where, {}).get("out", []) if out is None else out}} if how else rest
     arrange.save(trip, change)
 
 

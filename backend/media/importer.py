@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 from django.conf import settings
+from django.db.models.functions import Coalesce
 
 from . import choices, files, formats, helper, linked, pairs, stop, system, titles
 from .auth import UserError
@@ -309,7 +310,7 @@ class Importer:
         # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken, photo)]}.
         # A source without times, like a cloud, has nothing but the copy to go by (`gone`).
         self.origins, self.gone = {}, set()
-        for origin, size, path, taken, state, media in self.trip.media.filter(**sources.get(source.kind).seen(source)).values_list("origin", "size", "path", "taken_at", "state", "id"):
+        for origin, size, path, taken, state, media in self.trip.media.filter(**sources.get(source.kind).seen(source)).values_list("origin", "size", "path", Coalesce("read_at", "taken_at"), "state", "id"):
             # Without the copy, when it was taken still says which photo it was. One that's gone without having been rejected is fetched again.
             if not (away and state == Media.AWAY):
                 there = state in (Media.TRASHED, Media.AWAY) or Path(path).exists()

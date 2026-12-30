@@ -485,6 +485,11 @@
   text-align: center;
 }
 
+/* A link's words stand in the middle of its height, like those of the buttons next to it. */
+.help a {
+  line-height: 44px;
+}
+
 @media (max-width: 480px) {
   .detail header .name {
     flex-direction: column;

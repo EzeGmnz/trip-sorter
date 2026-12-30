@@ -1,4 +1,6 @@
 .stop {
+  /* Below the header, which stays on top. */
+  scroll-margin-top: calc(72px + var(--safe-top));
   background: var(--band);
 }
 

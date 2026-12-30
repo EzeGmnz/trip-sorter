@@ -12,7 +12,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
-from . import analysis, arrange, auth, away, choices, collect, deal, faces, files, google, looks, maps, reference, search, system, tell
+from . import analysis, arrange, auth, away, choices, clock, collect, deal, faces, files, google, looks, maps, reference, search, system, tell
 from . import folders, making, finish as finishing, undo as undoing
 from . import parts as splitting
 from . import camera, space as storage, trash as trashing
@@ -196,6 +196,7 @@ def trip(request, trip_id):
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
+            "clock": clock.hint(t) if owner else None,
             "shares_folder": folders.sharing(t) if owner else [], "notices": tell.unseen(t) if owner else [],
             "people": [person_json(p) for p in people_in(t)], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
@@ -240,7 +241,7 @@ def list_json(trip, person, media):
     for m in media.select_related("clip", "lut").defer("fingerprint", "clip__fingerprint"):
         if m.id not in known:
             continue
-        items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(),
+        items.append({**view_json(m), "kind": m.kind, "file": m.filename, "taken": m.taken_at and m.taken_at.isoformat(), "shift": m.shift,
                       "group": m.group_id, "sharp": m.sharpness, "live": hasattr(m, "clip"), "seconds": m.duration, "error": m.error if owner or not m.error else "It may be damaged.",
                       "rescued": m.id in rescued,
                       # A photo in Rejects gives away the owner's No, so it says so only where that shows too.
@@ -251,9 +252,9 @@ def list_json(trip, person, media):
 
 
 def was(made, m):
-    """What the folders were made from. Before there were looks or frames, nothing was said about them."""
+    """What the folders were made from. Before there were looks, frames or clocks, nothing was said about them."""
     found = made.get(str(m.id), ["", m.orientation])
-    return found + [None, ""][len(found) - 2:]
+    return found + [None, "", 0][len(found) - 2:]
 
 
 def groups_json(trip):
@@ -336,6 +337,14 @@ def parts(request, trip_id):
     return {"on": t.find_parts, "parts": splitting.parts_in(t), "left": splitting.usable(t).filter(part=None).count(),
             "places": splitting.usable(t).exclude(latitude=None).exists(), "clocks": job.result.get("clocks", []) if job else [],
             "job": job and {"state": job.state, "error": job.error}}
+
+
+@api("GET", "POST", owner=True)
+def clocks(request, trip_id):
+    """The cameras of a trip, and what the owner said about their clocks."""
+    t = get_object_or_404(Trip, id=trip_id)
+    moved = clock.save(t, int(request.data["photo"]), request.data["seconds"], request.data.get("since"), request.data.get("until")) if request.method == "POST" else ()
+    return {"cameras": clock.every(t), "moved": len(moved)}
 
 
 @api("GET", "POST", owner=True)
