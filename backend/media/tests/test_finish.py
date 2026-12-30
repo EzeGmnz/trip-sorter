@@ -9,7 +9,7 @@ from django.core.management import call_command
 from django.db import OperationalError, transaction
 from PIL import Image
 
-from media import analysis, files, finish, importer, space
+from media import analysis, files, finish, importer, space, tell
 from media.auth import UserError
 from media.inuse import InUse
 from media.management.commands import worker
@@ -500,6 +500,23 @@ class FinishTest(SorterTest):
         self.assertEqual([p["file"] for p in problems], [bad.filename, edited.filename])
         self.assertIn("copy it again", problems[0]["problem"])
         self.assertIn("isn't the file that was imported anymore", problems[1]["problem"])
+
+    def test_a_copy_of_an_original_that_changed_is_made_again_once_the_original_is_good(self):
+        """It has the name of a file that comes out the same, so it was put back each time, and nobody heard of it again."""
+        self.photos(1, maker=write_jpeg)
+        self.bring_in()
+        self.vote(["album"])
+        original, album = Path(self.trip.media.get().path), files.photo_dir(self.trip) / "Album/DSC_0000.JPG"
+        good, changed = original.read_bytes(), write_jpeg(self.root / "other.jpg", 9).read_bytes()
+        original.write_bytes(changed)
+        self.assertEqual(len(finish.finish(self.trip, quiet)["problems"]), 1)
+        self.assertEqual((finish.finish(self.trip, quiet)["problems"], album.read_bytes()), ([], changed))
+        self.assertIn("isn't the file it was", tell.unseen(self.trip)[0]["problem"])
+        original.write_bytes(good)
+        self.assertEqual((finish.finish(self.trip, quiet)["problems"], album.read_bytes()), ([], good))
+        self.assertIn("of", finish.finishes(self.trip).first().details["created"][0])
+        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertFalse(album.exists())
 
     def test_nothing_chosen(self):
         self.photos(1)

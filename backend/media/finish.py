@@ -745,6 +745,7 @@ def finish(trip, progress, by=None, hdr=None):
             # The second would pass for an edited version of the first, and be left out without a word.
             raise UserError(f"Another file already got the name {path.name}, so this one wasn't made")
         given.add(same(path))
+        imported = known.pop("imported", None)
         if left and path.is_relative_to(album):
             if stays := carry(path, title):
                 return stays
@@ -769,6 +770,9 @@ def finish(trip, progress, by=None, hdr=None):
                 if not isinstance(sha, str):
                     # `write_text` says how many letters it wrote.
                     sha = files.hash_file(temp)
+                if imported and sha != imported:
+                    # Not what it says it's made from, or it would be put back also once its original is good again.
+                    del known["of"]
             path.parent.mkdir(parents=True, exist_ok=True)
             # In the log before it gets its name, so a file that can be seen is never unknown, or half written. Saved each time, because one that's
             # forgotten in an interruption would look edited, and never be removed or updated.
@@ -811,7 +815,7 @@ def finish(trip, progress, by=None, hdr=None):
     def put(m, name, write, of):
         """Put a photo in the album, in its section if there are any. The first one brings the title picture."""
         s = section_of.get(m.id)
-        out = make((album / s["folder"] if s else album) / name, write, of=recipe(m, of), media=sources_of(m))
+        out = make((album / s["folder"] if s else album) / name, write, of=recipe(m, of), media=sources_of(m), imported=m.sha256 if of == "copy" else None)
         if not s:
             return out
         if s["key"] not in titled:
