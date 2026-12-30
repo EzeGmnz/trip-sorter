@@ -1,7 +1,9 @@
+import itertools
 import json
 import os
 import random
 import shutil
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -10,7 +12,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import analysis, archive, arrange, away, camera, choices, drives, files, finish, folders, google, importer, looks, making, sources, stop, system, tell, undo
+from media import analysis, archive, arrange, away, camera, choices, drives, files, finish, folders, google, importer, looks, making, sources, stop, system, tell, trash, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Archived, Away, Job, Media, Source, Trip, Vote
@@ -40,8 +42,15 @@ class AwayCase(DriveTest):
         self.sign_in()
         self.bin = self.root / "Trash"
         self.bin.mkdir()
-        self.trashed, self.meanwhile = [], lambda path: None
-        for what, value in (("media.helper.stream", self.trash), ("media.helper.build", lambda: None), ("media.importer.check_space", lambda size: None)):
+        self.trashed, self.meanwhile, self.notes = [], lambda path: None, {}
+        forget = trash.forget
+
+        def noted(key):
+            # What the notes said, for a test about the app closing before they went.
+            if (at := trash.sent_note(key)).exists():
+                self.notes[at] = at.read_text()
+            forget(key)
+        for what, value in (("media.helper.stream", self.trash), ("media.helper.build", lambda: None), ("media.importer.check_space", lambda size: None), ("media.trash.forget", noted), ("media.away.LATE", 0)):
             p = mock.patch(what, value)
             p.start()
             self.addCleanup(p.stop)
@@ -353,6 +362,49 @@ class AwayTest(AwayCase):
                 self.assertTrue((files.photo_dir(self.trip) / "Originals/DSC_0001.NEF").exists())
                 p.write_bytes(data)
                 self.assertEqual(away.bring_back(self.trip, quiet, a)["problems"], [])
+
+    def test_an_app_that_had_it_open_saves_it_after_it_went(self):
+        """What it saved is only in the Trash then, and the drive has the version before. So all of it comes back, also when the app closed in between."""
+        a, base = self.archive(), files.photo_dir(self.trip)
+        for name, closed in itertools.product(("Album/DSC_0001.jpg", "Originals/DSC_0000.JPG"), (False, True)):
+            with self.subTest(name=name, closed=closed):
+                _, keys = self.check(a)
+                keys, before, held = {k: v for k, v in keys.items() if str(base / name) in v}, self.here(), []
+
+                def opens(path):
+                    if path.endswith(name):
+                        held.append(open(path, "r+b"))
+
+                def save():
+                    with held.pop() as f:
+                        f.write(b"edited")
+                self.meanwhile = opens
+                if closed:
+                    away.remove(self.trip, quiet, a, keys)
+                    # As if it had closed before it looked again.
+                    self.assertTrue(held)
+                    trash.sent_note("x").parent.mkdir(exist_ok=True)
+                    for at, note in self.notes.items():
+                        at.write_text(note)
+                    save()
+                    worker.recover()
+                    self.assertIn("saved it", tell.unseen(self.trip)[-1]["problem"])
+                else:
+                    late = threading.Timer(.1, save)
+                    with mock.patch.object(away, "LATE", .5):
+                        late.start()
+                        out = away.remove(self.trip, quiet, a, keys)
+                    self.assertEqual(out["removed"], 0)
+                    self.assertIn("saved it", self.why(out, Path(name).name))
+                self.meanwhile = lambda path: None
+                now = self.here()
+                self.assertEqual(now[name][:6], b"edited")
+                self.assertEqual({k: v for k, v in now.items() if k != name}, {k: v for k, v in before.items() if k != name})
+                self.assertFalse(self.trip.away.exists())
+                self.assertEqual(self.trip.media.filter(state=Media.AWAY).count(), 0)
+                (base / name).write_bytes(before[name])
+                self.assertFalse(list(trash.sent_note("x").parent.glob("away-*")))
+                archive.archive(self.trip, quiet, self.id_of(None), "Trip archive", True)
 
     def test_pulled_out(self):
         before, a = self.here(), self.archive()

@@ -27,6 +27,7 @@ import json
 import os
 import shutil
 import stat
+import time
 from pathlib import Path
 
 from django.conf import settings
@@ -44,6 +45,8 @@ from .models import Archive, Archived, Away, Job, Media, Source, Trip, Vote
 
 ALBUM, ORIGINAL, BESIDE = Archived.ALBUM, Archived.ORIGINAL, Archived.BESIDE
 STEPS, SALT = 3, "away"
+# How many seconds after the last file went to the Trash each is looked at once more. An app that had one open can still save it there.
+LATE = 1
 # How many files of a kind that stays are listed by name.
 NAMED = 50
 
@@ -410,6 +413,8 @@ def remove(trip, progress, archive_id, agreed):
             if not gone:
                 raise
             problems.append({"file": u.name, "problem": str(e)})
+    ended, said = look_again(trip)
+    gone, size, problems = gone - len(ended), size - sum(r.copy.size for r in ended), problems + said
     progress(len(every), len(every), "")
     return {**out, "removed": gone, "bytes": size, "problems": problems, "archive": a.id}
 
@@ -445,9 +450,54 @@ def to_trash(trip, look, unit, found, allowed):
     except UserError:
         recover(trip)
         raise
-    trash.forget(key)
+    if why or not there:
+        # What went keeps its note until `saved_since`.
+        trash.forget(key)
     look.held.there()
     return why
+
+
+def saved_since(trip, key, note):
+    """Bring back what an app saved after it had gone to the Trash, because it still had it open. The drive only has the version before, so what was saved is
+    nowhere else. What belongs together comes back with it. Then the note is done with. Returns (the rows that ended, what the owner has to hear)."""
+    def look(path):
+        try:
+            return list(files.look_of(os.lstat(path))[1:])
+        except OSError:
+            # Emptied, or this app may not look in there.
+            return None
+
+    def saved(p, at):
+        """The very same file, but written to since. If the app closed while it came back, it's in its old place already."""
+        now, then = look(at), note["looks"][p]
+        return bool(now) and now[0] == then[0] and now != then
+    rows = {r.path: r for r in trip.away.filter(path__in=note["to"], gone=True).select_related("copy", "media")}
+    changed = [p for p in rows if saved(p, note["to"][p]) or saved(p, p)]
+    ended, said = [], []
+    if changed:
+        trash.put_back({p: note["to"][p] for p in rows if look(note["to"][p])})
+        for p, r in rows.items():
+            if (now := look(p)) and now[0] == note["looks"][p][0]:
+                returned(trip, r, p)
+                ended.append(r)
+        for p in changed:
+            back = rows[p] in ended
+            said.append({"file": Path(p).name, "problem": f"An app saved it just after it went to the Trash, so {'it is back where it was' if back else 'put it back from there'}"})
+    trash.forget(key)
+    return ended, said
+
+
+def look_again(trip):
+    """Once apps had time to finish saving, see if any wrote to a file that's in the Trash now. Returns what `saved_since` does, for all of them."""
+    ended, said = [], []
+    if keys := [at.stem for at in sorted(trash.sent_note("x").parent.glob("away-*.json"))]:
+        time.sleep(LATE)
+    for key in keys:
+        note = trash.sent(key)
+        if note and trip.away.filter(path__in=note["to"], gone=True).exists():
+            rows, more = saved_since(trip, key, note)
+            ended, said = ended + rows, said + more
+    return ended, said
 
 
 def is_another(path, looks):
@@ -513,8 +563,9 @@ def recover(trip):
                 # Only what the helper said it moved, or what isn't there. An original can also have gone right before the app closed, and another file took
                 # its place since: then that one is a file of its own.
                 settle(trip, rows, {*trash.missing(note, [r.path for r in rows]), *(r.path for r in rows if r.copy.role == ORIGINAL and is_another(r.path, note["looks"]))})
-        if not Away.objects.filter(path__in=list(note["looks"]), gone=False).exists():
-            trash.forget(at.stem)
+        there = Away.objects.filter(path__in=list(note["looks"]))
+        if not there.filter(gone=False).exists() and not there.exclude(trip=trip).exists():
+            tell.say(trip, saved_since(trip, at.stem, note)[1])
     if rows := list(trip.away.filter(gone=False).exclude(id__in=waiting(trip)).select_related("copy", "media")):
         # The app closed before the helper heard of these.
         with transaction.atomic():
