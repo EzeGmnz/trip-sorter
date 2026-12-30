@@ -3,6 +3,9 @@ import hashlib
 import os
 import shutil
 import struct
+import subprocess
+import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +15,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 from django.db import OperationalError
+from django.test import SimpleTestCase
 
 from media import camera, files, making, sources, stop, titles
 from media.management.commands import worker
@@ -542,3 +546,42 @@ class PhoneTest(SorterTest):
         self.assertEqual(self.about(p)["state"], "problem")
         self.assertTrue(self.about(p)["problem"])
         self.assertIsNone(sources.get(Source.PHONE).queue())
+
+
+TOGETHER = """
+import hashlib, time
+from concurrent.futures import ThreadPoolExecutor
+import django
+django.setup()
+from django.core.management import call_command
+from django.db import connections
+from media.models import Source, Trip
+from media.sources.phone import Phone
+call_command("migrate", verbosity=0)
+trip, phone, real = Trip.objects.create(name="Lisbon"), Phone(), Source.save
+def slowly(source, *args, **more):
+    time.sleep(.4)
+    real(source, *args, **more)
+Source.save = slowly
+def send(data):
+    one = hashlib.sha256(data).hexdigest()
+    key = hashlib.sha256(f"{len(data)} {one} {one}".encode()).hexdigest()
+    try:
+        phone.offer(trip, "iPhone", [{"id": key, "name": "IMG_0001.JPG", "size": len(data)}])
+        return phone.receive(trip, "iPhone", key, 0, one, data)
+    except Exception as e:
+        return str(e)
+    finally:
+        connections.close_all()
+with ThreadPoolExecutor(2) as pool:
+    print(list(pool.map(send, [b"one", b"other"])), Source.objects.count())
+"""
+
+
+class TogetherTest(SimpleTestCase):
+    def test_the_first_two_photos_of_a_phone_arrive_at_once(self):
+        """The page sends two at a time. In a program of its own with a real database file, because the one that tests have has no lock to wait for."""
+        with tempfile.TemporaryDirectory() as d:
+            more = {"SORTER_DATA": f"{d}/data", "SORTER_WORKSPACE": f"{d}/ws", "DJANGO_SETTINGS_MODULE": "config.settings"}
+            out = subprocess.run([sys.executable, "-c", TOGETHER], cwd=settings.BASE_DIR, env={**os.environ, **more}, capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "[3, 5] 1", out.stderr[-800:])

@@ -24,6 +24,7 @@ from pathlib import Path, PurePosixPath
 
 from django.conf import settings
 from django.core import signing
+from django.db import transaction
 
 from .. import files, importer, stop
 from ..auth import UserError
@@ -107,7 +108,10 @@ class Phone(Kind):
             elif not paused:
                 # Twice, because the copy that waits is only removed once the trip has its own.
                 importer.check_space(size * 2)
-                source = source or Source.objects.get_or_create(trip=trip, kind=self.id, location=label, managed=True, defaults={"label": label})[0]
+                if not source:
+                    # A phone sends two files at once, and with two of these it would look for one of them in the wrong folder.
+                    with transaction.atomic():
+                        source = Source.objects.get_or_create(trip=trip, kind=self.id, location=label, managed=True, defaults={"label": label})[0]
                 waiting = Waiting(self.folder(source), key)
                 waiting.note(name=clean(name), size=size, modified=float(f.get("modified") or 0) / 1000, state="")
                 out[key] = waiting.about(trip)
