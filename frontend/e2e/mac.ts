@@ -1,5 +1,5 @@
 import { test as base, type Locator, type Page, type Route } from "@playwright/test";
-import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Developed, Division, Divisions, Downloads, Folder, Google, Https, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
+import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Developed, Division, Divisions, Downloads, Folder, Google, Https, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, TidyDrive, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import { decision, isKept, type Change } from "../lib/media";
 import type { Known } from "../lib/send";
@@ -92,6 +92,12 @@ export class Mac {
   picking: Picking = { page: "https://photos.google.com/picker/1", session: "s1", picked: false, every: 0.1 };
   pickerProblem = "";
   drive: Account = { configured: true, connected: false, name: "", callback: "http://127.0.0.1:8000/api/sources/drive/callback" };
+  /** The folder in Google Drive the trip came from, and what was asked to do there. */
+  tidy: TidyDrive = {
+    configured: true, connected: false, account: "", open: 0, album: 3,
+    folders: [{ id: 2, label: "Lisbon", url: "https://drive.google.com/drive/folders/1lisbon", rejected: 2, gone: 0, trash: { photos: 0, files: 0, since: null }, finished: null }],
+  };
+  canGo: Job["result"] = { photos: 2, files: 3, bytes: 24e6, shared: 0, last: 0, problems: [] };
   /** Why Google Drive doesn't answer, or nothing. */
   driveProblem = "";
   /** Folders in Google Drive by their ID or link. Nothing is the top. */
@@ -707,6 +713,31 @@ export class Mac {
       return { notices: this.notices };
     }
     if (path === "trips/1/space") return this.space;
+    if (path === "trips/1/drive") {
+      const [folder] = this.tidy.folders;
+      if (method === "GET") return query.has("list") ? { files: ["P1.jpg", "P2.NEF", "P2.xmp"] } : this.tidy;
+      if (body.action === "connect") {
+        Object.assign(this.tidy, { connected: true, account: "sam@example.com" });
+        return { page: "/trips/1/finish?drive=connected" };
+      }
+      if (body.action === "disconnect") return Object.assign(this.tidy, { connected: false, account: "" });
+      if (body.action === "check") return { job: this.job("drive-check", { ...this.canGo, source: 2, token: "exactly these" }) };
+      if (body.action === "trash") {
+        if (body.token !== "exactly these") return "That list is too old. Look at it again.";
+        Object.assign(folder, { rejected: 0, trash: { photos: 2, files: 3, since: now() } });
+        return { job: this.job("drive-trash", { source: 2, photos: 2, files: 3, bytes: 24e6, problems: [] }) };
+      }
+      if (body.action === "back") {
+        Object.assign(folder, { rejected: 2, trash: { photos: 0, files: 0, since: null } });
+        return { job: this.job("drive-back", { source: 2, back: 3, problems: [] }) };
+      }
+      if (body.action === "settle") {
+        this.tidy.open = 0;
+        return { job: this.job("drive-settle", { problems: [] }) };
+      }
+      folder.finished = { files: this.tidy.album, name: "Test trip", url: "https://drive.google.com/drive/folders/1made" };
+      return { job: this.job("drive-add", { source: 2, added: this.tidy.album, already: 0, count: this.tidy.album, total: this.tidy.album, problems: [] }) };
+    }
     if (path === "trips/1/archive") {
       const { drives, archives, sizes } = this.archives;
       if (method === "GET") return this.archives;

@@ -1,11 +1,11 @@
 """What the clouds have in common: signing in with OAuth and PKCE, asking again when a connection drops, and downloads that go on where they stopped.
 
-Importing only reads. A `Cloud` asks for permission to read and nothing else, and has no code to change or delete anything there.
+Importing only reads. A `Cloud` asks for permission to read and nothing else, and has no code to change or delete anything there. The one exception is `drive_changes.py`.
 Its sign-in stays in a private file in the data folder. It's never logged, and the browser only hears whether there is one.
 
 Good to know:
 - Ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real HTTP and refuses anything
-  else, and so does `tests/fake_picker.py` for Google Photos.
+  else, and so do `tests/fake_picker.py` for Google Photos and `tests/fake_drive.py` for a sign-in that only reads.
 - Files are compared by their contents before downloading, and with the service's own sum after.
 """
 import base64

@@ -18,6 +18,7 @@ import { reviewLink } from "@/components/ReviewLists";
 import { Files, Problems } from "@/components/Problems";
 import { ErrorNote, Loading } from "@/components/States";
 import { Stop, StopAction } from "@/components/Stop";
+import { TidyDrive } from "@/components/TidyDrive";
 import { Button, ButtonLink, Message } from "@/components/ui";
 import { api, type Division, type JobResult, type Problem, type Space } from "@/lib/api";
 import { inReview } from "@/lib/filter";
@@ -311,6 +312,8 @@ export default function FinishPage() {
           )}
 
           {space.data && <CameraCleanup key={id} trip={trip} space={space.data} looks={changedCopies(items)} reload={reload} refresh={store.load} />}
+
+          {trip.finished && trip.sources.some((s) => s.kind === "drive") && <TidyDrive key={`drive-${id}`} trip={trip} changed={again} reload={reload} />}
 
           <ArchiveDrive key={`archive-${id}`} trip={trip} changed={again} reload={reload} />
 

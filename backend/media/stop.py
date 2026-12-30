@@ -6,7 +6,7 @@ Everywhere else nothing is ever interrupted, so a file that got its real name is
 
 Good to know:
 - Put `check` or `Cut` in anything slow that an import does, and never where a file has its real name but isn't recorded yet. `after()` is for something
-  short that comes after a file has its real name, like the JPEG of a RAW.
+  short that comes after a file has its real name, like the JPEG of a RAW, or for a change somewhere else whose answer has to be known.
 - `Stopped` isn't an `Exception`, so handling errors never swallows it. The task goes from `stopping` to `stopped`, also when the app is closed in between:
   `recover` in `worker.py` finishes it.
 - Stopping removes a half made copy and a half finished download, so importing again starts that one file over. After only an interruption, downloads go
@@ -38,11 +38,11 @@ def check():
 def after():
     """For something short that has to be finished once it's begun. Stopping waits until it's over."""
     global finishing
-    finishing = True
+    before, finishing = finishing, True
     try:
         yield
     finally:
-        finishing = False
+        finishing = before
 
 
 class Cut:
@@ -61,7 +61,7 @@ class Cut:
 
 def cut(*args):
     global cuttable
-    if cuttable and asked.is_set():
+    if cuttable and asked.is_set() and not finishing:
         # Once is enough. Cleaning up after it must not be interrupted.
         cuttable = False
         raise Stopped

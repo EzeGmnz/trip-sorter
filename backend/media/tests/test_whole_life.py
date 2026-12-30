@@ -34,6 +34,7 @@ from PIL import Image as Picture
 
 from . import images
 from .base import write_jpeg, write_nef
+from .fake_drive import CHANGING, READING, FakeDrive
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent.parent
@@ -132,6 +133,10 @@ class Life:
         self.data, self.ws, self.pictures, self.trash = (self.mac / n for n in ("data", "ws", "pictures", "Trash"))
         for p in (self.data, self.ws, self.pictures, self.trash, self.camera / "DCIM", self.phone, self.card.at / "DCIM"):
             p.mkdir(parents=True)
+        # The owner's Google Drive, with a folder of photos, and what each file in it has to be: {ID: (what's in it, name)}.
+        self.cloud = FakeDrive()
+        self.cloud.page = 50
+        self.shelf, self.in_cloud, self.cloud_trash = self.cloud.add("Shots"), {}, set()
         # {what's in a file: what it is}, for every photo that ever was, and for what the owner changed in the app's folders.
         self.originals, self.edits = {}, {}
         # Contents that this test itself destroyed everywhere, and files here that it changed.
@@ -145,7 +150,7 @@ class Life:
         Picture.new("RGB", (320, 240), "gray").save(folder / "frame.jpg", quality=80)
         look = folder / "Warm Rec709.cube"
         look.write_text('TITLE "Warm Rec709"\nLUT_3D_SIZE 2\n' + "".join(f"{r} {g * .9} {b * .8}\n" for b in (0, 1) for g in (0, 1) for r in (0, 1)))
-        about = {"mac": self.mac, "volumes": folder / "volumes", "trash": self.trash, "camera": self.camera, "google": folder / "google", "helper": helper, "look": look, "frame": folder / "frame.jpg"}
+        about = {"mac": self.mac, "volumes": folder / "volumes", "trash": self.trash, "camera": self.camera, "google": folder / "google", "helper": helper, "look": look, "frame": folder / "frame.jpg", "cloud": json.dumps(self.cloud.addresses())}
         self.env = {**os.environ, "SORTER_DATA": str(self.data), "SORTER_WORKSPACE": str(self.ws), "STAGE": json.dumps({k: str(v) for k, v in about.items()}),
                     "DJANGO_SETTINGS_MODULE": "config.settings", "PYTHONWARNINGS": "ignore"}
         r = subprocess.run([sys.executable, "-m", "media.tests.stage", "setup"], cwd=BACKEND, env=self.env, stdin=subprocess.PIPE, capture_output=True, text=True)
@@ -153,11 +158,15 @@ class Life:
         self.owner, self.friend = json.loads(r.stdout.splitlines()[-1])
         written(self.data / "google-app.json", b'{"client_id": "id", "client_secret": "s"}')
         written(self.data / "google-login.json", b'{"refresh_token": "r"}')
+        for name, may in (("drive", READING), ("drive-tidy", CHANGING)):
+            self.cloud.refresh[name] = may
+            written(self.data / f"{name}-login.json", json.dumps({"refresh_token": name, "name": "sam@example.com"}).encode())
 
     def close(self):
         for p in [*self.programs.values(), *self.spare.values()]:
             p.kill()
         self.log.close()
+        self.cloud.close()
         for i in filter(None, (self.twin, self.drive, self.card, self.disk)):
             with contextlib.suppress(RuntimeError):
                 i.pull_out()
@@ -317,6 +326,10 @@ class Life:
         for seen in self.last_seen.values():
             for p, sha in seen.items():
                 out[sha].append(p)
+        for f in list(self.cloud.files.values()):
+            # What the app put there itself is no excuse for losing it here.
+            if f["data"] is not None and not f.get("appProperties"):
+                out[sha_of(f["data"])].append((self.trash if f["trashed"] else self.folder) / "google drive" / f["id"] / f["name"])
         return out
 
     def everywhere_else(self, sha, but):
@@ -569,7 +582,7 @@ class Life:
         time.sleep(.5)
 
     def sources(self, trip):
-        out = [("card", self.card.at, True), ("folder", self.pictures, False), ("camera", "a camera", True)] if trip == 1 else [("folder", self.pictures, self.dice.random() < .5), ("folder", self.ws / "Photos/02 Trips/Lisbon/Originals", False)]
+        out = [("card", self.card.at, True), ("folder", self.pictures, False), ("camera", "a camera", True), ("drive", self.shelf, True)] if trip == 1 else [("folder", self.pictures, self.dice.random() < .5), ("folder", self.ws / "Photos/02 Trips/Lisbon/Originals", False)]
         return out
 
     def bring_in(self, trip, which=None):
@@ -577,6 +590,109 @@ class Life:
         if kind == "folder" and not Path(at).exists():
             return None
         return self.wait(*self.ask("POST", f"/api/trips/{trip}/import", {"kind": kind, "location": str(at), "managed": managed, "label": Path(at).name}))
+
+    def from_drive(self, trip):
+        return self.bring_in(trip, ("drive", self.shelf, True))
+
+    def ask_drive(self, action, **more):
+        """Only the first trip came from there."""
+        found = self.rows("select id from media_source where kind = 'drive' order by id")
+        return self.wait(*self.ask("POST", "/api/trips/1/drive", {"action": action, "folder": found[0]["id"], **more})) if found else None
+
+    def tidy(self, trip):
+        """What was turned down goes to Drive's trash, after a look at what that is."""
+        found = self.ask_drive("check", gone=self.dice.random() < .3)
+        if not found or found["state"] != "done" or not found["result"]["photos"]:
+            return None
+        if self.dice.random() < .3 and (some := self.shown(1)):
+            self.vote(self.dice.choice(some)["id"], "album", "Owner")
+        out = self.wait(*self.ask("POST", "/api/trips/1/drive", {"action": "trash", "token": found["result"]["token"]}))
+        self.did["in Drive's trash"] += out["result"].get("files", 0) if out else 0
+        self.say("tidied", out and out["result"])
+        return out
+
+    def put_back(self, trip):
+        out = self.ask_drive("back")
+        self.did["back from Drive's trash"] += out["result"].get("back", 0) if out else 0
+        return out
+
+    def deliver(self, trip):
+        out = self.ask_drive("add")
+        self.did["finished ones in Drive"] += out["result"].get("added", 0) if out else 0
+        self.say("delivered", out and out["result"])
+        return out
+
+    def bad_cloud(self):
+        """Drive is slow, forgets to answer, or somebody puts another photo in the place of one while the app is busy with it."""
+        dice, cloud = self.dice, self.cloud
+        asked = ["files.get", "files.list", "files.update", "upload.start", "upload.put", "files.create", "files.generateIds"]
+        cloud.lose = {dice.choice(asked): dice.choice([1, 2, 5]) for _ in range(2)}
+        cloud.fail = {dice.choice(asked): [dice.choice([429, 500, 503, (403, "userRateLimitExceeded")]) for _ in range(dice.choice([1, 3, 6]))]}
+        cloud.cut, cloud.garble = [dice.randint(0, 3000)], dice.choice([0, 0, 1, 3])
+        there = [i for i, (sha, name) in self.in_cloud.items() if name.lower().endswith(".jpg") and not cloud.files[i]["trashed"] and self.everywhere_else(sha, self.folder / "google drive" / i / name)]
+        if there and dice.random() < .5:
+            i = dice.choice(there)
+            self.shots += 1
+            write_jpeg(self.folder / "work" / "other.jpg", self.shots, when=datetime(2026, 5, 9))
+            data = (self.folder / "work" / "other.jpg").read_bytes()
+
+            def other():
+                if not cloud.files[i]["trashed"]:
+                    cloud.replace(i, data)
+                    self.originals[sha_of(data)] = "one that was put in Drive in the place of another"
+                    self.in_cloud[i] = sha_of(data), self.in_cloud[i][1]
+            cloud.meanwhile[dice.choice(["files.get", "files.update", "download"])] = [other]
+
+    def good_cloud(self):
+        self.cloud.lose, self.cloud.fail, self.cloud.meanwhile, self.cloud.cut, self.cloud.garble = {}, {}, {}, [], 0
+
+    def cloud_problems(self, media):
+        """Everything in the owner's Drive is what it was, except what the owner agreed to put in its trash."""
+        bad = [f"FORBIDDEN: {f}" for f in self.cloud.forbidden]
+        rows = self.rows("select media_id, file, name from media_drivefile")
+        photo = {m["id"]: m["still_id"] or m["id"] for m in media}
+        agreed, actions = set(), [json.loads(a["details"]) for a in self.rows("select details from media_action where kind = 'drive-trash'")]
+        for j in self.rows("select c.params from media_job t join media_job c on c.id = json_extract(t.params, '$.check') where t.kind = 'drive-trash'"):
+            agreed |= {row[0] for unit in json.loads(j["params"]).get("units", {}).values() for row in unit}
+        noted = {f for a in actions for f in (a["gone"] if a["done"] else a["asked"])}
+        trashed = {i for i in self.in_cloud if self.cloud.files[i]["trashed"]}
+        for i, (sha, name) in self.in_cloud.items():
+            f = self.cloud.files.get(i)
+            if not f or (f["name"], f["parents"]) != (name, [self.shelf]) or sha_of(f["data"]) != sha:
+                bad.append(f"DRIVE CHANGED: {name}")
+        whose = collections.defaultdict(set)
+        for r in rows:
+            whose[r["file"]].add(photo[r["media_id"]])
+        for i in trashed - self.cloud_trash:
+            name = self.in_cloud[i][1]
+            if i not in agreed or i not in noted:
+                bad.append(f"DRIVE TRASH: nobody agreed to {name}, or it isn't noted")
+            # Somebody can have chosen it a moment later.
+            if not all(any(v["choice"] == "reject" for v in self.said.get(("Owner", p), [])) for p in whose[i]) or not whose[i]:
+                bad.append(f"DRIVE TRASH: {name} went, and the owner's votes for it were {[self.said.get(('Owner', p)) for p in whose[i]]}")
+        # A photo is there with all that belongs to it, or not at all.
+        for a in actions:
+            files = [f[0] for f in a["files"]]
+            inside = [f for f in files if f in trashed]
+            if a["done"] and inside and len(inside) < len(files) and set(inside) & set(a["gone"]) and not self.cloud_said(files):
+                bad.append(f"DRIVE HALF: {a}")
+        self.cloud_trash = trashed
+        return bad
+
+    def cloud_said(self, files):
+        """Whether the owner heard about one that couldn't be put back."""
+        names = {self.in_cloud[f][1] for f in files if f in self.in_cloud}
+        said = [p for a in self.rows("select details from media_action where kind = 'notice'") for p in json.loads(a["details"])["problems"]]
+        return any(p["file"] in names or any(n in p["problem"] for n in names) for p in said)
+
+    def after_deliver(self, out):
+        """Drive has exactly what's in Album, in the same order, and nothing twice."""
+        top = self.rows("select file from media_finished where sha256 = ''")[0]["file"]
+        there = sorted((f["name"], sha_of(f["data"])) for f in self.cloud.files.values() if f["parents"] == [top] and not f["trashed"])
+        here = sorted(sha_of(p.read_bytes()) for p in self.ours("Album") if self.base(1) in p.parents and p.suffix.lower() in (".jpg", ".jpeg", ".mp4", ".mov", ".nef"))
+        if sorted(sha for _, sha in there) != here or out["result"]["count"] != out["result"]["total"]:
+            return [f"DELIVERED: {there} and Album has {here}: {out['result']}"]
+        return []
 
     def send(self, trip):
         """A phone sends some photos, and once it hears that they're in the trip, its owner deletes them there."""
@@ -754,9 +870,18 @@ class Life:
                 self.say("back", out and out["result"].get("back"), out and out["result"].get("problems"))
         return out
 
-    def shoot(self, trip=1):
+    def shoot(self, trip=1, places=()):
         """New photos on the card, in the camera and in the owner's folder. A few on a card that has some already."""
-        for place in self.dice.sample(["card", "pictures", "camera"], 2):
+        for place in places or self.dice.sample(["card", "pictures", "camera", "drive"], 2):
+            if place == "drive":
+                if len(self.in_cloud) < 24:
+                    made = self.folder / "for the cloud"
+                    made.mkdir()
+                    for p in self.new_shots(made, 2):
+                        self.in_cloud[self.cloud.add(p.name, p.read_bytes(), self.shelf)] = sha_of(p.read_bytes()), p.name
+                    for p in self.folder.glob("for the cloud*"):
+                        shutil.rmtree(p)
+                continue
             top = {"card": self.card.at / "DCIM" / "100", "pictures": self.pictures, "camera": self.camera / "DCIM" / "100"}[place]
             top.mkdir(parents=True, exist_ok=True)
             if len(list(top.parent.rglob("*.*"))) > 24:
@@ -833,6 +958,7 @@ class Life:
                 bad.append(f"AWAY: {name} should be on the drive")
             if m["state"] == "trashed" and owner.get(m["still_id"] or m["id"]) != "reject":
                 bad.append(f"TRASH: {name} was {owner.get(m['still_id'] or m['id'])}")
+        bad += self.cloud_problems(media)
         self.before = there
         for (who, i), could in self.votes.items():
             found = self.rows("select choice from media_vote v join media_person p on p.id = v.person_id where p.name = ? and media_id = ?", who, i)
@@ -910,12 +1036,14 @@ class Life:
         return bad
 
 
-ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "choose": 2, "match": 2, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2}
-FAULTS = {"": 5, "kill worker": 4, "kill server": 1, "kill both": 2, "power": 1.5, "full": 2, "locked": 2, "pull card": 1, "pull drive": 1.5, "swap drive": .5, "busy": 4, "crowd": 3}
+ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "choose": 2, "match": 2, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2,
+        "from_drive": 2, "tidy": 3, "put_back": 1.5, "deliver": 2}
+FAULTS = {"": 5, "kill worker": 4, "kill server": 1, "kill both": 2, "power": 1.5, "full": 2, "locked": 2, "pull card": 1, "pull drive": 1.5, "swap drive": .5, "busy": 4, "crowd": 3, "bad cloud": 6}
 # Which of them can matter while it runs.
-ONLY = {"pull card": ("bring_in", "free"), "pull drive": ("archive", "remove", "back"), "swap drive": ("archive", "remove", "back")}
+ONLY = {"pull card": ("bring_in", "free"), "pull drive": ("archive", "remove", "back"), "swap drive": ("archive", "remove", "back"), "bad cloud": ("from_drive", "tidy", "put_back", "deliver")}
 # What makes sure that there's something to do for the ones that remove files, because those matter most.
-FIRST = {"free": ("bring_in", "sort", "finish", "upload"), "to_trash": ("sort", "finish"), "remove": ("finish", "archive"), "back": ("archive", "remove")}
+FIRST = {"free": ("bring_in", "sort", "finish", "upload"), "to_trash": ("sort", "finish"), "remove": ("finish", "archive"), "back": ("archive", "remove"),
+         "tidy": ("from_drive", "sort", "finish"), "put_back": ("tidy",), "deliver": ("finish",)}
 ON_SERVER = ("sort", "undo", "to_trash", "turn", "send")
 
 
@@ -963,6 +1091,8 @@ class WholeLifeTest(TestCase):
             life.fill_up()
         elif fault == "locked":
             life.lock()
+        elif fault == "bad cloud":
+            life.bad_cloud()
         over, thread = threading.Event(), None
 
         def meanwhile():
@@ -985,7 +1115,7 @@ class WholeLifeTest(TestCase):
                     dice.choice([life.edit, life.edit, life.by_hand, life.replace, life.replace, life.rename])()
             elif fault == "crowd":
                 self.crowd(trip)
-        if fault and fault not in ("full", "locked"):
+        if fault and fault not in ("full", "locked", "bad cloud"):
             thread = threading.Thread(target=self.noting(meanwhile))
             thread.start()
         out, begun = None, time.monotonic()
@@ -1012,6 +1142,7 @@ class WholeLifeTest(TestCase):
             # The owner sees that something went wrong, and makes room.
             life.quiet(20)
         life.mend()
+        life.good_cloud()
         if died == ["server"]:
             # Without it nothing works, so the owner closes the app and opens it again.
             life.programs["worker"].kill()
@@ -1046,6 +1177,8 @@ class WholeLifeTest(TestCase):
         if not fault and act == "finish" and out and out["state"] == "done":
             more += life.after_finish(trip, out)
             life.say(out["result"]["problems"])
+        if not fault and act == "deliver" and out and out["state"] == "done":
+            more += life.after_deliver(out)
         self.check(more)
         life.warm()
 
@@ -1096,7 +1229,8 @@ class WholeLifeTest(TestCase):
         life.warm()
         for _ in range(2):
             life.shoot()
-        for act, trip in (("bring_in", 1), ("bring_in", 1), ("bring_in", 2), ("sort", 1), ("sort", 2), ("finish", 1)):
+        life.shoot(places=["drive"])
+        for act, trip in (("bring_in", 1), ("from_drive", 1), ("bring_in", 2), ("sort", 1), ("sort", 2), ("finish", 1)):
             self.step(act, trip, "")
         while time.monotonic() < until:
             act, trip = pick(dice, ACTS), dice.choice([1, 1, 2])
@@ -1191,6 +1325,15 @@ class WholeLifeTest(TestCase):
         self.check()
         life.said["Owner", m["id"]] = [{"choice": "share", "from": 0, "until": 0, "ok": True}]
         says("VOTE", "Owner")
+        # And in Google Drive.
+        life.shoot(places=["drive"])
+        life.from_drive(1)
+        i, (_, name) = next(iter(life.in_cloud.items()))
+        life.cloud.files[i]["trashed"] = True
+        says("DRIVE TRASH", name)
+        life.cloud.files[i]["trashed"] = False
+        life.cloud.replace(i, b"other")
+        says("DRIVE CHANGED", name)
 
     def test_a_broken_database_and_the_copy_that_replaces_it(self):
         """As the owner would do it, following what the app says. Since that copy, photos came, some were freed from the card, and others went to Rejects and Trash."""
@@ -1282,6 +1425,8 @@ class WholeLifeTest(TestCase):
     def calm(self):
         """In the end everything can be brought back, finished and undone, for both trips."""
         life = self.life
+        if out := life.put_back(1):
+            self.check([f"DRIVE: {life.in_cloud[i][1]} is still in Drive's trash: {out['result']}" for i in life.in_cloud if life.cloud.files[i]["trashed"]])
         for trip in (1, 2):
             life.ask("POST", f"/api/trips/{trip}/mode", {"mode": "everyone"})
             life.back(trip)

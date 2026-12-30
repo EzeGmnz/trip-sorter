@@ -1,6 +1,6 @@
 """Runs the app's real server or worker for test_whole_life.py, as a process that can be killed at any line of the app's code.
 
-Only what's outside the app is replaced: the Mac helper, Google, the file picker, and which disks count as drives. It hears what to do on its
+Only what's outside the app is replaced: the Mac helper, Google, its Drive, the file picker, and which disks count as drives. It hears what to do on its
 standard input, one word and a number on each line, and ends when that closes, so none stays behind.
 """
 import faulthandler
@@ -65,7 +65,7 @@ def google(request, timeout=0):
 def stand_in():
     from media import archive, copies, files, google as real, helper, importer, system
     from media.management.commands import worker
-    from media.sources import phone
+    from media.sources import cloud, drive, phone
     from media.system import mac
     known, ask = {}, system.externals
 
@@ -84,6 +84,10 @@ def stand_in():
     # Small photos should take a few steps to copy as well.
     files.CHUNK, phone.QUIET = 1 << 15, .1
     real.send, real.time = google, SimpleNamespace(time=time.time, sleep=lambda s: None)
+    # Drive answers from the test itself, so it goes on when the app is killed.
+    for name, at in json.loads(ABOUT["cloud"]).items():
+        setattr(drive.Drive, name, at)
+    cloud.time = SimpleNamespace(time=time.time, sleep=lambda s: time.sleep(min(s, .02)))
     worker.time = SimpleNamespace(monotonic=time.monotonic, sleep=lambda s: time.sleep(min(s, .03)))
 
 

@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import connection, transaction
 from django.db.models import Q
 
-from media import adobe, analysis, archive, away, camera, copies, faces, files, finish, google, helper, importer, parts, search, sources, stop, trash, undo
+from media import adobe, analysis, archive, away, camera, copies, faces, files, finish, google, helper, importer, parts, search, sources, stop, tidy, trash, undo
 from media.auth import UserError
 from media.journey import make as journey
 from media.models import Job, Media, Source, Trip
@@ -54,6 +54,9 @@ def run(job):
             if job.kind == "remove":
                 return away.remove(job.trip, progress, job.params["archive"], job.trip.jobs.get(id=job.params["check"], kind="remove-check").params["units"])
             return {"archive-check": archive.check, "bring-back": away.bring_back}[job.kind](job.trip, progress, job.params["archive"])
+    if job.kind in Job.TIDYING:
+        with stop.watching(lambda: asked(job)):
+            return tidy.run(job, progress)
     if job.kind in (Job.LAND, Job.JOURNEY):
         try:
             with stop.watching(lambda: asked(job)):
@@ -106,7 +109,7 @@ def end(job, **how):
     """Note how a task ended. One that was asked to stop ends as stopped. For an import that's so even if it was done or failed just before it noticed."""
     with transaction.atomic():
         job.refresh_from_db()
-        if job.state == Job.STOPPING and job.kind in Job.ARCHIVING:
+        if job.state == Job.STOPPING and job.kind in Job.STOPPABLE:
             Job.objects.filter(id=job.id).update(**{**how, "state": Job.STOPPED})
         elif job.state == Job.STOPPING and job.kind != "import":
             # One that was over before it noticed is simply done.
@@ -134,13 +137,14 @@ def recover():
             journey.clear(job.trip)
         for trip in Trip.objects.filter(actions__kind="trash").distinct():
             trash.recover(trip)
+        tidy.later()
         for trip in Trip.objects.filter(away__isnull=False).distinct():
             away.recover(trip)
         for trip in Trip.objects.filter(Q(actions__details__done=False) | Q(actions__details__formatted=True), actions__kind="card").distinct():
             camera.recover_card(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
             undo.settle(trip)
-    Job.objects.filter(kind__in=(Job.LAND, Job.JOURNEY, *Job.ARCHIVING), state=Job.STOPPING).update(state=Job.STOPPED, message="")
+    Job.objects.filter(kind__in=(Job.LAND, Job.JOURNEY, *Job.STOPPABLE), state=Job.STOPPING).update(state=Job.STOPPED, message="")
     # Nothing is lost when finding people or things is interrupted, so it just goes on.
     Job.objects.filter(state=Job.RUNNING, kind__in=Job.QUIET).update(state=Job.QUEUED)
     Job.objects.filter(state=Job.RUNNING).update(state=Job.FAILED, error="Interrupted. Start it again to continue.")

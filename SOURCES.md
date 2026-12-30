@@ -143,12 +143,13 @@ Showing Dropbox team folders would help more than another service.
 
 What Google says, on 30 December 2026:
 
-- **Permission.** Only [`drive.readonly`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), which sees everything in Drive and can change nothing. There's no permission for one folder.
+- **Permission.** To import only [`drive.readonly`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), which sees everything in Drive and can change nothing. There's no permission for one folder. Tidying needs `drive`, which may change everything, so it's a sign-in of its own that's only asked for on Finish. Rule 13 in `AGENTS.md` says what the app does with it.
 - **How long a sign-in lasts.** In [Personal mode](https://support.google.com/cloud/answer/15549945) it doesn't end after 7 days and there's no warning, but only the account that made the project can sign in. An older project in Testing signs out after 7 days and
   only lets in its test users. One in production shows a warning, because Google hasn't checked it. A sign-in also ends when it's [not used for 6 months](https://developers.google.com/identity/protocols/oauth2).
-- **Three sign-ins, one project.** Uploading, choosing in Google Photos and Drive each have their own. Google takes back all of them at once, so Disconnect only forgets one here while another is connected.
+- **Four sign-ins, one project.** Uploading, choosing in Google Photos, reading Drive and tidying it each have their own. Google takes back all of them at once, so Disconnect only forgets one here while another is connected.
 - **What's left out, and said so:** shortcuts, because what they lead to is in another folder, Google's own documents, files that may not be downloaded, and folders that Trip Sorter made there. Of two photos with one name both come in, but notes on edits next to them don't.
 - **A RAW and its JPEG** count as one photo once Google knows when and with which camera both were taken. It works that out some time after they're uploaded, and until then both show.
+- **Drive's trash.** Google deletes [what's in there after 30 days](https://developers.google.com/workspace/drive/api/guides/delete), and it counts toward the storage until then. In My Drive only a file's owner can move it there.
 - **Checks.** Google gives [a SHA-256](https://developers.google.com/workspace/drive/api/reference/rest/v3/files) "if available", and otherwise the MD5 is used. A file without either is left out.
 
 Only a real account can show: whether RAW files get a time and camera, whether every file has a SHA-256, whether downloads get redirected (the app doesn't follow one), and whether a folder that somebody shared with a link has to be opened in Drive once before an app sees what's in it.

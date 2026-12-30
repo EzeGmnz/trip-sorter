@@ -41,8 +41,10 @@ BATCH = 20
 PICKER = "picker-login.json"
 # The one for reading a folder in Drive (sources/drive.py).
 DRIVE = "drive-login.json"
+# The one for tidying that folder (sources/drive_changes.py), which may change files there.
+TIDY = "drive-tidy-login.json"
 # Every sign-in of that app. Google takes back all of them when it takes back one.
-LOGINS = ("google-login.json", PICKER, DRIVE)
+LOGINS = ("google-login.json", PICKER, DRIVE, TIDY)
 TRIES = 5
 
 

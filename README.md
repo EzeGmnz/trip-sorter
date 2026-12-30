@@ -16,6 +16,7 @@ It also says what to do if something goes wrong.
    **Match a picture** makes the photos and videos in the feed or the stories look more like one you pick: its light, colors, glow and grain. Videos only get the light and colors. Only the copies in `Share` get it.
 7. Finish to create `Album`, and `Share` with `Feed`, `Reels` and `Stories`, as you saw them and in the sizes Instagram takes.
 8. Archive the album and the originals on an external drive, upload the album to Google Photos, and then free up the card and the Mac.
+   A folder in Google Drive that a trip came from can be tidied: what you rejected goes to Drive's trash, and the finished photos go in.
 
 A trip with places can also become a **Journey**: a map that moves from place to place with the photos of each, as one page that opens without the app and as a
 video. It says where you were, so you choose which places and photos go in it and how exact they are.
@@ -23,7 +24,7 @@ video. It says where you were, so you choose which places and photos go in it an
 The app only removes something after you confirm it, and GUIDE.md goes through it step by step. One thing isn't in there: if you use a folder where it is instead of copying
 it, your rejected **originals** in it can go to the Trash too, and so can archived ones if you turn that on. The app always lists them apart from the copies.
 
-Your photos stay on your Mac, except the album you choose to upload and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
+Your photos stay on your Mac, except the album you choose to upload to Google Photos or Google Drive and what an AI assistant looks at if you turn that on. If you ask to find the parts of a trip,
 your Mac sends Apple the middle of each place, to within about 100 m, to learn its name, and asks Apple for maps of where your photos were taken. No photos go with that. For the map of a
 Journey it asks Protomaps and Amazon for areas of about 15 km or more, once you say so.
 
