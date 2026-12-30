@@ -301,6 +301,7 @@
 }
 
 .name > i {
+  flex: none;
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -308,16 +309,37 @@
 }
 
 .name > span {
+  flex: none;
   margin-left: auto;
   font-weight: 500;
 }
 
+/* On one line, as Instagram has it. */
 .phone > .name {
   position: absolute;
   top: 18px;
+  right: 12px;
   left: 12px;
+  display: block;
+  overflow: hidden;
   color: #ffffff;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   pointer-events: none;
+}
+
+.phone > .name > i {
+  display: inline-block;
+  margin-right: 8px;
+  vertical-align: top;
+}
+
+/* The name is in the way of these words on a small screen, and says the same. */
+@container (max-height: 559px) {
+  .covered > span:first-child {
+    font-size: 0;
+  }
 }
 
 .under,
@@ -332,9 +354,14 @@
 /* The editor */
 .editorTop {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(48px, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
+  gap: 8px;
   padding: 12px 12px 0;
+}
+
+.editorTop > :global(.panel) {
+  flex-wrap: nowrap;
 }
 
 .editorTop > p {
@@ -500,8 +527,8 @@
   border: 3px solid var(--text);
 }
 
-/* On a Mac the controls stand beside, so the picture gets all of the height. */
-@media (min-width: 900px) and (min-height: 480px) {
+/* On a Mac and on a phone on its side the controls stand beside, so the picture gets all of the height. */
+@media (min-width: 900px) and (min-height: 480px), (orientation: landscape) and (min-width: 480px) and (max-height: 560px) {
   .player,
   .editor {
     display: grid;
@@ -545,6 +572,35 @@
 
   .under {
     align-self: center;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 560px) {
+  .player,
+  .editor {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 1.4fr);
+    gap: 8px 20px;
+    padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
+  }
+
+  .controls {
+    align-self: stretch;
+    align-content: start;
+    gap: 8px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+/* A small phone: the controls go on below, or there's hardly a picture left to move. */
+@media (orientation: portrait) and (max-height: 620px) {
+  .editor {
+    overflow-y: auto;
+  }
+
+  .stage {
+    flex: 1 0 48%;
   }
 }
 
