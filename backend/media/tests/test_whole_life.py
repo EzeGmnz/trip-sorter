@@ -233,19 +233,24 @@ class Life:
                 out.append(details)
         return out
 
+    def settling(self):
+        """Whether the worker is still busy with what an interruption left. Until then files can be on their way, and nothing the app says about them counts."""
+        return not (self.folder / f"recovered-{self.programs['worker'].p.pid}").exists()
+
     def quiet(self, seconds=60):
         """Wait until no task is left. Returns the ones that never ended."""
         until = time.monotonic() + seconds
         while time.monotonic() < until and "worker" not in self.died():
             with contextlib.suppress(sqlite3.OperationalError):
                 left = self.rows("select id, kind, state from media_job where state in ('queued', 'running', 'stopping')")
-                if not left and not self.waiting():
+                if not left and not self.waiting() and not self.settling():
                     return []
             time.sleep(.05)
         if (self.mac / "filler").exists():
             # It can't even be read then.
             return []
-        return self.rows("select id, kind, state from media_job where state in ('queued', 'running', 'stopping')") or ([{"kind": "from the phone"}] if self.waiting() else [])
+        return self.rows("select id, kind, state from media_job where state in ('queued', 'running', 'stopping')") or \
+            ([{"kind": "from the phone"}] if self.waiting() else [{"kind": "what an interruption left"}] if self.settling() and "worker" not in self.died() else [])
 
     def waiting(self):
         """Whether files from a phone still wait to be imported."""

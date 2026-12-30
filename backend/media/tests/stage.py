@@ -84,6 +84,13 @@ def stand_in():
     # Small photos should take a few steps to copy as well.
     files.CHUNK, phone.QUIET = 1 << 15, .1
     real.send, real.time = google, SimpleNamespace(time=time.time, sleep=lambda s: None)
+    recover = worker.recover
+
+    def recovered():
+        recover()
+        # Outside of the Mac's disk, which can be full.
+        Path(ABOUT["mac"]).with_name(f"recovered-{os.getpid()}").touch()
+    worker.recover = recovered
     worker.time = SimpleNamespace(monotonic=time.monotonic, sleep=lambda s: time.sleep(min(s, .03)))
 
 
