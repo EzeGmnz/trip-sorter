@@ -435,13 +435,12 @@ def try_on(m, lut, size=""):
             im = adobe.on_photo(im if m.trim else files.shrunk(im, longest), m, lut, 100, full=False)
             im = im if size == "whole" else trim.on_photo(im, m.trim)
         im = files.shrunk(im, longest)
-        v = np.asarray(im, np.float32) / 255
-        v = look.on_photo(v) if look else v
+        im = look.on_image(im) if look else im
     else:
         (frame,), shot = stored_frames(m)
         if size == "small":
             frame = frame[::(step := max(1, max(frame.shape) // SMALL)), ::step]
-        v = on_stored(frame, shot, look)
+        im = Image.fromarray((on_stored(frame, shot, look) * 255 + .5).astype(np.uint8))
     out = io.BytesIO()
-    Image.fromarray((v * 255 + .5).astype(np.uint8)).save(out, "JPEG", quality=88, icc_profile=files.srgb_profile())
+    im.save(out, "JPEG", quality=88, icc_profile=files.srgb_profile())
     return out.getvalue()

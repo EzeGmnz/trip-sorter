@@ -21,7 +21,9 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cv2
 import numpy as np
+from PIL import Image
 
 from . import color, formats
 
@@ -224,6 +226,19 @@ class Look:
         x = v if self.takes == SRGB else coded(color.decode(v, None).astype(np.float32), self.takes)
         y = self.mix(x, x)
         return y if self.takes == SRGB else color.encode(lit(y, self.takes))
+
+    def on_image(self, im):
+        """The same for all of an RGB image. A photo has most of its colors many times, and each is only worked out once."""
+        a = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2RGBA).view("<u4")[..., 0] & 0xFFFFFF
+        # With a fourth byte each color is one number: its place in the table. Only what a photo has is written there, so most of its memory is never used.
+        there, table = np.zeros(1 << 24, bool), np.empty(1 << 24, "<u4")
+        there[a] = True
+        found = np.flatnonzero(there).astype("<u4")
+        for i in range(0, len(found), 1 << 15):
+            some = found[i:i + (1 << 15)]
+            v = self.on_photo(some.view(np.uint8).reshape(-1, 4)[:, :3].astype(np.float32) / 255)
+            table[some] = cv2.cvtColor((v * 255 + .5).astype(np.uint8)[None], cv2.COLOR_RGB2RGBA).view("<u4")[0, :, 0]
+        return Image.fromarray(cv2.cvtColor(table[a].view(np.uint8).reshape(*a.shape, 4), cv2.COLOR_RGBA2RGB))
 
     def on_frame(self, v, shot):
         """Values of a frame as they're stored, from 0 to 1, as a normal video with the look. It's converted once."""

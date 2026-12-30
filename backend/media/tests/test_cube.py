@@ -1,11 +1,13 @@
 """Whether a look gives the right colors. FFmpeg's own lut3d is the second opinion."""
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import av
 import numpy as np
 from av.filter import Graph
 from django.test import SimpleTestCase
+from PIL import Image
 
 from media import color, cube, formats
 from media.cube import APPLE, REC709, SRGB, Broken, Cube, Look, Shot
@@ -160,6 +162,17 @@ class ColorTest(SimpleTestCase):
         self.assertEqual(int(made) & 255, round((1.055 * .6 - .055) * 255))
         # The same look on the same numbers, if it were made for sRGB, is another color.
         self.assertNotEqual(int(Look(up, SRGB).table()[119 | 119 << 8 | 119 << 16]) & 255, int(made) & 255)
+
+    def test_an_image_gets_what_each_of_its_colors_gets(self):
+        a = np.random.default_rng(1).integers(0, 256, (90, 701, 3), np.uint8)
+        # Most of a photo is colors that it has more than once.
+        a[:60] = a[60:62].repeat(30, 0)
+        for takes, strength in ((REC709, 100), (SRGB, 35)):
+            look = Look(table(film), takes, strength)
+            apart = (look.on_photo(a.astype(np.float32) / 255) * 255 + .5).astype(np.uint8)
+            with mock.patch.object(look, "on_photo", side_effect=look.on_photo) as worked:
+                np.testing.assert_array_equal(np.asarray(look.on_image(Image.fromarray(a))), apart)
+            self.assertEqual(sum(len(call.args[0]) for call in worked.call_args_list), len(np.unique(a.reshape(-1, 3), axis=0)))
 
     def test_strength_mixes_in_the_values_of_the_look(self):
         c, v = table(film, 65), chart()

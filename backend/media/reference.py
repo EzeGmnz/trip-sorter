@@ -197,8 +197,7 @@ def seen(m, size):
         with Image.open(analysis.phone_view(m) if size == "phone" else analysis.folder(m.id) / ("thumb.jpg" if size == "thumb" else "view.jpg")) as im:
             im = files.shrunk(im.convert("RGB"), longest)
         if found:
-            v = looks.open_look(*found).on_photo(np.asarray(im, np.float32) / 255)
-            im = Image.fromarray((np.clip(v, 0, 1) * 255 + .5).astype(np.uint8))
+            im = looks.open_look(*found).on_image(im)
     return tone.on_photo(im, m.tone)
 
 
