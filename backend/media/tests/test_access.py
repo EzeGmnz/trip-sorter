@@ -75,6 +75,9 @@ ADDRESSES = {
     "api/trips/<int:trip_id>/trash": {"POST": OWNER},
     "api/trips/<int:trip_id>/cleanup": {"POST": OWNER},
     "api/trips/<int:trip_id>/archive": {"GET": OWNER, "POST": OWNER},
+    # Anyone hears where it is. Turning it on or off is only for the owner.
+    "api/https": {"GET": PEOPLE, "POST": OWNER},
+    "api/trips/<int:trip_id>/size": {"GET": PEOPLE},
     "api/looks": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/look": {"POST": OWNER},
     "api/trips/<int:trip_id>/instagram": {"GET": OWNER, "POST": OWNER},
@@ -130,7 +133,7 @@ class AddressesTest(SorterTest):
         token = {"Authorization": f"Bearer {load(access.FILE)['token']}"}
         self.headers = {NOBODY: {}, GUEST: {"X-Invite": get(Source.PHONE).invite(self.trip)}, FRIEND: {}, OWNER_: {}, ASSISTANT: token, TRUSTED: token}
         # Whatever they'd do on this computer or ask of another, they don't do it here.
-        for what, how in (("media.system.choose", {"return_value": ""}), ("media.system.reveal", {}), ("media.system.open_page", {}), ("media.importer.cards", {"return_value": []}), ("media.system.externals", {"return_value": []}),
+        for what, how in (("media.system.choose", {"return_value": ""}), ("media.system.reveal", {}), ("media.system.open_page", {}), ("media.system.certify", {"return_value": ("", "")}), ("media.system.local_name", {"return_value": "test-mac.local"}), ("media.importer.cards", {"return_value": []}), ("media.system.externals", {"return_value": []}),
                           ("media.helper.run", {"side_effect": UserError("Not in this test")}), ("urllib.request.OpenerDirector.open", {"side_effect": AssertionError("Asked another computer")})):
             p = mock.patch(what, **how)
             p.start()

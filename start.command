@@ -40,6 +40,7 @@ trap 'trap - EXIT INT TERM HUP; kill 0' EXIT INT TERM HUP
 (cd backend && exec uv run --frozen waitress-serve --listen=127.0.0.1:8000 --threads=12 --max-request-body-size=5000000 config.wsgi:application) &
 (cd backend && exec uv run --frozen python manage.py worker) &
 (cd frontend && exec npx next start -H $host -p 3000) &
+(cd frontend && exec node https.mjs $host) &
 caffeinate -i -w $$ &
 
 until curl -s -o /dev/null http://localhost:3000/api/me; do sleep 0.5; done

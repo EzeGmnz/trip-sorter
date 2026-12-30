@@ -407,18 +407,18 @@ def get_media(media_id):
 
 
 def answer(person, ids, kept):
-    """What a person sees of the photos they just chose for."""
+    """What a person sees of the photos they just chose for. `newer` are those where a later choice of their own, from another device, stood."""
     shown = choices.shown(person, Media.objects.filter(id__in=ids))
     split = {i: {"decided": s["decided"], "stuck": s["stuck"], "kept": i in kept} for i, s in shown.items() if "decided" in s}
-    return {i: s["votes"] for i, s in shown.items()}, split
+    return {i: s["votes"] for i, s in shown.items()}, split, {i: s["mine"] for i, s in shown.items()}, [i for i in kept if i in shown and not (split.get(i) or {}).get("decided")]
 
 
 @api("POST")
 def vote(request, media_id):
     m = get_media(media_id)
     kept = choices.save(request.person, {m.id: choices.read_change(request.data)})
-    votes, split = answer(request.person, [m.id], kept)
-    return {"votes": votes[m.id], **({"split": split[m.id]} if split else {})}
+    votes, split, mine, newer = answer(request.person, [m.id], kept)
+    return {"votes": votes[m.id], "mine": mine[m.id], **({"split": split[m.id]} if split else {}), **({"newer": True} if newer else {})}
 
 
 @api("POST")
@@ -426,8 +426,8 @@ def votes(request):
     """Save many votes at once. Photos that are gone are skipped, so one can't hold up the rest."""
     wanted = {int(v["id"]): choices.read_change(v) for v in request.data["votes"][:500]}
     kept = choices.save(request.person, wanted)
-    votes, split = answer(request.person, Media.objects.exclude(state=Media.TRASHED).filter(id__in=wanted).values("id"), kept)
-    return {"votes": votes, "split": split}
+    votes, split, mine, newer = answer(request.person, Media.objects.exclude(state=Media.TRASHED).filter(id__in=wanted).values("id"), kept)
+    return {"votes": votes, "split": split, "mine": mine, "newer": newer}
 
 
 def turns_in(request, least):

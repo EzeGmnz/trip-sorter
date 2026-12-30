@@ -46,6 +46,8 @@ It runs on one Mac. There is no cloud server. The basics also run on Linux in co
   - `media/assistant/` - what AI assistants may see and do, and the owner's switches and log. `access.py`, `look.py` and `views.py` say more at the top.
   - `media/system/` - everything the app asks of the computer it runs on. `mac.py` and `linux.py` hold the same functions, and nothing else names a Mac program.
   - `media/copies.py` - copies the app's own database to `data/copies`: one a day, and one from before each update. `check_database` says how to put one back.
+  - `media/offline.py` - taking a trip along on a phone: its size, and the certificate that Safari needs for it. `frontend/https.mjs` serves the app with that on port 3443, only while it's there.
+    `lib/take.ts` fills the phone, `lib/taken.ts` knows what's there and whether the Mac answers, and `public/sw.js` shows it.
   - `media/helper.py` - asks `helper.swift` on a Mac and `system/linux.py` anywhere else, with the same commands and answers.
   - `media/management/commands/worker.py` - runs queued jobs one at a time.
   - `helper/helper.swift` - Apple Vision, AVFoundation, place names, maps and camera access. Compiled to `data/helper` when its contents change.
@@ -339,6 +341,8 @@ Use throwaway data while developing, never the real library:
 - Files that couldn't be opened are tried again after every import, because a drive may have been unplugged.
 - `Trip.revision` goes up with every change someone could see, and `Media.changed` holds the revision of its last one.
   Phones ask `changes?since=` every 2 seconds. Call `choices.touch` after changing anything the photo list shows.
+- A choice that waited on a phone without the Mac says what it was made over (`saw`), and `choices.overtaken` leaves anything newer as it is. Never compare clocks for that: a phone's can be wrong.
+- `offline.spec.ts` needs a build, because the dev server's pages do nothing without it. So it's a run of its own, `OFFLINE=1 npx playwright test`, with its output in `.next/e2e`.
 - `Vote` is each person's own record and `Decision` is what a split deck decided. `Decision.tag` names one exact decision, so
   a late vote, a repeated request or an undo can't hit a newer one. The rules are in `choices.resolve`, and
   `decidedAfter` in `frontend/lib/media.ts` follows them to show the result before the Mac answers.
@@ -470,7 +474,8 @@ Use throwaway data while developing, never the real library:
 - Google only shows an app what that app uploaded. Its Library API can take photos out of an album but not delete them.
 - One filter model (`frontend/lib/filter.ts`) drives both Sort and Grid, and lives in the page address. A photo that
   was just turned is held in "Rotation to check" until the filter changes, so it can be turned again.
-- Image URLs are cached forever. Change `Media.version` whenever a preview changes.
+- Image URLs are cached forever. Change `Media.version` whenever a preview changes. No photo ever gets a number that another had, also not after an
+  older copy of the database was put back (`copies.skip_used_numbers`).
 - `Media.color` is what a photo is remembered by: [lightness, strength, hue] in OKLCH. `analysis.main_color` works it out from the thumbnail while that's
   in memory, in under 1 ms, and never touches an original. It takes the hue most of the color belongs to, because the average of a sea and a
   sunset is gray. It's nothing until it's known and `[]` if there's no preview to see it in. Photos from before there were colors get theirs from their

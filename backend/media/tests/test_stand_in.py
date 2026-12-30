@@ -51,7 +51,7 @@ class StandInTest(SorterTest):
 
     def choices(self, mode):
         """Two people who choose, change their mind and undo, each by what they last saw. That's not always what there is by then."""
-        rng, steps, seen, made = random.Random(f"{mode} 2"), [], {}, {self.owner: [], self.friend: []}
+        rng, steps, seen, knew, made = random.Random(f"{mode} 2"), [], {}, {}, {self.owner: [], self.friend: []}
         if mode == Trip.SPLIT:
             self.post_mode(mode)
         for n in range(120):
@@ -66,8 +66,12 @@ class StandInTest(SorterTest):
                 tag = f"t{n}"
                 change = {"choice": rng.choice(CHOICES), "tag": tag, **({"seen": [before["tag"]]} if before and rng.random() < .6 else {})}
                 made[who].append((i, change["choice"], own, tag, before))
+            if rng.random() < .4:
+                # From a phone that was away, and that only knows what it last heard.
+                change["saw"] = knew.get((who, i), {"choice": None, "tag": ""})
             answer = self.ask(who, f"media/{i}/vote", change)
             if rng.random() < .8:
+                knew[who, i] = {"choice": answer["votes"].get(str(who.id)), "tag": answer["mine"], "rescued": who == self.owner and Rescue.objects.filter(media=i).exists()}
                 for p in (self.owner, self.friend) if rng.random() < .5 else (who,):
                     seen[p, i] = answer.get("split", {}).get("decided")
             steps.append({"person": 1 if who == self.owner else 2, "photo": at + 1, "change": change, "answer": self.plain(answer), "rescued": Rescue.objects.filter(media=i).exists()})
@@ -79,7 +83,7 @@ class StandInTest(SorterTest):
     def plain(self, answer):
         """With the numbers that the stand-in has for these people."""
         number = {str(self.owner.id): 1, str(self.friend.id): 2}
-        out = {"votes": {number[p]: c for p, c in answer["votes"].items()}}
+        out = {**answer, "votes": {number[p]: c for p, c in answer["votes"].items()}}
         if split := answer.get("split"):
             decided = split["decided"]
             out["split"] = {**split, "decided": decided and {**decided, "by": number[str(decided["by"])]}}
@@ -102,7 +106,7 @@ class StandInTest(SorterTest):
         finish.finish(self.trip, quiet)
         for name, path in {"me": "me", "people": "people", "trips": "trips", "trip": t, "media": f"{t}/media", "mode": f"{t}/mode", "who": f"{t}/who", "parts": f"{t}/parts", "search": f"{t}/search",
                            "looks": "looks", "share": f"{t}/share", "space": f"{t}/space", "instagram": f"{t}/instagram", "google": "google", "sources": "sources", "divided": f"{t}/finish",
-                           "journey": f"{t}/journey", "assistant": "assistant"}.items():
+                           "journey": f"{t}/journey", "assistant": "assistant", "https": "https", "size": f"{t}/size"}.items():
             out[name] = self.ask(self.owner, path)
         # Not there everywhere, like in a container.
         out["assistant"].pop("setup")

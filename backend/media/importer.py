@@ -291,11 +291,15 @@ class Importer:
         self.away, self.stay = {i: (sha, size) for i, sha, size in self.trip.media.filter(state=Media.AWAY).values_list("id", "sha256", "size")}, set()
         self.used = InUse()
         # Cameras can reuse a name after a card is formatted, and even a size, so the time has to match too where there's one: {(origin, size): [(copy, when it was taken, photo)]}.
-        self.origins = {}
+        # A source without times, like a cloud, has nothing but the copy to go by (`gone`).
+        self.origins, self.gone = {}, set()
         for origin, size, path, taken, state, media in self.trip.media.filter(**sources.get(source.kind).seen(source)).values_list("origin", "size", "path", "taken_at", "state", "id"):
             # Without the copy, when it was taken still says which photo it was. One that's gone without having been rejected is fetched again.
             if not (away and state == Media.AWAY):
-                self.origins.setdefault((origin, size), []).append((path, taken if state in (Media.TRASHED, Media.AWAY) or Path(path).exists() else None, media))
+                there = state in (Media.TRASHED, Media.AWAY) or Path(path).exists()
+                self.origins.setdefault((origin, size), []).append((path, taken if there else None, media))
+                if not there:
+                    self.gone.add(media)
         self.added, self.duplicates, self.problems = 0, 0, []
         # Photos whose copy was gone and is back, and rejects in the Trash that were left out.
         self.restored, self.rejected = 0, 0
@@ -538,7 +542,7 @@ class Importer:
         """The photo that this very file was imported as before, or nothing. RAW files can all have one size, so a file on a disk needs the same time too, or it's compared by its contents."""
         known = self.origins.get((item.origin, item.size), [])
         # Cards keep times in steps of two seconds.
-        return next((media for path, _, media in known if not item.path or item.path == Path(path) or any(abs(t - item.mtime) <= 2 for t in saved(path))), None)
+        return next((media for path, _, media in known if (not item.path and media not in self.gone) or item.path == Path(path) or any(abs(t - item.mtime) <= 2 for t in saved(path))), None)
 
     def on_camera(self):
         """What the helper needs to leave out what was imported, as "size, name, times"."""

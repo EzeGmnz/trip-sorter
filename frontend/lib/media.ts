@@ -93,24 +93,28 @@ export type Change = {
   from?: Choice | null;
   /** What was decided before. Only shown until the Mac answers. */
   back?: Decided | null;
+  /** The own vote it was made over. The Mac hears it for a choice that waited away from it, and keeps one that was made since. */
+  saw?: { choice: Choice | null; tag: string; rescued?: true };
+  /** What the photo is called, to say it if the choice comes too late. */
+  file?: string;
 };
 /** A choice that was made, with what it takes to undo it. */
-export type Step = { id: number; choice: Choice | null; previous: Choice | null; tag: string; back?: Decided | null };
+export type Step = { id: number; choice: Choice | null; previous: Choice | null; tag: string; back?: Decided | null; file?: string };
 
 // Phones open the app over plain HTTP, where randomUUID doesn't exist.
 const newTag = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (n) => n.toString(16).padStart(2, "0")).join("");
 
 /** Chooses for a photo. `seen` names the decision this replaces on purpose. Without it, one that's there stands. */
 export function choosing(item: Item, me: number, choice: Choice | null, seen?: string): { step: Step; change: Change } {
-  const tag = newTag();
+  const [tag, from] = [newTag(), ownVote(item, me)];
   return {
-    step: { id: item.id, choice, previous: ownVote(item, me), tag, back: item.decided },
-    change: { choice, tag, ...(seen && { seen: [seen] }), from: ownVote(item, me), back: item.decided },
+    step: { id: item.id, choice, previous: from, tag, back: item.decided, file: item.file },
+    change: { choice, tag, ...(seen && { seen: [seen] }), from, back: item.decided, saw: { choice: from, tag: from ? item.mine : "", ...(item.rescued && { rescued: true }) }, file: item.file },
   };
 }
 
 /** Clearing a vote leaves nothing there with a name, so then the undo says so. */
-export const undoing = ({ choice, previous, tag, back }: Step): Change => ({ choice: previous, tag: back?.tag ?? null, seen: [tag], undo: true, ...(choice === null && { from: null }), back });
+export const undoing = ({ choice, previous, tag, back, file }: Step): Change => ({ choice: previous, tag: back?.tag ?? null, seen: [tag], undo: true, ...(choice === null && { from: null }), back, saw: { choice, tag: choice ? tag : "" }, file });
 
 /** Whether nobody else changed a photo's decision since this step. */
 export function untouched(item: Item, { tag, back }: Step) {
@@ -135,6 +139,8 @@ export function withChange(item: Item, me: number, change: Change, owner: boolea
   const { choice } = change;
   const votes = choice ? { ...item.votes, [me]: choice } : owner ? Object.fromEntries(otherVotes(item, me)) : {};
   if (owner && item.rescued && choice === "reject" && !change.undo) item = { ...item, rescued: false };
+  // An undo leaves a vote without a name, as on the Mac.
+  item = { ...item, mine: choice && !change.undo ? (change.tag ?? "") : "" };
   if (item.decided === undefined) return { ...item, votes };
   const decided = decidedAfter(item.decided, me, change);
   const unsure = Object.values(votes).filter((c) => c === "maybe").length;

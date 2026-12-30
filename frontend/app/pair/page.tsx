@@ -1,17 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui";
 import { api, messageOf } from "@/lib/api";
-import { cleanCode } from "@/lib/format";
+import { cleanCode, count } from "@/lib/format";
 import { useTitle } from "@/lib/hooks";
+import { allWaiting } from "@/lib/votes";
 import styles from "./pair.module.css";
+
+const unchanging = () => () => {};
 
 export default function PairPage() {
   const [code, setCode] = useState("");
   useTitle("Connect");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const waiting = useSyncExternalStore(unchanging, allWaiting, () => 0);
   const sent = useRef(false);
   const input = useRef<HTMLInputElement>(null);
 
@@ -57,6 +61,11 @@ export default function PairPage() {
     <main className={styles.pair}>
       <h1>Trip Sorter</h1>
       <p className="muted">Enter the code shown on the Mac to connect this device.</p>
+      {waiting > 0 && (
+        <p role="status">
+          {count(waiting, "choice is", "choices are")} still on this device. {waiting === 1 ? "It goes" : "They go"} to the Mac once whoever made {waiting === 1 ? "it" : "them"} is connected again.
+        </p>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();

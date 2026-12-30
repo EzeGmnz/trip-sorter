@@ -9,7 +9,7 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test && OFFLINE=1 playwright test"
   },
   "dependencies": {
     "motion": "^15.0.3",

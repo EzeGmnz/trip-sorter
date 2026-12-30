@@ -213,11 +213,11 @@
   }
 
   /* What's going on, or has to be heard, stands above the button and needs room too. */
-  .trip:has(.go > :is(ul, [role="status"])) {
+  .trip:has(.go > :is(ul, [data-ground])) {
     --start: 252px;
   }
 
-  .trip:has(.go > [role="status"]) {
+  .trip:has(.go > [data-ground]) {
     --start: 292px;
   }
 

@@ -33,6 +33,7 @@ import { Preloader, type Want } from "@/lib/preload";
 import { say } from "@/lib/say";
 import { collectSettled, type Settled } from "@/lib/sets";
 import { KEYS } from "@/lib/swipe";
+import { taken, useAway } from "@/lib/taken";
 import { useLiveView } from "@/lib/view";
 import { canFill, WHOLE } from "@/lib/zoom";
 import styles from "./sort.module.css";
@@ -53,7 +54,7 @@ type Card = { item: Item; role: "current" | "next" | "leaving"; toward?: Choice 
 export default function SortPage() {
   const id = useTripId();
   const base = `/trips/${id}`;
-  const { me, owner, notify } = useSession();
+  const { me, owner, notify, queue } = useSession();
   const { trip, busy } = useTrip(id);
   const [hold, setHold] = useState<number[]>([]);
   const { items, byId, groups, split, others, error, reload, changeAll } = useMedia(id, hold);
@@ -88,6 +89,13 @@ export default function SortPage() {
   const overtaken = current?.decided && front?.id === current.id && current.decided.by !== me.id && current.decided.tag !== front.tag ? current.decided : undefined;
 
   const [history, setHistory] = useState<Step[]>([]);
+  // A phone closes pages it needs the memory of. Without the Mac, what was chosen since is all still here, so it can still be undone.
+  const away = useAway();
+  const [resumed, setResumed] = useState(false);
+  if (items && !resumed) {
+    setResumed(true);
+    if (away) setHistory(queue.made().filter((s) => byId.has(s.id)));
+  }
   const [leaving, setLeaving] = useState<{ item: Item; choice: Choice }[]>([]);
   const [hint, setHint] = useState<Choice | null>(null);
   const view = useLiveView();
@@ -121,6 +129,8 @@ export default function SortPage() {
 
   function choose(choice: Choice) {
     if (!current || !deck) return;
+    // It has to be on this phone before the card leaves, because nothing else has it.
+    if (taken() && !queue.lasts()) return notify("This phone is full, so it can't keep another choice. Make some room on it, then go on.");
     const item = current;
     const { step, change } = choosing(item, me.id, choice, front?.tag);
     setLeaving((all) => [...all.filter((l) => l.item.id !== item.id), { item, choice }]);
@@ -146,7 +156,7 @@ export default function SortPage() {
     const item = byId.get(last.id);
     const change = undoing(last);
     changeAll([{ id: last.id, change }]);
-    if (item?.decided && !untouched(item, last)) return notify(tellStood([{ id: item.id, change, decided: item.decided }]));
+    if (item?.decided && !untouched(item, last)) return notify(tellStood([{ change, decided: item.decided }]));
     setLeaving((all) => all.filter((l) => l.item.id !== last.id));
     setDeck(decks.takeBack(deck, last.id, last.choice ?? undefined, current));
   }

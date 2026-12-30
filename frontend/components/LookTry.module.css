@@ -157,7 +157,10 @@
   color: var(--muted);
 }
 
-.strength[data-off],
+.strength[data-off] {
+  color: var(--muted);
+}
+
 .strength[data-off] button {
   color: var(--off);
 }

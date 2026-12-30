@@ -8,6 +8,7 @@ import { filterQuery, parseFilter, type Filter, type Matches } from "./filter";
 import { EVERY, finger, LiveList } from "./live";
 import { choosing, withChange, type Change, type Step } from "./media";
 import { Store } from "./store";
+import { useAway, useTaken } from "./taken";
 import { settleSpin, spin } from "./turns";
 import { hold, land } from "./focus";
 
@@ -22,6 +23,11 @@ const once = <S>(map: Map<number, S>, id: number, create: () => S) => {
 const tripStore = (id: number) => once(trips, id, () => new Store(() => api<Trip>(`trips/${id}`)));
 
 export const mediaStore = (id: number, session: Session) => once(lists, id, () => new LiveList(id, session));
+
+/** Everything on screen again, after a while without the Mac. */
+export function reloadAll() {
+  for (const store of [...lists.values(), ...trips.values()]) void store.load();
+}
 
 /** Someone's name, from whichever trip has loaded. */
 export function nameOf(person: number) {
@@ -120,6 +126,20 @@ export function useMedia(id: number, hold?: number[]) {
     if (holds) void store.catchUp(holding.current);
   }, [holds, store]);
   const { me, owner, queue } = session;
+  const kept = !!useTaken()?.trips[id]?.ready;
+  const away = useAway();
+  useEffect(() => {
+    if (!kept || away || !data) return;
+    const save = () => void import("./take").then(({ keep }) => keep(id, data, me));
+    const timer = setTimeout(save, 1500);
+    // Someone who puts the phone away right after sorting is just about to leave.
+    const hidden = () => document.hidden && (clearTimeout(timer), save());
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [id, kept, away, data, me]);
   const changeAll = useCallback(
     (votes: Vote[]) => {
       const changes = new Map(votes.map((v) => [v.id, v.change]));

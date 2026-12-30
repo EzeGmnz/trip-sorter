@@ -169,6 +169,21 @@ class DropboxTest(SorterTest):
         self.assertEqual(Path(Media.objects.get(filename="DSC_0000.NEF").path).read_bytes(), same)
         self.assertEqual(self.work().result["added"], 2)
 
+    def test_a_copy_that_was_lost_is_brought_back_but_not_what_went_to_the_trash(self):
+        self.connect()
+        self.fill()
+        self.bring()
+        lost, trashed, _ = Media.objects.order_by("filename")
+        whole = Path(lost.path).read_bytes()
+        for m in (lost, trashed):
+            Path(m.path).unlink()
+        Media.objects.filter(id=trashed.id).update(state=Media.TRASHED)
+        self.dropbox.calls.clear()
+        out = self.bring().result
+        self.assertEqual((out["restored"], out["added"], Media.objects.count(), self.dropbox.calls.count("files/download")), (1, 0, 3, 1))
+        lost.refresh_from_db()
+        self.assertEqual(Path(lost.path).read_bytes(), whole)
+
     def test_what_the_trip_has_from_a_card_isnt_downloaded(self):
         self.connect()
         self.fill()

@@ -9,6 +9,8 @@
     drives()              where cards show up
     on_own_disk(path)     whether a file is on the computer's own internal disk. If that can't be told, it isn't
     address()             where phones find the app
+    local_name()          what the computer is called on its own network, or nothing
+    certify(name, days)   make a certificate for that name, and one that a phone can trust for only that
     open_page(url)        open a page for the person at the computer
     owner_name()          what to call the owner at first
     externals(quick)      disks that are connected now, for `drives.py`. `quick` may answer what was found before, if the same ones are there
