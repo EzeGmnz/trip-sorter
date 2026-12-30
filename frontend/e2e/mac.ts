@@ -1,4 +1,4 @@
-import { test as base, type Page, type Route } from "@playwright/test";
+import { test as base, type Locator, type Page, type Route } from "@playwright/test";
 import type { Account, AirDrop, Archives, Choice, CollectionsAnswer, Division, Divisions, Folder, Google, InstagramPlan, Item, Job, Journey, Look, Looks, MapAnswer, Mode, Named, Notice, PartsAnswer, Person, Picking, Place, SavedVote, SearchAnswer, SearchStatus, SetUndo, Source, Space, Trip, Turned, WhoAnswer } from "../lib/api";
 import type { AssistantSettings } from "../lib/assistant";
 import { decision, isKept, type Change } from "../lib/media";
@@ -803,6 +803,23 @@ export const test = base.extend<{ mac: Mac; learned: boolean; loupe: boolean }>(
   loupe: [false, { option: true }],
   /** Whether this device has seen the swiping lesson. */
   learned: [true, { option: true }],
+  /** Looking for a text skips the line for screen readers, which says some of the same a moment later. `getByTestId("said")` finds that one. */
+  page: async ({ page }, give) => {
+    const shown = page.locator(":not([data-testid=said])");
+    const locators: Locator = Object.getPrototypeOf(shown);
+    for (const from of [page, locators]) {
+      if (Object.hasOwn(from.getByText, "skips")) continue;
+      const find = from.getByText;
+      from.getByText = Object.assign(
+        function (this: Page | Locator, ...what: Parameters<Page["getByText"]>) {
+          const found: Locator = find.apply(this, what);
+          return found.and(found.page().locator(":not([data-testid=said])"));
+        },
+        { skips: true },
+      );
+    }
+    await give(page);
+  },
   mac: [
     async ({ page, learned, loupe }, use) => {
       if (!loupe) await page.addInitScript(() => localStorage.getItem("trip-sorter:similar") ?? localStorage.setItem("trip-sorter:similar", "pairs"));

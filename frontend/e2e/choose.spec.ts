@@ -13,7 +13,7 @@ test("duplicates: keep the best, reject the rest", async ({ page, mac, isMobile 
   await page.keyboard.press("2");
   await expect(page.getByText("Sharpest")).toBeVisible();
   await page.getByRole("button", { name: "Keep 1, reject 2" }).click();
-  await expect(page.getByText("2 of 2")).toBeVisible();
+  await expect(page.getByText("2 of 2", { exact: true })).toBeVisible();
   expect(mac.sent("trips/1/groups/5")).toEqual([{ keep: [2], choice: "album" }]);
 
   await page.keyboard.press("1");
