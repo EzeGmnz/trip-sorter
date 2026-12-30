@@ -160,6 +160,69 @@ class ChangeTest(SimpleTestCase):
         put_on(scene(), Image.new("RGB", (64, 64)), 1, 1, 1)
 
 
+def turned_by(before, after):
+    """How far a color's hue moved, in degrees."""
+    a, b = (np.degrees(np.arctan2(c[2], c[1])) for c in (before, after))
+    return abs((a - b + 180) % 360 - 180)
+
+
+def wood():
+    """Warm and lively, like a negative of a room full of wood."""
+    a = np.full((400, 600, 3), (.72, .42, .2), np.float32) * np.linspace(.4, 1.3, 400)[:, None, None].astype(np.float32)
+    a[:, 400:] = (.95, .92, .86)
+    return match.as_picture(np.minimum(a, 1))
+
+
+class StrongTest(SimpleTestCase):
+    """Colors that are something's own, and references that are nearly all one color."""
+
+    def test_a_red_stays_red_and_strong(self):
+        a = values(scene()).copy()
+        a[280:380, 330:560] = (.8, .08, .1)
+        im = match.as_picture(a)
+        there = (.6, .75, .9, .92)
+        for name, wanted in {"wood": wood(), "muted": scene(.8, -.01, .3), **{k: WANTED[k] for k in ("warm", "cold")}}.items():
+            before, after = lab_mean(values(im), there), lab_mean(put_on(im, wanted), there)
+            with self.subTest(name):
+                self.assertLess(turned_by(before, after), 6)
+                self.assertGreater(np.hypot(*after[1:]), .6 * np.hypot(*before[1:]))
+
+    def test_a_red_or_purple_reference_doesnt_paint_what_is_gray(self):
+        """A stage in red light, or a field of lilac. Snow, clouds and white walls would turn pink."""
+        for color in ((.75, .05, .08), (.6, .05, .4), (.45, .2, .7)):
+            wanted = match.as_picture(np.full((400, 600, 3), color, np.float32) * np.linspace(.1, 1.3, 400)[:, None, None].astype(np.float32))
+            after = put_on(scene(), wanted)
+            with self.subTest(color):
+                self.assertLess(lab_mean(after, (.65, .4, .95, .6))[1], .025)
+
+    def test_black_behind_something_stays_black(self):
+        a = np.zeros((400, 600, 3), np.float32)
+        cv2.circle(a, (300, 200), 110, (.75, .1, .08), -1)
+        im = match.as_picture(a)
+        for name, wanted in {"wood": wood(), "light": WANTED["light"]}.items():
+            with self.subTest(name):
+                self.assertLess(put_on(im, wanted)[:40, :40].mean() * 255, 14)
+
+    def test_a_sepia_makes_sepias(self):
+        gray = match.lab_of(values(WANTED["gray"]))
+        gray[..., 1:] = np.float32((.012, .052)) * np.sin(gray[..., :1] * np.pi)
+        after = match.lab_of(put_on(scene(1, 0, 1.4), match.as_picture(match.rgb_of(gray))))
+        light = after[..., 0]
+        middle = after[(light > .4) & (light < .6)]
+        self.assertLess(middle[:, 1:].std(0).max(), .008)
+        self.assertAlmostEqual(float(middle[:, 2].mean()), .05, delta=.012)
+
+    def test_green_light_doesnt_turn_dark_skin_gray(self):
+        for tone in ((.4, .27, .2), (.3, .2, .15), (.42, .31, .25)):
+            a = values(scene()).copy()
+            cv2.circle(a, (300, 200), 60, tone, -1)
+            im, green = match.as_picture(a), match.lab_of(values(scene(.6)))
+            green[..., 1:] = green[..., 1:] * .5 + np.float32((-.03, -.02))
+            before, after = (np.hypot(*lab_mean(v, (.46, .44, .54, .56))[1:]) for v in (values(im), put_on(im, match.as_picture(match.rgb_of(green)), faces=FACE)))
+            with self.subTest(tone):
+                self.assertGreater(after, .65 * before)
+
+
 class LayersTest(SimpleTestCase):
     def test_a_part_gets_the_same_as_all_of_it(self):
         """A copy is a part of a photo at full size, and its preview is all of it."""
@@ -256,6 +319,14 @@ class SkyTest(SimpleTestCase):
         self.assertIsNotNone(match.feel(wall).sky)
         self.assertIsNone(match.feel(wall, [[.4, .2, .2, .3]]).sky)
 
+    def test_the_blue_part_of_a_sunset_is_not_a_sky(self):
+        """It goes over into orange without an edge, so changing the blue alone would look like a cloud."""
+        a = np.zeros((400, 600, 3), np.float32)
+        a[:300] = np.linspace(0, 1, 300)[:, None, None] * np.float32((.95, .65, .35)) + np.linspace(1, 0, 300)[:, None, None] * np.float32((.45, .55, .68))
+        a[300:] = .1
+        found = match.feel(match.as_picture(a)).sky
+        self.assertTrue(found is None or found[..., 0].max() < .1)
+
     def test_a_sky_thats_partly_burnt_out_has_no_patch(self):
         a = values(outside((.86, .88, .9), (.9, .91, .92), branches=False)).copy()
         a[:240] = np.minimum(1, a[:240] + np.linspace(0, .2, 600)[None, :, None])
@@ -265,6 +336,15 @@ class SkyTest(SimpleTestCase):
             row = match.finished(values(im), photo, match.change(photo, match.feel(goal)), 1, 0, 0)[100]
             # The photo itself goes up by two levels at once in places.
             self.assertLess(np.abs(np.diff(row, axis=0)).max() * 255, 4)
+
+    def test_a_clear_sky_has_no_line_across_it(self):
+        """From a deep blue to nearly white, under references with a sky that's darker, lighter and of another blue."""
+        im = outside((.42, .6, .9), (.86, .92, .97), branches=False)
+        photo = match.feel(im)
+        for goal in (self.PALE, outside((.1, .4, .5), (.25, .5, .55)), outside((.2, .3, .5), (.9, .95, 1))):
+            now, before = (match.lab_of(v)[2:230, 300, 0] for v in (match.finished(values(im), photo, match.change(photo, match.feel(goal)), 1, 0, 0), values(im)))
+            # The change itself goes on evenly, whatever the photo does.
+            self.assertLess(np.abs(np.diff(now - before)).max() * 255, 1.6)
 
     def test_sand_stays_warm_next_to_a_cyan_sky(self):
         """The light parts of a reference are its sky, and that's no reason to take the red out of sand."""

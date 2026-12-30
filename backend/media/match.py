@@ -16,10 +16,14 @@ Good to know:
 - What's burnt out in a reference, or black, isn't counted as light. Or a white sky behind somebody would burn out the next photo.
 - Skin keeps most of its own hue and strength (`SKIN`) where a face says somebody is. Sand, wood and brick have the same color, so elsewhere that's less, and less again when a
   photo is full of it. Or dunes stay pink next to a reference that's all gold. How light a face is moves by less than the rest.
+- Strong colors are something's own (`OWN_HUE`): a red sari turned orange next to a reference full of wood, and beige next to a muted one. A deep blue isn't spared, because it's nearly
+  always sky or sea, and those have to belong to the set.
+- A reference in red or purple light says little about other light (`light_like`). At full strength it painted snow, clouds and skin pink. What it gives is its contrast, its deep colors and some warmth.
 - A sky takes the color of the reference's sky (`sky_of`), because that's what stands out first between two photos in a feed. It's the only thing that goes by where something is.
-  It keeps its own contrast. Its edges go by color: whatever isn't like the sky around it isn't touched, so there's no halo around a branch or a hat. Sunsets and nights stay as they are.
+  It keeps its own contrast. Its edges go by color: whatever isn't like the sky around it isn't touched, so there's no halo around a branch or a hat. Sunsets and nights stay as they are, also the blue part
+  of a sunset: changed alone, it looks like a cloud.
 - Colors move to the nearest ones in the reference (`KIND`), not to the ones in the same slice of the color wheel. With slices, sand at 44 degrees never met gold at 46.
-- A reference without color makes photos without color, also when it's toned. In between there's no step. Little color isn't none: a gray station with a blue wall has a look,
+- A reference without color makes photos without color, and as brown or blue as it is when it's toned. In between there's no step. Little color isn't none: a gray station with a blue wall has a look,
   and only counts as black and white if things as light as each other have the same color (`colors_in`).
 - Grain is one square of noise that's repeated, always as large in its frame, and starts at another spot for each photo. It's as fine as a real scan of 35 mm film is at that size:
   a little coarser looked like dirt next to it, and finer turns to mud when Instagram compresses it.
@@ -37,13 +41,13 @@ from . import color, platforms
 from .analysis import CONES, OKLAB
 
 # Part of what every picture is made from. It goes up when the same reference on the same photo comes out differently.
-VERSION = 2
+VERSION = 3
 SMALL = 256
 STEPS = 1024
 LEVELS = np.linspace(0, 1, STEPS, dtype=np.float32)
 SHARES = (2, 10, 25, 50, 75, 90, 98)
 # How far each of those can move.
-REACH = np.float32((.11, .17, .20, .21, .19, .13, .07))
+REACH = np.float32((.13, .20, .24, .25, .23, .16, .085))
 GENTLEST, STEEPEST = .5, 1.65
 # Where color balance is looked at, from dark to light, and how far it can go.
 ZONES = np.float32((.06, .2, .35, .5, .66, .82, .95))
@@ -140,6 +144,10 @@ class Feel:
     # Where people are, from 0 to 1, or nothing without any, and how much of the picture has the color of skin.
     people: np.ndarray | None = field(default=None, repr=False)
     like_skin: float = 0
+    # How much of it is black, like the background of a studio or a night.
+    black: float = 0
+    # The mean color at each lightness, for a picture that's toned in one.
+    toned: np.ndarray | None = field(default=None, repr=False)
     # How much colors differ where it's as light. Next to nothing means black and white, also when all of it is toned brown or blue.
     colorful: float = 1
 
@@ -243,7 +251,12 @@ def sky_of(lab, faces=()):
     much = cv2.GaussianBlur(found, (0, 0), wide)
     local = np.stack([cv2.GaussianBlur(c * found, (0, 0), wide) / np.maximum(much, 1e-4) for c in (light, a, b)], 2)
     color = np.array([(c * found).sum() for c in (light, a, b)]) / found.sum()
-    sure = between(.05, .3, much) * between(.05, .12, share)
+    # Where it turns into the colors of a sunset without an edge, it isn't a sky by day. Its blue part alone would stand out like a cloud.
+    n, parts = cv2.connectedComponents(((rough < .014) & (light > .33)).astype(np.uint8), connectivity=4)
+    joined = np.bincount(parts.ravel(), found.ravel(), n) > .02 * found.sum()
+    joined[0] = False
+    warm = joined[parts] & (chroma > .03) & ~cool
+    sure = between(.05, .3, much) * between(.05, .12, share) * (1 - between(.08, .35, float(warm.sum()) / float(found.sum())))
     return np.dstack([sure, np.where(much[..., None] > 1e-3, local, color)]).astype(np.float32), color
 
 
@@ -267,6 +280,8 @@ def feel(im, faces=()):
     # Only as far as there's enough that's nearly gray, of the picture and of what's this light.
     sure = between(.002, .02, much / len(light)) * between(.06, .45, much / np.maximum(some, 1e-3))
     cast = found * sure[:, None]
+    # A little towards gray, so a lightness that's hardly there says nothing.
+    toned = np.stack([in_zone.T @ a, in_zone.T @ b], 1) / (some + .002 * len(light))[:, None]
     ta, tb = (np.interp(light, ZONES, c) for c in cast.T)
     told = middle * between(.02, .15, light) * (1 - between(.93, .985, light))
     told = told if told.sum() > .01 * len(light) else middle
@@ -282,7 +297,8 @@ def feel(im, faces=()):
     much = near.sum(0)
     turn = turned(hue[:, None], AROUND)
     hues = np.stack([much / counted.sum(), *((near * v).sum(0) / np.maximum(much, 1e-3) for v in (own[:, None], light[:, None], turn))], 1)
-    return Feel(shares, ends, cast, mood, strength, vivid, hues, grain_of(im), glow_of(small), face_light(lab, faces), small, *sky_of(lab, faces), people_of(lab, faces), float((skin_of(chroma, hues_of) * middle).sum() / middle.sum()), colors_in(lab))
+    return Feel(shares, ends, cast, mood, strength, vivid, hues, grain_of(im), glow_of(small), face_light(lab, faces), small, *sky_of(lab, faces), people_of(lab, faces), float((skin_of(chroma, hues_of) * middle).sum() / middle.sum()),
+                float((light < .06).mean()), toned, colors_in(lab))
 
 
 # Working out the change
@@ -303,6 +319,8 @@ class Change:
     # What's added to a sky, and how light that was.
     sky: np.ndarray | None = None
     calm: float = 0
+    # How much strong colors are spared. Not at all by a picture without any color.
+    own: float = 1
 
 
 def far(v, reach):
@@ -314,7 +332,8 @@ def tone_for(photo, wanted, faces):
     reach = REACH.copy()
     # A night stays a night: what's dark in it is dark on purpose, and full of noise.
     night = 1 - between(.14, .36, photo.shares[3])
-    up = 1 - .75 * night
+    # Something lit in front of black is as light as it was meant to be, even if that's little.
+    up = (1 - .75 * night) * (1 - .6 * float(between(.12, .45, photo.black)))
     move = far(wanted.shares - photo.shares, reach)
     move = np.where(move > 0, move * up, move * .85)
     # Black is only lifted, and white only toned down, if the reference has neither.
@@ -337,7 +356,23 @@ def tone_for(photo, wanted, faces):
     under, over = LEVELS[:middle + 1] / LEVELS[middle], (LEVELS[middle:] - LEVELS[middle]) / (1 - LEVELS[middle])
     new[:middle + 1] += (bottom - new[0]) * (1 - under) ** 2
     new[middle:] += (top - new[-1]) * over ** 2
+    # Black only gets as light as the reference's own. What the rest does would carry it along, and a black background would turn gray.
+    toe = between(0, .19, LEVELS)
+    new = toe * new + (1 - toe) * np.minimum(new, LEVELS + min(low, .16))
     return np.maximum.accumulate(np.clip(new, 0, 1)).astype(np.float32)
+
+
+def light_like(a, b):
+    """How much a tint is like light that things are seen in, from 0 to 1, and the tint as such light would be.
+
+    Lamps and the sun are yellow to orange, and shade is blue. Red, pink and purple all over are what somebody took a picture of, or a stage: on a sky, snow and people they look like a
+    mistake. What's near warm light turns into it, and the rest gets less."""
+    hue, size = math.degrees(math.atan2(b, a)), math.hypot(a, b)
+    warm = math.exp(-.5 * (float(turned(hue, 66)) / 30) ** 2)
+    cold = .8 * math.exp(-.5 * (float(turned(hue, 245)) / 45) ** 2)
+    red = math.exp(-.5 * (float(turned(hue, 15)) / 28) ** 2)
+    hue = math.radians(hue + .55 * red * float(turned(58, hue)))
+    return .36 + .64 * max(warm, cold), size * math.cos(hue), size * math.sin(hue)
 
 
 def change(photo, wanted):
@@ -345,24 +380,28 @@ def change(photo, wanted):
     tone = tone_for(photo, wanted, photo.faces)
     # Without color itself, a reference takes it away. And a photo without any only gets a little of its tint.
     # A picture that's all wood has one color as well, but a strong one.
-    gray, plain = (1 - max(float(between(low, 2 * low, x.colorful)), float(between(.022, .04, x.vivid))) for low, x in ((.008, wanted), (.0065, photo)))
+    gray, plain = (1 - max(float(between(low, 2 * low, x.colorful)), float(between(*strong, x.vivid))) for low, strong, x in ((.008, (.06, .085), wanted), (.0065, (.022, .04), photo)))
     became = np.interp(ZONES, LEVELS, tone)
     # The photo's own balance, where its tones are after the change.
     own = np.stack([np.interp(ZONES, became, c) for c in photo.cast.T], 1)
     # Only so much of it is taken out. More than that is rarely the light: it's a red dune or a yellow wall.
     size = np.hypot(*own.T)[:, None]
     own = own * far(size, .02) / np.maximum(size, 1e-6)
-    move = wanted.cast - own * (1 - gray)
+    # What's nearly gray in a red picture is still pink.
+    like = [light_like(*c) for c in wanted.cast]
+    move = np.array([[a * share, b * share] for share, a, b in like]) - own * (1 - gray)
     size = np.hypot(*move.T)[:, None]
     move = move * far(size, CAST) / np.maximum(size, 1e-6) * (1 - .6 * plain)
     # Most in the middle. White stays clean, and a night only gets a little.
-    shift = (wanted.mood - photo.mood * (1 - gray)) * MOOD
+    share, *shift = light_like(*((wanted.mood - photo.mood * (1 - gray)) * MOOD))
+    shift = np.array(shift)
     size = max(float(np.hypot(*shift)), 1e-6)
-    # Warm light is a feeling. Green or blue all over is mostly what somebody took a picture of, a hill or the sea, and looks ill on people.
-    furthest = FURTHEST * (.45 + .55 * float(between(-.2, .6, (shift[0] * .5 + shift[1] * .87) / size)))
+    furthest = FURTHEST * share
     # A photo that's further that way already, like a sunset, isn't pulled back as much.
     back = .35 if np.hypot(*photo.mood) > np.hypot(*wanted.mood) else 1
     move = move + shift * back * far(size, furthest) / size * (between(0, .45, became) * (1 - between(.75, .96, became)) * between(.14, .36, photo.shares[3]) * (1 - .6 * plain))[:, None]
+    # A sepia is as brown as it is, and there's no own color left to spare.
+    move = move * (1 - gray) + wanted.toned * gray
     tint = np.stack([smooth(np.interp(LEVELS, [0, *ZONES, 1], [move[0, i] * .3, *move[:, i], move[-1, i] * .5]), .05 * STEPS) for i in (0, 1)], 1)
     # By how colorful all of it is and how colorful the strongest colors are. One of them alone mostly says what somebody took a picture of.
     strength = np.clip(((wanted.strength + .03) / (photo.strength + .03)) ** .4 * ((wanted.vivid + .05) / (photo.vivid + .05)) ** .5, .55, 1.4)
@@ -385,7 +424,7 @@ def change(photo, wanted):
 
     def by_hue(v):
         return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*v, v[0]]), 8, around=True).astype(np.float32)
-    how = Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .8, .5 * (1 - .4 * float(between(.1, .35, photo.like_skin))))
+    how = Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .8, .5 * (1 - .4 * float(between(.1, .35, photo.like_skin))), own=1 - gray)
     if photo.sky is not None:
         how.sky, how.calm = np.zeros(3, np.float32), float(photo.sky_color[0])
     if photo.sky is not None and wanted.sky is not None:
@@ -407,7 +446,11 @@ def changed(rgb, how, sky=None, people=None):
 
 
 BY_HUE = np.arange(361) % 360
+SKIN_WAY = np.float32((math.cos(math.radians(SKIN)), math.sin(math.radians(SKIN))))
 SKIN_HUE = np.exp(-.5 * (((BY_HUE - SKIN + 180) % 360 - 180) / WIDE) ** 2).astype(np.float32)
+
+# How much a strong color is something's own. Red and pink are clothes, signs and flowers. A deep blue is mostly sky or sea, and plants are everywhere: those have the light of the day.
+OWN_HUE = np.interp(BY_HUE, [0, 45, 80, 130, 190, 230, 265, 300, 360], [1, 1, .7, .5, .35, .1, .1, .9, 1]).astype(np.float32)
 
 
 def some(rgb, how, sky=None, people=None):
@@ -415,18 +458,23 @@ def some(rgb, how, sky=None, people=None):
     light, a, b = cv2.split(lab)
     chroma, hue = cv2.cartToPolar(a, b, angleInDegrees=True)
     at, hue_at = np.clip(light * (STEPS - 1) + .5, 0, STEPS - 1).astype(np.int32), np.clip(hue, 0, 360).astype(np.int32)
-    new = how.tone[at] + (light - LEVELS[at])
+    new = plain = how.tone[at] + (light - LEVELS[at])
     colorful = between(.01, .05, chroma)
+    # A strong color is something's own: a sari, a sign, a flower. The light hardly changes it, so it keeps its hue and most of its strength.
+    strong = how.own * OWN_HUE[hue_at] * between(.09, .17, chroma)
     skin = SKIN_HUE[hue_at] * between(.015, .045, chroma) * (1 - between(.14, .2, chroma)) * between(.1, .25, light) * (how.elsewhere if people is None else how.elsewhere + (how.spared - how.elsewhere) * people)
     free = 1 - skin
     more = how.strength * (1 + how.more[hue_at] * colorful * free)
     # Stronger colors gain less, and skin loses or gains less than anything else.
-    more = np.where(more > 1, 1 + (more - 1) * np.exp(-(chroma / .16) ** 2), more)
+    more = np.where(more > 1, 1 + (more - 1) * np.exp(-(chroma / .16) ** 2), 1 + (more - 1) * (1 - .5 * strong))
     more = 1 + (more - 1) * (1 - .75 * skin)
     # What gets darker or lighter keeps how colorful it looks.
     more *= np.sqrt(np.clip((new + .05) / (light + .05), .6, 1.5)) * (1 - how.gray)
-    a, b = cv2.polarToCart(chroma * more, hue + how.turn[hue_at] * colorful * free, angleInDegrees=True)
-    tint = how.tint[at] * (1 - .62 * skin * (1 - how.gray))[..., None]
+    a, b = cv2.polarToCart(chroma * more, hue + how.turn[hue_at] * colorful * free * (1 - .7 * strong), angleInDegrees=True)
+    tint = how.tint[at] * ((1 - .62 * skin * (1 - how.gray)) * (1 - .65 * strong))[..., None]
+    # Green or blue light takes the color out of skin, dark skin most of all, and it looks gray and ill.
+    against = np.minimum(0, tint @ SKIN_WAY) * .75 * skin * (1 - how.gray)
+    tint = tint - against[..., None] * SKIN_WAY
     new = new + how.lift[hue_at] * colorful * free * (1 - how.gray)
     # The cyan of a reference's light would take the warmth out of sand and wood, and they'd turn olive.
     warm = SKIN_HUE[hue_at] * between(.04, .09, chroma) * (1 - how.gray)
@@ -437,7 +485,8 @@ def some(rgb, how, sky=None, people=None):
         there = sky[..., 0] * np.exp(-((off[..., 0] / .11) ** 2 + (off[..., 1] ** 2 + off[..., 2] ** 2) / .035 ** 2))
         # More contrast makes the light rim that a lens or a phone leaves around a head twice as strong, and noise as well. A sky keeps its own steps from light to dark.
         middle, own = np.interp(how.calm, LEVELS, how.tone).astype(np.float32), light - how.calm
-        new = new + there * np.where(np.abs(own) < np.abs(new - middle), middle + own - new, 0)
+        # By the tones alone. With what its hue adds, it got darker where the sky gets lighter, and had a line across it.
+        new = new + there * np.where(np.abs(own) < np.abs(plain - middle), middle + own - plain, 0)
         new, a, b = (c + there * by for c, by in zip((new, a, b), how.sky))
     return rgb_of(cv2.merge([np.clip(new, 0, 1), a, b]))
 
