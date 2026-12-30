@@ -104,21 +104,19 @@ def lab_of(rgb):
 
     OKLab's own is so steep near black that shadows made brighter would come apart in bands."""
     light = cv2.LUT(rgb, LINEAR) if rgb.dtype == np.uint8 else decode(rgb)
-    lab = cv2.transform(cv2.pow(np.maximum(cv2.transform(light, TO_CONES), 0), 1 / 3), TO_LAB)
-    lab[..., 0] = encode(lab[..., 0] ** 3)
-    return lab
+    level, a, b = cv2.split(cv2.transform(cv2.pow(np.maximum(cv2.transform(light, TO_CONES), 0), 1 / 3), TO_LAB))
+    return cv2.merge([encode(level ** 3), a, b])
 
 
 def rgb_of(lab):
     """OKLab as RGB from 0 to 1. A color a screen can't show gets less strength and keeps its hue, so nothing is cut off."""
-    lab = lab.copy()
-    light = decode(np.clip(lab[..., 0], 0, 1))
-    lab[..., 0] = cv2.pow(light, 1 / 3).reshape(light.shape)
-    cones = cv2.transform(lab, FROM_LAB)
-    rgb = cv2.transform(cones * cones * cones, FROM_CONES)
-    least, most = rgb.min(-1), rgb.max(-1)
+    level, a, b = cv2.split(lab)
+    light = decode(np.clip(level, 0, 1))
+    cones = cv2.transform(cv2.merge([cv2.pow(light, 1 / 3).reshape(light.shape), a, b]), FROM_LAB)
+    planes = cv2.split(cv2.transform(cones * cones * cones, FROM_CONES))
+    least, most = np.minimum(np.minimum(*planes[:2]), planes[2]), np.maximum(np.maximum(*planes[:2]), planes[2])
     share = np.minimum(1, np.minimum(light / np.maximum(light - least, 1e-6), (1 - light) / np.maximum(most - light, 1e-6)))
-    return encode(np.clip(light[..., None] + (rgb - light[..., None]) * share[..., None], 0, 1))
+    return encode(cv2.merge([np.clip(light + (c - light) * share, 0, 1) for c in planes]))
 
 
 # Measuring
@@ -472,7 +470,9 @@ def table(how, strength, points=POINTS):
 
 
 def changed(rgb, how, sky=None, people=None):
-    """A picture with a change, as floats from 0 to 1. A strip at a time, because that stays in the processor's own memory. `sky` and `people` are the ones of `Feel` at its size."""
+    """A picture with a change, as floats from 0 to 1. A strip at a time, because that stays in the processor's own memory. `sky` and `people` are the ones of `Feel` at its size.
+
+    One color at a time where it can, because NumPy takes several times as long with three next to each other. `encode` still gets all three, because `cv2.pow` rounds by what's around a value."""
     out = np.empty(rgb.shape, np.float32)
     for i in range(0, len(rgb), 64):
         out[i:i + 64] = some(rgb[i:i + 64], how, *(None if m is None else m[i:i + 64] for m in (sky, people)))
@@ -505,14 +505,15 @@ def some(rgb, how, sky=None, people=None):
     # What gets darker or lighter keeps how colorful it looks.
     more *= np.sqrt(np.clip((new + .05) / (light + .05), .6, 1.5)) * (1 - how.gray)
     a, b = cv2.polarToCart(chroma * more, hue + how.turn[hue_at] * colorful * free * (1 - .7 * strong), angleInDegrees=True)
-    tint = how.tint[at] * ((1 - .62 * skin * (1 - how.gray)) * (1 - .65 * strong))[..., None]
+    keeps = (1 - .62 * skin * (1 - how.gray)) * (1 - .65 * strong)
+    tint = how.tint.take(at, 0) * cv2.merge([keeps, keeps])
     # Green or blue light takes the color out of skin, dark skin most of all, and it looks gray and ill.
     against = np.minimum(0, tint @ SKIN_WAY) * .75 * skin * (1 - how.gray)
-    tint = tint - against[..., None] * SKIN_WAY
+    to_a, to_b = (t - against * way for t, way in zip(cv2.split(tint), SKIN_WAY))
     new = new + how.lift[hue_at] * colorful * free * (1 - how.gray)
     # The cyan of a reference's light would take the warmth out of sand and wood, and they'd turn olive.
     warm = SKIN_HUE[hue_at] * between(.04, .09, chroma) * (1 - how.gray)
-    a, b = a + tint[..., 0] * np.where(tint[..., 0] < 0, 1 - .7 * warm, 1), b + tint[..., 1]
+    a, b = a + to_a * np.where(to_a < 0, 1 - .7 * warm, 1), b + to_b
     if sky is not None:
         # What's near it and has its color is sky, so every branch and roof keeps its own.
         off = lab - sky[..., 1:]
