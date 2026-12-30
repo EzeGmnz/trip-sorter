@@ -8,7 +8,7 @@ from unittest import mock
 from django.conf import settings
 from django.core import signing
 
-from media import choices, files, finish, importer, linked, space, tell
+from media import choices, files, finish, importer, linked, space, tell, undo
 from media.auth import UserError
 from media.models import Media, Rescue, Source, Trip, Vote
 from media.system import linux
@@ -98,7 +98,7 @@ class LinkedTest(SorterTest):
     def test_everything_after_it_still_works(self):
         self.linked()
         self.let_go()
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.sign_in()
         self.assertEqual(len(self.client.get(f"/api/trips/{self.trip.id}/media").json()["media"]), 0)
         self.assertEqual(self.link(), {"added": 0, "duplicates": 0, "problems": []})

@@ -16,7 +16,7 @@ from django.core import signing
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 
-from . import away, choices, drives, files, finish, google, helper, linked, pairs, tell
+from . import away, choices, drives, files, folders, google, helper, linked, pairs, tell
 from .auth import UserError
 from .drives import hash_there
 from .inuse import InUse
@@ -50,7 +50,7 @@ def rejects(trip):
 
 def linked_rejects(trip):
     """The same for photos that are read where they are. Nothing moved when the trip was finished, so they have to have been there then, and not been kept."""
-    made, no = finish.made_from(trip) or {}, choices.confirmed_rejects(trip)
+    made, no = folders.made_from(trip) or {}, choices.confirmed_rejects(trip)
     there = [int(i) for i, was in made.items() if was[0] == ""]
     return trip.media.filter(Q(id__in=no, still=None) | Q(still__in=no), managed=False, state=Media.ACTIVE, id__in=there)
 
@@ -109,7 +109,7 @@ def usage(trip):
     disk = shutil.disk_usage(settings.WORKSPACE)
     media = trip.media.aggregate(linked=Sum("size", filter=Q(managed=False)))
     gone = rejects(trip).aggregate(count=Count("id", filter=Q(still=None)), size=Sum("size"))
-    photos, title_pictures = finish.album_files(trip)
+    photos, title_pictures = folders.album_files(trip)
     return {
         "originals": folder_size(photo / "Originals")[0] + folder_size(video / "Video" / "Media")[0],
         "rejects": folder_size(photo / "Rejects")[0] + folder_size(video / "Rejects")[0],
@@ -124,7 +124,7 @@ def usage(trip):
 
 def trash_rejects(trip):
     """Move rejected imports to the Mac's Trash, where they can still be recovered. One photo at a time, so a choice made meanwhile always counts."""
-    finish.on_its_own(trip)
+    folders.on_its_own(trip)
     recover(trip)
     problems = []
     # Nothing is imported while this runs, so what other trips use stays the same.
@@ -158,7 +158,7 @@ def trash_linked(trip, token):
     if said["trip"] != trip.id:
         raise UserError("That list is of another trip")
     seen = {int(i): s for i, s in said["seen"].items()}
-    finish.on_its_own(trip)
+    folders.on_its_own(trip)
     recover(trip)
     problems, gone, users = [], 0, InUse()
     helper.build()
@@ -199,7 +199,7 @@ def trash_unit(trip, m, all_of_it, users):
 
 def companion_sums(trip):
     """What was in the files next to each photo when they moved to Rejects. A finish from before this was noted says nothing."""
-    last = finish.finishes(trip).filter(undone_at=None).first()
+    last = folders.finishes(trip).filter(undone_at=None).first()
     return {p: sha for e in (last.details["moves"] if last else []) for p, sha in e.get("sums", {}).items()}
 
 
@@ -429,7 +429,7 @@ def companions_there(m, kinds):
 def freeable(trip):
     """Without photos that were added after the last finish, because nobody sorted them when Google confirmed the album, and without rejects that went
     to the Trash: this Mac has no copy of those anymore."""
-    return removable(trip).filter(id__in=map(int, finish.made_from(trip) or ())).exclude(state=Media.TRASHED)
+    return removable(trip).filter(id__in=map(int, folders.made_from(trip) or ())).exclude(state=Media.TRASHED)
 
 
 def only_there(trip):
@@ -445,19 +445,19 @@ def leftovers(trip):
 def without_copy(trip, album=None):
     """Photos chosen for the album that have no file in Album, although they need one. Google confirms every file that is there, so it's missing these.
     `album` is what's in there, if it was just looked at."""
-    decided, there = choices.decided(trip), {files.same(p.stem) for p in (finish.album_files(trip)[0] if album is None else album)}
-    have = {i for name, i in finish.album_names(trip).items() if files.same(name) in there}
+    decided, there = choices.decided(trip), {files.same(p.stem) for p in (folders.album_files(trip)[0] if album is None else album)}
+    have = {i for name, i in folders.album_names(trip).items() if files.same(name) in there}
     shown = trip.media.filter(still=None).exclude(state=Media.TRASHED)
     # Nearly all of thousands have one, so only the others are loaded.
     ids = [i for i in shown.values_list("id", flat=True) if decided.get(i) in choices.KEPT and i not in have]
     rows = shown.select_related("source", "lut").defer("fingerprint").in_bulk(ids)
-    return [m for m in (rows[i] for i in ids if i in rows) if finish.copied(m, decided[m.id])]
+    return [m for m in (rows[i] for i in ids if i in rows) if folders.copied(m, decided[m.id])]
 
 
 def lock(trip, album=None):
     """Why nothing on a card or camera may be freed, whatever Google confirmed, or an empty string. The owner reads it."""
     again = "Finish again and upload the album, then the camera can be freed."
-    if finish.made_from(trip) is None:
+    if folders.made_from(trip) is None:
         return f"The app doesn't know which photos were there when the trip was finished. {again}"
     if rows := trip.away.filter(gone=True).exclude(id__in=away.beside(trip)):
         return f"This Mac's copies are {away.where(rows)} The camera is only freed after comparing it with them here."
@@ -475,7 +475,7 @@ def lock(trip, album=None):
 def unlocked(trip):
     """Raises UserError while the camera is locked. Reads everything again, because someone can change a choice while files are compared."""
     trip.refresh_from_db()
-    finish.on_its_own(trip)
+    folders.on_its_own(trip)
     if not trip.album_verified_at:
         raise UserError("Confirm the Google Photos album first")
     if reason := lock(trip):

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from unittest import mock
 
-from media import finish, parts
+from media import finish, folders, parts, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Job, Media, Part, Source, Trip
@@ -309,7 +309,7 @@ class PartsTest(SorterTest):
         first = self.trip.media.order_by("taken_at").first()
         self.correct("put", media=[first.id], name="Walk")
         finish.finish(self.trip, quiet)
-        self.assertEqual(finish.album_names(self.trip)["DSC_0000"], first.id)
-        self.assertEqual(len(finish.album_names(self.trip)), 2)
-        finish.undo_last(self.trip)
-        self.assertEqual(finish.album_names(self.trip), {})
+        self.assertEqual(folders.album_names(self.trip)["DSC_0000"], first.id)
+        self.assertEqual(len(folders.album_names(self.trip)), 2)
+        undo.undo_last(self.trip)
+        self.assertEqual(folders.album_names(self.trip), {})

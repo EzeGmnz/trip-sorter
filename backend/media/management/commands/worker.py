@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import connection, transaction
 from django.db.models import Q
 
-from media import analysis, archive, away, copies, faces, files, finish, google, helper, importer, parts, search, sources, space, stop
+from media import analysis, archive, away, copies, faces, files, finish, google, helper, importer, parts, search, sources, space, stop, undo
 from media.auth import UserError
 from media.journey import make as journey
 from media.models import Job, Media, Source, Trip
@@ -139,7 +139,7 @@ def recover():
         for trip in Trip.objects.filter(Q(actions__details__done=False) | Q(actions__details__formatted=True), actions__kind="card").distinct():
             space.recover_card(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
-            finish.settle(trip)
+            undo.settle(trip)
     Job.objects.filter(kind__in=(Job.LAND, Job.JOURNEY, *Job.ARCHIVING), state=Job.STOPPING).update(state=Job.STOPPED, message="")
     # Nothing is lost when finding people or things is interrupted, so it just goes on.
     Job.objects.filter(state=Job.RUNNING, kind__in=Job.QUIET).update(state=Job.QUEUED)

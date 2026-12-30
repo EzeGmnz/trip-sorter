@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from secrets import token_hex
 
-from . import away, choices, drives, files, finish, formats, importer, pairs, stop, system
+from . import away, choices, drives, files, folders, formats, importer, pairs, stop, system, undo
 from .auth import UserError
 from .drives import Drive
 from .files import same
@@ -85,7 +85,7 @@ def kind_of(role):
 
 def picks(trip):
     """The photos that are archived, and how many others there are: ones nobody is sure about, ones nobody sorted, and ones chosen since the finish."""
-    made, votes, chosen = finish.made_from(trip) or {}, choices.decided(trip), []
+    made, votes, chosen = folders.made_from(trip) or {}, choices.decided(trip), []
     left = {"unsure": 0, "unsorted": 0, "later": 0}
     for m in trip.media.filter(still=None).exclude(state=Media.TRASHED).select_related("clip").defer("fingerprint", "clip__fingerprint"):
         choice, then = votes.get(m.id), made.get(str(m.id), [""])[0]
@@ -129,10 +129,10 @@ def new_sidecar(path, known):
 
 def others(trip, every):
     """Files in the trip's folders that aren't archived, because the app didn't make or import them. Only named, because nobody said what they are."""
-    if not trip.finished_at or finish.sharing(trip):
+    if not trip.finished_at or folders.sharing(trip):
         return []
     known = {same(w.source) for w in every} | {same(p) for path, more in trip.media.values_list("path", "companions") for p in (path, *more)}
-    last = finish.finishes(trip).filter(undone_at=None).first()
+    last = folders.finishes(trip).filter(undone_at=None).first()
     made = {same(c["path"]) for a in filter(None, (last, trip.actions.filter(kind="journey").order_by("-id").first())) for c in a.details["created"]}
     # Of what the app made, Share can be edited, and a later finish brings those along.
     share, edited = files.photo_dir(trip) / "Share", {same(new) for _, new, _ in last.details.get("carried", [])} if last else set()
@@ -145,7 +145,7 @@ def others(trip, every):
                     continue
                 why = "" if same(p) in made else "The app didn't import or make it, so it isn't copied to the drive"
                 with suppress(OSError):
-                    if p.parent == top / finish.KEPT:
+                    if p.parent == top / undo.KEPT:
                         why = "It's a copy that was kept because its original isn't good, and it isn't copied to the drive"
                     elif p.is_relative_to(share) and (same(p) in edited or same(p) in made and p.stat().st_mtime > trip.finished_at.timestamp() + 2):
                         why = "It was edited, and Share isn't copied to the drive"
@@ -156,8 +156,8 @@ def others(trip, every):
 
 def wishes(trip, chosen, originals):
     """Every file that should be on the drive, in the order they go there."""
-    album, ids, mine = files.photo_dir(trip) / "Album", {same(name): i for name, i in finish.album_names(trip).items()}, {m.id for m in chosen}
-    photos, titles = finish.album_files(trip)
+    album, ids, mine = files.photo_dir(trip) / "Album", {same(name): i for name, i in folders.album_names(trip).items()}, {m.id for m in chosen}
+    photos, titles = folders.album_files(trip)
     out = []
     for p, title in [*((p, False) for p in photos), *((p, True) for _, p in titles)]:
         media = None if title else ids.get(same(p.stem))
@@ -167,7 +167,7 @@ def wishes(trip, chosen, originals):
             out.append(Wish(ALBUM, p, "/".join(("Album", *at.parts[:-1])), p.name, media, title=title))
     if not originals:
         return out
-    names, inside, seen = finish.output_names(trip, chosen), {}, {same(c) for more in trip.media.values_list("companions", flat=True) for c in more}
+    names, inside, seen = folders.output_names(trip, chosen), {}, {same(c) for more in trip.media.values_list("companions", flat=True) for c in more}
     for m in chosen:
         # A Live Photo's clip stays next to its photo, with the same name.
         folder, clip = "Originals" if m.kind == Media.PHOTO else "Videos", getattr(m, "clip", None)
@@ -242,7 +242,7 @@ def overview(trip):
     except UserError as e:
         cant = str(e)
     chosen, left = picks(trip) if trip.finished_at else ([], {})
-    every = wishes(trip, chosen, True) if trip.finished_at and not finish.sharing(trip) else []
+    every = wishes(trip, chosen, True) if trip.finished_at and not folders.sharing(trip) else []
     sizes = {"album": [w for w in every if w.role == ALBUM], "originals": every}
     out = []
     for d in all_:
@@ -528,7 +528,7 @@ class Copying:
 
 def archive(trip, progress, drive, folder, originals):
     """Copy a finished trip to a drive, or bring its archive up to date."""
-    finish.on_its_own(trip)
+    folders.on_its_own(trip)
     if not trip.finished_at:
         raise UserError("Finish the trip first")
     every, folder = wishes(trip, picks(trip)[0], originals), drives.inside(folder)

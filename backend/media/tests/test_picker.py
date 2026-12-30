@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.conf import settings
 from django.core.management import call_command
 
-from media import analysis, files, finish, google, importer, space
+from media import analysis, files, finish, folders, google, importer, space
 from media.google import load, store
 from media.models import Job, Media, Source
 from media.sources import get
@@ -288,7 +288,7 @@ class PickerTest(SorterTest):
             m.save()
         self.vote(["album", "share"])
         finish.finish(self.trip, quiet)
-        self.assertEqual(len(finish.album_files(self.trip)[0]), 1)
+        self.assertEqual(len(folders.album_files(self.trip)[0]), 1)
 
     # Dates, videos and Live Photos
 

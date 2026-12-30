@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 from unittest import mock
 
-from media import choices, files, finish, importer, tell
+from media import choices, files, finish, folders, importer, tell, undo
 from media.models import Media, Source
 
 from .base import SorterTest, quiet, write_jpeg, write_nef
@@ -42,7 +42,7 @@ class LastCopyTest(SorterTest):
         before, (a, b, c) = self.there(), self.all()
         a_path, b_path = Path(a.path), Path(b.path)
         a_path.unlink(), b_path.unlink()
-        out = finish.undo_last(self.trip)
+        out = undo.undo_last(self.trip)
         # What's made from the one that's still there goes, and nothing else.
         self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(c.path).stem not in n})
         self.assertEqual((out["kept_edited"], out["last_copies"]), ([], 2))
@@ -61,7 +61,7 @@ class LastCopyTest(SorterTest):
         before = self.there()
         self.assertNotEqual(files.hash_file(self.base / "Album" / f"{Path(a.path).stem}.jpg"), a.sha256)
         Path(a.path).write_bytes(Path(a.path).read_bytes()[:-1])
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(a.path).stem in n})
         self.assertIn("isn't the file it was", self.told()[0][1])
 
@@ -70,7 +70,7 @@ class LastCopyTest(SorterTest):
         a, b = self.all()
         p, was = Path(a.path), Path(a.path).read_bytes()
         p.write_bytes(was[:-9] + b"\0" * 9)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.there(), {f"Album/{p.stem}.jpg": was})
 
     def goes_bad(self, m):
@@ -80,7 +80,7 @@ class LastCopyTest(SorterTest):
             f.seek(-9, os.SEEK_END)
             f.write(b"\0" * 9)
         os.utime(p, ns=(was.st_atime_ns, was.st_mtime_ns))
-        self.assertEqual(finish.look_of(p), [was.st_size, was.st_mtime_ns, was.st_ino])
+        self.assertEqual(undo.look_of(p), [was.st_size, was.st_mtime_ns, was.st_ino])
 
     def test_one_that_went_bad_and_looks_as_it_did(self):
         for managed, maker in ((False, write_jpeg), (True, write_nef)):
@@ -89,7 +89,7 @@ class LastCopyTest(SorterTest):
                 a, _ = self.all()
                 before = self.there()
                 self.goes_bad(a)
-                finish.undo_last(self.trip)
+                undo.undo_last(self.trip)
                 self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(a.path).stem in n})
                 self.assertEqual([(f, "isn't the file it was" in p) for f, p in self.told()], [(a.filename, True)])
                 self.trip.media.all().delete()
@@ -105,7 +105,7 @@ class LastCopyTest(SorterTest):
         self.assertIn(exact, self.there("Kept copies").values())
         self.assertEqual([p["file"] for p in out["problems"]], [b.filename])
         # They stay there, and are told apart from ones that somebody edited.
-        for again in (lambda: self.finish("album", "maybe", "album"), lambda: finish.undo_last(self.trip)):
+        for again in (lambda: self.finish("album", "maybe", "album"), lambda: undo.undo_last(self.trip)):
             self.assertEqual(again().get("kept_edited", []), [])
             self.assertIn(exact, self.there("Kept copies").values())
 
@@ -123,7 +123,7 @@ class LastCopyTest(SorterTest):
         self.made("album", "album")
         before = self.there()
         with mock.patch("media.system.past_cache", return_value=False):
-            finish.undo_last(self.trip)
+            undo.undo_last(self.trip)
         self.assertEqual(self.there(), before)
         self.assertIn("only from this Mac's memory", self.told()[0][1])
 
@@ -137,7 +137,7 @@ class LastCopyTest(SorterTest):
         Path(a.path).write_bytes(b"\0" * a.size)
         self.finish("share", "share")
         self.assertEqual(self.there(), before)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.there(), mine)
         self.assertIn("isn't the file it was", self.told()[0][1])
 
@@ -149,7 +149,7 @@ class LastCopyTest(SorterTest):
             finish.finish(self.trip, quiet)
             self.assertEqual(read, [])
             self.trip.refresh_from_db()
-            finish.undo_last(self.trip)
+            undo.undo_last(self.trip)
         self.assertEqual(sorted(read), sorted(paths))
         self.assertEqual(self.there(), {})
 
@@ -173,11 +173,11 @@ class LastCopyTest(SorterTest):
         self.assertEqual([p["file"] for p in out["problems"]], [b.filename])
         self.assertIn("is in Kept copies now", out["problems"][0]["problem"])
         # Again, also after undoing, and they're still the app's own and not ones that somebody edited. It's only said once.
-        for again in (lambda: self.finish("album", "maybe", "album"), lambda: finish.undo_last(self.trip), lambda: self.finish("album", "maybe", "album")):
+        for again in (lambda: self.finish("album", "maybe", "album"), lambda: undo.undo_last(self.trip), lambda: self.finish("album", "maybe", "album")):
             out = again()
             self.assertEqual((out.get("problems", []), out.get("kept_edited", []), self.told()), ([], [], []))
             self.assertEqual(sorted(d for d in self.there("Kept copies").values() if d != b"theirs"), sorted(mine.values()))
-        self.assertEqual({str(p.relative_to(self.base)) for p in finish.album_files(self.trip)[0]}, {n for n in rest if n.startswith("Album")})
+        self.assertEqual({str(p.relative_to(self.base)) for p in folders.album_files(self.trip)[0]}, {n for n in rest if n.startswith("Album")})
         away.rename(b.path)
         theirs.unlink()
         out = self.finish("album", "maybe", "album")
@@ -205,7 +205,7 @@ class LastCopyTest(SorterTest):
         copy, = (self.base / "Kept copies").iterdir()
         copy.write_bytes(b"mine")
         self.finish("album", "reject")
-        self.assertEqual(finish.undo_last(self.trip)["kept_edited"], [])
+        self.assertEqual(undo.undo_last(self.trip)["kept_edited"], [])
         self.assertEqual(copy.read_bytes(), b"mine")
 
     def test_kept_copies_are_never_imported(self):
@@ -251,7 +251,7 @@ class LastCopyTest(SorterTest):
         a, b = self.all()
         before, away = self.there(), self.root / "away.jpg"
         Path(a.path).rename(away)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         away.rename(a.path)
         Media.objects.filter(id=a.id).update(orientation=6, orientation_source="manual")
         out = self.finish("share", "album")
@@ -259,24 +259,24 @@ class LastCopyTest(SorterTest):
         now = self.there()
         self.assertEqual((out["problems"], now.keys()), ([], before.keys()))
         self.assertTrue(all((now[n] != before[n]) == (Path(a.path).stem in n) for n in now))
-        self.assertEqual((finish.undo_last(self.trip)["kept_edited"], self.there()), ([], {}))
+        self.assertEqual((undo.undo_last(self.trip)["kept_edited"], self.there()), ([], {}))
 
     def test_closed_while_files_were_set_aside(self):
         self.made("album", "album")
         a, _ = self.all()
         before = self.there()
-        with mock.patch("media.finish.output_names", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.folders.output_names", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.trip, quiet)
         self.assertEqual(self.there(), {})
         Path(a.path).unlink()
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(a.path).stem in n})
         self.assertEqual([f for f, _ in self.told()], [a.filename])
 
     def test_a_finish_from_before_the_log_said_whose_they_are(self):
         self.made("album", "share", "album")
         a, b, c = self.all()
-        action, before = finish.finishes(self.trip).get(), self.there()
+        action, before = folders.finishes(self.trip).get(), self.there()
         for entry in action.details["created"]:
             for key in ("media", "of", *([] if "Stories" in entry["path"] else ["share"])):
                 entry.pop(key, None)
@@ -284,7 +284,7 @@ class LastCopyTest(SorterTest):
         action.details["names"].pop(str(c.id))
         action.save()
         Path(b.path).unlink()
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.there(), {n: d for n, d in before.items() if Path(b.path).stem in n})
         self.assertEqual(self.there("Kept copies"), {n.replace("Album", "Kept copies"): d for n, d in before.items() if Path(c.path).stem in n})
         self.assertEqual({f: p.split(",")[0] for f, p in self.told()}, {b.filename: f"Its original isn't in {Path(b.path).parent} now", f"{Path(c.path).stem}.jpg": "The app can't tell which photo this was made from"})
@@ -292,11 +292,11 @@ class LastCopyTest(SorterTest):
     def test_titles_and_lists_always_go(self):
         self.made("album", "album")
         self.trip.refresh_from_db()
-        finish.finish(self.trip, quiet, by=finish.DAYS)
+        finish.finish(self.trip, quiet, by=folders.DAYS)
         self.trip.refresh_from_db()
         self.assertTrue([n for n in self.there() if Path(n).name.startswith("0")])
         shutil.rmtree(self.card)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(sorted(Path(n).name for n in self.there()), sorted(f"{Path(m.path).stem}.jpg" for m in self.all()))
         self.assertFalse((self.base / "Review/Picks.csv").exists())
 

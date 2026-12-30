@@ -12,7 +12,7 @@ import numpy as np
 from django.core.management import call_command
 from PIL import Image
 
-from media import analysis, files, finish, parts, stop, system, tell
+from media import analysis, files, finish, folders, parts, stop, system, tell, undo
 from media.auth import UserError
 from media.google import store
 from media.journey import land, make, paint, story, tones
@@ -459,8 +459,8 @@ class MakeTest(JourneyTest):
         finish.finish(self.trip, quiet)
         self.assertTrue(page.exists())
         # It isn't in the album, so it never uploads and unlocks nothing.
-        self.assertFalse([p for p in finish.album_files(self.trip)[0] if "Journey" in str(p)])
-        self.assertTrue(finish.undo_last(self.trip))
+        self.assertFalse([p for p in folders.album_files(self.trip)[0] if "Journey" in str(p)])
+        self.assertTrue(undo.undo_last(self.trip))
         self.assertTrue(page.exists())
         self.assertIsNone(self.trip.album_verified_at)
 

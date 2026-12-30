@@ -2,7 +2,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock, skipUnless
 
-from media import finish, importer, sources, space, titles
+from media import importer, making, sources, space, titles
 from media.models import Media, Source
 from media.sources.airdrop import received
 
@@ -52,7 +52,7 @@ class AirDropTest(SorterTest):
     def test_title_pictures_arent_offered(self):
         """Someone can send a whole album back."""
         self.post(f"{self.url}/airdrop", {"folder": str(self.folder)})
-        finish.save_jpeg(titles.picture("Sintra", ""), titles.details(None), self.folder / "00 Sintra.jpg", place=False)
+        making.save_jpeg(titles.picture("Sintra", ""), titles.details(None), self.folder / "00 Sintra.jpg", place=False)
         arrive(self.folder / "00 Sintra.jpg", 1000)
         self.assertEqual(self.look(), [])
         self.assertEqual(self.add()["added"], 0)

@@ -9,7 +9,7 @@ from django.core.management import call_command
 from django.db import OperationalError, transaction
 from PIL import Image
 
-from media import analysis, files, finish, importer, space, tell
+from media import analysis, files, finish, folders, importer, instagram, space, tell, undo
 from media.auth import UserError
 from media.inuse import InUse
 from media.management.commands import worker
@@ -105,12 +105,12 @@ class FinishTest(SorterTest):
         self.vote(["share", "album", "reject"])
         finish.finish(self.trip, quiet)
         self.assertEqual(self.names("Rejects"), ["DSC_0002.NEF", "DSC_0002.xmp"])
-        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertEqual(undo.undo_last(self.trip), {"kept_edited": []})
         self.assertEqual(self.names("Originals"), before)
         self.assertEqual(self.names("Album") + self.names("Share/Feed") + self.names("Rejects"), [])
         self.assertFalse(Media.objects.exclude(state="active").exists())
         self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
-        self.assertIsNone(finish.undo_last(self.trip))
+        self.assertIsNone(undo.undo_last(self.trip))
 
     def test_edited_files_survive_undo_and_finishing_again(self):
         self.photos(1)
@@ -119,7 +119,7 @@ class FinishTest(SorterTest):
         finish.finish(self.trip, quiet)
         edited = self.base / "Share/Feed/DSC_0000.jpg"
         edited.write_bytes(b"edited by hand")
-        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": [str(edited)]})
+        self.assertEqual(undo.undo_last(self.trip), {"kept_edited": [str(edited)]})
         finish.finish(self.trip, quiet)
         self.assertEqual(edited.read_bytes(), b"edited by hand")
 
@@ -169,7 +169,7 @@ class FinishTest(SorterTest):
                 with mock.patch("media.files.give_name", dies), mock.patch.object(finish.Action, "save", self.save_until_dead(n)), self.assertRaises(KeyboardInterrupt):
                     finish.finish(self.trip, quiet)
                 self.assertEqual(len(self.names("Rejects")), 2 if after else 1)
-                finish.undo_last(self.trip)
+                undo.undo_last(self.trip)
                 self.assertEqual((len(self.names("Originals")), self.names("Rejects")), (4, []))
                 self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
 
@@ -193,7 +193,7 @@ class FinishTest(SorterTest):
         # The name stays taken while the photo that had it may come back.
         self.assertEqual(later.filename, "DSC_0001-2.NEF")
         self.renamed_to(later, gone.filename)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         gone.refresh_from_db()
         self.assertNotEqual(gone.path, later.path)
         self.assertFalse(Path(gone.path).exists())
@@ -203,20 +203,20 @@ class FinishTest(SorterTest):
         self.photos(2)
         self.bring_in()
         self.vote(["album", "reject"])
-        for again in (finish.undo_last, finish.settle, lambda trip: finish.finish(trip, quiet)):
+        for again in (undo.undo_last, undo.settle, lambda trip: finish.finish(trip, quiet)):
             finish.finish(self.trip, quiet)
             old = Media.objects.get(state=Media.REJECTED)
             write_nef(self.root / "later" / Path(old.path).name, old.id + 90 + Media.objects.count())
             self.bring_in(Source.FOLDER, self.root / "later")
             self.renamed_to(Media.objects.order_by("-id").first(), Path(old.path).name)
             with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-                finish.undo_last(self.trip)
+                undo.undo_last(self.trip)
             # The owner changes their mind too, so finishing needs it.
             Vote.objects.filter(media=old).update(choice="album")
             again(self.trip)
             old.refresh_from_db()
             self.assertEqual((files.hash_file(old.path), Path(old.path).parent.name), (old.sha256, "Originals"))
-            finish.undo_last(self.trip)
+            undo.undo_last(self.trip)
             Vote.objects.filter(media=old).update(choice="reject")
 
     def test_an_import_after_a_crash_never_takes_the_place_of_a_photo(self):
@@ -232,13 +232,13 @@ class FinishTest(SorterTest):
             pair = Media.objects.get(filename="PAIR.NEF")
             self.assertFalse(Path(pair.path).exists() or Path(pair.companions[0]).exists())
             if settled:
-                finish.settle(self.trip)
+                undo.settle(self.trip)
                 pair.refresh_from_db()
                 self.assertEqual((pair.state, Path(pair.path).parent.name, Path(pair.path).exists()), (Media.REJECTED, "Rejects", True))
             write_nef(self.root / f"b{n}/PAIR.NEF", 10 + n, when=datetime(2026, 5, 3 + n))
             write_jpeg(self.root / f"b{n}/PAIR.JPG", 10 + n, when=datetime(2026, 5, 3 + n))
             self.bring_in(Source.FOLDER, self.root / f"b{n}")
-            finish.undo_last(self.trip)
+            undo.undo_last(self.trip)
             for m in Media.objects.all():
                 self.assertEqual(files.hash_file(m.path), m.sha256)
             pair.refresh_from_db()
@@ -254,7 +254,7 @@ class FinishTest(SorterTest):
         m = Media.objects.get(state=Media.REJECTED)
         Path(m.path).rename(self.root / "taken out.NEF")
         other = write_nef(Path(m.path), 77).read_bytes()
-        self.assertEqual([p["file"] for p in finish.undo_last(self.trip)["problems"]], ["DSC_0001.NEF"])
+        self.assertEqual([p["file"] for p in undo.undo_last(self.trip)["problems"]], ["DSC_0001.NEF"])
         self.assertEqual((self.base / "Rejects/DSC_0001.NEF").read_bytes(), other)
         m.refresh_from_db()
         self.assertFalse(Path(m.path).exists())
@@ -289,7 +289,7 @@ class FinishTest(SorterTest):
         m = Media.objects.get(state=Media.REJECTED)
         self.assertEqual((Path(m.path).name, files.hash_file(m.path)), ("DSC_0001-2.NEF", m.sha256))
         with (while_undoing := self.in_between("DSC_0001.NEF"))[0]:
-            finish.undo_last(self.trip)
+            undo.undo_last(self.trip)
         for _, saved in (while_copying, while_rejecting, while_undoing):
             self.assertEqual([p.read_bytes() for p in saved], [b"saved by another app"])
         for m in Media.objects.all():
@@ -302,7 +302,7 @@ class FinishTest(SorterTest):
         self.vote(["share", "album"])
         finish.finish(self.trip, quiet)
         real, edits = files.hash_file, {}
-        made = {c["path"] for c in finish.finishes(self.trip).first().details["created"]}
+        made = {c["path"] for c in folders.finishes(self.trip).first().details["created"]}
 
         def edited(path):
             sha = real(path)
@@ -311,7 +311,7 @@ class FinishTest(SorterTest):
                 Path(path).write_bytes(edits[str(path)])
             return sha
         with mock.patch("media.files.hash_file", edited):
-            kept = finish.undo_last(self.trip)["kept_edited"]
+            kept = undo.undo_last(self.trip)["kept_edited"]
         self.assertEqual(set(kept), made)
         self.assertEqual({str(p): Path(p).read_bytes() for p in made}, edits)
         self.assertEqual([p.name for p in self.base.iterdir() if p.name.startswith(".making")], [])
@@ -329,7 +329,7 @@ class FinishTest(SorterTest):
                 result = finish.finish(self.trip, quiet)
                 self.assertEqual([p["problem"] for p in result["problems"]], [f"{linked[0].trip.name} uses this file where it is, so it wasn't moved to Rejects"] * 2)
                 self.assertEqual(space.trash_rejects(self.trip)["trashed"], 0)
-                finish.undo_last(self.trip)
+                undo.undo_last(self.trip)
                 self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
                 Trip.objects.exclude(id=self.trip.id).delete()
 
@@ -338,10 +338,10 @@ class FinishTest(SorterTest):
         self.photos(2)
         self.bring_in()
         self.vote(["album", "reject"])
-        for again in (finish.undo_last, finish.settle, lambda trip: finish.finish(trip, quiet)):
+        for again in (undo.undo_last, undo.settle, lambda trip: finish.finish(trip, quiet)):
             finish.finish(self.trip, quiet)
             with mock.patch.object(Media, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-                finish.undo_last(self.trip)
+                undo.undo_last(self.trip)
             self.assertEqual(len(self.link(self.base / "Originals")), 2)
             again(self.trip)
             self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
@@ -356,7 +356,7 @@ class FinishTest(SorterTest):
         importer.run(Source.objects.create(trip=self.trip, kind=Source.FOLDER, managed=False, location=str(self.base / "Album")), quiet)
         linked = list(self.trip.media.filter(managed=False))
         self.assertEqual(len(linked), 2)
-        said = finish.undo_last(self.trip)["problems"]
+        said = undo.undo_last(self.trip)["problems"]
         self.assertEqual({p["problem"] for p in said}, {"Another photo in this trip uses this file where it is, so it wasn't removed"})
         self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
 
@@ -381,7 +381,7 @@ class FinishTest(SorterTest):
         self.assertEqual(len(linked), 3)
         with mock.patch("media.helper.stream", side_effect=AssertionError):
             self.assertIn("Other 1 uses DSC_0001.NEF", space.trash_rejects(self.trip)["problems"][0]["problem"])
-        self.assertEqual(len(finish.undo_last(self.trip)["problems"]), 3)
+        self.assertEqual(len(undo.undo_last(self.trip)["problems"]), 3)
         self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
         # It's still this trip's photo as well, and can be kept or rejected as before.
         for choice, count in (("reject", 2), ("album", 3)):
@@ -446,7 +446,7 @@ class FinishTest(SorterTest):
         self.bring_in()
         self.vote(["album", "reject"])
         job = Job.objects.create(trip=self.trip, kind="finish")
-        with mock.patch("media.helper.build"), mock.patch("media.finish.save_jpeg", side_effect=OSError(28, "No space left on device")), \
+        with mock.patch("media.helper.build"), mock.patch("media.making.save_jpeg", side_effect=OSError(28, "No space left on device")), \
                 mock.patch("media.finish.write_lists", side_effect=OSError(28, "No space left on device", "/a/b")):
             call_command("worker", once=True)
         job.refresh_from_db()
@@ -514,8 +514,8 @@ class FinishTest(SorterTest):
         self.assertIn("isn't the file it was", tell.unseen(self.trip)[0]["problem"])
         original.write_bytes(good)
         self.assertEqual((finish.finish(self.trip, quiet)["problems"], album.read_bytes()), ([], good))
-        self.assertIn("of", finish.finishes(self.trip).first().details["created"][0])
-        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertIn("of", folders.finishes(self.trip).first().details["created"][0])
+        self.assertEqual(undo.undo_last(self.trip), {"kept_edited": []})
         self.assertFalse(album.exists())
 
     def test_a_list_that_could_not_be_removed_is_written_again_later(self):
@@ -536,10 +536,10 @@ class FinishTest(SorterTest):
             self.assertEqual([p["file"] for p in finish.finish(self.trip, quiet)["problems"]], ["To edit.json"])
         self.assertEqual((review / "To edit.json").read_bytes(), before)
         with mock.patch("media.files.give_name", locked):
-            finish.undo_last(self.trip)
+            undo.undo_last(self.trip)
         self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
-        created = {c["path"]: c["sha256"] for c in finish.finishes(self.trip).first().details["created"]}
-        self.assertEqual(len(created), len(finish.finishes(self.trip).first().details["created"]))
+        created = {c["path"]: c["sha256"] for c in folders.finishes(self.trip).first().details["created"]}
+        self.assertEqual(len(created), len(folders.finishes(self.trip).first().details["created"]))
         self.assertEqual({p: files.hash_file(p) for p in created}, created)
         self.assertEqual(json.loads((review / "To edit.json").read_text())["photos"], [])
         # An edited one still stays.
@@ -554,12 +554,12 @@ class FinishTest(SorterTest):
             finish.finish(self.trip, quiet)
 
     def test_crop_keeps_faces(self):
-        box, cut = finish.crop_box(3000, 2000, finish.STORY, [[.8, .3, .1, .15]])
+        box, cut = instagram.crop_box(3000, 2000, instagram.STORY, [[.8, .3, .1, .15]])
         self.assertFalse(cut)
         self.assertLessEqual(box[0], 2400)
         self.assertGreaterEqual(box[2], 2700)
         self.assertAlmostEqual((box[2] - box[0]) / (box[3] - box[1]), 9 / 16, 2)
-        self.assertTrue(finish.crop_box(3000, 2000, finish.STORY, [[.05, .3, .1, .1], [.85, .3, .1, .1]])[1])
+        self.assertTrue(instagram.crop_box(3000, 2000, instagram.STORY, [[.05, .3, .1, .1], [.85, .3, .1, .1]])[1])
 
     def test_an_interruption_remembers_every_file_made_so_far(self):
         """Closing the window kills the worker. A forgotten file would look edited, and stay in the album for good."""
@@ -569,7 +569,7 @@ class FinishTest(SorterTest):
         known = []
 
         def progress(done, total, name):
-            known.append({Path(c["path"]).name for a in finish.finishes(self.trip) for c in a.details["created"]})
+            known.append({Path(c["path"]).name for a in folders.finishes(self.trip) for c in a.details["created"]})
             if done == 2:
                 self.assertEqual(self.names("Album"), ["DSC_0000.jpg", "DSC_0001.jpg"])
         finish.finish(self.trip, progress)
@@ -583,7 +583,7 @@ class FinishTest(SorterTest):
         give, log, sizes = files.give_name, [], []
 
         def named(a, b):
-            action = finish.finishes(self.trip).first()
+            action = folders.finishes(self.trip).first()
             # This file is in it already, and so is everything before.
             log.append((str(b), [c["path"] for c in action.details["created"]], [new for e in action.details["moves"] for _, new in e["files"]]))
             sizes.append(action.steps().count())
@@ -620,7 +620,7 @@ class FinishTest(SorterTest):
                         add(more)
                     return real(cls, *args)
                 with mock.patch.object(Action, "from_db", classmethod(from_db)):
-                    seen = finish.finishes(self.trip).get().details["created"]
+                    seen = folders.finishes(self.trip).get().details["created"]
                 self.assertEqual(seen, rows[:len(seen)])
                 self.assertGreaterEqual(len(seen), begun)
 
@@ -665,10 +665,10 @@ class FinishTest(SorterTest):
                     if len(n) > cut:
                         raise KeyboardInterrupt
                     real(action, *args, **more)
-                with mock.patch.object(Action, "save", save), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
+                with mock.patch.object(Action, "save", save), mock.patch("media.undo.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
                     finish.finish(self.trip, quiet)
                 self.assertGreater(Action.objects.filter(kind__startswith=Action.STEP).count(), 0)
-                action, moved = finish.finishes(self.trip).first(), {str(self.base / "Rejects" / name) for name in self.names("Rejects")}
+                action, moved = folders.finishes(self.trip).first(), {str(self.base / "Rejects" / name) for name in self.names("Rejects")}
                 self.assertLessEqual({str(self.base / "Album" / name) for name in self.names("Album")}, {c["path"] for c in action.details["created"]})
                 self.assertLessEqual(moved, {p for e in action.details["moves"] for _, p in e["files"]})
                 self.assertLessEqual(set(map(files.same, moved)), InUse().moving)
@@ -676,7 +676,7 @@ class FinishTest(SorterTest):
                 action.save()
                 before = action.details
                 self.assertEqual((Action.objects.get(id=action.id).details, Action.objects.filter(kind__startswith=Action.STEP).count()), (before, 0))
-                finish.undo_last(self.trip)
+                undo.undo_last(self.trip)
                 self.assertEqual((self.names("Album"), self.names("Rejects"), len(self.names("Originals"))), ([], [], 4))
 
     def test_the_log_is_in_one_piece_once_the_app_was_opened_again(self):
@@ -701,10 +701,10 @@ class FinishTest(SorterTest):
             out.write_bytes(b"half")
             raise KeyboardInterrupt
         # Closing the window in the middle of a file. Nothing is cleaned up then.
-        with mock.patch("media.finish.save_jpeg", dies), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.making.save_jpeg", dies), mock.patch("media.undo.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.trip, quiet)
         self.assertEqual([p.read_bytes() for p in self.base.glob(".*/*")], [b"half"])
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual((list(self.base.glob(".*")), self.names("Album")), ([], []))
 
     def test_files_the_app_doesnt_know_are_never_removed(self):
@@ -719,7 +719,7 @@ class FinishTest(SorterTest):
             p.parent.mkdir(exist_ok=True)
             p.write_bytes(b"the owner's")
         finish.finish(self.trip, quiet, "days")
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         finish.finish(self.trip, quiet, "")
         self.assertEqual([p.read_bytes() for p in mine], [b"the owner's"] * len(mine))
 
@@ -742,10 +742,10 @@ class FinishTest(SorterTest):
                 self.assertEqual((self.base / where).read_bytes(), b"from the editor")
                 self.assertEqual(len(problems), 1)
                 self.assertIn(f"Another app saved {Path(where).name}", problems[0]["problem"])
-                self.assertNotIn(str(self.base / where), [c["path"] for c in finish.finishes(self.trip).first().details["created"]])
+                self.assertNotIn(str(self.base / where), [c["path"] for c in folders.finishes(self.trip).first().details["created"]])
                 # Next time it counts as the photo's edited version, like any other.
                 self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
-                finish.undo_last(self.trip)
+                undo.undo_last(self.trip)
                 left = [p for p in self.base.rglob("*") if p.is_file() and p.parent.name != "Originals"]
                 self.assertEqual([p.read_bytes() for p in left], [b"from the editor"])
                 left[0].unlink()
@@ -765,27 +765,27 @@ class FinishTest(SorterTest):
             self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
         self.assertEqual(first.read_bytes(), b"edited just now")
         # And by an app that still had it open while it was hidden.
-        second, load = self.base / "Album/DSC_0001.jpg", finish.left_in_album
+        second, load = self.base / "Album/DSC_0001.jpg", folders.left_in_album
 
         def late(trip):
             next(p for p in self.base.glob(".*/*") if p.stat().st_size > 100).write_bytes(b"saved late")
             return load(trip)
-        with mock.patch("media.finish.left_in_album", late):
+        with mock.patch("media.folders.left_in_album", late):
             self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
         self.assertEqual(second.read_bytes(), b"saved late")
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.names("Album"), ["DSC_0000.jpg", "DSC_0001.jpg"])
 
     def edit_hidden(self, name):
         """What an editor does that still had a file open when it was set aside: it saves into that very file."""
-        made = {c.get("of") for a in finish.finishes(self.trip) for c in a.details["created"] if c["path"].endswith(name)}
+        made = {c.get("of") for a in folders.finishes(self.trip) for c in a.details["created"] if c["path"].endswith(name)}
         hidden = next(p for p in self.base.glob(".*/*") if p.name in made)
         hidden.write_bytes(b"saved late")
         return hidden
 
     def finish_while_editing(self, name):
-        real = finish.left_in_album
-        with mock.patch("media.finish.left_in_album", lambda trip: self.edit_hidden(name) and real(trip)):
+        real = folders.left_in_album
+        with mock.patch("media.folders.left_in_album", lambda trip: self.edit_hidden(name) and real(trip)):
             return finish.finish(self.trip, quiet)["problems"]
 
     def test_a_late_edit_of_a_photo_thats_out_now_is_kept(self):
@@ -850,18 +850,18 @@ class FinishTest(SorterTest):
         """The window was closed with files set aside, and the editor saved after that. Once before the new finish was in the log, and once after."""
         self.photos(3)
         self.bring_in()
-        for stop in ("media.finish.output_names", "media.finish.save_jpeg"):
+        for stop in ("media.folders.output_names", "media.making.save_jpeg"):
             for then in ("undo", "finish"):
                 with self.subTest(stop=stop, then=then):
                     self.vote(["album"] * 3)
                     finish.finish(self.trip, quiet)
                     self.vote(["album", "maybe", "album"])
                     Media.objects.filter(filename="DSC_0002.NEF").update(iso=100 if then == "undo" else 50)
-                    with mock.patch(stop, side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
+                    with mock.patch(stop, side_effect=KeyboardInterrupt), mock.patch("media.undo.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
                         finish.finish(self.trip, quiet)
                     out, changed = (self.edit_hidden(f"DSC_000{n}.jpg") for n in (1, 2))
                     if then == "undo":
-                        finish.undo_last(self.trip)
+                        undo.undo_last(self.trip)
                     else:
                         finish.finish(self.trip, quiet)
                     self.assertFalse(out.exists() or changed.exists())
@@ -870,7 +870,7 @@ class FinishTest(SorterTest):
                     self.assertEqual(self.names("Album"), ["DSC_0001.jpg", "DSC_0002.jpg"] if then == "undo" else ["DSC_0000.jpg", "DSC_0001.jpg", "DSC_0002.jpg"])
                     self.assertEqual(list(self.base.glob(".*")), [])
                     # Clean for the next round.
-                    finish.undo_last(self.trip)
+                    undo.undo_last(self.trip)
                     for name in kept:
                         (self.base / "Album" / name).unlink()
 
@@ -879,13 +879,13 @@ class FinishTest(SorterTest):
         self.bring_in()
         self.vote(["album"])
         finish.finish(self.trip, quiet)
-        with mock.patch("media.finish.output_names", side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.folders.output_names", side_effect=KeyboardInterrupt), mock.patch("media.undo.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.trip, quiet)
         hidden = self.edit_hidden("DSC_0000.jpg")
-        with mock.patch("media.finish.files.hash_file", side_effect=OSError(5, "Input/output error")), self.assertLogs("media.finish", "ERROR"):
-            self.assertEqual(finish.clear(self.trip), ([], []))
+        with mock.patch("media.finish.files.hash_file", side_effect=OSError(5, "Input/output error")), self.assertLogs("media.undo", "ERROR"):
+            self.assertEqual(undo.clear(self.trip), ([], []))
         self.assertEqual(hidden.read_bytes(), b"saved late")
-        self.assertEqual(finish.clear(self.trip), ([str(self.base / "Album/DSC_0000.jpg")], []))
+        self.assertEqual(undo.clear(self.trip), ([str(self.base / "Album/DSC_0000.jpg")], []))
 
     def test_a_disk_that_cant_rename_safely_in_one_step(self):
         """exFAT, for one. A name that's taken is still left alone."""
@@ -934,7 +934,7 @@ class FinishTest(SorterTest):
         analysis.rotate([Media.objects.first()], 1)
         self.vote(["album", "reject", "album", None])
         self.assertEqual(self.made(), [["share", 1, None, ""], ["album", 1, None, ""], ["reject", 1, None, ""], ["", 1, None, ""]])
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.made(), [None] * 4)
 
     def test_a_finish_from_before_that_was_recorded_makes_no_claim(self):

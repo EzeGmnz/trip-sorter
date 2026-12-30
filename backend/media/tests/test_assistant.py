@@ -11,7 +11,7 @@ from django.test import RequestFactory
 from django.urls import get_resolver
 from PIL import Image
 
-from media import analysis, auth, choices, finish, google, looks
+from media import analysis, auth, choices, finish, folders, google, looks
 from media.assistant import access, look
 from media.management.commands import worker
 from media.models import Assistant, AssistantChange, Decision, Device, Group, Job, Media, Part, Person, Source, Trip, Vote
@@ -249,7 +249,7 @@ class LookTest(AssistantTest):
         self.assertNotIn("rec709", said())
         self.ask("/finish", {})
         self.run_jobs()
-        self.assertEqual(set(finish.made_from(Trip.objects.get())[str(self.ids[0])][3:]), {looks.key(Trip.objects.get().media.first())})
+        self.assertEqual(set(folders.made_from(Trip.objects.get())[str(self.ids[0])][3:]), {looks.key(Trip.objects.get().media.first())})
         self.assertNotIn("secret", said())
         # A problem with a look has its name in it.
         (looks.folder() / f"{lut.sha256}.cube").unlink()

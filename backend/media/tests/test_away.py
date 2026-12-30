@@ -10,7 +10,7 @@ from unittest import mock
 from django.conf import settings
 from django.core.management import call_command
 
-from media import analysis, archive, arrange, away, choices, drives, files, finish, google, importer, looks, sources, space, stop, system, tell
+from media import analysis, archive, arrange, away, choices, drives, files, finish, folders, google, importer, looks, making, sources, space, stop, system, tell, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Archived, Away, Job, Media, Source, Trip, Vote
@@ -465,7 +465,7 @@ class AwayTest(AwayCase):
         a = self.archive()
         self.remove(a)
         before, says = self.here(), "only on Old photos. Connect it"
-        for act in (lambda: finish.finish(self.trip, quiet), lambda: finish.undo_last(self.trip), lambda: google.upload(self.trip, quiet, client=object()), lambda: google.verify(self.trip, client=object()),
+        for act in (lambda: finish.finish(self.trip, quiet), lambda: undo.undo_last(self.trip), lambda: google.upload(self.trip, quiet, client=object()), lambda: google.verify(self.trip, client=object()),
                     lambda: away.needed(self.trip.media.filter(state=Media.AWAY).first()), lambda: looks.stored_frame(self.trip.media.filter(state=Media.AWAY).first())):
             with self.assertRaisesRegex(UserError, says):
                 act()
@@ -583,7 +583,7 @@ class AwayTest(AwayCase):
         self.assertEqual((self.trip.finished_at, self.trip.away.count()), (None, 0))
         for step in (finish.finish, None, finish.finish):
             self.trip.refresh_from_db()
-            out = step(self.trip, quiet) if step else finish.undo_last(self.trip)
+            out = step(self.trip, quiet) if step else undo.undo_last(self.trip)
             self.assertEqual((out.get("problems", []), self.trip.away.count()), ([], 0))
             self.assertEqual({n for n in album() if n.startswith("Album")}, {n for n in before if n.startswith("Album")} if step else set())
         self.vote(["share", "album", "reject", "album", "album"])
@@ -623,7 +623,7 @@ class AwayTest(AwayCase):
         self.vote(["share", "album", "reject", "album", "album"])
         for step in (finish.finish, None, finish.finish):
             self.trip.refresh_from_db()
-            out = step(self.trip, quiet) if step else finish.undo_last(self.trip)
+            out = step(self.trip, quiet) if step else undo.undo_last(self.trip)
             self.assertEqual(out.get("problems", []), [])
             self.assertEqual(set(self.trip.away.values_list("path", flat=True)), {str(note), str(jpeg)})
             self.assertEqual(listed(), ({note.name, jpeg.name}, 2, False))
@@ -1235,7 +1235,7 @@ class ArrangedTest(AwayCase):
         arrange.crop(trip, m.id, arrange.FEED, {"x": .3, "y": .4, "z": 2, "o": m.orientation})
         self.assertTrue(arrange.changed(trip))
         self.assertEqual((finish.for_instagram(trip)["photos"], finish.for_instagram(trip)["changed"]), (1, 1))
-        for run in (lambda: finish.finish(trip, quiet), lambda: finish.undo_last(trip)):
+        for run in (lambda: finish.finish(trip, quiet), lambda: undo.undo_last(trip)):
             with self.assertRaisesRegex(UserError, "Connect it, then bring the photos back"):
                 run()
             self.assertEqual(self.here(), before)
@@ -1259,14 +1259,14 @@ class ArrangedTest(AwayCase):
         Media.objects.filter(id=m.id).update(kind=Media.VIDEO, facts=None, log=None)
         m.refresh_from_db()
         with mock.patch("media.video.about", side_effect=AssertionError), mock.patch("media.video.share", side_effect=AssertionError), mock.patch("media.formats.video_look", side_effect=AssertionError):
-            self.assertIsNone(finish.hdr_view(m))
+            self.assertIsNone(making.hdr_view(m))
             self.assertEqual((looks.log_of(m), finish.for_instagram(self.trip)["clips"]), ("", []))
             with self.assertRaisesRegex(UserError, "only on Old photos"):
-                finish.facts_of(m)
+                making.facts_of(m)
             # One that was made before still shows.
             out = analysis.folder(m.id) / "hdr.mov"
             out.write_bytes(b"made before")
-            self.assertEqual(finish.hdr_view(m), out)
+            self.assertEqual(making.hdr_view(m), out)
 
 
 class LastMomentTest(AwayCase):
@@ -1449,7 +1449,7 @@ class ConfirmTest(AwayCase):
 class RandomTest(AwayCase):
     """Everything that can happen, in any order. A few seconds by default: SORTER_RANDOM=60 runs it for a minute, and SORTER_SEED repeats one."""
     # Where the app can close, right before or right after.
-    POINTS = [(files, "give_name"), (files, "sync_folder"), (away, "settle"), (away, "states"), (away, "returned"), (away, "to_trash"), (archive.Copying, "record"), (finish, "remove_made"), (finish, "tidy")]
+    POINTS = [(files, "give_name"), (files, "sync_folder"), (away, "settle"), (away, "states"), (away, "returned"), (away, "to_trash"), (archive.Copying, "record"), (undo, "remove_made"), (folders, "tidy")]
 
     def closing(self, dice):
         """Close the app at the nth time that any of these is passed."""

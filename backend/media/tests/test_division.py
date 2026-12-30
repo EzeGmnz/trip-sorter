@@ -8,7 +8,7 @@ from unittest import mock
 
 from PIL import Image
 
-from media import files, finish, google, importer, space, titles
+from media import files, finish, folders, google, importer, space, titles, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Job, Media, Part, Source, Upload
@@ -92,7 +92,7 @@ class DivisionTest(SorterTest):
         self.assertTrue(folder.name.startswith("02 "))
         self.assertEqual(self.finish("day")["problems"], [])
         self.assertEqual(self.copies().count("web.mp4"), 1)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.copies() if self.album.exists() else [], [])
         self.assertEqual(clip.read_bytes(), before)
 
@@ -151,18 +151,18 @@ class DivisionTest(SorterTest):
         self.vote(["album"] * 7)
         self.trip.media.filter(filename__startswith="00").update(part=Part.objects.create(trip=self.trip, name="Caf\u00e9"))
         result = self.finish("parts")
-        photos, cards = finish.album_files(self.trip)
+        photos, cards = folders.album_files(self.trip)
         self.assertEqual((result["album"], result["problems"], len(photos), len(cards)), (7, [], 7, 2))
         self.assertEqual(len(self.tree()["01 Caf\u00e9"]), 3)
 
     def test_two_files_with_one_name_are_reported(self):
         """It shouldn't happen. If it does, nothing is left out without a word."""
-        real = finish.output_names
+        real = folders.output_names
 
         def twins(trip, chosen):
             names = real(trip, chosen)
             return {**names, chosen[1].id: names[chosen[0].id].lower()}
-        with mock.patch("media.finish.output_names", twins):
+        with mock.patch("media.folders.output_names", twins):
             result = self.finish("")
         self.assertEqual((result["album"], [p["file"] for p in result["problems"]]), (4, ["DSC_0001.NEF"]))
         self.assertIn("already got the name dsc_0000.jpg", result["problems"][0]["problem"])
@@ -178,7 +178,7 @@ class DivisionTest(SorterTest):
         there = self.album / "01 Friday 1 May"
         os.rename(there / "Praia\u00e3.jpg", there / "passing.jpg")
         os.rename(there / "passing.jpg", there / "Praiaa\u0303.jpg")
-        self.assertEqual([files.same(p.stem) for p in finish.album_files(self.trip)[0]][:3], ["dsc_0000", "dsc_0001", "praia\u00e3"])
+        self.assertEqual([files.same(p.stem) for p in folders.album_files(self.trip)[0]][:3], ["dsc_0000", "dsc_0001", "praia\u00e3"])
         self.upload()
         part = Part.objects.get(name="Sintra")
         self.assertEqual(len(self.google.albums[part.google_album_id]), 3)
@@ -187,7 +187,7 @@ class DivisionTest(SorterTest):
         (self.album / "02 Saturday 2 May/Praiaa\u0303.jpg").write_bytes(b"edited")
         self.finish("")
         self.assertEqual([p.read_bytes() for p in self.album.rglob("Praia*")], [b"edited"])
-        self.assertEqual(len(finish.album_files(self.trip)[0]), 6)
+        self.assertEqual(len(folders.album_files(self.trip)[0]), 6)
 
     def test_title_pictures_say_when_but_never_where(self):
         self.split(Sintra=[1, 2])
@@ -206,13 +206,13 @@ class DivisionTest(SorterTest):
         (self.album / "01 Sintra/.DS_Store").write_bytes(b"finder")
         (self.album / "02 Other photos/00 Other photos.jpg").write_bytes(b"my own title")
         (self.album / "02 Other photos/notes.txt").write_text("mine")
-        self.assertEqual([Path(p).name for p in finish.undo_last(self.trip)["kept_edited"]], ["00 Other photos.jpg"])
+        self.assertEqual([Path(p).name for p in undo.undo_last(self.trip)["kept_edited"]], ["00 Other photos.jpg"])
         self.assertEqual(self.tree(), {"02 Other photos": ["00 Other photos.jpg", "notes.txt"]})
 
     def test_undo_finds_a_title_picture_that_was_moved(self):
         self.finish("days")
         (self.album / "01 Friday 1 May/00 Friday 1 May.jpg").rename(self.album / "02 Saturday 2 May/00 Friday 1 May.jpg")
-        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertEqual(undo.undo_last(self.trip), {"kept_edited": []})
         self.assertEqual(self.tree(), {})
 
     def test_a_photo_where_a_title_picture_was_is_a_photo(self):
@@ -223,7 +223,7 @@ class DivisionTest(SorterTest):
         self.trip.parts.update(name="Sintra")
         Media.objects.filter(filename="DSC_0001.NEF").update(filename="00 Sintra.NEF")
         self.finish("parts")
-        photos, cards = finish.album_files(self.trip)
+        photos, cards = folders.album_files(self.trip)
         self.assertIn("00 Sintra.jpg", [p.name for p in photos])
         self.assertEqual((len(photos), cards[0][1].name), (5, "000 Sintra.jpg"))
 
@@ -231,7 +231,7 @@ class DivisionTest(SorterTest):
         self.album.mkdir(parents=True)
         (self.album / "01 Friday 1 May").mkdir()
         self.finish("days")
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.tree(), {"01 Friday 1 May": []})
 
     def test_edited_files_move_along_when_the_division_changes(self):
@@ -243,7 +243,7 @@ class DivisionTest(SorterTest):
             with self.subTest(by=by):
                 self.assertEqual((self.copies(), (self.album / folder / "DSC_0002.jpg").read_bytes()), (self.NAMES, b"edited"))
         # The edited file isn't the app's, so undoing leaves it.
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(self.tree(), {"02 Saturday 2 May": ["DSC_0002.jpg"]})
 
     def test_an_edited_title_picture_follows_its_part(self):
@@ -258,7 +258,7 @@ class DivisionTest(SorterTest):
         # Without parts it's kept where it was, and it isn't taken for a photo.
         self.finish("")
         self.assertEqual(self.tree(), {".": self.NAMES, "02 Sintra": ["00 Sintra.jpg"]})
-        self.assertEqual([p.name for p in finish.album_files(self.trip)[0]], self.NAMES)
+        self.assertEqual([p.name for p in folders.album_files(self.trip)[0]], self.NAMES)
         self.finish("parts")
         self.assertEqual((self.album / "02 Sintra/00 Sintra.jpg").read_bytes(), b"my own title")
 
@@ -307,8 +307,8 @@ class DivisionTest(SorterTest):
         self.split(Sintra=[1, 2], Belém=[3])
         self.vote(["share", "album", "album", "album", "album"])
         # Small crops, because this makes the folders many times.
-        for name in ("FEED", "STORY"):
-            p = mock.patch(f"media.finish.{name}", (54, 96))
+        for name in ("finish.FEED", "finish.STORY", "making.FEED", "making.STORY"):
+            p = mock.patch(f"media.{name}", (54, 96))
             p.start()
             self.addCleanup(p.stop)
         for at in range(1, 30):
@@ -323,7 +323,7 @@ class DivisionTest(SorterTest):
                     self.finish("days")
                     self.assertEqual((self.tree(), (self.album / "02 Saturday 2 May/DSC_0002.jpg").read_bytes()), (self.DAYS, b"edited"))
                     self.interrupt("parts", at, after)
-                    finish.undo_last(self.trip)
+                    undo.undo_last(self.trip)
                     self.assertEqual(self.copies(), ["DSC_0002.jpg"])
                     self.assertEqual(len([p for p in self.album.rglob("*") if p.is_dir()]), int((self.album / "DSC_0002.jpg").exists() is False))
                     self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
@@ -333,8 +333,8 @@ class DivisionTest(SorterTest):
         self.vote(["album", "album", "album", "reject", "reject"])
         self.finish("days")
         with mock.patch.object(Media, "save", side_effect=Killed), self.assertRaises(Killed):
-            finish.undo_last(self.trip)
-        finish.undo_last(self.trip)
+            undo.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
         self.assertEqual((self.tree(), Media.objects.filter(state="active").count()), ({}, 5))
 
@@ -573,7 +573,7 @@ class DivisionTest(SorterTest):
         self.post(url)
         self.assertEqual(Job.objects.get().params, {"by": None})
         self.trip.refresh_from_db()
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual({k: v for k, v in self.client.get(url).json().items() if k in ("by", "made")}, {"by": "parts", "made": None})
 
 

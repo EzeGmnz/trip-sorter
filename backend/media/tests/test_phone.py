@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.db import OperationalError
 
-from media import files, finish, sources, space, stop, titles
+from media import files, making, sources, space, stop, titles
 from media.management.commands import worker
 from media.models import Job, Media, Source
 from media.sources.phone import PIECE, clean, fingerprint
@@ -505,7 +505,7 @@ class PhoneTest(SorterTest):
 
     def test_a_title_picture_isnt_a_photo(self):
         p = self.root / "00 Sintra.jpg"
-        finish.save_jpeg(titles.picture("Sintra", ""), titles.details(None), p, place=False)
+        making.save_jpeg(titles.picture("Sintra", ""), titles.details(None), p, place=False)
         self.give(p)
         self.work()
         self.assertEqual((Media.objects.count(), self.about(p)["state"], self.waiting()), (0, "there", []))

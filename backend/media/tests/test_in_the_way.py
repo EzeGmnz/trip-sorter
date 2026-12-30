@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from unittest import mock, skipUnless
 
-from media import files, finish
+from media import files, finish, folders, undo
 from media.models import Media, Source
 
 from .base import SorterTest, quiet, write_jpeg
@@ -42,7 +42,7 @@ class LockedTest(InTheWay):
         self.finish("album", "reject", "album")
         a = self.base / "Album" / self.names()[0]
         self.lock(a)
-        out = finish.undo_last(self.trip)
+        out = undo.undo_last(self.trip)
         self.assertEqual((out["kept_edited"], [p["file"] for p in out["problems"]], self.names(), self.names("Rejects"), self.hidden()), ([], [a.name], [a.name], [], []))
         self.assertIn("Unlock it there", out["problems"][0]["problem"])
         # Finishing says so as well, and still knows it as its own afterwards.
@@ -52,7 +52,7 @@ class LockedTest(InTheWay):
         self.assertEqual(([p["file"] for p in out["problems"]], len(self.names())), ([a.name], 2))
         self.lock(a, False)
         self.assertEqual((self.finish("reject", "reject", "album")["problems"], len(self.names())), ([], 1))
-        self.assertEqual((finish.undo_last(self.trip), self.names()), ({"kept_edited": []}, []))
+        self.assertEqual((undo.undo_last(self.trip), self.names()), ({"kept_edited": []}, []))
 
     def test_a_locked_reject(self):
         self.finish("album", "album", "album")
@@ -66,7 +66,7 @@ class LockedTest(InTheWay):
         self.assertEqual((self.finish("album", "reject", "album")["problems"], self.names("Rejects")), ([], [m.filename]))
         m.refresh_from_db()
         self.lock(m.path)
-        out = finish.undo_last(self.trip)
+        out = undo.undo_last(self.trip)
         m.refresh_from_db()
         self.assertEqual(([p["file"] for p in out["problems"]], Path(m.path).exists(), self.names()), ([m.filename], True, []))
         # It says so again while it's locked, also when it's a No once more.
@@ -79,7 +79,7 @@ class LockedTest(InTheWay):
         self.assertEqual(self.finish("album", "album", "album")["problems"], [])
         m.refresh_from_db()
         self.assertEqual((len(self.names()), Path(m.path).parent.name, Path(m.path).exists(), self.names("Rejects")), (3, "Originals", True, []))
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         m.refresh_from_db()
         self.assertEqual((Path(m.path).parent.name, Path(m.path).exists(), files.hash_file(m.path) == m.sha256), ("Originals", True, True))
 
@@ -87,10 +87,10 @@ class LockedTest(InTheWay):
         self.finish("album", "reject", "album")
         m = self.trip.media.order_by("taken_at")[1]
         self.lock(m.path)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.lock(m.path, False)
         self.assertEqual((self.finish("album", "reject", "album")["problems"], len(self.names("Rejects"))), ([], 1))
-        self.assertEqual(finish.undo_last(self.trip)["kept_edited"], [])
+        self.assertEqual(undo.undo_last(self.trip)["kept_edited"], [])
         m.refresh_from_db()
         self.assertEqual((m.path, files.hash_file(m.path), self.names("Rejects")), (str(self.base / "Originals" / m.filename), m.sha256, []))
 
@@ -102,7 +102,7 @@ class LockedTest(InTheWay):
         Media.objects.filter(id=m.id).update(companions=[str(note)])
         for p in (m.path, note):
             self.lock(p)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         for p in (m.path, note):
             self.lock(p, False)
         real, left = files.give_name, [2]
@@ -146,13 +146,13 @@ class LockedTest(InTheWay):
         self.finish("album", "album", "album")
         self.assertEqual([files.locks(p) for p in (self.base / "Album").iterdir()], [0, 0, 0])
         self.assertEqual({files.locks(m.path) for m in self.trip.media.all()}, {stat.UF_IMMUTABLE})
-        self.assertEqual((finish.undo_last(self.trip), self.names()), ({"kept_edited": []}, []))
+        self.assertEqual((undo.undo_last(self.trip), self.names()), ({"kept_edited": []}, []))
 
 
 class WorstMomentTest(InTheWay):
     def test_saved_between_the_look_and_the_move_and_then_closed(self):
         """Nobody compared it, so it's compared before anything is removed for good."""
-        for again in (lambda: finish.undo_last(self.trip), lambda: finish.finish(self.trip, quiet)):
+        for again in (lambda: undo.undo_last(self.trip), lambda: finish.finish(self.trip, quiet)):
             with self.subTest():
                 self.finish("album", "album", "album")
                 a, real = self.base / "Album" / self.names()[0], files.give_name
@@ -164,7 +164,7 @@ class WorstMomentTest(InTheWay):
                         raise KeyboardInterrupt
                     return real(temp, path)
                 with mock.patch("media.files.give_name", saved), self.assertRaises(KeyboardInterrupt):
-                    finish.undo_last(self.trip)
+                    undo.undo_last(self.trip)
                 self.assertFalse(a.exists())
                 again()
                 self.assertEqual((a.read_bytes(), self.hidden()), (b"the owner's edit", []))
@@ -172,9 +172,9 @@ class WorstMomentTest(InTheWay):
 
     def test_what_nobody_knows_is_never_removed(self):
         self.finish("album", "album", "album")
-        work = self.base / finish.finishes(self.trip).first().details["making"]
+        work = self.base / folders.finishes(self.trip).first().details["making"]
         work.mkdir()
         for name in ("gone", "a" * 64, "7-post.jpg"):
             (work / name).write_bytes(b"?")
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual({p.name for p in work.iterdir()}, {"gone", "a" * 64})

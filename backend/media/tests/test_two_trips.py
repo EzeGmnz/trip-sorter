@@ -4,7 +4,7 @@ from unittest import mock
 
 from django.apps import apps
 
-from media import archive, arrange, choices, files, finish, space
+from media import archive, arrange, choices, files, finish, space, undo
 from media.models import Device, Media, PairCode, Trip, Upload, Vote
 
 from .base import SorterTest, quiet, write_nef
@@ -65,7 +65,7 @@ class TwoTripsTest(SorterTest):
             with mock.patch("media.helper.stream", trash):
                 # Not the one that was rescued.
                 self.assertEqual(space.trash_rejects(madrid)["trashed"], 3)
-        steps = {"back to the owner's votes": lambda: choices.switch(madrid, Trip.EVERYONE), "and to a split deck": lambda: choices.switch(madrid, Trip.SPLIT), "undo": lambda: finish.undo_last(madrid),
+        steps = {"back to the owner's votes": lambda: choices.switch(madrid, Trip.EVERYONE), "and to a split deck": lambda: choices.switch(madrid, Trip.SPLIT), "undo": lambda: undo.undo_last(madrid),
                  "finish": lambda: finish.finish(madrid, quiet), "the Trash": rejects, "every vote": lambda: choices.save(self.friend, {i: choices.read_change({"choice": "album"}) for i in alone["shown"]})}
         for name, step in steps.items():
             with self.subTest(name):

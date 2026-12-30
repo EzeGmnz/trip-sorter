@@ -13,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from waitress.adjustments import Adjustments
 from waitress.parser import HTTPRequestParser
 
-from media import auth, choices, files, finish, space, views
+from media import auth, choices, files, finish, folders, space, undo, views
 from media.auth import UserError
 from media.models import Device, Group, Media, PairCode, Person, Source, Trip, Vote
 from media.sources.phone import PIECE
@@ -250,7 +250,7 @@ class ApiTest(SorterTest):
 
     def test_moving_files_waits_for_running_tasks(self):
         self.sign_in()
-        with files.exclusive(), mock.patch("media.finish.undo_last") as undo, mock.patch("media.space.trash_rejects") as trash:
+        with files.exclusive(), mock.patch("media.undo.undo_last") as undo, mock.patch("media.space.trash_rejects") as trash:
             for path in ("undo", "trash"):
                 self.assertContains(self.post(f"/api/trips/{self.trip.id}/{path}", {"confirm": True}), "Wait", status_code=400)
         self.assertFalse(undo.called or trash.called)
@@ -489,8 +489,8 @@ class SharedFolderTest(SorterTest):
         self.vote(["album", "reject", "album"])
 
     def refused(self):
-        self.assertEqual(finish.sharing(self.trip), ["LISBON"])
-        for act in (lambda: finish.finish(self.trip, quiet), lambda: finish.undo_last(self.trip), lambda: space.trash_rejects(self.trip), lambda: space.unlocked(self.trip)):
+        self.assertEqual(folders.sharing(self.trip), ["LISBON"])
+        for act in (lambda: finish.finish(self.trip, quiet), lambda: undo.undo_last(self.trip), lambda: space.trash_rejects(self.trip), lambda: space.unlocked(self.trip)):
             with self.assertRaisesMessage(UserError, "This trip and LISBON have the same folder"):
                 act()
         self.assertTrue(all(files.hash_file(m.path) == m.sha256 for m in Media.objects.all()))
@@ -509,7 +509,7 @@ class SharedFolderTest(SorterTest):
 
     def test_also_when_one_folder_leads_to_the_other(self):
         other = Trip.objects.create(name="Porto")
-        self.assertEqual(finish.sharing(self.trip), [])
+        self.assertEqual(folders.sharing(self.trip), [])
         files.photo_dir(other).symlink_to(files.photo_dir(self.trip))
         with self.assertRaisesMessage(UserError, "This trip and Porto"):
             finish.finish(self.trip, quiet)

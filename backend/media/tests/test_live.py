@@ -11,7 +11,7 @@ import numpy as np
 from django.conf import settings
 from PIL import Image
 
-from media import analysis, files, finish, helper, space, system
+from media import analysis, files, finish, helper, space, system, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Action, Media, Person, Source, Vote
@@ -200,7 +200,7 @@ class LiveTest(SorterTest):
 
         def undone():
             self.trip.refresh_from_db()
-            out = finish.undo_last(self.trip) or {}
+            out = undo.undo_last(self.trip) or {}
             return [*out.get("problems", []), *out.get("kept_edited", []), *out.get("stuck", [])]
         for ending in ("finish", "undo", "trash"):
             at, closed = 0, True
@@ -387,7 +387,7 @@ class LiveTest(SorterTest):
         # A change of mind keeps both halves out of the Trash.
         Vote.objects.filter(media=self.still()).update(choice=Vote.ALBUM)
         self.assertFalse(space.rejects(self.trip).exists())
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual((clip().state, files.hash_file(clip().path)), (Media.ACTIVE, clip().sha256))
         Vote.objects.filter(media=self.still()).update(choice=Vote.REJECT)
         finish.finish(self.trip, quiet)

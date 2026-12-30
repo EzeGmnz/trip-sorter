@@ -26,7 +26,7 @@ from pathlib import Path
 
 from django.conf import settings
 
-from . import away, files, finish, system
+from . import away, files, folders, system
 from .auth import UserError
 from .models import Collection, Part, Trip, Upload
 
@@ -211,7 +211,7 @@ class Client:
 
 def album_files(trip):
     """What to upload, in the order of the album: {name to remember it by: photo}, and [(how many photos come before it, name, title picture)]."""
-    album, (photos, cards) = files.photo_dir(trip) / "Album", finish.album_files(trip)
+    album, (photos, cards) = files.photo_dir(trip) / "Album", folders.album_files(trip)
     seen = Counter(p.name for p in photos)
     # Photos go by their own name, so they aren't sent again when the album is divided in another way.
     named = {p.name if seen[p.name] == 1 else os.path.relpath(p, album): p for p in photos}
@@ -356,7 +356,7 @@ def upload(trip, progress, client=None):
     paths, titles = list(photos.items()), {name for _, name, _ in cards}
     for at, name, p in reversed(cards):
         paths.insert(at, (name, p))
-    names, saved, once = {name for name, _ in paths}, {u.name: u for u in trip.uploads.all()}, finish.title_names(trip)
+    names, saved, once = {name for name, _ in paths}, {u.name: u for u in trip.uploads.all()}, folders.title_names(trip)
     album = Filling(trip, client, bool(cards))
     # One that was never divided stays in whatever order it has in Google Photos.
     album.ordered |= any(name in once and u.google_id in album.there for name, u in saved.items())
@@ -449,7 +449,7 @@ def part_albums(trip, client, photos):
     # Before reading the parts, so a change made meanwhile still counts as one.
     Trip.objects.filter(id=trip.id).update(parts_changed=False)
     named, problems, sent = [*trip.parts.exclude(name=""), *trip.collections.order_by("id")], [], {}
-    names = {files.same(name): i for name, i in finish.album_names(trip).items()}
+    names = {files.same(name): i for name, i in folders.album_names(trip).items()}
     uploads = dict(trip.uploads.values_list("name", "google_id"))
     for name, p in photos.items():
         sent[names.get(files.same(p.stem))] = uploads.get(name)

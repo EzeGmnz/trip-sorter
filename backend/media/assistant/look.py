@@ -13,7 +13,7 @@ from collections import Counter
 import numpy as np
 from PIL import Image
 
-from .. import analysis, choices, finish
+from .. import analysis, choices, folders
 from .. import parts as splitting
 from .. import sources as kinds
 from ..auth import UserError
@@ -227,7 +227,7 @@ def finishing(t):
         elif kept(choice) and not error:
             out["already_in_google_photos" if choice == Vote.ALBUM and frame is None and source in (Source.TAKEOUT, Source.GOOGLE) else "album"] += 1
             out["share"] += choice == Vote.SHARE
-    return {**out, "album_divided_by": finish.division(t) or "nothing", "replaces_the_folders_from_before": bool(t.finished_at), "can_be_undone_now": bool(t.finished_at)}
+    return {**out, "album_divided_by": folders.division(t) or "nothing", "replaces_the_folders_from_before": bool(t.finished_at), "can_be_undone_now": bool(t.finished_at)}
 
 
 # Similar shots and problems

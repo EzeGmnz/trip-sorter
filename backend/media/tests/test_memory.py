@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 from unittest import mock
 
-from media import archive, away, choices, drives, files, finish, space, system
+from media import archive, away, choices, drives, files, finish, space, system, undo
 from media.models import Media, Source
 
 from .base import quiet, write_jpeg
@@ -78,7 +78,7 @@ class MemoryTest(AwayCase):
         remember(p)
         self.disk.damage(data)
         self.assertEqual(p.read_bytes(), data, "This Mac doesn't remember it, so this shows nothing")
-        self.assertEqual(finish.undo_last(self.trip)["last_copies"], 1)
+        self.assertEqual(undo.undo_last(self.trip)["last_copies"], 1)
         self.assertEqual((files.photo_dir(self.trip) / "Album/a.jpg").read_bytes(), data)
 
     def test_what_cant_be_read_from_the_disk_stays(self):

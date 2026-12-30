@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.html import escape
 
 from . import analysis, arrange, auth, away, choices, collect, deal, faces, files, google, looks, maps, search, system, tell
-from . import finish as finishing
+from . import folders, making, finish as finishing, undo as undoing
 from . import parts as splitting
 from . import space as storage
 from . import sources as kinds
@@ -196,7 +196,7 @@ def trip(request, trip_id):
             # Only once there's an album, because the first upload makes them all.
             "parts_changed": t.parts_changed and bool(t.google_album_id),
             "ready": t.media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED).count(),
-            "shares_folder": finishing.sharing(t) if owner else [], "notices": tell.unseen(t) if owner else [],
+            "shares_folder": folders.sharing(t) if owner else [], "notices": tell.unseen(t) if owner else [],
             "people": [person_json(p) for p in people_in(t)], "who": [{"id": w.id, "name": w.name} for w in t.lookalikes.exclude(name="").order_by("name")],
             "sources": [{"id": s.id, "kind": s.kind, "label": s.label, "managed": s.managed, "count": s.count, "problems": s.skipped if owner else [],
                          "again": owner and s.kind in kinds.KINDS and kinds.get(s.kind).again(s)}
@@ -232,7 +232,7 @@ def list_json(trip, person, media):
     """Photos as one person may see them, without the ones that aren't shown at all."""
     owner = person.role == Person.OWNER
     # Only the owner needs to know when the folders no longer match the choices.
-    made, items = finishing.made_from(trip) if owner else None, []
+    made, items = folders.made_from(trip) if owner else None, []
     media = media.filter(analyzed=True, still=None).exclude(state=Media.TRASHED)
     known, inside, parts, together = choices.shown(person, media), faces.named(trip), splitting.named(trip), collect.inside(trip)
     # Only the owner has to look at those again.
@@ -540,9 +540,9 @@ def finish(request, trip_id):
     """Make the folders. Asking says how the album could be divided."""
     t = get_object_or_404(Trip, id=trip_id)
     if request.method == "GET":
-        return finishing.divisions(t)
+        return folders.divisions(t)
     by = request.data.get("by")
-    if by not in (None, *finishing.DIVISIONS):
+    if by not in (None, *folders.DIVISIONS):
         raise UserError("Unknown way to divide the album")
     hdr = request.data.get("hdr")
     if hdr not in (None, True, False):
@@ -583,7 +583,7 @@ def share(request, trip_id):
 
 @api("POST", owner=True)
 def undo(request, trip_id):
-    result = alone(finishing.undo_last, get_object_or_404(Trip, id=trip_id))
+    result = alone(undoing.undo_last, get_object_or_404(Trip, id=trip_id))
     if result is None:
         raise UserError("There's nothing to undo")
     return result
@@ -660,7 +660,7 @@ def serve(request, media_id, name):
     elif name == "phone" and m.analyzed and not m.error:
         path = analysis.phone_view(m)
     elif name == "hdr":
-        path = finishing.hdr_view(m)
+        path = making.hdr_view(m)
         if not path:
             return HttpResponse(status=404)
     elif name in NAMES or re.fullmatch(r"frame[0-5]|moment-\d\d?", name):
@@ -704,7 +704,7 @@ def download(request, m):
     path = m.kind == Media.PHOTO and not m.error and full_or_none(m)
     if not path:
         return HttpResponse(status=404)
-    data = files.with_exif(path.read_bytes(), finishing.capture_exif(m, place=False))
+    data = files.with_exif(path.read_bytes(), making.capture_exif(m, place=False))
     # Phones that can only save what they show ask for it without a download.
     return FileResponse(io.BytesIO(data), as_attachment="show" not in request.GET, filename=f"{Path(m.filename).stem}.jpg", content_type="image/jpeg")
 

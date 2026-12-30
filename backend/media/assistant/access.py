@@ -8,7 +8,7 @@ from pathlib import Path
 from django.conf import settings
 from django.db import transaction
 
-from .. import analysis, choices, files, finish
+from .. import analysis, choices, files, undo as undoing
 from ..auth import UserError, digest
 from ..google import store
 from ..models import Assistant, AssistantChange, Job, Media, Person, Vote
@@ -167,5 +167,5 @@ def undo_finish(change):
     with files.exclusive() as free:
         if not free:
             raise UserError("Wait for the current task to finish")
-        finish.undo_last(change.trip)
+        undoing.undo_last(change.trip)
     return 0

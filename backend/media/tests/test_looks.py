@@ -11,7 +11,7 @@ from django.conf import settings
 from django.test import override_settings
 from PIL import Image
 
-from media import analysis, cube, files, finish, looks
+from media import analysis, cube, files, finish, folders, looks, making, undo
 from media.auth import UserError
 from media.models import Lut, Media, Source, Trip
 from media.system import linux
@@ -201,7 +201,7 @@ class FinishTest(LooksTest):
         lut, second = looks.add(self.cube()), self.trip.media.all()[1]
         looks.choose(self.trip, lut, 100, [second.id])
         self.assertEqual(self.stale(), ["DSC_0001.JPG"])
-        with mock.patch("media.finish.upright", side_effect=finish.upright) as opened:
+        with mock.patch("media.making.upright", side_effect=making.upright) as opened:
             after = self.finish()
         # The rest were put back: they're the very same files, not new ones like them.
         self.assertEqual([c.args[0].id for c in opened.call_args_list], [second.id])
@@ -233,7 +233,7 @@ class FinishTest(LooksTest):
         mine = files.hash_file(edited)
         looks.choose(self.trip, lut, 70)
         self.assertEqual(self.finish()["Album/DSC_0000.jpg"], mine)
-        finish.undo_last(self.fresh())
+        undo.undo_last(self.fresh())
         self.assertEqual(self.made(), {"Album/DSC_0000.jpg": mine})
 
     def test_an_interruption_while_files_are_aside_loses_nothing(self):
@@ -241,9 +241,9 @@ class FinishTest(LooksTest):
         before = self.finish()
         originals = [m.path for m in self.trip.media.all()]
         looks.choose(self.trip, looks.add(self.cube()), 100, [self.trip.media.first().id])
-        with mock.patch("media.finish.save_jpeg", side_effect=KeyboardInterrupt), mock.patch("media.finish.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("media.making.save_jpeg", side_effect=KeyboardInterrupt), mock.patch("media.undo.clear", return_value=([], [])), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.fresh(), quiet)
-        self.assertTrue(list(self.base.glob(f"{finish.MAKING}*/*")))
+        self.assertTrue(list(self.base.glob(f"{undo.MAKING}*/*")))
         looks.choose(self.trip, None, 100, [self.trip.media.first().id])
         self.assertEqual(self.finish(), before)
         self.assertTrue(all(Path(p).exists() for p in originals))
@@ -273,7 +273,7 @@ class FinishTest(LooksTest):
     def test_finishes_from_before_there_were_looks_are_up_to_date(self):
         self.album(1)
         self.finish()
-        action = finish.finishes(self.trip).first()
+        action = folders.finishes(self.trip).first()
         action.details["used"] = {k: v[:3] for k, v in action.details["used"].items()}
         for c in action.details["created"]:
             c.pop("of", None)
@@ -310,7 +310,7 @@ class FinishTest(LooksTest):
         looks.choose(self.trip, hill, 100)
         looks.choose(self.trip, haze, 100, [self.trip.media.get(filename="log.mov").id])
         shots = {"plain": (hill, cube.Shot()), "log": (haze, cube.Shot(2, 9, "apple")), "log2": (hill, cube.Shot(2, 9, "apple2"))}
-        with mock.patch("media.finish.video.convert", side_effect=finish.video.convert) as converted:
+        with mock.patch("media.making.video.convert", side_effect=making.video.convert) as converted:
             made = self.finish()
         # Album's own. Those for Instagram are made apart, from the original.
         self.assertEqual(converted.call_count, 3)

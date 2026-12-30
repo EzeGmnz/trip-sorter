@@ -9,7 +9,7 @@ import numpy as np
 from django.test import SimpleTestCase
 from PIL import Image
 
-from media import analysis, arrange, choices, export, files, finish, instagram, looks, platforms
+from media import analysis, arrange, choices, export, files, finish, folders, instagram, looks, making, platforms, undo
 from media.auth import UserError
 from media.models import Arrangement, Decision, Media, Trip, Vote
 
@@ -170,7 +170,7 @@ class PlanTest(ArrangeTest):
         Media.objects.filter(id=b).update(kind=Media.VIDEO, width=1920, height=1080)
         plan = arrange.plan(self.trip)
         self.assertEqual(([[m.id for m in p] for p in plan.posts], [[m.id for m in s.photos] for s in plan.stories]), ([[a], [b], [c]],) * 2)
-        self.assertEqual({finish.share_frames(plan)[b][what][0] for what in ("feed_file", "story_file")}, {finish.STORY})
+        self.assertEqual({making.share_frames(plan)[b][what][0] for what in ("feed_file", "story_file")}, {instagram.STORY})
         with self.assertRaisesMessage(UserError, "Videos can't"):
             self.order(None, [self.story(0, 1, layout="rows-1-1")])
         with self.assertRaisesMessage(UserError, "as a reel"):
@@ -217,7 +217,7 @@ class MadeTest(ArrangeTest):
 
     def shown(self, m, size, box, exact=False):
         """A part of the upright photo at this size, or its own when that's less, the way a browser would draw it."""
-        im = finish.upright(Media.objects.get(id=m.id))
+        im = making.upright(Media.objects.get(id=m.id))
         (w, h), (x, y, z), ratio = im.size, box, size[0] / size[1]
         cw, ch = (w, w / ratio) if w / h < ratio else (h * ratio, h)
         cw, ch = cw / z, ch / z
@@ -231,8 +231,8 @@ class MadeTest(ArrangeTest):
 
     def test_a_crop_thats_a_little_off_is_noticed(self):
         self.share(1)
-        a = self.shown(self.all[0], finish.FEED, (.5, .5, 2))
-        self.assertGreater(np.abs(a - self.shown(self.all[0], finish.FEED, (.51, .5, 2))).mean(), 1)
+        a = self.shown(self.all[0], instagram.FEED, (.5, .5, 2))
+        self.assertGreater(np.abs(a - self.shown(self.all[0], instagram.FEED, (.51, .5, 2))).mean(), 1)
 
     def test_crops_turned_photos_and_the_whole_one(self):
         self.share(3)
@@ -244,16 +244,16 @@ class MadeTest(ArrangeTest):
         Media.objects.filter(id=c.id).update(color=[.5, .2, 30])
         arrange.crop(self.trip, c.id, "story", {"whole": True})
         self.finish()
-        self.close(self.pixels("Feed/DSC_0000.jpg"), self.shown(a, finish.FEED, (.3, .6, 2)))
-        self.close(self.pixels("Stories/DSC_0000.jpg"), self.shown(a, finish.STORY, (.7, .4, 1.3)))
-        self.close(self.pixels("Feed/DSC_0001.jpg"), self.shown(b, finish.FEED, (.6, .25, 1.5)))
+        self.close(self.pixels("Feed/DSC_0000.jpg"), self.shown(a, instagram.FEED, (.3, .6, 2)))
+        self.close(self.pixels("Stories/DSC_0000.jpg"), self.shown(a, instagram.STORY, (.7, .4, 1.3)))
+        self.close(self.pixels("Feed/DSC_0001.jpg"), self.shown(b, instagram.FEED, (.6, .25, 1.5)))
         whole = self.pixels("Stories/DSC_0002.jpg")
         # As large as the photo is, and not larger.
         self.assertEqual(whole.shape, (1600, 900, 3))
         want = tuple(bytes.fromhex(instagram.around([.5, .2, 30])[1:]))
         np.testing.assert_allclose(whole[20, 20], want, atol=3)
         left, top, right, bottom = instagram.whole_box(900, 600, (900, 1600))
-        self.close(whole[top:bottom, left:right], np.asarray(finish.upright(c).resize((right - left, bottom - top), Image.Resampling.BICUBIC), np.float32))
+        self.close(whole[top:bottom, left:right], np.asarray(making.upright(c).resize((right - left, bottom - top), Image.Resampling.BICUBIC), np.float32))
 
     def test_a_mirrored_photo_and_another_frame(self):
         self.photos(1, self.root / "phone", lambda path, i, when: write_jpeg(path, i, when=when, orientation=5))
@@ -263,9 +263,9 @@ class MadeTest(ArrangeTest):
         self.assertEqual(m.orientation, 5)
         arrange.crop(self.trip, m.id, "feed", {"x": .3, "y": .7, "z": 1.8, "o": 5})
         self.finish()
-        self.close(self.pixels("Feed/DSC_0000.jpg"), self.shown(m, finish.FEED, (.3, .7, 1.8)))
+        self.close(self.pixels("Feed/DSC_0000.jpg"), self.shown(m, instagram.FEED, (.3, .7, 1.8)))
         # A frame of its clip has another size. The crop is a share, so it's the same spot.
-        frame = files.unrotated(finish.upright(m).resize((400, 600), Image.Resampling.BICUBIC), 5)
+        frame = files.unrotated(making.upright(m).resize((400, 600), Image.Resampling.BICUBIC), 5)
         frame.save(self.root / "frame.png")
         clip = Media.objects.create(trip=self.trip, source=m.source, kind=Media.VIDEO, filename="a.mov", path=m.path, sha256="c" * 64, still=m, analyzed=True)
         Media.objects.filter(id=m.id).update(frame=.5, width=frame.width, height=frame.height)
@@ -287,7 +287,7 @@ class MadeTest(ArrangeTest):
                 self.finish()
                 made = self.pixels(f"Stories/01 DSC_{used[0]:04} +{n - 1}.jpg")
                 rest = np.ones(made.shape[:2], bool)
-                for k, (i, (left, top, right, bottom)) in enumerate(zip(used, instagram.frames(layout, finish.STORY, where, gap))):
+                for k, (i, (left, top, right, bottom)) in enumerate(zip(used, instagram.frames(layout, instagram.STORY, where, gap))):
                     self.close(made[top:bottom, left:right], self.shown(self.all[i], (right - left, bottom - top), (.4, .5, 1.4) if not k else (.5, .5, 1), exact=True))
                     rest[top:bottom, left:right] = False
                 self.assertEqual(rest.any(), gap)
@@ -352,7 +352,7 @@ class AgainTest(ArrangeTest):
         return {str(p.relative_to(self.base)): (p.stat().st_ino, files.hash_file(p)) for p in (self.base / "Share").rglob("*.jpg")}
 
     def drawn(self):
-        with mock.patch("media.finish.upright", side_effect=finish.upright) as opened:
+        with mock.patch("media.making.upright", side_effect=making.upright) as opened:
             self.finish()
         return sorted(self.ids.index(c.args[0].id) for c in opened.call_args_list)
 
@@ -389,7 +389,7 @@ class AgainTest(ArrangeTest):
         self.finish()
         self.assertEqual((self.names("Stories"), self.names("Feed")), (["01 DSC_0000 +1.jpg", "02 DSC_0003.jpg"], ["DSC_0000.jpg", "DSC_0002.jpg", "DSC_0003.jpg"]))
         self.assertEqual([p.name for p in (self.base / "Rejects").iterdir()], ["DSC_0001.NEF"])
-        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertEqual(undo.undo_last(self.trip), {"kept_edited": []})
         self.assertEqual((self.names("Stories"), self.names("Feed")), ([], []))
         self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
 
@@ -417,7 +417,7 @@ class AgainTest(ArrangeTest):
         self.assertIn("01 DSC_0001 +1-2.jpg", self.names("Stories"))
         self.finish()
         self.assertEqual(len(self.names("Stories")), 5)
-        self.assertEqual(finish.undo_last(self.trip)["kept_edited"], [])
+        self.assertEqual(undo.undo_last(self.trip)["kept_edited"], [])
         self.assertEqual((self.names("Feed"), self.names("Stories")), (["DSC_0001.jpg"], ["01 DSC_0001 +1.jpg"]))
 
     def test_one_thats_edited_while_the_folders_are_made_follows_its_post(self):
@@ -425,7 +425,7 @@ class AgainTest(ArrangeTest):
         a, b, c = self.ids
         self.order([[a], [c], [b]], None)
         self.finish()
-        real = finish.undo_last
+        real = undo.undo_last
 
         def saved_meanwhile(trip, aside, work):
             out = real(trip, aside, work)
@@ -433,7 +433,7 @@ class AgainTest(ArrangeTest):
             next(Path(f["path"]) for f in aside.values() if f.get("share") == f"feed:{a}").write_bytes(b"edited")
             return out
         self.order([[b], [a], [c]], None)
-        with mock.patch("media.finish.undo_last", saved_meanwhile):
+        with mock.patch("media.undo.undo_last", saved_meanwhile):
             self.finish()
         self.assertEqual((self.base / "Share/Feed/02 DSC_0000.jpg").read_bytes(), b"edited")
         self.order([[b], [c], [a]], None)
@@ -463,7 +463,7 @@ class AgainTest(ArrangeTest):
     def test_folders_from_before_there_was_anything_to_arrange(self):
         self.share(3)
         self.finish()
-        action = finish.finishes(self.trip).first()
+        action = folders.finishes(self.trip).first()
         del action.details["share"]
         for c in action.details["created"]:
             c.pop("share", None)
@@ -527,9 +527,9 @@ class LookTest(LooksTest):
         [made] = (files.photo_dir(self.trip) / "Share/Stories").iterdir()
         with Image.open(made) as im:
             got = np.asarray(im.convert("RGB"), np.float32)
-        for m, (left, top, right, bottom) in zip((a, b), instagram.frames("rows-1-1", finish.STORY, gap=False)):
+        for m, (left, top, right, bottom) in zip((a, b), instagram.frames("rows-1-1", instagram.STORY, gap=False)):
             m = Media.objects.select_related("trip", "lut").get(id=m.id)
-            want = looks.on_photo(finish.upright(m), m)
+            want = looks.on_photo(making.upright(m), m)
             want = np.asarray(export.resized(want, instagram.crop_box(*want.size, (right - left, bottom - top), [])[0], (right - left, bottom - top)), np.float32)
             self.assertLess(np.abs(got[top:bottom, left:right] - want).mean(), 3)
 

@@ -35,7 +35,7 @@ from django.core import signing
 from django.db import transaction
 from django.db.models import Q, Sum
 
-from . import archive, choices, drives, files, finish, helper, importer, linked, space, stop, system, tell
+from . import archive, choices, drives, files, folders, helper, importer, linked, space, stop, system, tell
 from .auth import UserError
 from .drives import Drive
 from .files import same
@@ -87,7 +87,7 @@ def all_here(rows):
 
 def made(trip):
     """The sums of everything the app ever made for this trip."""
-    return {c["sha256"] for a in finish.finishes(trip) for c in a.details["created"]}
+    return {c["sha256"] for a in folders.finishes(trip) for c in a.details["created"]}
 
 
 def made_again(trip):
@@ -284,7 +284,7 @@ class Comparing:
 def ready(trip, archive_id):
     """(the archive, its drive) if this trip's files could go at all. Raises UserError otherwise."""
     trip.refresh_from_db()
-    finish.on_its_own(trip)
+    folders.on_its_own(trip)
     if not trip.finished_at:
         raise UserError("Finish the trip first")
     a = trip.archives.get(id=archive_id)
@@ -566,7 +566,7 @@ def returned(trip, row, path):
 
 def bring_back(trip, progress, archive_id):
     """Copy what's only on this drive to where it was, compared like every import. The drive keeps its copy."""
-    finish.on_its_own(trip)
+    folders.on_its_own(trip)
     away_before = trip.away.count()
     recover(trip)
     a = trip.archives.get(id=archive_id)

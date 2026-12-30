@@ -4,7 +4,7 @@ from functools import wraps
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 
-from .. import analysis, choices, finish as finishing
+from .. import analysis, choices, folders, undo as undoing
 from .. import parts as splitting
 from ..auth import UserError, api
 from ..models import AssistantChange, Job, Media, Source, Trip, Vote
@@ -13,7 +13,7 @@ from ..views import alone, queue
 from . import access, look
 
 SUGGESTIONS, TURNS, PLACED = 50, 50, 200
-WAYS = {"same_as_before": None, "nothing": "", "parts": finishing.PARTS, "days": finishing.DAYS}
+WAYS = {"same_as_before": None, "nothing": "", "parts": folders.PARTS, "days": folders.DAYS}
 
 
 @api("GET", "POST", owner=True)
@@ -180,7 +180,7 @@ def finish(request, trip_id):
 @asked("POST", change=True)
 def undo(request, trip_id):
     t = trip_of(trip_id)
-    result = alone(finishing.undo_last, t)
+    result = alone(undoing.undo_last, t)
     if result is None:
         raise UserError("There's nothing to undo")
     access.note(t, AssistantChange.UNDO)

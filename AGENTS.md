@@ -18,7 +18,7 @@ Put new facts there too, and here only what someone has to know wherever they wo
 | Importing | `importer.py`, `stop.py`, and `sources/` with `SOURCES.md` |
 | Previews, rotation, blur, similar shots | `analysis.py` |
 | Votes and what was decided | `choices.py`, and `deal.py` for who is on which photos |
-| `Album`, `Share` and `Rejects`, and undoing them | `finish.py`, `ahead.py`, `titles.py` |
+| `Album`, `Share` and `Rejects` | `finish.py` puts it all together, `making.py` makes each file (with `ahead.py` and `titles.py`), `folders.py` knows what's in them and in which order, `undo.py` takes it back |
 | How Share looks | `platforms.py` (every size and limit of Instagram: nothing else may name one), `instagram.py`, `arrange.py`, `export.py`, `clips.py` |
 | Looks from `.cube` files | `looks.py`, `cube.py` |
 | Google Photos | `google.py` uploads and confirms, `sources/picker.py` imports |
@@ -115,7 +115,7 @@ Never reject a photo automatically. Blur and similarity are hints: some of the b
 
 - Undo must keep any file that was edited after the app made it, and a copy whose original isn't there or isn't what was imported anymore: it may be the last
   good one.
-- An original only counts as good once it was read from its disk right before (`finish.Originals`).
+- An original only counts as good once it was read from its disk right before (`undo.Originals`).
 - A copy that stays although its photo isn't chosen goes to `Kept copies`, which is never uploaded, archived or imported. It goes once the original is good
   again, or was just read on the drive that has it.
 

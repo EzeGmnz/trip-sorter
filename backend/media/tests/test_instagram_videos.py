@@ -7,7 +7,7 @@ import av
 import numpy as np
 from django.test import SimpleTestCase
 
-from media import analysis, arrange, clips, color, export, ffmpeg, files, finish, formats, instagram, looks, platforms
+from media import analysis, arrange, clips, color, export, ffmpeg, files, finish, formats, instagram, looks, making, platforms, undo
 from media.models import Arrangement, Lut, Media, Source, Trip
 
 from . import samples
@@ -119,7 +119,7 @@ class ShareTest(SimpleTestCase):
 
     def share(self, p, target="story", crop=None, piece=None, slow=None, hdr=True, look=None, around=None):
         facts = ffmpeg.Video(p).about()
-        crop = crop or finish.crop_box(*facts["size"], (9, 16), [])[0]
+        crop = crop or instagram.crop_box(*facts["size"], (9, 16), [])[0]
         out = self.root / "out.mov"
         said = ffmpeg.share(p, out, clips.job(facts, target, crop, piece, slow, hdr, look, around))
         self.assertEqual([x for x in broken_limits(out, target) if not (x.endswith("seconds") and facts["seconds"] < 3)], [], p.name)
@@ -280,7 +280,7 @@ class FinishTest(SorterTest):
 
     def test_reels_and_stories(self):
         self.bring("a.mov", place=b"+1.5-2.5/")
-        with mock.patch("media.finish.video.share", side_effect=finish.video.share) as shared:
+        with mock.patch("media.making.video.share", side_effect=making.video.share) as shared:
             made = self.finish()
         # One encoding is enough for both, because it's short.
         self.assertEqual((set(made), len(set(made.values())), shared.call_count), ({"Reels/a.mov", "Stories/a.mov"}, 1, 1))
@@ -299,7 +299,7 @@ class FinishTest(SorterTest):
         self.finish()
         (self.base / "Share/Stories/b.mov").write_bytes(b"graded in Resolve")
         edited = files.hash_file(self.base / "Share/Stories/b.mov")
-        with mock.patch("media.finish.video.share", side_effect=finish.video.share) as shared:
+        with mock.patch("media.making.video.share", side_effect=making.video.share) as shared:
             again = self.finish()
             self.assertEqual((shared.call_count, again["Stories/b.mov"]), (0, edited))
             plan = finish.for_instagram(Trip.objects.get())
@@ -359,7 +359,7 @@ class FinishTest(SorterTest):
         arrange.crop(self.trip, a.id, "story", {"x": .8, "y": .8, "z": 2, "o": 1})
         arrange.crop(self.trip, b.id, "story", {"whole": True})
         self.assertEqual((finish.for_instagram(Trip.objects.get())["changed"], arrange.changed(Trip.objects.get())), (2, True))
-        with mock.patch("media.finish.video.share", side_effect=finish.video.share) as shared:
+        with mock.patch("media.making.video.share", side_effect=making.video.share) as shared:
             self.finish()
             # The reel of the second one didn't change.
             self.assertEqual(shared.call_count, 3)
@@ -382,7 +382,7 @@ class FinishTest(SorterTest):
         def order(*ids):
             seen_ = Arrangement.objects.first()
             arrange.order(self.trip, seen_.revision if seen_ else 0, posts=[[i] for i in ids], stories=[{"photos": [i], **one} for i in ids])
-        with mock.patch.object(platforms.LIMITS["story"], "longest", 3), mock.patch("media.finish.video.share", side_effect=finish.video.share) as shared:
+        with mock.patch.object(platforms.LIMITS["story"], "longest", 3), mock.patch("media.making.video.share", side_effect=making.video.share) as shared:
             order(b, a)
             self.assertEqual(set(self.finish()), {"Reels/01 b.mov", "Reels/02 a.mov", "Stories/01 b-1.mov", "Stories/01 b-2.mov", "Stories/02 a-1.mov", "Stories/02 a-2.mov"})
             made = shared.call_count
@@ -403,7 +403,7 @@ class FinishTest(SorterTest):
                 self.assertEqual((kept.count(b"graded in Resolve"), kept.count(b"shorter")), (1, 1), step)
             self.assertEqual(set(self.finish()), {"Reels/01 b.mov", "Reels/02 a.mov", "Stories/01 b-1.mov", "Stories/01 b-2.mov", "Stories/02 a-1.mov", "Stories/02 a-2.mov"})
             self.assertEqual((self.base / "Share/Reels/01 b.mov").read_bytes(), b"graded in Resolve")
-        kept = finish.undo_last(Trip.objects.get())["kept_edited"]
+        kept = undo.undo_last(Trip.objects.get())["kept_edited"]
         self.assertEqual({p.read_bytes() for p in (self.base / "Share").rglob("*.mov")}, {b"graded in Resolve", b"shorter"})
         self.assertEqual(kept, [])
 

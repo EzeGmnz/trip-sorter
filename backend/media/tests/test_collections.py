@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from media import finish, google
+from media import finish, folders, google
 from media.models import Collection, Source, Upload
 
 from .base import SorterTest, quiet, write_jpeg
@@ -55,9 +55,9 @@ class CollectionsTest(SorterTest):
         tiles = self.put("Portugal tiles", 0)
         self.assertEqual(list(self.folders("parts")), ["01 Portugal tiles", "02 Other photos"])
         self.trip.refresh_from_db()
-        self.assertEqual(finish.divisions(self.trip)["changed"], 0)
+        self.assertEqual(folders.divisions(self.trip)["changed"], 0)
         self.change("put", collection=tiles, media=[self.items[1].id])
-        self.assertEqual(finish.divisions(self.trip)["changed"], 1)
+        self.assertEqual(folders.divisions(self.trip)["changed"], 1)
 
     def test_removing_one_changes_no_photo_and_no_choice(self):
         before = list(self.trip.media.values_list("id", "path", "state", "part", "votes__choice"))

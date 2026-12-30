@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest import mock
 
-from media import analysis, choices, deal, files, finish, space
+from media import analysis, choices, deal, files, finish, space, undo
 from media.models import Decision, Group, Media, Person, Rescue, Trip, Vote
 
 from .base import SorterTest, quiet
@@ -372,7 +372,7 @@ class SplitTest(SorterTest):
         result = finish.finish(self.trip, quiet)
         self.assertEqual((result["album"], result["share"], result["rejected"]), (2, 1, 1))
         self.assertEqual([m["made"][0] for m in self.listed(self.owner).values()], ["album", "share", "reject", ""])
-        self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
+        self.assertEqual(undo.undo_last(self.trip), {"kept_edited": []})
         self.assertFalse(Media.objects.exclude(state=Media.ACTIVE).exists())
         # The same trip in the other mode has no choice by the owner except these.
         choices.switch(self.trip, Trip.EVERYONE)
@@ -394,7 +394,7 @@ class SplitTest(SorterTest):
             real(x, y)
         with mock.patch("media.files.give_name", dies), self.assertRaises(KeyboardInterrupt):
             finish.finish(self.trip, quiet)
-        finish.undo_last(self.trip)
+        undo.undo_last(self.trip)
         self.assertEqual(len(list(files.originals_dir(self.trip, "photo").iterdir())), 4)
         self.assertTrue(all(Path(m.path).exists() for m in Media.objects.all()))
         self.assertEqual(self.decided(), {a: "album", b: "reject", c: "reject", d: "reject"})

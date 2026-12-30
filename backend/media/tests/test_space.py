@@ -6,7 +6,7 @@ from unittest import mock
 
 from django.conf import settings
 
-from media import choices, files, finish, google, importer, space, tell
+from media import choices, files, finish, folders, google, importer, making, space, tell, undo
 from media.auth import UserError
 from media.management.commands import worker
 from media.models import Job, Media, Source, Trip, Vote
@@ -90,7 +90,7 @@ class SpaceTest(SorterTest):
 
     def verified(self):
         """After a finish, and an upload that Google confirmed."""
-        if not finish.finishes(self.trip).exists():
+        if not folders.finishes(self.trip).exists():
             self.vote(["album"] * 3)
             finish.finish(self.trip, quiet)
         self.trip.refresh_from_db()
@@ -139,7 +139,7 @@ class SpaceTest(SorterTest):
                 Path(p).unlink()
             raise KeyboardInterrupt
             yield
-        for again in (lambda: finish.finish(self.trip, quiet), lambda: finish.undo_last(self.trip)):
+        for again in (lambda: finish.finish(self.trip, quiet), lambda: undo.undo_last(self.trip)):
             m = self.in_rejects(*("album" if x.state == Media.TRASHED or n == 0 else "reject" for n, x in enumerate(Media.objects.order_by("taken_at"))))[0]
             with mock.patch("media.helper.stream", dies), self.assertRaises(KeyboardInterrupt):
                 space.trash_rejects(self.trip)
@@ -223,7 +223,7 @@ class SpaceTest(SorterTest):
         write_jpeg(self.root / "more/PAIR.JPG", 80, when=datetime(2026, 5, 2))
         self.bring_in(Source.FOLDER, self.root / "more")
         self.in_rejects("album", "album", "album", "reject")
-        action = finish.finishes(self.trip).first()
+        action = folders.finishes(self.trip).first()
         del action.details["moves"][0]["sums"]
         action.save()
         with mock.patch("media.helper.stream", fake_trash):
@@ -449,13 +449,13 @@ class LockTest(SorterTest):
         self.assertEqual(space.erase(self.trip, found["files"], quiet), {"deleted": count, "problems": []})
 
     def test_a_copy_that_failed_locks_it_until_it_arrives(self):
-        real = finish.save_jpeg
+        real = making.save_jpeg
 
         def fails(im, m, *a, **k):
             if getattr(m, "filename", "") == "DSC_0001.NEF":
                 raise OSError(28, "No space left on device")
             real(im, m, *a, **k)
-        with mock.patch("media.finish.save_jpeg", fails):
+        with mock.patch("media.making.save_jpeg", fails):
             self.assertEqual([p["file"] for p in self.finish_and_upload("album", "album", "album")], ["DSC_0001.NEF"])
         self.assert_locked("DSC_0001.NEF is chosen for the album but not in Google Photos yet")
         # Only finishing isn't enough.
@@ -944,7 +944,7 @@ class LockTest(SorterTest):
 
     def test_a_finish_that_didnt_note_what_was_there_frees_nothing(self):
         self.finish_and_upload("album", "album", "album")
-        action = finish.finishes(self.trip).first()
+        action = folders.finishes(self.trip).first()
         del action.details["used"]
         action.save()
         self.assert_locked("doesn't know which photos were there")
