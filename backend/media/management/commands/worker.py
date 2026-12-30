@@ -121,6 +121,7 @@ def end(job, **how):
 
 def recover():
     """Tidy up after the app was closed in the middle of something."""
+    copies.skip_used_numbers()
     with files.exclusive(wait=True):
         for job in Job.objects.filter(kind="import", state__in=[Job.RUNNING, Job.STOPPING]):
             importer.clear(job.trip)

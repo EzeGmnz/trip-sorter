@@ -14,9 +14,12 @@ from unittest import mock
 
 from django.conf import settings
 from django.core.management import call_command
+from django.db import connection
+from PIL import Image, ImageChops, ImageStat
 
-from media import copies
-from media.models import Job
+from media import analysis, copies
+from media.management.commands import worker
+from media.models import Job, Source
 
 from .base import SorterTest, without_early_previews
 
@@ -139,6 +142,41 @@ class CopiesTest(SorterTest):
             call_command("worker", once=True)
         job.refresh_from_db()
         self.assertEqual(job.state, Job.DONE)
+
+    def test_a_new_photo_never_shows_one_from_before_a_copy_was_put_back(self):
+        """Previews are kept by number, so a photo mustn't get one that another had after the copy was made."""
+        def numbers(*to):
+            with connection.cursor() as c:
+                if to:
+                    c.execute("DELETE FROM sqlite_sequence WHERE name IN ('media_media', 'media_source')")
+                    c.executemany("INSERT INTO sqlite_sequence (name, seq) VALUES (%s, %s)", to)
+                c.execute("SELECT name, seq FROM sqlite_sequence WHERE name IN ('media_media', 'media_source')")
+                return dict(c.fetchall())
+        worker.recover()
+        self.photos(3)
+        self.bring_in()
+        there = list(self.trip.media.order_by("id"))
+        for m in there:
+            analysis.full_image(m)
+            analysis.phone_view(m)
+        waiting = settings.DATA_DIR / "received" / str(there[0].source_id + 4)
+        waiting.mkdir(parents=True)
+        before = numbers()
+        worker.recover()
+        self.assertEqual(numbers()["media_media"], before["media_media"])
+        for copy in ([("media_media", there[0].id), ("media_source", there[0].source_id)], []):
+            with self.subTest(copy=copy):
+                # As in a copy from when the trip had one photo, or none.
+                self.trip.media.filter(id__gt=there[0].id if copy else 0).delete()
+                numbers(*copy)
+                worker.recover()
+                other = self.photos(5, self.root / f"other {len(copy)}")[-1]
+                self.bring_in(Source.FOLDER, other.parent)
+                for m in self.trip.media.filter(source__location=str(other.parent)):
+                    self.assertGreater(m.id, there[-1].id)
+                    self.assertGreater(m.source_id, int(waiting.name))
+                    with Image.open(analysis.folder(m.id) / "view.jpg") as view, Image.open(analysis.full_image(m)) as full:
+                        self.assertLess(ImageStat.Stat(ImageChops.difference(view.resize((60, 40)), full.convert("RGB").resize((60, 40)))).mean[0], 3)
 
 
 class UpdateTest(SorterTest):
