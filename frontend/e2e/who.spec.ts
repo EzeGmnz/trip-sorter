@@ -99,3 +99,18 @@ test("finding people holds nothing else up, and all of it can be deleted", async
   await expect(page.getByRole("button", { name: "Find people" })).toBeVisible();
   await expect(page.getByText("Ana")).toBeHidden();
 });
+
+test("a long name leaves everything on the smallest phone's screen", async ({ page, mac }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  mac.finding = { state: "done", done: 6, total: 6, error: "" };
+  mac.found = [
+    { id: 7, name: "Bartholomew Fitzgerald-Montgomery", of: [1, 2, 3] },
+    { id: 8, name: "", of: [4, 5], maybe: 7 },
+  ];
+  await page.goto("/trips/1/who");
+  const same = page.getByRole("button", { name: "Same person" });
+  await expect(same).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  const question = (await page.getByText("Is this also Bartholomew").boundingBox())!;
+  expect((await same.boundingBox())!.y).toBeGreaterThanOrEqual(question.y + question.height);
+});
