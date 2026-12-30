@@ -45,6 +45,10 @@ class Kind:
 
     # Importing
 
+    def seen(self, source):
+        """Which photos of a trip came from the same place, so what it offers again is known by where it came from."""
+        return {"source__location": source.location}
+
     def left(self, source):
         """What to tell about the rest when an import was stopped."""
         return {}

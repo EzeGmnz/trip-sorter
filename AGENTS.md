@@ -1,7 +1,7 @@
 # Trip Sorter
 
-A local web app for sorting trip photos and videos. It imports from a phone, camera, card, folder, Dropbox or
-Google Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
+A local web app for sorting trip photos and videos. It imports from a phone, camera, card, folder, Dropbox,
+Google Photos or Google Takeout, lets two people swipe from a Mac or phone, and writes folders for Google Photos and Instagram.
 It runs on one Mac. There is no cloud server. The basics also run on Linux in containers, to try out only: `PLAN.md` says what's missing.
 
 ## Layout
@@ -230,7 +230,9 @@ Use throwaway data while developing, never the real library:
 - To add a source, write a `Kind` in `media/sources/`, or a `Cloud` if someone signs in to it. It only finds files and hands them over.
   `SOURCES.md` says what each service allows and which to build next.
 - Clouds are read-only: ask only for permission to read, and never write code that changes or deletes there. `tests/fake_dropbox.py` answers over real
-  HTTP and refuses anything else. Files are compared by their contents before downloading, and with the service's own sum after.
+  HTTP and refuses anything else, and so does `tests/fake_picker.py` for Google Photos. Files are compared by their contents before downloading, and with the service's own sum after.
+- Google Photos (`picker.py`) shares the project of `google.py` but has a sign-in of its own. Google revokes both at once, so never revoke one while the other is connected. Its copies have no place and
+  no sum, their videos are converted, and a photo from a camera can be here twice: `SOURCES.md` has what Google says and what only a real account can show.
 - The owner can stop an import. `media/stop.py` ends it only at safe points: `check` between chunks, and `Cut` around waiting for a cloud or a camera. Put
   one of them in anything slow that an import does, and never where a file has its real name but isn't recorded yet. `Stopped` isn't an `Exception`, so
   handling errors never swallows it. The task goes from `stopping` to `stopped`, also when the app is closed in between: `recover` in `worker.py` finishes it.
