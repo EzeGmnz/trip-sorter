@@ -650,6 +650,19 @@ class FinishTest(SorterTest):
                 finish.undo_last(self.trip)
                 self.assertEqual((self.names("Album"), self.names("Rejects"), len(self.names("Originals"))), ([], [], 4))
 
+    def test_the_log_is_in_one_piece_once_the_app_was_opened_again(self):
+        """Then someone can go back to a version of the app from before it had several, which would take the newest files for edited ones and lose track of rejects."""
+        log = Action.objects.create(trip=self.trip, kind="finish", details={"created": [], "moves": []})
+        for n in range(3):
+            log.details["created"].append({"path": str(n)})
+            log.add("created")
+
+        def saved():
+            return [len(d["created"]) for d in Action.objects.filter(id=log.id).values_list("details", flat=True)], Action.objects.filter(kind__startswith=Action.STEP).count()
+        self.assertEqual(saved(), ([1], 2))
+        worker.recover()
+        self.assertEqual(saved(), ([3], 0))
+
     def test_what_was_half_made_goes_away(self):
         self.photos(1)
         self.bring_in()

@@ -1059,6 +1059,9 @@ def whereabouts(m, entry, old, new, users):
 def settle(trip):
     """After the app closed while files were moving, so before anything else happens: every photo says where its files really are."""
     action = finishes(trip).filter(undone_at=None).first()
+    if action and action.details.get(Action.ADDING):
+        # In one piece again, because a version of the app from before there were several would miss the newest files.
+        action.save()
     users = InUse() if action else None
     for entry in action.details["moves"] if action else []:
         m = trip.media.filter(id=entry["media"]).exclude(state__in=[Media.TRASHED, Media.AWAY]).first()
