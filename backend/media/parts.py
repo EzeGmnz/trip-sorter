@@ -14,7 +14,7 @@ How it works, in order:
 Good to know:
 - Only the owner sees suggestions.
 - Only a break of 3 to 6 hours in one spot on one day makes two activities of it. Those two can't share a name, so the owner names them.
-- When a camera's clock is off, the page says so, and `taken_at` never changes for it. Hours only count in halves, and a wrong date needs photos from 3
+- When a camera's clock is off, the page says so, and `taken_at` never changes for it here. Only the owner changes that, in `clock.py`. Hours only count in halves, and a wrong date needs photos from 3
   days. On 1,800 made-up trips 75% of wrong dates were found, and none of 800 cameras that were right was moved.
 - `Media.part_fixed` means the owner put a photo there, and nothing found later moves it. "Look again" starts over with parts the owner never changed,
   unless they have an album in Google Photos. An import never does.
@@ -81,7 +81,9 @@ def shots_of(trip):
     """The photos by when they were really taken, each where it was as far as that's known, and {camera: how far its clock is behind}."""
     rows = usable(trip).exclude(taken_at=None).order_by("taken_at", "id")
     shots = [Shot(*r) for r in rows.values_list("id", "taken_at", "latitude", "longitude", "part_id", "part_fixed", "camera")]
-    behind = clocks(shots)
+    # What the owner said about a clock counts, and those photos have the right time already.
+    known = set(trip.clocks.values_list("camera", flat=True))
+    behind = {camera: by for camera, by in clocks(shots).items() if camera not in known}
     for s in shots:
         s.at += behind.get(s.camera, timedelta(0))
     shots.sort(key=lambda s: (s.at, s.id))
@@ -409,19 +411,19 @@ def untouched(trip):
     return trip.parts.filter(google_album_id="", spot__isnull=True).exclude(id__in=trip.media.filter(part_fixed=True).exclude(part=None).values("part"))
 
 
-def find(trip, progress, again=False):
+def find(trip, progress, again=False, moved=()):
     """Put photos that aren't in a part yet in the one they belong to, and suggest new ones.
 
     Suggestions nobody named start over, so a place that couldn't be looked up is asked for again. With `again` so do the parts
-    that have a name but that the owner never changed.
+    that have a name but that the owner never changed. `moved` are photos that have another time now, so they're looked at again as well.
     """
     def over():
         return set((untouched(trip) if again else trip.parts.filter(name="")).values_list("id", flat=True))
 
-    old = over()
+    old, moved = over(), set(moved)
     shots, behind = shots_of(trip)
     for s in shots:
-        if s.part in old and not s.fixed:
+        if (s.part in old or s.id in moved) and not s.fixed:
             s.part = None
     progress(0, 2, "")
     # Photos the owner took out don't count for anything.
@@ -444,6 +446,12 @@ def find(trip, progress, again=False):
         # Only what's still as it was, because the owner may have changed something meanwhile.
         old &= over()
         Media.objects.filter(part__in=old, part_fixed=False).update(part=None)
+        # Not by a list of ids, which can be longer than a question may be.
+        again = [i for i in trip.media.exclude(part=None).filter(part_fixed=False).values_list("id", flat=True) if i in moved]
+        for n in range(0, len(again), 500):
+            Media.objects.filter(id__in=again[n:n + 500]).update(part=None)
+        # One that has none left is over, unless the owner changed something about it.
+        old |= set(untouched(trip).annotate(left=Count("media")).filter(left=0).values_list("id", flat=True)) if moved else set()
         there = {p.name.casefold(): p for p in trip.parts.exclude(name="")}
 
         def fill(part, ids):
@@ -486,10 +494,12 @@ def changed(trip, before):
         choices.touch(trip.id, ids)
 
 
-def later(trip):
-    """Look again after an import. Does nothing unless the owner asked for parts."""
+def later(trip, moved=()):
+    """Look again after an import, or after a clock was put right, which `moved` these photos. Does nothing unless the owner asked for parts."""
     trip = Trip.objects.get(id=trip.id)
-    if trip.find_parts and usable(trip).filter(part=None, part_fixed=False).exists() and not trip.jobs.filter(kind=Job.PARTS, state=Job.QUEUED).exists():
+    if trip.find_parts and moved:
+        Job.objects.create(trip=trip, kind=Job.PARTS, params={"moved": sorted(moved)})
+    elif trip.find_parts and usable(trip).filter(part=None, part_fixed=False).exists() and not trip.jobs.filter(kind=Job.PARTS, state=Job.QUEUED).exists():
         Job.objects.create(trip=trip, kind=Job.PARTS)
 
 

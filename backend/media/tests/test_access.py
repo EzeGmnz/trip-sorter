@@ -55,6 +55,7 @@ ADDRESSES = {
     "api/trips/<int:trip_id>/who": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/who/<int:who_id>": {"GET": OWNER},
     "api/trips/<int:trip_id>/parts": {"GET": OWNER, "POST": OWNER},
+    "api/trips/<int:trip_id>/clocks": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/collections": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/search": {"GET": OWNER, "POST": OWNER},
     "api/trips/<int:trip_id>/map": {"GET": OWNER},

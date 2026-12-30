@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, arrange, away, clips, export, files, formats, instagram, looks, match, platforms, reference, trim, video
+from . import analysis, arrange, away, clips, export, files, formats, instagram, looks, match, platforms, redate, reference, trim, video
 from .auth import UserError
 from .instagram import FEED, STORY, crop_box
 from .models import Media
@@ -168,6 +168,9 @@ def album_video(m, out):
     look = looks.for_video(m)
     try:
         video.convert(m.path, part, private=False, created=m.taken_at, look=look, place=(m.latitude, m.longitude) if look and m.latitude is not None else None)
+        if m.read_at:
+            # macOS brings along the time that the original says.
+            redate.put(part, m.read_at, m.taken_at)
         os.utime(part, (m.taken_at.timestamp(),) * 2)
         os.rename(part, out)
     finally:
@@ -186,13 +189,17 @@ def sources_of(m):
 
 def recipe(m, what, *more):
     """Names everything a file is made from. As long as that stays the same, the file is right and isn't made again."""
-    details = [RECIPE, what, m.sha256, m.orientation, m.frame, m.frame is not None and m.clip.sha256, looks.key(m), str(m.taken_at), m.camera, m.iso, m.latitude, m.longitude, *more]
+    # Those don't say when they were taken, so a clock that was put right changes nothing about them.
+    when = m.said_at if what in ("clip", PLACE) else m.taken_at
+    details = [RECIPE, what, m.sha256, m.orientation, m.frame, m.frame is not None and m.clip.sha256, looks.key(m), str(when), m.camera, m.iso, m.latitude, m.longitude, *more]
     return hashlib.sha256(json.dumps(details).encode()).hexdigest()
 
 
 def story_recipe(story, frames):
     places = [crop_recipe(m, PLACE, *frames[m.id][PLACE]) for m in story.photos]
-    return hashlib.sha256(json.dumps([RECIPE, places, instagram.frames(story.layout, STORY, story.lines, story.gap), instagram.SPACE_COLOR]).encode()).hexdigest()
+    # It has the time of its first photo.
+    first = story.photos[0]
+    return hashlib.sha256(json.dumps([RECIPE, places, instagram.frames(story.layout, STORY, story.lines, story.gap), instagram.SPACE_COLOR, *([str(first.taken_at)] if first.read_at else [])]).encode()).hexdigest()
 
 
 def recipes(share, frames):
@@ -244,8 +251,21 @@ def draw(m, folder, wanted):
 
 
 def exact(m, out, problems):
-    """An exact copy of an original for the album. Returns the sum of what it wrote."""
+    """An exact copy of an original for the album, with the right time in it if its camera had a wrong one. Returns the sum of what it wrote, and whether that's from what was imported."""
     files.clone(m.path, out)
+    if m.read_at:
+        changes = redate.put(out, m.read_at, m.taken_at)
+        sha, before = redate.same_but(out, changes)
+        if changes and before == m.sha256:
+            if m.taken_at.year > 1970:
+                os.utime(out, (m.taken_at.timestamp(),) * 2)
+            return sha, True
+        if changes:
+            # It isn't what was imported, so it has to be looked at as it is.
+            out.unlink()
+            files.clone(m.path, out)
+        elif before == m.sha256 and (m.kind == Media.VIDEO or files.read_exif(out).get("taken_at")):
+            problems.append({"file": m.filename, "problem": "Its copy in Album still says the time from the camera, because this kind of file can't be changed safely. It's in the right place in the app"})
     sha = files.hash_file(out)
     if sha != m.sha256:
         # Someone edited it, or the disk is failing. What can't be opened is of no use to anybody.
@@ -257,7 +277,7 @@ def exact(m, out, problems):
         except Exception as e:
             raise UserError(f"It isn't the file that was imported anymore. {formats.why(e) or e}") from e
         problems.append({"file": m.filename, "problem": "It isn't the file that was imported anymore: it was edited, or it's damaged. Album has it as it is now, so take a look at it"})
-    return sha
+    return sha, sha == m.sha256
 
 
 def put_together(story, folder, out):

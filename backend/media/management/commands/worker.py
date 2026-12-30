@@ -44,7 +44,7 @@ def run(job):
         search.later(job.trip)
         return result
     if job.kind == Job.PARTS:
-        return parts.find(job.trip, progress, again=job.params.get("again", False))
+        return parts.find(job.trip, progress, again=job.params.get("again", False), moved=job.params.get("moved", ()))
     if job.kind in Job.ARCHIVING:
         with stop.watching(lambda: asked(job)):
             if job.kind == "archive":

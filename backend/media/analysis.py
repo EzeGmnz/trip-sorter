@@ -44,7 +44,7 @@ from django.conf import settings
 from django.db import connection, transaction
 from PIL import Image
 
-from . import choices, files, formats, helper, trim, video
+from . import choices, clock, files, formats, helper, trim, video
 from .auth import UserError
 from .models import Group, Media, Source
 
@@ -313,7 +313,7 @@ def prepare(m):
     raw = formats.is_raw(m.path)
     exif = files.read_exif(m.path)
     m.taken_at = exif.get("taken_at") or m.taken_at or formats.file_time(m.path)
-    m.camera, m.iso = exif.get("camera", ""), exif.get("iso")
+    m.camera, m.serial, m.iso = exif.get("camera", ""), exif.get("serial", ""), exif.get("iso")
     if exif.get("latitude") is not None:
         m.latitude, m.longitude = exif["latitude"], exif["longitude"]
     xmp = next((c for c in m.companions if c.lower().endswith(".xmp") and Path(c).exists()), None)
@@ -338,6 +338,7 @@ def prepare_video(m):
     d.mkdir(parents=True, exist_ok=True)
     info = video.read(m.path, d, 6)
     m.duration, m.width, m.height, m.camera = info["duration"], info["width"], info["height"], info.get("camera", "")
+    m.serial = ""
     m.live_id, m.log = info.get("live_id", ""), formats.video_look(m.path).log
     created = re.match(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(Z|[+-]\d\d:?\d\d)?", info.get("created", ""))
     # Some phones write a zero for the time, which is in 1904.
@@ -449,9 +450,15 @@ def regroup(trip, new=None):
     With the ids of `new` photos it only looks around those, because an import asks after each batch, and every vote waits until that's saved.
     """
     shots = trip.media.filter(kind=Media.PHOTO).exclude(state=Media.TRASHED).exclude(fingerprint=None).exclude(taken_at=None)
-    near = [run for run in runs(list(shots.values_list("id", "taken_at", "group"))) if new is None or any(i in new for i, _, _ in run)]
+    rows = list(shots.values_list("id", "taken_at", "group"))
+    near = [run for run in runs(rows) if new is None or any(i in new for i, _, _ in run)]
     sets = [frozenset(members) for run in near for members in alike(run) if len(members) > 1]
     with transaction.atomic():
+        if new is None:
+            now = dict(shots.values_list("id", "taken_at"))
+            if any(now.get(i, at) != at for i, at, _ in rows):
+                # The owner put a clock right meanwhile, so these are the sets from before.
+                return regroup(trip)
         groups = trip.groups.all() if new is None else trip.groups.filter(id__in={g for run in near for _, _, g in run if g})
         old, inside = dict(groups.values_list("id", "resolved")), {}
         for i, g in trip.media.filter(group__in=groups).values_list("id", "group"):
@@ -529,7 +536,10 @@ def pause(items, size):
 
 
 def first_look(m):
-    """When a photo was taken, to start with the earliest. Reading the file properly comes later."""
+    """When a photo was taken, to start with the earliest. Reading the file properly comes later.
+
+    Until it's saved it has the time in its file, and `clock.put_right` makes it the right one then."""
+    m.taken_at, m.read_at = m.said_at, None
     if m.kind == Media.PHOTO:
         try:
             m.taken_at = files.read_exif(m.path).get("taken_at") or m.taken_at
@@ -646,8 +656,10 @@ def analyze(trip, progress):
                     m.error = error
                     if error:
                         m.analyzed = True
-                        m.save()
-                        choices.touch(trip.id, [m.id])
+                        with transaction.atomic():
+                            clock.put_right(trip, [m])
+                            m.save()
+                            choices.touch(trip.id, [m.id])
                         step(m)
                         continue
                     photos.append(m)
@@ -691,7 +703,8 @@ def show(trip, photos, unsure, run, step):
     # The earlier ones only lend their evidence. They're already on screen, so they get copies to be settled on.
     known = [(SimpleNamespace(taken_at=m.taken_at, orientation=1, orientation_source=""), *rest) for m, *rest in nearby(run, fresh)]
     settle_orientation(sorted(known + fresh, key=lambda r: r[0].taken_at))
-    run += fresh
+    # By the time in their files, also once these are saved with the right one.
+    run += [(SimpleNamespace(taken_at=m.taken_at), *rest) for m, *rest in fresh]
     # Before anything shows, so nobody is asked about a clip that belongs to a photo.
     for m in photos:
         Media.objects.filter(id=m.id).update(live_id=m.live_id)
@@ -710,6 +723,8 @@ def show(trip, photos, unsure, run, step):
         done = list(pool.map(finish, photos))
     # All together, so the list doesn't grow under someone one photo at a time.
     with transaction.atomic():
+        # In here, so it can't miss what the owner says about a clock meanwhile.
+        clock.put_right(trip, done)
         for m in done:
             m.save()
         # A clip that just joined its photo leaves the list.

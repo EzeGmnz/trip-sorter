@@ -249,7 +249,7 @@ class LookTest(AssistantTest):
         self.assertNotIn("rec709", said())
         self.ask("/finish", {})
         self.run_jobs()
-        self.assertEqual(set(folders.made_from(Trip.objects.get())[str(self.ids[0])][3:]), {looks.key(Trip.objects.get().media.first())})
+        self.assertEqual(set(folders.made_from(Trip.objects.get())[str(self.ids[0])][3:]), {looks.key(Trip.objects.get().media.first()), 0})
         self.assertNotIn("secret", said())
         # A problem with a look has its name in it.
         (looks.folder() / f"{lut.sha256}.cube").unlink()
