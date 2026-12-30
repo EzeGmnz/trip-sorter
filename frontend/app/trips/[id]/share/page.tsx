@@ -8,7 +8,7 @@ import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
 import { ChoosePhotos } from "@/components/share/ChoosePhotos";
 import { Editing } from "@/components/share/Editing";
-import { Editor } from "@/components/share/Editor";
+import { Editor, type Group } from "@/components/share/Editor";
 import { FeedView } from "@/components/share/FeedView";
 import { cutsFace, isReel, partsOf, PostPicture, postSize, ShownProvider, shotOf, StoryPicture, type Shown } from "@/components/share/Frame";
 import { MatchPicture } from "@/components/share/MatchPicture";
@@ -43,6 +43,7 @@ export default function SharePage() {
   const [onStories, toggle] = useOnStories();
   const where: Where = onStories ? "story" : "feed";
   const [open, setOpen] = useState<Open>();
+  const [group, setGroup] = useState<Group>("frame");
   /** Suggestions that were turned down, until the page is loaded again. */
   const [no, setNo] = useState<ReadonlySet<string>>(new Set());
   const making = instagramStore(id);
@@ -271,6 +272,8 @@ export default function SharePage() {
             where={where}
             open={editing}
             onOpen={(next) => setOpen({ what: "edit", id: next })}
+            group={group}
+            onGroup={setGroup}
             onClose={close}
             onCrop={(item, made) => void crop(item, where, made)}
             onStories={(next) => void order({ stories: next })}

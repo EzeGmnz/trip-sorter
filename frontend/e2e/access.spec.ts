@@ -156,6 +156,8 @@ test("moving a story says its new place, and the keyboard stays with it", async 
   await page.goto("/trips/1/share");
   await press(button(page, "Story 5, Photo, Fri 1 May 09:35, P5.jpg"));
   const dialog = page.getByRole("dialog");
+  // A phone shows one group of its controls at a time.
+  if (await button(dialog, "Order").isVisible()) await press(button(dialog, "Order"));
   await press(button(dialog, "Later"));
   await expect(said(page)).toHaveText("Story 6 of 6.");
   await expect(button(dialog, "Later")).toBeDisabled();
