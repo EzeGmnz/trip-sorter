@@ -50,8 +50,10 @@ export function LookTry({ items, looks, value, onChange, trip, children }: Props
   const url = look && !reason ? tryUrl(item, look) : undefined;
   const preset = usePreset(item, look && url && byAdobe(look) ? look : undefined, url);
   const src = preset.wanted && (!preset.made || preset.made.plain) ? undefined : url;
+  // The most used come first, as they were when this opened, so nothing moves away from a finger. One that's added since is before them.
+  const [first] = useState(() => looks.map((l) => l.id));
   // The ones that can't go on any of these come last.
-  const ordered = [...looks].sort((a, b) => Number(items.every((m) => whyNot(a, m))) - Number(items.every((m) => whyNot(b, m))));
+  const ordered = [...looks].sort((a, b) => first.indexOf(a.id) - first.indexOf(b.id)).sort((a, b) => Number(items.every((m) => whyNot(a, m))) - Number(items.every((m) => whyNot(b, m))));
   const lit = useLit(item.look?.tone);
   const it = item.kind === "video" ? "video" : "photo";
   // Asked for again once Photoshop has made it, which takes another address.

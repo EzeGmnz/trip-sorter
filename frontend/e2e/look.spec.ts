@@ -116,6 +116,23 @@ test("a selection gets a look, and one that can't go on it says why", async ({ p
   expect(mac.requests.at(-1)?.body).toEqual({ look: 1, strength: 100, ids: [1, 3], follow: false });
 });
 
+test("looks are in the Mac's order, and stay where they are until the list is opened again", async ({ page, mac }) => {
+  mac.looks = [];
+  for (const name of ["Ash", "Birch", "Cedar"]) mac.addLook({ name });
+  const names = () => page.getByRole("radiogroup", { name: "Look" }).getByRole("radio").allTextContents();
+  await page.goto("/trips/1/look");
+  await expect.poll(names).toEqual(["No look", "Ash", "Birch", "Cedar"]);
+  await page.getByRole("radio", { name: "Cedar" }).click();
+  // The Mac says it's the most used from now on.
+  mac.looks = [mac.looks[2], mac.looks[0], mac.looks[1]];
+  await page.getByRole("button", { name: "Use it for the trip" }).click();
+  await expect(page.getByText("The trip has Cedar")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "Look_" }).first()).toContainText("Cedar");
+  expect(await names()).toEqual(["No look", "Ash", "Birch", "Cedar"]);
+  await page.reload();
+  await expect.poll(names).toEqual(["No look", "Cedar", "Ash", "Birch"]);
+});
+
 test("looks are added, explained, renamed and removed", async ({ page, mac }) => {
   mac.nearby = [{ path: "/w/Lab/Hill.cube", file: "Hill.cube", folder: "Videos/Lab" }];
   mac.addLook({ name: "Warm", takes: "", said: "" });

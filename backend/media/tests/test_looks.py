@@ -70,6 +70,32 @@ class LoadTest(LooksTest):
         self.assertEqual(p.read_bytes(), before[0])
         self.assertEqual((Lut.objects.count(), list(looks.folder().iterdir())), (0, []))
 
+    def test_the_most_used_come_first(self):
+        """By how many photos and videos have each now, whether it's their own look or the trip's. The others go by name."""
+        self.album(4)
+        a, b, c, d = (looks.add(self.cube(f"{name}_Rec709_G24.cube", table(lambda c, i=i: film(c) * (1 - i / 50)))) for i, name in enumerate(("A", "B", "C", "D")))
+        ids = list(self.trip.media.order_by("id").values_list("id", flat=True))
+
+        def order():
+            return "".join(x["name"] for x in looks.listed())
+        self.assertEqual(order(), "ABCD")
+        looks.choose(self.trip, d, 100, ids[:1])
+        looks.choose(self.trip, c, 100, ids[1:3])
+        self.assertEqual(order(), "CDAB")
+        # All that follow the trip count, and not only the trip. There are two that don't: one has none and one has another.
+        looks.choose(self.trip, b, 100)
+        looks.choose(self.trip, None, 100, ids[:1], follow=True)
+        self.assertEqual(order(), "BCAD")
+        looks.choose(self.trip, a, 0, ids)
+        self.assertEqual(order(), "ABCD")
+        # Photos that are gone, and a trip whose photos can't get it, don't count.
+        looks.choose(self.trip, c, 100, ids[:2])
+        looks.choose(self.trip, d, 100, ids[2:3])
+        self.trip.media.filter(id__in=ids[:2]).update(state=Media.TRASHED)
+        Lut.objects.filter(id=b.id).update(takes="applelog")
+        self.trip.media.filter(id=ids[3]).update(lut_own=False)
+        self.assertEqual(order(), "DABC")
+
     def test_what_cant_be_loaded(self):
         for name, data, problem in (("a.cube", b"hello", "a.cube can't be used. It doesn't say"), ("b.txt", b"LUT_3D_SIZE 2", "isn't a .cube"), ("c.cube", b"LUT_3D_SIZE 2\n0 0 0", "cut off or damaged")):
             p = self.root / name

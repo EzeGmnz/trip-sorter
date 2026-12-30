@@ -17,6 +17,7 @@ import io
 import os
 import re
 import threading
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,7 +25,7 @@ import cv2
 import numpy as np
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from PIL import Image
 
 from . import adobe, analysis, arrange, away, choices, cube, files, formats, preset, stop, system, tone, trim, video
@@ -131,8 +132,11 @@ def nearby():
 
 
 def listed():
-    """The owner's looks for the app, with how many trips and photos were given each."""
+    """The owner's looks for the app, with how many trips and photos were given each. The ones that most photos and videos have now come first."""
     found = Lut.objects.annotate(on_trips=Count("trips", distinct=True), on_media=Count("media", distinct=True)).order_by("name", "id")
+    dressed = Media.objects.exclude(state=Media.TRASHED).filter(Q(lut_own=True, lut__isnull=False) | Q(lut_own=False, trip__lut__isnull=False), still=None).select_related("lut", "trip__lut")
+    most = Counter(got[0].id for m in dressed if (got := used(m)))
+    found = sorted(found, key=lambda x: -most[x.id])
     return [{"id": x.id, "key": f"{x.sha256[:12]}{f'-{adobe.VERSION}' if by_adobe(x) else ''}", "name": x.name, "file": x.file, "takes": x.takes, "said": x.said, "size": x.size, "trips": x.on_trips, "photos": x.on_media} for x in found]
 
 

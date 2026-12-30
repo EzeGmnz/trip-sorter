@@ -6,6 +6,7 @@ import { useSession, type Session } from "@/components/App";
 import { api, messageOf, type Choice, type Item, type PartsAnswer, type CollectionsAnswer, type SearchAnswer, type Trip, type Turned } from "./api";
 import { filterQuery, parseFilter, type Filter, type Matches } from "./filter";
 import { EVERY, finger, LiveList } from "./live";
+import { looksStore } from "./looks";
 import { choosing, withChange, type Change, type Step } from "./media";
 import { Store } from "./store";
 import { useAway, useTaken } from "./taken";
@@ -304,7 +305,8 @@ export function useLook(id: number) {
   const choose = (data: { look: number | null; strength: number; ids?: number[]; follow?: boolean }) =>
     run(async () => {
       const answer = await api<{ left: number }>(`trips/${id}/look`, data);
-      await Promise.all([tripStore(id).load(), store.catchUp()]);
+      // Their order depends on how much each is used.
+      await Promise.all([tripStore(id).load(), store.catchUp(), looksStore.load()]);
       return answer;
     });
   return { choose, busy };
