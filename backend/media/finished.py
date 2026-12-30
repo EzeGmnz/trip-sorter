@@ -161,9 +161,12 @@ def clear(source, drive, folder, kept, problems):
     for r in rows(source).exclude(id__in=kept):
         stop.check()
         with stop.after():
-            if ours(r, drive.look(r.file), folder):
+            now = drive.look(r.file)
+            if ours(r, now, folder) and not now.get("sha256Checksum"):
+                problems.append({"file": r.name, "problem": "Google Drive doesn't say what's in it now, so it stays there", "left": True})
+            elif ours(r, now, folder):
                 now = drive.trash(r.file)
-                if now.get("sha256Checksum", r.sha256) != r.sha256:
+                if now.get("sha256Checksum") != r.sha256:
                     drive.put_back(r.file)
                     problems.append({"file": r.name, "problem": "Somebody changed it in Google Drive, so it stays there as it is", "left": True})
             r.delete()

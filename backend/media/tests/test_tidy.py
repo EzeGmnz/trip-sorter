@@ -507,6 +507,17 @@ class FinishedTest(TidyCase):
         self.assertEqual(self.drive.files[row.file]["data"], b"edited there")
         self.assertFalse(self.drive.files[row.file]["trashed"])
 
+    def test_an_old_one_stays_when_drive_doesnt_say_whats_in_it(self):
+        self.add()
+        self.vote(self.items[2], Vote.REJECT)
+        row = Finished.objects.get(name__endswith=f" {Path(self.items[2].filename).stem}.jpg")
+        self.drive.replace(row.file, b"edited there")
+        self.drive.files[row.file]["sums"] = "md5"
+        self.finish()
+        out = self.add().result
+        self.assertFalse(self.drive.files[row.file]["trashed"])
+        self.assertIn("doesn't say", " ".join(p["problem"] for p in out["problems"]))
+
     def test_a_folder_with_that_name_stays_as_it_is(self):
         theirs = self.drive.add(self.trip.name, None, self.folder)
         self.add()
