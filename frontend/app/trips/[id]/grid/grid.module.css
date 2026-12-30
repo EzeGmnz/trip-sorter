@@ -1,5 +1,6 @@
 .page {
   --side: calc(260px + var(--safe-left));
+  padding-right: var(--panel);
 }
 
 .page main {
@@ -524,10 +525,6 @@
 
 /* On a Mac the title is back, and each place stands beside its photos. */
 @media (min-width: 900px) {
-  .page {
-    padding-right: var(--panel);
-  }
-
   .page main {
     padding-bottom: 104px;
   }
