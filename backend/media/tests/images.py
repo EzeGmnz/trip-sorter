@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock, skipUnless
 
@@ -42,9 +43,16 @@ class Image:
 
     def pull_out(self):
         """Without ejecting it first."""
-        if self.device:
-            hdiutil("detach", "-force", self.device)
-            self.device = None
+        for left in reversed(range(20)) if self.device else ():
+            try:
+                hdiutil("detach", "-force", self.device)
+                break
+            except RuntimeError:
+                # On a busy Mac, macOS itself can still be looking at it, and it would stay attached for good.
+                if not left:
+                    raise
+                time.sleep(.5)
+        self.device = None
 
     def damage(self, data):
         """The disk itself loses some bytes in the middle of what a file has, without this Mac writing anything there."""
