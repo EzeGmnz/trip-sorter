@@ -7,6 +7,8 @@ Good to know:
 - A crop is saved as its middle in shares of the upright photo, how close it is (1 is the largest part that fits) and the rotation it was made in. So it's
   the same spot at any size, in any frame and after a turn. `whole` shows all of the photo with its own color around it.
 - The owner's crop of a video goes through `clip_job`. Showing all of it is done by `ffmpeg.py`, with a color that looks the same in HDR (`color.as_hdr`).
+- Share is the list to choose from. Without a choice (`picks`) all of it is in both the feed and the stories. With one, what becomes Share later isn't in
+  there until the owner picks it, and what's left out keeps its crop and stays in Album.
 - Picking another frame of a Live Photo goes back to the automatic crops (`forget`).
 - Others may see Stories and feed only when it can't tell them a choice they may not know yet (`may_look`).
 """
@@ -99,6 +101,12 @@ def merged(saved, media):
     return out
 
 
+def picked(saved, where, media):
+    """Those of these photos that go in the feed or the stories."""
+    ids = saved.picks.get(where) if saved else None
+    return media if ids is None else [m for m in media if m.id in set(ids)]
+
+
 def size(m):
     return analysis.shown_size(m)
 
@@ -130,8 +138,8 @@ def plan(trip, media=None):
     Each video is a story and a post of its own, because Instagram makes a reel of it. Posts and reels are in one order, so the numbers in their names say when to post each.
     """
     media, saved = shared(trip) if media is None else media, Arrangement.objects.filter(trip=trip).first()
-    posts = merged([(ids, True) for ids in saved.posts] if saved else [], media)
-    stories = merged([(s["photos"], s) for s in saved.stories] if saved else [], media)
+    posts = merged([(ids, True) for ids in saved.posts] if saved else [], picked(saved, FEED, media))
+    stories = merged([(s["photos"], s) for s in saved.stories] if saved else [], picked(saved, STORY, media))
     return Plan([post for photos, _ in posts for post in as_posts(photos)], [s for photos, known in stories for s in as_stories(photos, known)], saved.crops if saved else {},
                 tuple(where for where, found in ((FEED, saved and saved.posts), (STORY, saved and saved.stories)) if found))
 
@@ -168,7 +176,7 @@ def changed(trip):
     if "share" not in action.details:
         # Made before anything could be arranged.
         saved = Arrangement.objects.filter(trip=trip).first()
-        return bool(saved and (saved.posts or saved.stories or any(saved.crops.values())))
+        return bool(saved and (saved.posts or saved.stories or saved.picks or any(saved.crops.values())))
     return action.details["share"] != plan(trip).says()
 
 
@@ -180,9 +188,12 @@ def may_look(person, trip):
 
 
 def as_json(trip):
-    now, saved = plan(trip), Arrangement.objects.filter(trip=trip).first()
-    media = {m.id: m for m in [m for post in now.posts for m in post] + [m for s in now.stories for m in s.photos]}
+    found, saved = shared(trip), Arrangement.objects.filter(trip=trip).first()
+    now, media = plan(trip, found), {m.id: m for m in found}
     return {
+        # Everything there is to choose from, and whether the owner did.
+        "shared": list(media),
+        "chosen": {where: bool(saved) and where in saved.picks for where in WHERE},
         "posts": [[m.id for m in post] for post in now.posts],
         "stories": [{"photos": [m.id for m in s.photos], "layout": s.layout, "lines": s.lines or (instagram.usual_lines(s.layout) if s.layout else None), "gap": s.gap} for s in now.stories],
         "crops": {where: {i: c for i, m in media.items() if (c := now.crop(m, where))} for where in WHERE},
@@ -243,6 +254,24 @@ def forget(m):
         save(m.trip, change)
 
 
+def pick(trip, where, seen, ids):
+    """What the owner wants in the feed or the stories, of all that's Share. None is everything, also what joins later."""
+    if where not in WHERE:
+        raise UserError("Unknown place")
+    if ids is not None:
+        read_ids([[i] for i in ids], set(trip.media.filter(still=None).values_list("id", flat=True)))
+
+    def change(found):
+        check(found, seen)
+        found.picks = {w: some for w, some in {**found.picks, where: ids}.items() if some is not None}
+    save(trip, change)
+
+
+def check(found, seen):
+    if found.revision != seen:
+        raise UserError("This was just changed on another device. Take another look and try again.")
+
+
 def read_ids(groups, known):
     ids = [i for group in groups for i in group]
     if not all(type(i) is int for i in ids) or len(ids) != len(set(ids)) or not all(groups) or not known >= set(ids):
@@ -272,8 +301,7 @@ def order(trip, seen, **sent):
         made.append({"photos": photos, "layout": layout, "lines": instagram.read_lines(layout, s["lines"]), "gap": bool(s["gap"])})
 
     def change(found):
-        if found.revision != seen:
-            raise UserError("The order was just changed on another device. Take another look and try again.")
+        check(found, seen)
         if "posts" in sent:
             found.posts = posts or []
         if "stories" in sent:

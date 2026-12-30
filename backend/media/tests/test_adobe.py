@@ -232,7 +232,6 @@ class DevelopTest(AdobeTest):
         m = self.trip.media.get()
         for o in (1, 3, 6, 8):
             m.orientation = o
-            m.width, m.height = (600, 900) if o > 4 else (900, 600)
             analysis.write_views(m)
             (settings.DATA_DIR / "adobe").mkdir(exist_ok=True)
             with adobe.tempfile.TemporaryDirectory(dir=settings.DATA_DIR / "adobe") as d:
@@ -330,6 +329,32 @@ class FinishTest(AdobeTest):
         looks.choose(self.trip, Lut.objects.get(), 50)
         self.finish()
         self.assertAlmostEqual(self.green(self.base / "Album/DSC_0001.jpg") / plain, .75, delta=.03)
+
+    def test_photos_that_were_held_upright_get_it_too(self):
+        """Photoshop gives a picture back the way the sensor lies, so its shape is that of the file and not of what's seen."""
+        self.album(("share", "album", "album", "album"))
+        for m, o in zip(self.trip.media.all(), (6, 8, 3, 1)):
+            m.orientation = o
+            m.save()
+            analysis.write_views(m)
+        self.finish()
+
+        def seen():
+            out = {}
+            for p in sorted((self.base / "Album").glob("*.jpg")):
+                with Image.open(p) as im:
+                    out[p.name] = im.size, np.asarray(im.convert("RGB").resize((60, 60), Image.Resampling.BOX), np.float32)
+            return out
+        plain = seen()
+        self.assertEqual([size for size, _ in plain.values()], [(600, 900), (600, 900), (900, 600), (900, 600)])
+        looks.choose(self.trip, self.add(), 100)
+        self.finish()
+        for name, (size, a) in seen().items():
+            was, b = plain[name]
+            self.assertEqual(size, was)
+            # The same picture the same way up, with half of the green.
+            self.assertLess(np.abs(a - b * [1, .5, 1]).mean(), 3, name)
+            self.assertGreater(np.abs(a - b[::-1, ::-1] * [1, .5, 1]).mean(), 8, name)
 
     def test_only_what_changed_is_asked_for_again(self):
         self.album(("share", "album", "album"))

@@ -3,16 +3,15 @@
 import { useState } from "react";
 import type { Item } from "@/lib/api";
 import { count } from "@/lib/format";
-import { holds, type Where } from "@/lib/share";
+import { holds, type Size, type Where } from "@/lib/share";
 import { Dialog } from "../Dialog";
-import { Picture } from "../Photo";
 import { Button } from "../ui";
-import { fileUrl } from "@/lib/api";
-import { useShown } from "./Frame";
+import { Frame, useShown } from "./Frame";
 import styles from "./share.module.css";
 
 type Props = { where: Where; /** Already picked, when one gets more. */ now?: number[]; onPick: (ids: number[]) => void; onClose: () => void };
 
+const SQUARE: Size = [1, 1];
 const orOf = (n: number[]) => `${n.slice(0, -1).join(", ")} or ${n.at(-1)}`;
 
 /** Picks what goes together. The order they're pressed in is the order they'll have. */
@@ -34,7 +33,7 @@ export function PickPhotos({ where, now = [], onPick, onClose }: Props) {
           return (
             <li key={m.id}>
               <button aria-pressed={at >= 0} aria-label={at < 0 ? nameOf(m.id) : `${nameOf(m.id)}, number ${at + 1}`} disabled={at < 0 && picked.length >= most} onClick={() => toggle(m)}>
-                <Picture src={fileUrl(m, "thumb")} alt="" lazy />
+                <Frame item={m} target={SQUARE} width="110px" lazy />
                 {at >= 0 && <span className={styles.number}>{at + 1}</span>}
               </button>
             </li>

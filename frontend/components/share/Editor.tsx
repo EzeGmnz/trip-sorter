@@ -22,6 +22,7 @@ type Props = {
   onStories: (stories: Story[]) => void;
   onPosts: (posts: number[][]) => void;
   /** Picks more to go with these. */ onAdd: (ids: number[]) => void;
+  /** Takes one out of the feed or the stories. It stays Share. */ onLeave: (id: number) => void;
 };
 
 /** How much closer one press of a button or a key gets. */
@@ -31,7 +32,7 @@ const NUDGE = 0.04;
 const MIDDLE = { x: 0.5, y: 0.5 };
 
 /** One story or post, to move what's in it. */
-export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd }: Props) {
+export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd, onLeave }: Props) {
   const shown = useShown();
   const { share, itemOf, nameOf } = shown;
   const { sizes, posts, stories } = share;
@@ -64,6 +65,12 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
     if (isStory) onStories(leaveStory(stories, open, (id) => shotOf(shown, id), share));
     else onPosts(leavePost(posts, open));
     onOpen(ids.find((i) => i !== open)!);
+  };
+  const leaveAll = () => {
+    onLeave(open);
+    const next = ids.find((i) => i !== open) ?? (isStory ? (stories[at + 1] ?? stories[at - 1])?.photos[0] : (posts[at + 1] ?? posts[at - 1])?.[0]);
+    if (next === undefined) onClose();
+    else onOpen(next);
   };
   // Another story or post in the same view, without going back to the list.
   const turn = (by: number) => {
@@ -230,6 +237,7 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
                 {ids.length > 1 ? "Change photos" : "Add photos"}
               </Button>
             )}
+            <Button onClick={leaveAll}>{isStory ? "Leave out of the stories" : "Leave out of the feed"}</Button>
           </div>
         </div>
       </div>

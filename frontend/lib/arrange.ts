@@ -97,5 +97,11 @@ export function useShare(trip: number, items: Item[] | undefined, onSaved: () =>
       (share) => share,
       () => ({ action: "order", [where === "feed" ? "posts" : "stories"]: null }),
     );
-  return { share: isShare(data) ? data : undefined, wait: !!data && "wait" in data, error, reload: store.load, crop, order, reset };
+  /** What goes in the feed or the stories. Nothing is everything that's Share, also what joins later. */
+  const pick = (where: Where, ids: number[] | null) =>
+    change(
+      (share) => share,
+      () => ({ action: "pick", where, ids }),
+    );
+  return { share: isShare(data) ? data : undefined, wait: !!data && "wait" in data, error, reload: store.load, crop, order, reset, pick };
 }

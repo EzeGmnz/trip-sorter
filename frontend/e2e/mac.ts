@@ -84,7 +84,7 @@ export class Mac {
       { folder: "02 Saturday 2 May", count: 1 },
     ],
   };
-  instagram: InstagramPlan = { hdr: true, photos: 0, feed: [1440, 1800], story: [1440, 2560], clips: [], changed: 0 };
+  instagram: InstagramPlan = { hdr: true, photos: 0, counts: { feed: 0, reels: 0, stories: 0 }, feed: [1440, 1800], story: [1440, 2560], clips: [], changed: 0 };
   dropbox: Account = { configured: true, connected: false, name: "", callback: "http://localhost:3000/api/sources/dropbox/callback" };
   /** For choosing in Google Photos. Uploading has its own sign-in, in `google`. */
   picker: Account = { configured: true, connected: false, name: "", callback: "http://127.0.0.1:8000/api/sources/google/callback" };
@@ -147,6 +147,7 @@ export class Mac {
   posts?: number[][];
   stories?: Story[];
   crops: Share["crops"] = { feed: {}, story: {} };
+  picks: Partial<Record<Where, number[]>> = {};
   shareRevision = 0;
   shareChanged = false;
   /** Whether the copies of videos follow the preview. */
@@ -160,8 +161,13 @@ export class Mac {
       else if (crop) this.crops[where][id] = { x: crop.x, y: crop.y, z: crop.z };
       else delete this.crops[where][id];
     }
+    if (body.action === "pick") {
+      if (body.seen !== this.shareRevision) return "This was just changed on another device. Take another look and try again.";
+      if (body.ids) this.picks[body.where as Where] = body.ids as number[];
+      else delete this.picks[body.where as Where];
+    }
     if (body.action === "order") {
-      if (body.seen !== this.shareRevision) return "The order was just changed on another device. Take another look and try again.";
+      if (body.seen !== this.shareRevision) return "This was just changed on another device. Take another look and try again.";
       if ("posts" in body) this.posts = (body.posts as number[][] | null) ?? undefined;
       if ("stories" in body) this.stories = (body.stories as Story[] | null) ?? undefined;
     }
@@ -169,9 +175,12 @@ export class Mac {
       this.shareRevision += 1;
       this.shareChanged = this.trip.finished;
     }
+    const goes = (where: Where) => about.filter((m) => this.picks[where]?.includes(m.id) ?? true);
     return {
-      posts: this.posts ?? about.map((m) => [m.id]),
-      stories: this.stories ?? about.map((m) => ({ photos: [m.id], layout: "", lines: null, gap: true })),
+      shared: about.map((m) => m.id),
+      chosen: { feed: !!this.picks.feed, story: !!this.picks.story },
+      posts: this.posts ?? goes("feed").map((m) => [m.id]),
+      stories: this.stories ?? goes("story").map((m) => ({ photos: [m.id], layout: "", lines: null, gap: true })),
       crops: structuredClone(this.crops),
       about: Object.fromEntries(about.map((m) => [m.id, { subject: m.face, around: "#203040" }])),
       revision: this.shareRevision,
@@ -767,7 +776,10 @@ export class Mac {
     }
     if (action === "instagram") {
       if (method === "POST") Object.assign(this.instagram.clips.find((c) => c.id === body.id)!, { slow: body.slow });
-      return structuredClone(this.instagram);
+      const share = this.shareAnswer({});
+      const kinds = "wait" in (share as object) || typeof share === "string" ? [] : (share as Share).posts.flat().map((id) => this.items.find((m) => m.id === id)?.kind);
+      const counts = { feed: kinds.filter((k) => k === "photo").length, reels: kinds.filter((k) => k === "video").length, stories: typeof share === "object" && "stories" in share ? share.stories.flatMap((s) => s.photos).length : 0 };
+      return { ...structuredClone(this.instagram), counts };
     }
     // The Mac always knows how a finished trip's album was divided.
     if (action === "finish" && method === "GET") return { ...this.division, made: this.trip.finished ? (this.division.made ?? "") : null };

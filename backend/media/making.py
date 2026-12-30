@@ -109,9 +109,12 @@ def hdr_view(m):
 
 
 def clip_files(m, places, hdr):
-    """The videos made of one that's shared, as (target, which one, of how many, how, what it's made from). `places` is what `share_frames` says of it."""
+    """The videos made of one that's shared, as (target, which one, of how many, how, what it's made from). `places` is what `share_frames` says of it: only
+    where the owner wants it."""
     out = []
     for target, what in ((platforms.REEL, POST), (platforms.STORY, ALONE)):
+        if what not in places:
+            continue
         found = clips.pieces(facts_of(m), target, m.slow)
         for n, piece in enumerate(found, 1):
             job = clip_job(m, target, places[what][1], piece, hdr)

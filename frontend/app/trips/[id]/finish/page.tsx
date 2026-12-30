@@ -102,6 +102,8 @@ export default function FinishPage() {
   const failed = trip.jobs.find((j) => j.kind === "finish")?.state === "failed";
   const urgent = again || failed;
   const sharing = plan.feedAndStories + plan.shareVideos;
+  // The owner can choose which of them go in the feed and the stories, and only the Mac knows.
+  const goes = share?.counts ?? { feed: plan.feedAndStories, reels: plan.shareVideos, stories: sharing };
   const nothing = plan.album + plan.inGoogle === 0;
   const own = trip.parts.length + trip.collections.length;
   const readable = items.filter((m) => !m.error);
@@ -246,9 +248,9 @@ export default function FinishPage() {
                 <>
                   <dl className={styles.plan}>
                     <Line name="Album" value={plan.album} />
-                    <Line name="Share/Feed" value={plan.feedAndStories} />
-                    {plan.shareVideos > 0 && <Line name="Share/Reels" value={plan.shareVideos} />}
-                    <Line name="Share/Stories" value={sharing} />
+                    <Line name="Share/Feed" value={goes.feed} />
+                    {goes.reels > 0 && <Line name="Share/Reels" value={goes.reels} />}
+                    <Line name="Share/Stories" value={goes.stories} />
                     <Line name="Rejects" value={plan.rejectsMoved} />
                   </dl>
                   {sharing > 0 && <ArrangeLink trip={id} />}
@@ -261,8 +263,8 @@ export default function FinishPage() {
                         {plan.edited > 0 && ` ${count(plan.edited, "of them is", "of them are")} cropped or adjusted.`}
                       </li>
                       <li>
-                        <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> the same ones cropped to 9:16, as you see and arrange them in Stories and feed.
-                        {plan.shareVideos > 0 && ` ${count(plan.shareVideos, "video")} ${plan.shareVideos === 1 ? "goes" : "go"} to Share/Reels and Share/Stories, cropped to 9:16.`}
+                        <strong>Share/Feed</strong> has photos cropped to 4:5 for Instagram posts, and <strong>Share/Stories</strong> has them cropped to 9:16, as you choose and arrange them in Stories and feed.
+                        {plan.shareVideos > 0 && " Videos go to Share/Reels and Share/Stories, cropped to 9:16."}
                       </li>
                       <li>
                         <strong>Rejects</strong> {plan.rejectsMoved ? "is where rejected imports move." : "stays empty."}

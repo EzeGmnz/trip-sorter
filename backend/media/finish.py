@@ -59,16 +59,19 @@ def for_instagram(trip, hdr=None):
     before, rows, changed = action.details.get("shared") if action else None, [], 0
     for m in found:
         try:
-            if m.kind == Media.VIDEO:
+            if m.kind == Media.VIDEO and m.id in places:
                 facts = making.facts_of(m)
-                job = making.clip_job(m, platforms.REEL, places[m.id][making.POST][1], hdr=hdr)
+                job = making.clip_job(m, platforms.REEL, places[m.id].get(making.POST, (None, None))[1], hdr=hdr)
                 rows.append({"id": m.id, "file": m.filename, "seconds": round(clips.length(facts, m.slow), 1), "size": job["size"], "hdr": job["hdr"], "can_hdr": clips.stays_hdr(facts, True, looks.for_video(m)),
                              "fast": facts["rate"] >= clips.FAST, "slow": clips.pace(facts, m.slow)[1] > 1, "stories": len(clips.pieces(facts, platforms.STORY, m.slow)), "says": clips.warnings(facts, m.slow)})
-            changed += bool(action) and (before or {}).get(str(m.id)) != making.shared_from(m, places[m.id], hdr)
+            changed += bool(action) and ((before or {}).get(str(m.id)) or []) != making.shared_from(m, places.get(m.id, {}), hdr)
         except (UserError, OSError):
             # It can't be read now. Finishing says so.
             continue
-    return {"hdr": hdr, "photos": sum(m.kind == Media.PHOTO for m in found), "feed": FEED, "story": STORY, "clips": rows, "changed": changed}
+    # Of what's Share, the owner can choose some for each.
+    has = {m.id: (m.kind, making.POST in places.get(m.id, {}), len(places.get(m.id, {})) > (making.POST in places.get(m.id, {}))) for m in found}
+    counts = {"feed": sum(post and kind == Media.PHOTO for kind, post, _ in has.values()), "reels": sum(post and kind == Media.VIDEO for kind, post, _ in has.values()), "stories": sum(story for *_, story in has.values())}
+    return {"hdr": hdr, "counts": counts, "photos": sum(m.kind == Media.PHOTO and m.id in places for m in found), "feed": FEED, "story": STORY, "clips": rows, "changed": changed}
 
 
 def to_develop(trip, chosen, votes, last):
@@ -286,7 +289,7 @@ def finish(trip, progress, by=None, hdr=None):
 
     def missing(m):
         """What still has to be drawn of a photo for Share, because it isn't set aside."""
-        return {what: frame for what, frame in frames[m.id].items() if (story_recipes[m.id] if what == making.PLACE else making.crop_recipe(m, what, *frame)) not in aside}
+        return {what: frame for what, frame in frames.get(m.id, {}).items() if (story_recipes[m.id] if what == making.PLACE else making.crop_recipe(m, what, *frame)) not in aside}
 
     story_recipes = {m.id: of for s in share.stories if s.layout for of in [making.story_recipe(s, frames)] for m in s.photos}
 
@@ -312,6 +315,8 @@ def finish(trip, progress, by=None, hdr=None):
             progress(n, total, m.filename)
             begun = ahead.take(m.id)
             is_shared, name = votes[m.id] == Vote.SHARE, names[m.id]
+            # Nothing for one that's Share, but in neither the feed nor the stories.
+            places = frames.get(m.id, {})
             row = {"id": m.id, "file": m.filename, "kind": m.kind, "original": m.path, "orientation": m.orientation, "part": parts.get(m.part_id, ""),
                    "share": is_shared, "look": looks.in_words(m), "album_file": "", "feed_file": "", "reel_file": "", "story_file": "", "note": ""}
             try:
@@ -320,11 +325,11 @@ def finish(trip, progress, by=None, hdr=None):
                 def drawn(what):
                     found = begun.result() if begun else {}
                     if what not in found:
-                        found = making.draw(m, work, {what: frames.get(m.id, {}).get(what)} if what != "size" else {})
+                        found = making.draw(m, work, {what: places.get(what)} if what != "size" else {})
                     if isinstance(found[what], adobe.NotYet):
                         # Its look changed after Photoshop was asked.
                         looks.develop([m])
-                        found = making.draw(m, work, {what: frames.get(m.id, {}).get(what)})
+                        found = making.draw(m, work, {what: places.get(what)})
                     if isinstance(found[what], Exception):
                         raise found[what]
                     return found[what]
@@ -344,7 +349,7 @@ def finish(trip, progress, by=None, hdr=None):
                     row["album_file"] = put(m, f"{name}.jpg", ready("album"), "album")
                 if is_shared and m.kind == Media.VIDEO:
                     reel = None
-                    for target, k, count, job, of in making.clip_files(m, frames[m.id], hdr):
+                    for target, k, count, job, of in making.clip_files(m, places, hdr):
                         is_reel = target == platforms.REEL
                         folder, called, key = (reels, feed_names, "reel_file") if is_reel else (stories, alone, "story_file")
                         # Most clips are short enough to be the same file for both. Only one that was made just now: an edited one isn't in the log.
@@ -355,7 +360,7 @@ def finish(trip, progress, by=None, hdr=None):
                         reel = reel or (job, path)
                         row[key] = row[key] or path
                     row["note"] = ", ".join(f"check {where} crop" for what, where in ((making.POST, "reel"), (making.ALONE, "story"))
-                                            if instagram.cuts_a_face(*making.facts_of(m)["size"], STORY, analysis.subjects(m)[0], frames[m.id][what][1]))
+                                            if what in places and instagram.cuts_a_face(*making.facts_of(m)["size"], STORY, analysis.subjects(m)[0], places[what][1]))
                 elif is_shared:
                     notes = []
                     if making.PLACE in missing(m):
@@ -363,9 +368,9 @@ def finish(trip, progress, by=None, hdr=None):
                         drawn(making.PLACE)
                         sizes[m.id] = drawn("size")
                     for what, folder, called, where in ((making.POST, feed, feed_names, arrange.FEED), (making.ALONE, stories, alone, arrange.STORY)):
-                        if what not in frames[m.id]:
+                        if what not in places:
                             continue
-                        of, (size, crop) = making.crop_recipe(m, what, *frames[m.id][what]), frames[m.id][what]
+                        of, (size, crop) = making.crop_recipe(m, what, *places[what]), places[what]
                         cut = aside[of]["cut"] if of in aside else instagram.cuts_a_face(*drawn("size"), size, analysis.subjects(m)[0], crop)
                         if cut:
                             notes.append(f"check {where} crop")
@@ -376,7 +381,7 @@ def finish(trip, progress, by=None, hdr=None):
                 continue
             rows.append(row)
             if is_shared:
-                action.details["shared"][str(m.id)] = making.shared_from(m, frames[m.id], hdr)
+                action.details["shared"][str(m.id)] = making.shared_from(m, places, hdr)
         by_id = {r["id"]: r for r in rows}
         for story, name in zip(share.stories, story_names):
             if not story.layout:

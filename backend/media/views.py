@@ -574,6 +574,8 @@ def share(request, trip_id):
             arrange.crop(t, int(data["id"]), data.get("where"), data.get("crop"))
         elif data.get("action") == "order":
             arrange.order(t, data["seen"], **{what: data[what] for what in ("posts", "stories") if what in data})
+        elif data.get("action") == "pick":
+            arrange.pick(t, data.get("where"), data["seen"], data["ids"])
         else:
             raise UserError("Unknown action")
     elif not arrange.may_look(request.person, t):

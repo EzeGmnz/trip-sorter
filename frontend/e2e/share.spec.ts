@@ -283,7 +283,7 @@ test("a change that can't be saved is taken back", async ({ page, mac }) => {
   await tile(page, 0).click();
   mac.shareRevision = 7;
   await page.getByRole("button", { name: "Later", exact: true }).click();
-  await expect(page.getByText("The order was just changed on another device.")).toBeVisible();
+  await expect(page.getByText("This was just changed on another device.")).toBeVisible();
   await expect(dialog(page)).toHaveAccessibleName("Story 1 of 6");
 });
 
@@ -310,4 +310,61 @@ test("others only look, and not before they've chosen themselves", async ({ page
   await expect(dialog(page)).toHaveAccessibleName("Story 2 of 6");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Put photos in one story" })).toHaveCount(0);
+});
+
+test("the feed and the stories each get their own choice from what's shared", async ({ page, mac }) => {
+  await page.goto(PAGE);
+  await page.getByRole("radio", { name: "Feed 6" }).or(page.getByRole("button", { name: "Feed 6" })).first().click();
+  await expect(page.getByText("All 6 you marked Share are in the feed.")).toBeVisible();
+  await page.getByRole("button", { name: "Choose the feed" }).click();
+  const all = dialog(page).getByRole("listitem");
+  await expect(all).toHaveCount(6);
+  await expect(dialog(page).getByRole("button", { name: "Use these" })).toBeDisabled();
+  await all.nth(1).getByRole("button").click();
+  await all.nth(4).getByRole("button").click();
+  await all.nth(5).getByRole("button").click();
+  await all.nth(5).getByRole("button").click();
+  await expect(dialog(page).getByText("2 of 6")).toBeVisible();
+  // The button is always there, however many photos there are.
+  await expect(dialog(page).getByRole("button", { name: "Use 2 items" })).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await dialog(page).getByRole("button", { name: "Use 2 items" }).click();
+  await expect(page.getByText("2 of the 6 you marked Share are in the feed.")).toBeVisible();
+  expect(await labels(page)).toEqual([2, 5]);
+  expect(bodies(mac).at(-1)).toEqual({ action: "pick", where: "feed", ids: [2, 5], seen: 0 });
+
+  // One more can go from where it's open, and the other choices stay as they were.
+  await tile(page, 0).click();
+  await page.getByRole("button", { name: "Leave out of the feed" }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Post 1 of 1");
+  expect(bodies(mac).at(-1)).toEqual({ action: "pick", where: "feed", ids: [5], seen: 1 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Choose the feed" }).click();
+  await expect(dialog(page).locator("[aria-pressed=true]")).toHaveCount(1);
+  await dialog(page).getByRole("button", { name: "Pick all" }).click();
+  await dialog(page).getByRole("button", { name: "Use 6 items" }).click();
+  await expect(page.getByText("All 6 you marked Share are in the feed.")).toBeVisible();
+  expect(bodies(mac).at(-1)).toMatchObject({ ids: null });
+});
+
+test("Photoshop puts presets on the photos that show, and they appear by themselves", async ({ page, mac }) => {
+  mac.looks = [{ ...mac.looks[0], id: 90, key: "abc", name: "Soft evening", takes: "adobe" }];
+  mac.items.forEach((m) => mac.change(m.id, { file: `P${m.id}.NEF`, look: { id: 90, strength: 70, own: true, key: "abc", tone: null, trim: null } }));
+  mac.photoshop = "Something is open in Photoshop. Save and close it there, then try again.";
+  await page.goto(PAGE);
+  await expect(page.getByText("Some photos show without their Lightroom preset. Something is open in Photoshop.")).toBeVisible();
+  // It isn't asked again and again meanwhile.
+  await page.waitForTimeout(500);
+  expect(mac.requests.filter((r) => r.path.endsWith("/develop"))).toHaveLength(1);
+  mac.photoshop = "";
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(tile(page, 0).getByTestId("look")).toBeVisible();
+  await expect(tile(page, 0).getByTestId("look")).toHaveAttribute("src", /made=1/);
+  await expect(tile(page, 5).getByTestId("look")).toHaveCSS("opacity", "0.7");
+  await expect(page.getByText(/without their Lightroom preset|still editing/)).toHaveCount(0);
+  await expect(page.getByText("Photoshop is done.")).toBeVisible();
+  // Each once, also for the other places that show them.
+  await page.getByRole("button", { name: "Choose the stories" }).click();
+  await expect(dialog(page).getByRole("listitem").nth(2).getByTestId("look")).toBeVisible();
+  expect(mac.requests.filter((r) => r.path.endsWith("/develop")).map((r) => r.path).sort()).toEqual(["media/1/develop", ...mac.items.map((m) => `media/${m.id}/develop`)].sort());
 });

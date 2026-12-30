@@ -210,6 +210,8 @@ class Arrangement(models.Model):
     stories = models.JSONField(default=list)
     # {"feed" or "story": {photo: crop}}, as `instagram.read_crop` makes them. Photos that aren't in it are cropped by the app.
     crops = models.JSONField(default=dict)
+    # {"feed" or "story": photos}, for what the owner chose from everything that's Share. All of them are in one that isn't here.
+    picks = models.JSONField(default=dict)
     # Goes up with every change, so an older page can't undo what another device did.
     revision = models.IntegerField(default=0)
 

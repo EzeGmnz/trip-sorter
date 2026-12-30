@@ -3,14 +3,15 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { fileUrl, type InstagramPlan, type Item, type Look } from "@/lib/api";
 import { useLit } from "@/lib/lit";
-import { lookOf, tryUrl } from "@/lib/looks";
+import { byAdobe, lookOf, tryUrl } from "@/lib/looks";
+import type { Presets } from "@/lib/presets";
 import { sourceAt } from "@/lib/picture";
 import { framesOf, isWhole, spotOf, type Crop, type Share, type Shot, type Size, type Spot, type Story, type Where } from "@/lib/share";
 import { Picture } from "../Photo";
 import styles from "./share.module.css";
 
 /** What every picture here needs to know. */
-export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** What a photo is called for someone who can't see it. */ nameOf: (id: number) => string; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number> };
+export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** Puts Lightroom presets on what's shown. */ presets?: Presets; /** What a photo is called for someone who can't see it. */ nameOf: (id: number) => string; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number> };
 const ShownContext = createContext<Shown | null>(null);
 export const ShownProvider = ({ value, children }: { value: Shown; children: ReactNode }) => <ShownContext value={value}>{children}</ShownContext>;
 export const useShown = () => useContext(ShownContext)!;
@@ -57,15 +58,49 @@ export function Frame({ item, target, crop, width, lazy, alt = "", layer, play, 
   const spot = spotOf([item.w || 1, item.h || 1], target, about?.subject ?? null, crop);
   const look = lookOf(item, looks);
   const lit = useLit(item.look?.tone);
+  // Ready once it shows the way its copy will be, or when that isn't there yet.
+  const waiting = useRef(look ? 2 : 1);
+  const part = () => void ((waiting.current -= 1) || onReady?.());
   return (
     <span className={styles.frame} style={{ background: isWhole(crop) ? about?.around : undefined }}>
       <span ref={layer} className={styles.layer} style={{ ...placeAt(spot), ...lit }}>
-        <Picture {...sourceAt(item, `calc(${width} * ${spot.width.toFixed(3)})`)} alt={alt} lazy={lazy} onReady={onReady} />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        {look && <img src={tryUrl(item, look, lazy && "small")} alt="" draggable={false} loading={lazy ? "lazy" : undefined} data-testid="look" style={{ opacity: item.look!.strength / 100 }} onError={(e) => (e.currentTarget.hidden = true)} />}
+        <Picture {...sourceAt(item, `calc(${width} * ${spot.width.toFixed(3)})`)} alt={alt} lazy={lazy} onReady={onReady && part} />
+        {look && <WithLook key={tryUrl(item, look)} item={item} look={look} lazy={lazy} onReady={onReady && part} />}
         {play && item.kind === "video" && <Clip item={item} {...play} />}
       </span>
     </span>
+  );
+}
+
+/** The same picture with its look, over the one without. A preset that isn't on it yet is asked for, and shows once Photoshop is done. */
+function WithLook({ item, look, lazy, onReady }: { item: Item; look: Look; lazy?: boolean; onReady?: () => void }) {
+  const { presets } = useShown();
+  const [failed, setFailed] = useState<string>();
+  const first = tryUrl(item, look, lazy && "small");
+  // Asked for again under another address, because a browser remembers that there was nothing.
+  const src = presets?.has(item, look) ? `${first}&made=1` : first;
+  const settled = useRef(false);
+  const settle = () => {
+    if (!settled.current) onReady?.();
+    settled.current = true;
+  };
+  if (failed === src) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      draggable={false}
+      loading={lazy ? "lazy" : undefined}
+      data-testid="look"
+      style={{ opacity: item.look!.strength / 100 }}
+      onLoad={settle}
+      onError={() => {
+        setFailed(src);
+        settle();
+        if (src === first && byAdobe(look)) presets?.want(item, look);
+      }}
+    />
   );
 }
 

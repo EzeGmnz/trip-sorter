@@ -164,6 +164,33 @@ class PlanTest(ArrangeTest):
         with self.assertRaisesMessage(UserError, "another device"):
             arrange.order(self.trip, 0, posts=[[a]])
 
+    def test_the_owner_chooses_what_goes_where(self):
+        self.share(5, "share", "share", "share", "share", "album")
+        a, b, c, d, other = self.ids
+        self.order([[a, b], [c], [d]], [self.story(0, 1, 2, layout="rows-1-1-1"), self.story(3)])
+        arrange.pick(self.trip, "feed", 1, [d, b])
+        arrange.pick(self.trip, "story", 2, [c, a])
+        plan = arrange.plan(self.trip)
+        self.assertEqual([[m.id for m in post] for post in plan.posts], [[b], [d]])
+        # Two are left of a story of three, so it has a layout for two.
+        self.assertEqual([([m.id for m in s.photos], sum(instagram.counts(s.layout))) for s in plan.stories], [([a, c], 2)])
+        told = arrange.as_json(self.trip)
+        self.assertEqual((told["shared"], told["chosen"], sorted(told["about"])), ([a, b, c, d], {"feed": True, "story": True}, [a, b, c, d]))
+        # What becomes Share later waits to be picked, and what isn't Share anymore is out.
+        self.vote(["share", "album", "share", "share", "share"])
+        self.assertEqual([[m.id for m in post] for post in arrange.plan(self.trip).posts], [[d]])
+        self.assertIn(other, arrange.as_json(self.trip)["shared"])
+        # All of it again, and what belonged together still does.
+        self.vote(["share"] * 5)
+        arrange.pick(self.trip, "feed", 3, None)
+        self.assertEqual([[m.id for m in post] for post in arrange.plan(self.trip).posts], [[a, b], [c], [d], [other]])
+        self.assertEqual(arrange.as_json(self.trip)["chosen"], {"feed": False, "story": True})
+        for ids, seen, problem in (([a, a], 4, "twice"), ([999999], 4, "aren't in this trip"), ([a], 0, "another device")):
+            with self.assertRaisesMessage(UserError, problem):
+                arrange.pick(self.trip, "feed", seen, ids)
+        with self.assertRaisesMessage(UserError, "Unknown place"):
+            arrange.pick(self.trip, "album", 4, [a])
+
     def test_videos_are_reels_and_stories_and_stay_out_of_layouts_and_posts(self):
         self.share(3)
         a, b, c = self.ids
@@ -380,6 +407,38 @@ class AgainTest(ArrangeTest):
         arrange.order(self.trip, Arrangement.objects.get().revision, stories=[self.story(4), self.story(3, 2, 1, layout="rows-1-2"), self.story(0)])
         self.assertEqual(self.drawn(), [1, 2, 3])
 
+    def test_only_what_was_chosen_is_made(self):
+        self.share(4)
+        self.finish()
+        self.assertEqual((len(self.names("Feed")), len(self.names("Stories"))), (4, 4))
+        was = {p.name: p.stat().st_mtime_ns for p in (self.base / "Share/Feed").iterdir()}
+        edited = self.base / "Share/Feed" / self.names("Feed")[3]
+        write_jpeg(edited, 77)
+        kept = edited.read_bytes()
+        arrange.pick(self.trip, "feed", 0, self.ids[1:2])
+        arrange.pick(self.trip, "story", 1, self.ids[:1])
+        self.assertTrue(arrange.changed(self.trip))
+        self.assertEqual({k: finish.for_instagram(self.trip)[k] for k in ("counts", "photos", "changed")}, {"counts": {"feed": 1, "reels": 0, "stories": 1}, "photos": 2, "changed": 4})
+        self.finish()
+        # All four stay in Album. What was edited stays where it is.
+        self.assertEqual(len(list((self.base / "Album").glob("*.jpg"))), 4)
+        self.assertEqual((self.names("Feed"), self.names("Stories")), ([f"{Path(self.all[1].filename).stem}.jpg", edited.name], [f"{Path(self.all[0].filename).stem}.jpg"]))
+        self.assertEqual(edited.read_bytes(), kept)
+        self.assertEqual((self.base / "Share/Feed" / self.names("Feed")[0]).stat().st_mtime_ns, was[self.names("Feed")[0]])
+        self.assertEqual(finish.for_instagram(self.trip)["changed"], 0)
+        arrange.pick(self.trip, "feed", 2, None)
+        arrange.pick(self.trip, "story", 3, None)
+        self.finish()
+        self.assertEqual((len(self.names("Feed")), len(self.names("Stories"))), (4, 4))
+        self.assertEqual(edited.read_bytes(), kept)
+        undo.undo_last(self.trip)
+
+    def test_nothing_at_all_for_the_feed(self):
+        self.share(2)
+        arrange.pick(self.trip, "feed", 0, [])
+        self.finish()
+        self.assertEqual((self.names("Feed"), len(self.names("Stories"))), ([], 2))
+
     def test_taking_one_of_them_back_to_no(self):
         self.share(4)
         self.order(None, [self.story(0, 1, 2, layout="columns-1-1-1"), self.story(3)])
@@ -548,6 +607,8 @@ class ApiTest(ArrangeTest):
         got = self.post(self.url(), {"action": "order", "posts": None, "stories": [self.story(2, 1, layout="columns-1-1"), self.story(0)], "seen": got["revision"]}).json()
         self.assertEqual([s["layout"] for s in got["stories"]], ["columns-1-1", ""])
         self.assertEqual(self.post(self.url(), {"action": "order", "posts": None, "stories": None, "seen": 0}).status_code, 400)
+        self.assertEqual(self.post(self.url(), {"action": "pick", "where": "feed", "ids": self.ids[:1], "seen": got["revision"]}).json()["posts"], [[self.ids[0]]])
+        self.assertEqual(self.post(self.url(), {"action": "pick", "where": "feed", "ids": None, "seen": got["revision"] + 1}).json()["chosen"], {"feed": False, "story": False})
         self.assertEqual(self.post(self.url(), {"action": "crop", "id": self.ids[0], "where": "feed", "crop": {"x": "a"}}).status_code, 400)
         self.finish()
         self.assertFalse(self.client.get(f"/api/trips/{self.trip.id}").json()["share_changed"])

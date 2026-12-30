@@ -6,6 +6,8 @@ import { instagramStore } from "@/components/ForInstagram";
 import { SeveralIcon } from "@/components/Icons";
 import { JobProgress } from "@/components/JobProgress";
 import { Page } from "@/components/Page";
+import { ChoosePhotos } from "@/components/share/ChoosePhotos";
+import { Editing } from "@/components/share/Editing";
 import { Editor } from "@/components/share/Editor";
 import { FeedView } from "@/components/share/FeedView";
 import { cutsFace, isReel, partsOf, PostPicture, postSize, ShownProvider, shotOf, StoryPicture, type Shown } from "@/components/share/Frame";
@@ -21,9 +23,10 @@ import { count, duration, number } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore } from "@/lib/looks";
 import { photoName } from "@/lib/media";
+import { usePresets } from "@/lib/presets";
 import { joinPosts, joinStories, moved, suggestions, type Where } from "@/lib/share";
 
-type Open = { what: "play"; at: number } | { what: "browse"; view: "feed" | "profile" } | { what: "edit"; id: number } | { what: "pick"; now?: number[] };
+type Open = { what: "play"; at: number } | { what: "browse"; view: "feed" | "profile" } | { what: "edit"; id: number } | { what: "pick"; now?: number[] } | { what: "choose" };
 
 export default function SharePage() {
   const id = useTripId();
@@ -31,8 +34,9 @@ export default function SharePage() {
   const { trip, error, reload } = useTrip(id);
   const { items, byId, error: mediaError, reload: reloadMedia } = useMedia(id);
   const saved = useCallback(() => void reload(), [reload]);
-  const { share, wait, error: shareError, reload: reloadShare, crop, order, reset } = useShare(id, items, saved);
+  const { share, wait, error: shareError, reload: reloadShare, crop, order, reset, pick } = useShare(id, items, saved);
   const { data: known } = useStore(looksStore);
+  const presets = usePresets();
   const [where, setWhere] = useState<Where>("story");
   const [open, setOpen] = useState<Open>();
   /** Suggestions that were turned down, until the page is loaded again. */
@@ -71,7 +75,7 @@ export default function SharePage() {
       </Page>
     );
   }
-  if (!share.posts.length && !share.stories.length)
+  if (!share.shared.length)
     return (
       <Page title="Stories and feed" back={back} color={trip.color}>
         <Empty title="Nothing to share yet">
@@ -85,7 +89,7 @@ export default function SharePage() {
 
   const itemOf = (one: number) => byId.get(one);
   const calledOf = (one: number) => (itemOf(one) ? photoName(itemOf(one)!, trip) : "");
-  const shown: Shown = { share, itemOf, nameOf: calledOf, looks: known?.looks, clips, bright };
+  const shown: Shown = { share, itemOf, nameOf: calledOf, looks: known?.looks, presets, clips, bright };
   const { stories, posts, sizes } = share;
   const story = where === "story";
   const close = () => setOpen(undefined);
@@ -121,6 +125,7 @@ export default function SharePage() {
       }));
   const [idea] = owner && story ? suggestions(stories, itemOf, shot, share).filter((s) => !no.has(s.ids.join())) : [];
   const editing = open?.what === "edit" && (story ? stories.some((s) => s.photos.includes(open.id)) : posts.some((p) => p.includes(open.id))) && itemOf(open.id) ? open.id : undefined;
+  const inIt = story ? stories.flatMap((s) => s.photos) : posts.flat();
   const join = (ids: number[]) => {
     if (story) void order({ stories: joinStories(stories, ids, shot, share) });
     else void order({ posts: joinPosts(posts, ids) });
@@ -157,9 +162,18 @@ export default function SharePage() {
                   </Button>
                 </>
               )}
-              {owner && <Button onClick={() => setOpen({ what: "pick" })}>{story ? "Put photos in one story" : "Put photos in one post"}</Button>}
+              {owner && tiles.length > 1 && <Button onClick={() => setOpen({ what: "pick" })}>{story ? "Put photos in one story" : "Put photos in one post"}</Button>}
             </div>
           </div>
+          {owner && (
+            <div className={styles.which}>
+              <p>
+                {share.chosen[where] ? `${number(inIt.length)} of the ${number(share.shared.length)} you marked Share` : `All ${number(share.shared.length)} you marked Share`} {(share.chosen[where] ? inIt.length : share.shared.length) === 1 ? "is" : "are"} in the {story ? "stories" : "feed"}.
+              </p>
+              <Button onClick={() => setOpen({ what: "choose" })}>{story ? "Choose the stories" : "Choose the feed"}</Button>
+            </div>
+          )}
+          <Editing />
           {owner && trip.finished && trip.share_changed && (
             <Message role="status" actions={<ButtonLink href={`/trips/${id}/finish`}>Go to Finish</ButtonLink>}>
               <p>The folders aren&apos;t arranged like this yet. Finish again to update them.</p>
@@ -207,6 +221,16 @@ export default function SharePage() {
 
         {open?.what === "play" && stories.length > 0 && <StoryPlayer start={open.at} name={name} onClose={close} />}
         {open?.what === "browse" && posts.length > 0 && <FeedView start={open.view} name={name} onClose={close} />}
+        {open?.what === "choose" && (
+          <ChoosePhotos
+            where={where}
+            onPick={(ids) => {
+              void pick(where, ids);
+              close();
+            }}
+            onClose={close}
+          />
+        )}
         {open?.what === "pick" && <PickPhotos where={where} now={open.now} onPick={join} onClose={() => (open.now ? setOpen({ what: "edit", id: open.now[0] }) : close())} />}
         {editing !== undefined && (
           <Editor
@@ -217,6 +241,12 @@ export default function SharePage() {
             onCrop={(item, made) => void crop(item, where, made)}
             onStories={(next) => void order({ stories: next })}
             onPosts={(next) => void order({ posts: next })}
+            onLeave={(one) =>
+              void pick(
+                where,
+                inIt.filter((i) => i !== one),
+              )
+            }
             onAdd={(now) => setOpen({ what: "pick", now })}
           />
         )}

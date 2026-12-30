@@ -658,6 +658,12 @@ class Life:
                                      {"trim": {"angle": angle, "box": [(1 - part) / 2, (1 - part) / 2, part, part]}}, {"trim": None}])
             self.ask("POST", f"/api/trips/{trip}/adjust", {"ids": [self.dice.choice(some)["id"]], **edit})
 
+    def choose(self, trip):
+        status, share = self.ask("GET", f"/api/trips/{trip}/share")
+        if status == 200 and share["shared"]:
+            some = self.dice.choice([None, self.dice.sample(share["shared"], self.dice.randint(0, len(share["shared"])))])
+            self.ask("POST", f"/api/trips/{trip}/share", {"action": "pick", "where": self.dice.choice(["feed", "story"]), "ids": some, "seen": share["revision"]})
+
     def mode(self, trip):
         self.ask("POST", f"/api/trips/{trip}/mode", {"mode": self.dice.choice(["everyone", "split"])})
 
@@ -870,6 +876,10 @@ class Life:
                     for i in c["media"][:1]:
                         made[i].append(p.name)
             chosen = {i for i, m in media.items() if votes.get(i) in wanted and not m["still_id"] and not m["error"] and m["state"] in ("active", "rejected")}
+            if folder == "Share":
+                # Only what the owner picked for the feed or the stories.
+                picks = [json.loads(a["picks"]) for a in self.rows("select picks from media_arrangement where trip_id = ?", trip)]
+                chosen = {i for i in chosen if not picks or any(i in picks[0].get(where, [i]) for where in ("feed", "story"))}
             for i in chosen - made.keys():
                 name = details["names"].get(str(i), "")
                 # One that was there before the log knew of it, after an older copy of the database was put back, stays as it is.
@@ -886,7 +896,7 @@ class Life:
         return bad
 
 
-ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2}
+ACTS = {"shoot": 2, "bring_in": 5, "send": 1, "sort": 4, "turn": 1, "look": .5, "adjust": 1, "choose": 2, "mode": .3, "finish": 6, "undo": 2, "upload": 2, "to_trash": 2, "free": 3, "archive": 2, "remove": 2, "back": 2}
 FAULTS = {"": 5, "kill worker": 4, "kill server": 1, "kill both": 2, "power": 1.5, "full": 2, "locked": 2, "pull card": 1, "pull drive": 1.5, "swap drive": .5, "busy": 4, "crowd": 3}
 # Which of them can matter while it runs.
 ONLY = {"pull card": ("bring_in", "free"), "pull drive": ("archive", "remove", "back"), "swap drive": ("archive", "remove", "back")}
@@ -1076,7 +1086,7 @@ class WholeLifeTest(TestCase):
             self.step(act, trip, "")
         while time.monotonic() < until:
             act, trip = pick(dice, ACTS), dice.choice([1, 1, 2])
-            fault = pick(dice, {f: w for f, w in FAULTS.items() if act in ONLY.get(f, (act,))}) if act not in ("shoot", "look", "adjust", "mode") else ""
+            fault = pick(dice, {f: w for f, w in FAULTS.items() if act in ONLY.get(f, (act,))}) if act not in ("shoot", "look", "adjust", "choose", "mode") else ""
             if dice.random() < .5:
                 for before in FIRST.get(act, ()):
                     self.step(before, trip, "")

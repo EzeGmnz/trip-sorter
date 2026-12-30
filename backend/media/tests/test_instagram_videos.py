@@ -288,6 +288,19 @@ class FinishTest(SorterTest):
             self.assertEqual(broken_limits(self.base / "Share" / folder / "a.mov", target), [])
         self.assertNotIn(b"+1.5", (self.base / "Share/Reels/a.mov").read_bytes())
 
+    def test_a_video_goes_only_where_the_owner_wants_it(self):
+        self.bring("b.mov", seconds=1)
+        self.bring("a.mov", seconds=2)
+        a, b = self.trip.media.order_by("filename").values_list("id", flat=True)
+        arrange.pick(self.trip, "feed", 0, [a])
+        arrange.pick(self.trip, "story", 1, [b])
+        plan = finish.for_instagram(Trip.objects.get())
+        self.assertEqual((plan["counts"], len(plan["clips"])), ({"feed": 0, "reels": 1, "stories": 1}, 2))
+        self.assertEqual(set(self.finish()), {"Reels/a.mov", "Stories/b.mov"})
+        self.assertEqual(finish.for_instagram(Trip.objects.get())["changed"], 0)
+        arrange.pick(self.trip, "story", 2, [])
+        self.assertEqual(set(self.finish()), {"Reels/a.mov"})
+
     def test_long_ones_become_several_stories(self):
         self.bring("a.mov")
         with mock.patch.object(platforms.LIMITS["story"], "longest", 3):

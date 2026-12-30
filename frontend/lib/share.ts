@@ -29,6 +29,9 @@ export type Sizes = {
   least: number;
 };
 export type Share = {
+  /** Everything there is to choose from, and whether the owner did. Without a choice all of it is in both. */
+  shared: number[];
+  chosen: Record<Where, boolean>;
   posts: number[][];
   stories: Story[];
   crops: Record<Where, Record<string, Crop>>;

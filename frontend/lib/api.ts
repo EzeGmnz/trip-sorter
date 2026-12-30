@@ -293,6 +293,8 @@ export type Space = {
 export type InstagramPlan = {
   hdr: boolean;
   photos: number;
+  /** How many of what's Share go in each folder. */
+  counts: { feed: number; reels: number; stories: number };
   feed: [number, number];
   story: [number, number];
   clips: { id: number; file: string; /** As it plays. */ seconds: number; size: [number, number]; hdr: boolean; can_hdr: boolean; /** Recorded fast enough for slow motion. */ fast: boolean; slow: boolean; /** How many files it is in Stories. */ stories: number; says: string[] }[];

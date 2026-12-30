@@ -11,6 +11,7 @@ Good to know:
   size is only there from before a finish until it's done, about 12 MB each. A finish that's interrupted finds them again.
 - What Adobe makes lies exactly over the app's own picture, so a strength mixes the two. A preset that corrects the lens moves the corners by some 30
   pixels, and would show edges twice there. Those are all or nothing (`LENS`).
+- What Photoshop makes lies the way the sensor does, whatever way the photo was held, and is turned after. So compare its shape with `width` and `height` as they are.
 - It was only tried with Nikon's files. The start of an .acr names the kind of RAW, so others need a try before `RAW` gets longer.
 - Someone may be working in Photoshop. With anything open there, the app leaves it alone and says so. It only closes a Photoshop that it opened itself, once
   nobody has used it for a while.
@@ -159,8 +160,8 @@ def in_photoshop(m, lut, look, full, work):
         ask(SCRIPT % (json.dumps(str(copy)), json.dumps(str(out))))
         try:
             with Image.open(out) as im:
-                wide, high = (m.height, m.width) if files.sideways(m.orientation) else (m.width, m.height)
-                if abs(im.width / im.height - wide / high) > .01:
+                # Both lie the way the sensor does. It's only turned after this.
+                if abs(im.width / im.height - m.width / m.height) > .01:
                     raise UserError(f"Photoshop gave {m.filename} back in another shape, so it isn't used")
                 small = files.rotated(files.shrunk(files.to_srgb(im), VIEW), m.orientation)
         except OSError:
