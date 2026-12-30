@@ -248,13 +248,7 @@ Sources, all read on 29 December 2026:
 - `backend/Dockerfile`, `frontend/Dockerfile` and `compose.yaml` start the three parts. Only the frontend can be reached, and only from the same computer.
 - `manage.py made_up` writes generated photos, and `deploy/check.py` uses the app the way a browser does.
 
-To try it, in this folder:
-
-    mkdir -p inbox
-    docker compose run --rm --build -v ./inbox:/made worker python manage.py made_up /made
-    docker compose up --build --wait
-    python3 deploy/check.py http://localhost:3305 $(docker compose exec -T backend python manage.py owner_code)
-    docker compose down -v          # removes it, with everything in it
+The top of `compose.yaml` says how to try it.
 
 Docker was installed here but not running, so I started it, ran all of this, removed what I made and stopped it again.
 
