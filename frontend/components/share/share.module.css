@@ -587,6 +587,8 @@
   .controls {
     align-self: stretch;
     align-content: start;
+    /* A panel would rather hide its last buttons than let this scroll. */
+    grid-auto-rows: max-content;
     gap: 8px;
     min-height: 0;
     overflow-y: auto;
