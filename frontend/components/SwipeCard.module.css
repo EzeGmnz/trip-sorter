@@ -47,9 +47,10 @@
   pointer-events: none;
 }
 
+/* In the middle of what the controls leave free, where the video is. */
 .paused {
   position: absolute;
-  inset: 0;
+  inset: var(--clear-top, 0px) var(--clear-right, 0px) var(--clear-bottom, 0px) 0;
   display: grid;
   place-items: center;
   pointer-events: none;

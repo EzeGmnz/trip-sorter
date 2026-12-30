@@ -96,9 +96,10 @@
 /* Low and wide, so the icon stands beside the name, and who else chose it goes below that. */
 .pad .choice:is([data-choice="maybe"], [data-choice="share"]) {
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: auto minmax(0, auto);
   align-content: center;
   gap: 0 8px;
+  padding: 0 6px;
 }
 
 .pad .choice:is([data-choice="maybe"], [data-choice="share"]):has(.said) svg {

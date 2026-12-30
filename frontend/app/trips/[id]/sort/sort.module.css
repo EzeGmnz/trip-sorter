@@ -17,7 +17,7 @@
 
 .stage :global(.state) {
   position: absolute;
-  inset: var(--clear-top) var(--clear-right) var(--clear-bottom) 0;
+  inset: var(--clear-top) var(--clear-right) var(--clear-bottom) var(--safe-left);
   min-height: 0;
   overflow-y: auto;
   justify-content: safe center;
@@ -113,6 +113,17 @@
   visibility: hidden;
 }
 
+@media (max-width: 374px) {
+  .said {
+    column-gap: 4px;
+  }
+
+  /* A letter or two of the name say nothing. */
+  .said:has(:global(.save-status):not(:empty)) > p:first-child {
+    display: none;
+  }
+}
+
 /* Beside the strip, not over it, because each has to be easy to hit. */
 .where > :global(.icon) {
   z-index: 6;
@@ -130,22 +141,23 @@
   position: absolute;
   z-index: 4;
   top: calc(var(--clear-top) + 16px);
-  left: calc(50% - var(--clear-right) / 2);
+  left: calc(50% + (var(--safe-left) - var(--clear-right)) / 2);
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: calc(100% - 32px);
+  width: max-content;
+  max-width: calc(100% - var(--safe-left) - var(--clear-right) - 32px);
   padding: 12px 20px 12px 16px;
   border-radius: var(--round);
   background: var(--background);
   font-size: 17px;
   font-weight: 600;
-  white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
 }
 
 .hint svg {
+  flex: none;
   color: var(--choice);
 }
 
@@ -190,13 +202,18 @@
   flex: none;
 }
 
+/* At the right, and from the first one on when there are more than fit: aligned to the end, those could never be scrolled to. */
 .notes {
   display: flex;
-  justify-content: flex-end;
   gap: 8px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.notes > :first-child {
+  margin-left: auto;
 }
 
 .notes > * {
@@ -207,7 +224,7 @@
 /* The end of a trip's sorting: the photos that stay, and what's next where the choices were. */
 .end {
   position: absolute;
-  inset: 0;
+  inset: 0 0 calc(70px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -222,7 +239,12 @@
 .end > div {
   display: grid;
   gap: 8px;
-  padding: 20px calc(20px + var(--safe-right)) calc(84px + var(--safe-bottom)) calc(20px + var(--safe-left));
+  padding: 20px calc(20px + var(--safe-right)) 12px calc(20px + var(--safe-left));
+}
+
+/* Without photos to keep, the words start below what's at the top. */
+.end > div:first-child {
+  padding-top: calc(var(--clear-top) + 12px);
 }
 
 .end h2 {
@@ -283,7 +305,11 @@
 
   .end {
     flex-direction: row;
-    right: 0;
+    inset: 0;
+  }
+
+  .screen:has(.controls[data-done]) .stage :global(.state) {
+    top: calc(64px + var(--safe-top));
   }
 
   /* Between the two at the top, because it would cover the steps at the bottom. */
@@ -299,7 +325,7 @@
     display: none;
   }
 
-  .end > div {
+  .end > div:last-child {
     flex: 1.4 1 0;
     align-content: start;
     height: fit-content;
@@ -311,6 +337,34 @@
     position: sticky;
     top: 0;
     height: 100%;
+  }
+}
+
+/* The lowest phones have no room for three rows above the choices, so where this is stands between the buttons. */
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 359px) {
+  .where {
+    order: 0;
+    flex: 1 1 0;
+  }
+}
+
+/* The filters leave no room for a photo and the controls next to each other. */
+@media (orientation: landscape) and (min-width: 480px) and (max-width: 799px) and (max-height: 560px) {
+  .screen[data-panel] .controls {
+    display: none;
+  }
+
+  .screen[data-panel] .top {
+    left: 0;
+    width: auto;
+    padding-right: 12px;
+    padding-left: calc(12px + var(--safe-left));
+    flex-wrap: nowrap;
+  }
+
+  .screen[data-panel] .where {
+    order: 0;
+    flex: 1 1 0;
   }
 }
 
@@ -343,8 +397,8 @@
     margin: 0 20px 0 auto;
   }
 
-  .notes {
-    justify-content: flex-start;
+  .notes > :first-child {
+    margin-left: 0;
   }
 
   .controls {
@@ -398,13 +452,14 @@
 
   .end {
     flex-direction: row;
+    inset: 0;
   }
 
   .end .kept {
     --row: 170px;
   }
 
-  .end > div {
+  .end > div:last-child {
     flex: 0 0 440px;
     align-content: center;
     padding: 72px 40px 40px;
