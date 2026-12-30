@@ -128,6 +128,8 @@
 }
 
 .tiles > li {
+  position: relative;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -139,6 +141,20 @@
 
 .tiles > .kept {
   border-color: var(--album);
+}
+
+/* In a small tile there's no room for it below, so it's in the corner of the photo, as with two of them. */
+@container (max-width: 279px) {
+  .caption > .best {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 0 12px;
+    border-radius: 0 0 var(--inner);
+    background: var(--background);
+    line-height: 28px;
+    pointer-events: none;
+  }
 }
 
 .stage[data-single] {

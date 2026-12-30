@@ -482,7 +482,7 @@ export default function DuplicatesPage() {
                 </div>
                 <div className={styles.caption}>
                   {keepButton(item)}
-                  {item.id === best && <span>Sharpest</span>}
+                  {item.id === best && <span className={styles.best}>Sharpest</span>}
                   {i < 9 && <kbd className="muted">{i + 1}</kbd>}
                   {turnButton(item)}
                 </div>
