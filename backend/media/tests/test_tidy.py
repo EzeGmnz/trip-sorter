@@ -289,6 +289,29 @@ class TrashTest(TidyCase):
         self.assertFalse(tidy.open_ones(self.trip).exists())
 
 
+class PowerTest(TidyCase):
+    """After a power cut this Mac can have forgotten what it only had in memory, and Drive hasn't."""
+    def test_what_is_asked_for_is_on_the_disk_first(self):
+        token, order = self.check()["token"], []
+        trashed, put, made = DriveChanges.trash, DriveChanges.upload, DriveChanges.make_folder
+
+        def noted(name, real, known):
+            def ask(drive, file, *more):
+                self.assertTrue(known(file), name)
+                order.append(name)
+                return real(drive, file, *more)
+            return ask
+        with mock.patch("media.files.settled", lambda: order.append("written")), \
+                mock.patch.object(DriveChanges, "trash", noted("trash", trashed, lambda f: any(f in a.details["asked"] for a in tidy.open_ones(self.trip)))), \
+                mock.patch.object(DriveChanges, "upload", noted("upload", put, lambda f: Finished.objects.filter(file=f).exists())), \
+                mock.patch.object(DriveChanges, "make_folder", noted("folder", made, lambda f: Finished.objects.filter(file=f).exists())):
+            self.task("trash", token=token)
+            self.task("add", folder=self.source.id)
+        asked = [i for i, what in enumerate(order) if what != "written"]
+        self.assertEqual([order[i] for i in asked], ["trash", "trash", "folder", "upload", "upload"])
+        self.assertEqual([order[i - 1] for i in asked], ["written"] * 5)
+
+
 class TroubleTest(TidyCase):
     def test_lost_answers_and_a_busy_drive(self):
         self.drive.lose = {"files.update": 1}

@@ -5,6 +5,7 @@ Good to know:
 - `check` only reads. Its list stays with the task, and the owner's yes names exactly that list (`sign`). `remove` asks everything once more for each photo.
 - A photo is written down as an `Action` before its first file is asked for, with each file before that one is. So `recover` knows which files the app
   can have moved, and never brings back one that somebody else put in the trash.
+- A note has to be on the disk itself (`files.settled`) before Drive is asked. A power cut takes back what the Mac only had in memory, and not what Drive did.
 - Drive can't hold a file still while it's looked at. So what's in the trash is compared as well, and comes back if it's another file by then. The same goes for a
   choice that was made meanwhile.
 - After the app closed in between, `later` puts a task in line that settles it, because that needs a connection.
@@ -309,6 +310,8 @@ def to_trash(folder, unit):
                 break
             action.details["asked"].append(row.file)
             action.save(update_fields=["details"])
+            # Drive remembers it after a power cut, so this Mac has to as well.
+            files.settled()
             try:
                 now = drive.trash(row.file)
             except CloudError as e:

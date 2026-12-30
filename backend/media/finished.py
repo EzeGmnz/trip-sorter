@@ -4,7 +4,7 @@ Good to know:
 - Nothing that's there is ever written over. A photo that was edited again goes in as a new file, and once Drive has all of the new ones the app's own old one
   goes to Drive's trash, if nobody changed it.
 - Drive shows a folder by name, so each name starts with its place in the album.
-- Each file is written down as a `Finished` with its ID before it's there. After an interruption or a lost answer Drive is asked for that ID, so nothing
+- Each file is written down as a `Finished` with its ID before it's there, on the disk itself, so a power cut can't make this forget one. After an interruption or a lost answer Drive is asked for that ID, so nothing
   is there twice.
 - The app marks what it makes there (`OURS`), so it's never imported as a photo.
 """
@@ -128,6 +128,7 @@ def place(source, drive):
         taken = {files.same(f["name"]) for f in drive.inside(about["id"], about.get("driveId", ""), drive.keys)}
         name = source.trip.name if files.same(source.trip.name) not in taken else f"{source.trip.name} (Trip Sorter)"
         row = Finished.objects.create(source=source, file=drive.ids(1)[0], name=name)
+    files.settled()
     made = drive.make_folder(row.file, row.name, about["id"])
     if not made or not made_here(made):
         raise CloudError("Google Drive didn't make the folder. Try again")
@@ -139,6 +140,7 @@ def place(source, drive):
 def send(drive, row, path, folder):
     """Upload one file and compare what Drive has with what's here. One that arrived damaged goes to the trash and is sent once more under a new ID."""
     for again in (True, False):
+        files.settled()
         now = drive.look(row.file) or drive.upload(row.file, path, row.name, folder)
         good = now and not now.get("trashed") and (now["sha256Checksum"] == row.sha256 if now.get("sha256Checksum") else now.get("md5Checksum") == drive.sums(path))
         if good:

@@ -592,17 +592,19 @@ class Life:
         return self.wait(*self.ask("POST", f"/api/trips/{trip}/import", {"kind": kind, "location": str(at), "managed": managed, "label": Path(at).name}))
 
     def from_drive(self, trip):
-        return self.bring_in(trip, ("drive", self.shelf, True))
+        # What another trip uses always stays in Drive, so that's rare here.
+        return self.bring_in(2 if self.dice.random() < .02 else 1, ("drive", self.shelf, True))
 
     def ask_drive(self, action, **more):
         """Only the first trip came from there."""
-        found = self.rows("select id from media_source where kind = 'drive' order by id")
+        found = self.rows("select id from media_source where kind = 'drive' and trip_id = 1 order by id")
         return self.wait(*self.ask("POST", "/api/trips/1/drive", {"action": action, "folder": found[0]["id"], **more})) if found else None
 
     def tidy(self, trip):
         """What was turned down goes to Drive's trash, after a look at what that is."""
         found = self.ask_drive("check", gone=self.dice.random() < .3)
         if not found or found["state"] != "done" or not found["result"]["photos"]:
+            self.say("nothing to tidy", found and found["result"])
             return None
         if self.dice.random() < .3 and (some := self.shown(1)):
             self.vote(self.dice.choice(some)["id"], "album", "Owner")
@@ -1234,6 +1236,7 @@ class WholeLifeTest(TestCase):
             self.step(act, trip, "")
         while time.monotonic() < until:
             act, trip = pick(dice, ACTS), dice.choice([1, 1, 2])
+            trip = 1 if act in ONLY["bad cloud"] else trip
             fault = pick(dice, {f: w for f, w in FAULTS.items() if act in ONLY.get(f, (act,))}) if act not in ("shoot", "look", "adjust", "choose", "match", "mode") else ""
             if dice.random() < .5:
                 for before in FIRST.get(act, ()):
