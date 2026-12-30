@@ -366,5 +366,64 @@ test("Photoshop puts presets on the photos that show, and they appear by themsel
   // Each once, also for the other places that show them.
   await page.getByRole("button", { name: "Choose the stories" }).click();
   await expect(dialog(page).getByRole("listitem").nth(2).getByTestId("look")).toBeVisible();
-  expect(mac.requests.filter((r) => r.path.endsWith("/develop")).map((r) => r.path).sort()).toEqual(["media/1/develop", ...mac.items.map((m) => `media/${m.id}/develop`)].sort());
+  // The first is whichever picture the browser missed first.
+  const [first, ...rest] = mac.requests.filter((r) => r.path.endsWith("/develop")).map((r) => r.path);
+  const all = mac.items.map((m) => `media/${m.id}/develop`);
+  expect(all).toContain(first);
+  expect(rest.sort()).toEqual(all.sort());
+});
+
+test("an open photo gets its look, light and crop there, and comes back to its story", async ({ page, mac }) => {
+  mac.addLook({ name: "Gold" });
+  await page.goto(PAGE);
+  // With a key, because Safari doesn't focus what's clicked.
+  await tile(page, 1).press("Enter");
+  await expect(dialog(page)).toHaveAccessibleName("Story 2 of 6");
+  const photo = page.getByRole("group", { name: "Photo" });
+  for (const one of await photo.getByRole("button").all()) expect((await one.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+  await photo.getByRole("button", { name: "Look" }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Choose a look");
+  // Keys for the stories do nothing behind it.
+  await page.keyboard.press("PageDown");
+  await page.getByRole("radio", { name: "Gold" }).click();
+  await page.getByRole("button", { name: "Use this look" }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Story 2 of 6");
+  expect(mac.sent("trips/1/look")).toMatchObject([{ ids: [2], look: 1 }]);
+  await expect(page.getByTestId("cropper").getByTestId("look")).toBeVisible();
+
+  // What was moved in the frame was moved on the whole photo, so cropping it goes back to automatic.
+  await page.getByRole("button", { name: "Larger" }).click();
+  await expect.poll(() => mac.crops.story[2]).toMatchObject({ z: 1.25 });
+  await photo.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("slider", { name: "Brightness" }).fill("40");
+  await page.getByRole("button", { name: "Crop", exact: true }).click();
+  await page.getByRole("radio", { name: "1:1" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(dialog(page)).toHaveAccessibleName("Story 2 of 6");
+  expect(mac.sent("trips/1/adjust")).toMatchObject([{ ids: [2], tone: { brightness: 40 } }]);
+  await expect.poll(() => page.getByTestId("cropper").evaluate((e) => [...e.querySelectorAll("span")].some((s) => getComputedStyle(s).filter.includes("url")))).toBe(true);
+  await expect(page.getByRole("button", { name: "Automatic" })).toHaveAttribute("aria-pressed", "true");
+
+  await photo.getByRole("button", { name: "Open in" }).click();
+  await expect(dialog(page).getByRole("button", { name: "Lightroom" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveAccessibleName("Story 2 of 6");
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(tile(page, 1)).toBeFocused();
+});
+
+test("a photo that's edited after finishing says to finish again", async ({ page, mac }) => {
+  mac.trip.finished = true;
+  mac.items.forEach((m) => mac.change(m.id, { made: ["share", m.o, m.frame, ""] }));
+  await page.goto(PAGE);
+  await expect(tile(page, 0)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to Finish" })).toHaveCount(0);
+  await tile(page, 1).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("slider", { name: "Brightness" }).fill("40");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByText("1 item changed since you finished. Finish again to update them.")).toBeVisible();
 });

@@ -9,7 +9,7 @@ It also says what to do if something goes wrong.
 2. Swipe right for the album, up for the best, down if unsure, left for no.
 3. Choose between similar shots.
 4. If you like, give the copies a look from a `.cube` file, such as one for DaVinci Resolve, or from a Lightroom preset. It's under **Look** in the trip.
-   For one photo, open it in the grid and press **Edit** to make it brighter, crop it or straighten it, or **Open in** for Lightroom, Photoshop or Finder. Originals never change.
+   For one photo, open it in the grid or in Stories and feed, and press **Edit** to make it brighter, crop it or straighten it, or **Open in** for Lightroom, Photoshop or Finder. Originals never change.
    Presets go on RAW photos from a Nikon, and need Photoshop on the Mac. The app opens it, and gives it copies only.
 5. If you like, search in the grid for people, places, days or what photos show, like "tiles", and put what you find together. It gets an album of its own.
 6. See what you share as Instagram will show it, in Stories and feed. Choose which of the photos marked Share go in each. Move a photo or video in its frame, put several photos in one story or post, and change the order.

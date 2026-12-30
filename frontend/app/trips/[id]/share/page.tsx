@@ -22,7 +22,7 @@ import { useShare } from "@/lib/arrange";
 import { count, duration, number } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore } from "@/lib/looks";
-import { photoName } from "@/lib/media";
+import { changedSince, photoName } from "@/lib/media";
 import { usePresets } from "@/lib/presets";
 import { joinPosts, joinStories, moved, suggestions, type Where } from "@/lib/share";
 
@@ -30,7 +30,7 @@ type Open = { what: "play"; at: number } | { what: "browse"; view: "feed" | "pro
 
 export default function SharePage() {
   const id = useTripId();
-  const { owner } = useSession();
+  const { owner, me } = useSession();
   const { trip, error, reload } = useTrip(id);
   const { items, byId, error: mediaError, reload: reloadMedia } = useMedia(id);
   const saved = useCallback(() => void reload(), [reload]);
@@ -126,6 +126,7 @@ export default function SharePage() {
   const [idea] = owner && story ? suggestions(stories, itemOf, shot, share).filter((s) => !no.has(s.ids.join())) : [];
   const editing = open?.what === "edit" && (story ? stories.some((s) => s.photos.includes(open.id)) : posts.some((p) => p.includes(open.id))) && itemOf(open.id) ? open.id : undefined;
   const inIt = story ? stories.flatMap((s) => s.photos) : posts.flat();
+  const changed = owner && trip.finished ? changedSince(items.filter((m) => share.shared.includes(m.id)), trip.sources, me.id).length : 0;
   const join = (ids: number[]) => {
     if (story) void order({ stories: joinStories(stories, ids, shot, share) });
     else void order({ posts: joinPosts(posts, ids) });
@@ -174,9 +175,9 @@ export default function SharePage() {
             </div>
           )}
           <Editing />
-          {owner && trip.finished && trip.share_changed && (
+          {owner && trip.finished && (trip.share_changed || changed > 0) && (
             <Message role="status" actions={<ButtonLink href={`/trips/${id}/finish`}>Go to Finish</ButtonLink>}>
-              <p>The folders aren&apos;t arranged like this yet. Finish again to update them.</p>
+              <p>{trip.share_changed ? "The folders aren't arranged like this yet." : `${count(changed, "item")} changed since you finished.`} Finish again to update them.</p>
             </Message>
           )}
           {idea && (
@@ -234,6 +235,8 @@ export default function SharePage() {
         {open?.what === "pick" && <PickPhotos where={where} now={open.now} onPick={join} onClose={() => (open.now ? setOpen({ what: "edit", id: open.now[0] }) : close())} />}
         {editing !== undefined && (
           <Editor
+            trip={id}
+            usual={trip.look}
             where={where}
             open={editing}
             onOpen={(next) => setOpen({ what: "edit", id: next })}
@@ -248,6 +251,7 @@ export default function SharePage() {
               )
             }
             onAdd={(now) => setOpen({ what: "pick", now })}
+            onEdited={saved}
           />
         )}
       </ShownProvider>

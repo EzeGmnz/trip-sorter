@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { Item } from "@/lib/api";
+import type { Item, PickedLook } from "@/lib/api";
 import { land } from "@/lib/focus";
 import { hasModifier, useKeys } from "@/lib/hooks";
 import { say } from "@/lib/say";
@@ -9,11 +9,16 @@ import { fitting, framesOf, holds, isWhole, leavePost, leaveStory, linesOf, move
 import type { Vector } from "@/lib/swipe";
 import { Dialog } from "../Dialog";
 import { BackIcon, CloseIcon, FitIcon, LargerIcon, NextIcon, PlusIcon, SmallerIcon, SwapIcon } from "../Icons";
+import { LookPicker } from "../LookPicker";
+import { OpenIn } from "../OpenIn";
+import { PhotoEdit } from "../PhotoEdit";
 import { Button, IconButton } from "../ui";
 import { clipSays, Frame, isCut, isReel, partsOf, placeAt, postSize, shotOf, useShown } from "./Frame";
 import styles from "./share.module.css";
 
 type Props = {
+  trip: number;
+  /** The look the trip has. */ usual: PickedLook | null;
   where: Where;
   /** The photo it's on. The story or post around it follows. */ open: number;
   onOpen: (id: number) => void;
@@ -23,6 +28,7 @@ type Props = {
   onPosts: (posts: number[][]) => void;
   /** Picks more to go with these. */ onAdd: (ids: number[]) => void;
   /** Takes one out of the feed or the stories. It stays Share. */ onLeave: (id: number) => void;
+  /** The photo got another look, crop or light. */ onEdited: () => void;
 };
 
 /** How much closer one press of a button or a key gets. */
@@ -32,11 +38,12 @@ const NUDGE = 0.04;
 const MIDDLE = { x: 0.5, y: 0.5 };
 
 /** One story or post, to move what's in it. */
-export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd, onLeave }: Props) {
+export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onStories, onPosts, onAdd, onLeave, onEdited }: Props) {
   const shown = useShown();
   const { share, itemOf, nameOf } = shown;
   const { sizes, posts, stories } = share;
   const [swapping, setSwapping] = useState(false);
+  const [over, setOver] = useState<"look" | "edit" | "open">();
   const isStory = where === "story";
   const at = isStory ? stories.findIndex((s) => s.photos.includes(open)) : posts.findIndex((p) => p.includes(open));
   const item = itemOf(open)!;
@@ -80,7 +87,7 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
     onOpen(next);
   };
   useKeys((e) => {
-    if (hasModifier(e) || (e.key !== "PageDown" && e.key !== "PageUp")) return;
+    if (over || hasModifier(e) || (e.key !== "PageDown" && e.key !== "PageUp")) return;
     e.preventDefault();
     turn(e.key === "PageDown" ? 1 : -1);
   }, true);
@@ -106,6 +113,10 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
         .filter(Boolean)
         .join(" ") || (ids.length > 1 ? "Press a photo to move it. Drag and pinch it in its frame." : "Drag and pinch it in its frame.");
 
+  const back = () => setOver(undefined);
+  if (over === "look") return <LookPicker trip={trip} items={[item]} usual={usual} onClose={back} onDone={onEdited} />;
+  if (over === "edit") return <PhotoEdit trip={trip} items={[item]} onClose={back} onDone={onEdited} />;
+  if (over === "open") return <OpenIn item={item} onClose={back} />;
   return (
     <Dialog title={`${isStory ? "Story" : "Post"} ${at + 1} of ${all}`} onClose={onClose} full color={item.color}>
       <div className={styles.editor}>
@@ -197,6 +208,11 @@ export function Editor({ where, open, onOpen, onClose, onCrop, onStories, onPost
               <FitIcon />
               All of it
             </Button>
+          </div>
+          <div className={`panel ${styles.short}`} role="group" aria-label={item.kind === "photo" ? "Photo" : "Video"}>
+            <Button onClick={() => setOver("look")}>Look</Button>
+            {item.kind === "photo" && <Button onClick={() => setOver("edit")}>Edit</Button>}
+            <Button onClick={() => setOver("open")}>{item.kind === "photo" ? "Open in" : "Show in Finder"}</Button>
           </div>
           <div className={`panel ${styles.short}`} role="group" aria-label="Order">
             {ids.length > 1 && !isStory ? (

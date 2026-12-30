@@ -544,6 +544,8 @@ export class Mac {
           const trim = body.trim as Trim | null;
           Object.assign(m, { v: m.v + 1, w: Math.round(w * (trim?.box[2] ?? 1)), h: Math.round(h * (trim?.box[3] ?? 1)) });
           m.look = { ...m.look!, trim };
+          // They were made on what the photo was before.
+          for (const crops of Object.values(this.crops)) delete crops[m.id];
         }
         if ("tone" in body) m.look = { ...m.look!, tone: body.tone as Tone | null };
         this.dress(m);
