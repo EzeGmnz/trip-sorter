@@ -297,6 +297,20 @@ class SkyTest(SimpleTestCase):
         part = match.finished(values(im)[100:700, 300:900], photo, how, 1, 0, 0, box=(.25, .125, .75, .875))
         self.assertLess(np.abs(part - whole[100:700, 300:900]).max() * 255, 1.5)
 
+    def test_a_sky_doesnt_get_more_contrast(self):
+        """A little light around somebody's head stays as little as it was."""
+        a = values(outside(branches=False)).copy()
+        y, x = np.mgrid[:400, :600]
+        a[:240] += (.05 * np.exp(-((np.hypot(x - 300, y - 110) / 60) ** 2)))[:240, :, None]
+        im = match.as_picture(a)
+        photo = match.feel(im)
+
+        def rim(v):
+            light = match.lab_of(v)[..., 0]
+            return light[105:115, 295:305].mean() - light[105:115, 60:70].mean()
+        for wanted in (self.PALE, WANTED["dark"], outside((.2, .3, .5), (.9, .95, 1))):
+            self.assertLess(rim(match.finished(values(im), photo, match.change(photo, match.feel(wanted)), 1, 0, 0)), 1.12 * rim(values(im)))
+
     def test_without_a_sky_in_the_reference_or_the_photo_nothing_is_added(self):
-        self.assertIsNone(match.change(match.feel(outside()), match.feel(Image.new("RGB", (600, 400), (150, 100, 60)))).sky)
+        self.assertFalse(match.change(match.feel(outside()), match.feel(Image.new("RGB", (600, 400), (150, 100, 60)))).sky.any())
         self.assertIsNone(match.change(match.feel(Image.new("RGB", (600, 400), (150, 100, 60))), match.feel(self.PALE)).sky)

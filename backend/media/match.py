@@ -17,7 +17,7 @@ Good to know:
 - Skin keeps most of its own hue and strength (`SKIN`) where a face says somebody is. Sand, wood and brick have the same color, so elsewhere that's less, and less again when a
   photo is full of it. Or dunes stay pink next to a reference that's all gold. How light a face is moves by less than the rest.
 - A sky takes the color of the reference's sky (`sky_of`), because that's what stands out first between two photos in a feed. It's the only thing that goes by where something is.
-  Its edges go by color: whatever isn't like the sky around it isn't touched, so there's no halo around a branch or a hat. Sunsets and nights stay as they are.
+  It keeps its own contrast. Its edges go by color: whatever isn't like the sky around it isn't touched, so there's no halo around a branch or a hat. Sunsets and nights stay as they are.
 - Colors move to the nearest ones in the reference (`KIND`), not to the ones in the same slice of the color wheel. With slices, sand at 44 degrees never met gold at 46.
 - A reference without color makes photos without color, also when it's toned. In between there's no step. Little color isn't none: a gray station with a blue wall has a look,
   and only counts as black and white if things as light as each other have the same color (`colors_in`).
@@ -300,8 +300,9 @@ class Change:
     spared: float
     # The same for what's like skin where nobody is.
     elsewhere: float
-    # What's added to a sky.
+    # What's added to a sky, and how light that was.
     sky: np.ndarray | None = None
+    calm: float = 0
 
 
 def far(v, reach):
@@ -385,6 +386,8 @@ def change(photo, wanted):
     def by_hue(v):
         return smooth(np.interp(np.arange(360), np.arange(HUES + 1) * 360 / HUES, [*v, v[0]]), 8, around=True).astype(np.float32)
     how = Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .8, .5 * (1 - .4 * float(between(.1, .35, photo.like_skin))))
+    if photo.sky is not None:
+        how.sky, how.calm = np.zeros(3, np.float32), float(photo.sky_color[0])
     if photo.sky is not None and wanted.sky is not None:
         now = lab_of(changed(rgb_of(np.float32(photo.sky_color)[None, None]), how))[0, 0]
         light, *colors = wanted.sky_color - now
@@ -432,6 +435,9 @@ def some(rgb, how, sky=None, people=None):
         # What's near it and has its color is sky, so every branch and roof keeps its own.
         off = lab - sky[..., 1:]
         there = sky[..., 0] * np.exp(-((off[..., 0] / .11) ** 2 + (off[..., 1] ** 2 + off[..., 2] ** 2) / .035 ** 2))
+        # More contrast makes the light rim that a lens or a phone leaves around a head twice as strong, and noise as well. A sky keeps its own steps from light to dark.
+        middle, own = np.interp(how.calm, LEVELS, how.tone).astype(np.float32), light - how.calm
+        new = new + there * np.where(np.abs(own) < np.abs(new - middle), middle + own - new, 0)
         new, a, b = (c + there * by for c, by in zip((new, a, b), how.sky))
     return rgb_of(cv2.merge([np.clip(new, 0, 1), a, b]))
 
