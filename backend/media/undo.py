@@ -390,6 +390,8 @@ def undo_last(trip, aside=None, work=None):
                 except OSError as e:
                     leave(moved, c, e)
     folders.tidy(trip)
+    # From here on nobody looks in this log anymore, so nothing in it may still be on its way to the disk.
+    files.settled()
     action.undone_at = datetime.now()
     action.save()
     keep_known(trip, stay)

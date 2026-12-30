@@ -469,6 +469,8 @@ def finish(trip, progress, by=None, hdr=None):
         looks.every_color.cache_clear()
     folders.tidy(trip)
     adobe.tidy(live)
+    # Or after a power cut it says that it's finished, with files that never got their name.
+    files.settled()
     trip.finished_at, trip.album_verified_at = datetime.now(), None
     trip.save(update_fields=["finished_at", "album_verified_at"])
     choices.touch(trip.id)

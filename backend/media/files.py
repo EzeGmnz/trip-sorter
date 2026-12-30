@@ -3,6 +3,7 @@
 Good to know:
 - Compare paths and names with `same`, never with `==` or `casefold`: the disk ignores capitals, and an accent can be written in two ways.
 - `give_name` never replaces a file that's there. An editor can save into the folders at any moment, and takes no lock.
+- A move only counts once the disk has it, and saving that in the database doesn't wait for it. Call `settled` before the save that ends the need for a log.
 - A file can be locked in Finder. `not_moved` says so, and the rest goes on.
 - Cameras tag photos with rotations 1 to 8, and 2, 4, 5 and 7 are mirrored. `ROTATE`, `turn_box` and `turned` handle all of them.
 - `open_photo` holds a share of the memory until its `with` ends, so never open one photo inside another. Pictures over 250 megapixels are refused by their
@@ -201,18 +202,22 @@ def save_stream(stream, folder, name, mtime=None, known=lambda sha: False, used=
 
 
 def sync_folder(folder, last=False):
-    """Make a rename survive a power cut. A disk can keep it to itself for some seconds, so after the `last` one it's told to write all it has."""
+    """Make a rename go to the disk before anything that's saved after it. A disk can keep both to itself for some seconds, so after the `last` one it's told to
+    write all it has."""
     fd = os.open(folder, os.O_RDONLY)
     try:
-        (system.settle if last else os.fsync)(fd)
+        (system.settle if last else system.in_order)(fd)
     finally:
         os.close(fd)
 
 
-def settled():
-    """Wait until the disk wrote everything that was synced or saved so far, and doesn't only have it in its own memory. For before someone hears that it's safe."""
+def settled(*near):
+    """Wait until the disk wrote everything that was moved, synced or saved so far, and doesn't only have it in its own memory. `near` are other folders where files moved.
+
+    For before someone hears that it's safe, and before saving anything that says files moved for good, so that nobody looks in the log anymore: the database
+    can be on the disk before the moves are, and after a power cut it would tell of ones that never happened."""
     # Usually one disk.
-    for folder in {os.stat(d).st_dev: d for d in (settings.DATA_DIR, settings.WORKSPACE) if os.path.isdir(d)}.values():
+    for folder in {os.stat(d).st_dev: d for d in (settings.DATA_DIR, settings.WORKSPACE, *near) if os.path.isdir(d)}.values():
         sync_folder(folder, last=True)
 
 

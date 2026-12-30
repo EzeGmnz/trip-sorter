@@ -194,6 +194,9 @@ def to_trash(trip, all_of_it, paths, unchanged):
         # Every vote and every change in how the trip is reviewed waits for this, or comes first and is seen here.
         with transaction.atomic():
             why, moved = move_to_trash(trip, all_of_it, paths, unchanged, action.id)
+            if moved:
+                # There and back again, before it's saved that this is over.
+                files.settled(*folders_of(paths))
             action.details.update(done=True, to=moved)
             action.save()
     except UserError:
@@ -201,6 +204,10 @@ def to_trash(trip, all_of_it, paths, unchanged):
         raise
     forget(action.id)
     return why
+
+
+def folders_of(paths):
+    return {Path(p).parent for p in paths}
 
 
 def still_no(trip, m):
@@ -328,6 +335,8 @@ def recover(trip):
         with transaction.atomic():
             if problems is None:
                 problems, done = settle(trip, action, note)
+                # Both what moved before the app closed, and what came back just now.
+                files.settled(*folders_of(paths))
             tell.say(trip, [] if action.details.get("told") else problems)
             action.details.update(done=done, told=True)
             action.save()

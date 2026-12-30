@@ -5,6 +5,8 @@ Good to know:
   `files.hash_on_disk` fails and the file stays. It was tried on APFS, exFAT and FAT.
 - fsync on a Mac only hands data to the disk, so a power cut can still lose it. The server waits for the disk itself with every save (`wsgi.py`), and the
   worker once before it says a task is done (`files.settled`).
+- A rename isn't even handed over: APFS keeps it in memory for seconds, and fsync on the file or its folder does nothing about that. What SQLite saves after
+  it can be on the disk first. `settle` (4 ms) and `in_order` (0.3 ms) both make it go before. Tried on disk images, with a copy of the image as the power cut.
 - `VOLUMES` and `IMAGES` let tests use disk images. Only a test can set them: no setting, address or environment variable does.
 """
 import ctypes
@@ -244,6 +246,14 @@ def settle(f):
         fcntl.fcntl(f, fcntl.F_FULLFSYNC)
     except OSError:
         os.fsync(f)
+
+
+def in_order(f):
+    try:
+        # F_BARRIERFSYNC, which Python has no name for.
+        fcntl.fcntl(f, 85)
+    except OSError:
+        settle(f)
 
 
 # Photoshop and its beta both go by this name.

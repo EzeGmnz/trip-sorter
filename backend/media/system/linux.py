@@ -132,6 +132,9 @@ def settle(f):
     os.fsync(f)
 
 
+in_order = settle
+
+
 def photoshop(script):
     raise UserError("Lightroom presets need Photoshop, which only runs on a Mac.")
 

@@ -438,6 +438,9 @@ def to_trash(trip, look, unit, found, allowed):
                 if why:
                     why = " ".join([f"{why}. All of it stays.", *trash.put_back(moved)])
                 there = {p for p, to in moved.items() if not why or os.path.lexists(to)}
+                if moved:
+                    # Nobody looks for these anymore once it's saved where they are.
+                    files.settled(*trash.folders_of(paths))
             settle(trip, rows, there)
     except UserError:
         recover(trip)
@@ -501,6 +504,7 @@ def recover(trip):
                 said = [{"file": Path(rows[0].path).name, "problem": f"Moving it to the Trash was interrupted, and {' and '.join(Path(p).name for p in still)} couldn't be put back. "
                          f"It's on {names(trip.away.filter(path__in=still))}, so bring it back from there on the Finish page" if still else
                          "Moving it to the Trash was interrupted, so all of it is back where it was"}]
+            files.settled(*trash.folders_of(note["looks"]))
             with transaction.atomic():
                 tell.say(trip, said)
                 # Only what the helper said it moved, or what isn't there. An original can also have gone right before the app closed, and another file took
@@ -558,6 +562,7 @@ def plain(path):
 
 def returned(trip, row, path):
     """The file is on this Mac again."""
+    files.settled(Path(path).parent)
     with transaction.atomic():
         if row.media_id and row.copy.role != ALBUM and str(path) != row.path:
             m = trip.media.get(id=row.media_id)
