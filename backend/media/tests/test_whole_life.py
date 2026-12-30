@@ -1093,7 +1093,9 @@ class Life:
                     bad.append(f"{media[i]['filename']} ({i}) is chosen and not in {folder}")
             # A copy stays if its original went bad, because it may be the last good one, and the owner hears that.
             stays = {p["file"] for p in out["result"]["problems"] if "the copies the app made of it stay" in p["problem"]}
-            for i in (i for i in made.keys() - chosen if not (folder == "Share" and i in self.bad and media[i]["filename"] in stays)):
+            # That's also one in a linked folder that somebody replaced or cut short there.
+            worse = self.bad | {i for i, m in media.items() if plain(m["path"]) in self.touched}
+            for i in (i for i in made.keys() - chosen if not (folder == "Share" and i in worse and media[i]["filename"] in stays)):
                 bad.append(f"{media[i]['filename']} ({i}) is {votes.get(i)} and in {folder}: {made[i]}")
         rejects = [m for i, m in media.items() if votes.get(m["still_id"] or i) == "reject" and m["managed"] and m["state"] == "active"]
         uses = collections.Counter(plain(m["path"]) for m in self.rows("select path from media_media"))

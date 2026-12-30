@@ -530,7 +530,7 @@ test("the copy of the video that's open is made next", async ({ page, mac }) => 
   mac.copies = "being made";
   await page.goto(PAGE);
   await expect.poll(() => mac.played).toEqual(["1 80 0 0"]);
-  await page.getByRole("button", { name: "Play the stories" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await expect(dialog(page).getByText("Story 3 of")).toBeAttached();
