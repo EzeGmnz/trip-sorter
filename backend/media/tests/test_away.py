@@ -468,7 +468,7 @@ class AwayTest(AwayCase):
         self.remove(a)
         before, says = self.here(), "only on Old photos. Connect it"
         for act in (lambda: finish.finish(self.trip, quiet), lambda: undo.undo_last(self.trip), lambda: google.upload(self.trip, quiet, client=object()), lambda: google.verify(self.trip, client=object()),
-                    lambda: away.needed(self.trip.media.filter(state=Media.AWAY).first()), lambda: looks.stored_frame(self.trip.media.filter(state=Media.AWAY).first())):
+                    lambda: away.needed(self.trip.media.filter(state=Media.AWAY).first()), lambda: looks.stored_frames(self.trip.media.filter(state=Media.AWAY).first())):
             with self.assertRaisesRegex(UserError, says):
                 act()
         self.assertEqual(self.here(), before)

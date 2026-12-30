@@ -62,7 +62,7 @@ export function StoryPlayer({ start, name, onClose }: { start: number; name: str
     clearTimeout(press.current?.timer);
     setHeld(false);
   };
-  const says = video ? clipSays(shown, video) : [];
+  const says = video ? clipSays(shown, video, "story") : [];
 
   return (
     <Dialog title={`Story ${at + 1} of ${stories.length}`} onClose={onClose} full color={item?.color}>

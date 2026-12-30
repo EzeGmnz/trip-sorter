@@ -13,6 +13,8 @@ Good to know:
   all colors (`mood`) is what makes a picture of wood and skin feel warm, although its white is white. Without that a sea and a dune got the reference's light but none of its
   feel, and still looked like two trips. It stops before white, spares skin and has a limit, or skies would turn orange.
 - Photoshop's own Match Color was tried on the same photos. It moves the whole picture by its mean and spread, so skies turned yellow, a sunset purple and sand pink.
+- A video has no maps (`feel_of_clip`, `table`): it's measured on several frames at once and gets one table of colors. On 55 photos that came out .2 to 1 apart from what the photo got, where the
+  match itself moves colors by about 10. What's missing is only what skies need of their own, and with a face in it everything like skin is spared, sand too.
 - What's burnt out in a reference, or black, isn't counted as light. Or a white sky behind somebody would burn out the next photo.
 - Skin keeps most of its own hue and strength (`SKIN`) where a face says somebody is. Sand, wood and brick have the same color, so elsewhere that's less, and less again when a
   photo is full of it. Or dunes stay pink next to a reference that's all gold. How light a face is moves by less than the rest.
@@ -37,13 +39,15 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import color, platforms
+from . import color, cube, platforms
 from .analysis import CONES, OKLAB
 
 # Part of what every picture is made from. It goes up when the same reference on the same photo comes out differently.
 VERSION = 3
 SMALL = 256
 STEPS = 1024
+# Goes up when only videos come out differently, so photos aren't made again. And how many points a side their table has: on average it's off by less than a tenth of a level.
+CLIPS, POINTS = 1, 65
 LEVELS = np.linspace(0, 1, STEPS, dtype=np.float32)
 SHARES = (2, 10, 25, 50, 75, 90, 98)
 # How far each of those can move.
@@ -137,7 +141,7 @@ class Feel:
     # How light the faces in it are, or nothing without any.
     faces: float
     # All of it, small, to work out where light spreads.
-    small: np.ndarray = field(repr=False)
+    small: np.ndarray | None = field(default=None, repr=False)
     # Its sky, if there's one: how sure that is and its color at each spot of `small`, and all of it as one color.
     sky: np.ndarray | None = field(default=None, repr=False)
     sky_color: np.ndarray | None = None
@@ -150,6 +154,8 @@ class Feel:
     toned: np.ndarray | None = field(default=None, repr=False)
     # How much colors differ where it's as light. Next to nothing means black and white, also when all of it is toned brown or blue.
     colorful: float = 1
+    # A video, measured on several of its frames. Where its sky and its people are changes all the time, so it says nothing about that.
+    clip: bool = False
 
 
 def small_of(im):
@@ -264,10 +270,28 @@ def feel(im, faces=()):
     """Measure a picture the way it looks. `faces` are boxes in shares of it. For grain it has to be large (`GRAIN_AT`)."""
     small = small_of(im)
     lab = lab_of(small)
+    found = measure(lab, middle_of(small), face_light(lab, faces))
+    found.grain, found.glow, found.small, found.people = grain_of(im), glow_of(small), small, people_of(lab, faces)
+    found.sky, found.sky_color = sky_of(lab, faces)
+    return found
+
+
+def feel_of_clip(frames, faces=(), of=0):
+    """Measure a video by some of its frames, all of them together, so it gets one change from start to end. `faces` are where they are in one of them, `of`."""
+    small = [small_of(im) for im in frames]
+    found = measure(np.concatenate([lab_of(a) for a in small]), np.concatenate([middle_of(a) for a in small]), face_light(lab_of(small[of]), faces))
+    found.clip = True
+    return found
+
+
+def middle_of(small):
+    """What's in the middle says a little more about how a picture looks than its corners."""
     h, w = small.shape[:2]
     y, x = np.mgrid[:h, :w]
-    # What's in the middle says a little more about how it looks than its corners.
-    middle = np.exp(-1.2 * (((x + .5) / w - .5) ** 2 + ((y + .5) / h - .5) ** 2) * 2).ravel()
+    return np.exp(-1.2 * (((x + .5) / w - .5) ** 2 + ((y + .5) / h - .5) ** 2) * 2).ravel()
+
+
+def measure(lab, middle, faces):
     light, a, b = lab.reshape(-1, 3).T
     # Not what's burnt out or black, unless that's nearly all there is.
     seen = middle * (.02 + between(.003, .02, light) * (1 - between(.955, .99, light)))
@@ -297,8 +321,7 @@ def feel(im, faces=()):
     much = near.sum(0)
     turn = turned(hue[:, None], AROUND)
     hues = np.stack([much / counted.sum(), *((near * v).sum(0) / np.maximum(much, 1e-3) for v in (own[:, None], light[:, None], turn))], 1)
-    return Feel(shares, ends, cast, mood, strength, vivid, hues, grain_of(im), glow_of(small), face_light(lab, faces), small, *sky_of(lab, faces), people_of(lab, faces), float((skin_of(chroma, hues_of) * middle).sum() / middle.sum()),
-                float((light < .06).mean()), toned, colors_in(lab))
+    return Feel(shares, ends, cast, mood, strength, vivid, hues, 0, 0, faces, like_skin=float((skin_of(chroma, hues_of) * middle).sum() / middle.sum()), black=float((light < .06).mean()), toned=toned, colorful=colors_in(lab))
 
 
 # Working out the change
@@ -427,6 +450,9 @@ def change(photo, wanted):
         # OpenCV sometimes calls the last one 360 instead of 0.
         return np.append(found, found[0])
     how = Change(tone, tint.astype(np.float32), by_hue(turn * sure + toward * (1 - sure)), by_hue(more * sure - CALMER * alone), by_hue(lift * sure), float(strength), gray, .8, .5 * (1 - .4 * float(between(.1, .35, photo.like_skin))), own=1 - gray)
+    if photo.clip:
+        # A table of colors can't know where somebody is. So with a face in it everything like skin is spared, and else a little more than in a photo, because someone can walk in.
+        how.elsewhere = how.spared if photo.faces is not None else .6
     if photo.sky is not None:
         how.sky, how.calm = np.zeros(3, np.float32), float(photo.sky_color[0])
     if photo.sky is not None and wanted.sky is not None:
@@ -437,6 +463,12 @@ def change(photo, wanted):
         light = far(light, SKY_LIGHT) * (1 if light > 0 else 1 - .7 * float(between(.85, .96, now[0])))
         how.sky = np.float32([light, *(np.array(colors) * far(size, SKY_COLOR) / size * (1 - gray))])
     return how
+
+
+def table(how, strength, points=POINTS):
+    """A change as a table of colors with this many points a side, red first, for a video. All that it does then goes by color alone, so nothing can flicker or jump."""
+    v = cube.grid(points).reshape(points, -1, 3)
+    return (v + (changed(v, how) - v) * np.float32(strength)).reshape(-1, 3)
 
 
 def changed(rgb, how, sky=None, people=None):

@@ -109,7 +109,7 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
     ? "Press the photo to swap it with"
     : [
         reel && "A video is posted as a reel. The feed shows its middle.",
-        ...(item.kind === "video" ? clipSays(shown, item) : []),
+        ...(item.kind === "video" ? clipSays(shown, item, where) : []),
         cut && "Something may be cut off. Move the photo or show all of it.",
       ]
         .filter(Boolean)
@@ -215,7 +215,7 @@ export function Editor({ trip, usual, where, open, onOpen, onClose, onCrop, onSt
           <div className={`panel ${styles.short}`} role="group" aria-label={item.kind === "photo" ? "Photo" : "Video"}>
             <Button onClick={() => setOver("look")}>Look</Button>
             {item.kind === "photo" && <Button onClick={() => setOver("edit")}>Edit</Button>}
-            {item.kind === "photo" && match && !match.gone && (
+            {match && !match.gone && (
               <Button aria-pressed={!match.out.includes(open)} onClick={() => onUnmatched(open, !match.out.includes(open))}>
                 Match
               </Button>

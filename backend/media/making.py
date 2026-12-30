@@ -2,17 +2,21 @@
 
 Good to know:
 - The preview plays a small HDR copy of a clip (`files/<id>/hdr`, made when first asked for) if its files will be HDR, and `play.mp4` until that's there.
+- A clip that's matched to a picture plays a small copy as well (`matched_view`), made by the same code as its files, so it can't look different. A Mac's Chrome shows any video about
+  8 levels lighter than the same colors in a picture, also `play.mp4`, so it still gets a little lighter when it starts.
 - `draw` runs on several threads at once (`ahead.py`), so it must not ask the database or write outside the folder it's given.
 """
 import hashlib
 import json
 import logging
 import os
+import tempfile
 import threading
+from pathlib import Path
 
 from PIL import Image
 
-from . import analysis, arrange, away, clips, export, files, formats, instagram, looks, platforms, reference, trim, video
+from . import analysis, arrange, away, clips, export, files, formats, instagram, looks, match, platforms, reference, trim, video
 from .auth import UserError
 from .instagram import FEED, STORY, crop_box
 from .models import Media
@@ -65,11 +69,11 @@ def facts_of(m):
     return m.facts
 
 
-def clip_job(m, target, crop=None, piece=None, hdr=True):
-    """How one file of a video is made. `crop` is the owner's as a part of the picture, all of it, or nothing for the automatic one."""
+def clip_job(m, target, crop=None, piece=None, hdr=True, how=None):
+    """How one file of a video is made. `crop` is the owner's as a part of the picture, all of it, or nothing for the automatic one. `how` is the picture it's made to look like."""
     facts, whole = facts_of(m), instagram.is_whole(crop)
     box = (0, 0, *facts["size"]) if whole else crop_box(*facts["size"], platforms.LIMITS[target].shape, arrange.subject(m), crop)[0]
-    return clips.job(facts, target, box, piece, m.slow, hdr, looks.for_video(m), instagram.around(m.color) if whole else None)
+    return clips.job(facts, target, box, piece, m.slow, hdr, looks.for_video(m), instagram.around(m.color) if whole else None, how)
 
 
 def share_clip(m, job, out):
@@ -77,7 +81,8 @@ def share_clip(m, job, out):
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(f".{out.stem}.part.mov")
     try:
-        video.share(m.path, part, job)
+        with tempfile.TemporaryDirectory() as temp:
+            video.share(m.path, part, {**job, "match": job["match"] and str(reference.table(m, job["match"], Path(temp) / "match.cube"))})
         os.rename(part, out)
     finally:
         part.unlink(missing_ok=True)
@@ -108,6 +113,25 @@ def hdr_view(m):
     return out
 
 
+def matched_view(m, how):
+    """A small copy of a clip that's made to look like a picture, for the preview to play. It's made the same way as the ones in Share, so it looks the same. Nothing if it takes too long to make."""
+    how = {**how, "glow": 0, "grain": 0}
+    name = hashlib.sha256(json.dumps([match.CLIPS, reference.key(how), looks.key(m), str(analysis.subjects(m)[0])]).encode()).hexdigest()[:16]
+    out = analysis.folder(m.id) / f"matched-{name}.mov"
+    with SHOWING:
+        try:
+            if not out.exists():
+                if m.state == Media.AWAY or (facts := facts_of(m))["seconds"] > 180:
+                    return None
+                share_clip(m, clips.small(facts, looks.for_video(m), how), out)
+                for old in analysis.too_old(out, "matched-*.mov", 40):
+                    old.unlink(missing_ok=True)
+        except (UserError, OSError):
+            logger.exception("There's no small matched copy of %s", m.id)
+            return None
+    return out
+
+
 def clip_files(m, places, hdr):
     """The videos made of one that's shared, as (target, which one, of how many, how, what it's made from). `places` is what `share_frames` says of it: only
     where the owner wants it."""
@@ -117,8 +141,10 @@ def clip_files(m, places, hdr):
             continue
         found = clips.pieces(facts_of(m), target, m.slow)
         for n, piece in enumerate(found, 1):
-            job = clip_job(m, target, places[what][1], piece, hdr)
-            out.append((target, n, len(found), job, recipe(m, "clip", clips.VERSION, {k: v for k, v in job.items() if k != "look"})))
+            _, crop, how = places[what]
+            job = clip_job(m, target, crop, piece, hdr, how)
+            # One that isn't matched to a picture is named as before there was that, so it isn't made again.
+            out.append((target, n, len(found), job, recipe(m, "clip", clips.VERSION, {k: v for k, v in job.items() if k not in ("look", "match")}, *([match.CLIPS, reference.key(how), analysis.subjects(m)[0]] if how else []))))
     return out
 
 

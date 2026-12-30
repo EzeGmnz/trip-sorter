@@ -5,14 +5,14 @@ import { fileUrl, type InstagramPlan, type Item, type Look } from "@/lib/api";
 import { useLit } from "@/lib/lit";
 import { byAdobe, lookOf, tryUrl } from "@/lib/looks";
 import type { Presets } from "@/lib/presets";
-import { matchedAt, matchOf, type Match } from "@/lib/match";
+import { matchedAt, matchOf, playAt, type Match } from "@/lib/match";
 import { lookAt, sourceAt, type Source } from "@/lib/picture";
 import { framesOf, isWhole, spotOf, type Crop, type Share, type Shot, type Size, type Spot, type Story, type Where } from "@/lib/share";
 import { Picture } from "../Photo";
 import styles from "./share.module.css";
 
 /** What every picture here needs to know. */
-export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** Puts Lightroom presets on what's shown. */ presets?: Presets; /** What a photo is called for someone who can't see it. */ nameOf: (id: number) => string; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number> };
+export type Shown = { share: Share; itemOf: (id: number) => Item | undefined; /** Only the owner knows these. */ looks?: Look[]; /** Puts Lightroom presets on what's shown. */ presets?: Presets; /** What a photo is called for someone who can't see it. */ nameOf: (id: number) => string; /** How each video will be made. */ clips?: InstagramPlan["clips"]; /** Those with a small HDR copy to play. */ bright?: ReadonlySet<number>; /** Whether there's a small copy of a matched video, by its address. Nothing while it's being made. */ copies?: ReadonlyMap<string, boolean> };
 const ShownContext = createContext<Shown | null>(null);
 export const ShownProvider = ({ value, children }: { value: Shown; children: ReactNode }) => <ShownContext value={value}>{children}</ShownContext>;
 export const useShown = () => useContext(ShownContext)!;
@@ -26,14 +26,18 @@ const percent = (v: number) => `${100 * v}%`;
 export const placeAt = ({ left, top, width, height }: Spot) => ({ left: percent(left), top: percent(top), width: percent(width), height: percent(height) });
 
 /** What's different about a video's copy, or can't be shown here. */
-export function clipSays({ clips, bright }: Shown, item: Item) {
+export function clipSays({ share, clips, bright, copies }: Shown, item: Item, where: Where) {
+  const match = matchOf(share, item, where);
+  const copy = match && copies?.get(playAt(item, match));
   const clip = clips?.find((c) => c.id === item.id);
   return [
     ...(clip?.says.map((s) => `It ${s}.`) ?? []),
     clip?.slow && "It's in slow motion, without sound.",
-    clip?.hdr && (bright?.has(item.id) ? "It's HDR, and its copy stays that way." : "Its copy is HDR. Here it has normal colors."),
-    clip?.can_hdr && !clip.hdr && "Its copy gets normal colors, as chosen in Finish.",
-    item.look?.key && "It plays without its look here.",
+    !match && clip?.hdr && (bright?.has(item.id) ? "It's HDR, and its copy stays that way." : "Its copy is HDR. Here it has normal colors."),
+    !match && clip?.can_hdr && !clip.hdr && "Its copy gets normal colors, as chosen in Finish.",
+    !match && item.look?.key && "It plays without its look here.",
+    match && copy === undefined && "It's getting ready to play.",
+    copy === false && "It plays without its match here.",
   ].filter((s) => typeof s === "string");
 }
 
@@ -73,9 +77,10 @@ export function Frame({ item, where, target, crop, width, lazy, alt = "", layer,
         <span className={styles.lit} style={lit}>
           <Picture {...sourceAt(item, drawn)} alt={alt} lazy={lazy} onReady={onReady && part} />
           {look && (!match || without) && <WithLook key={tryUrl(item, look)} item={item} look={look} width={drawn} lazy={lazy} onReady={onReady && !match ? part : undefined} />}
-          {play && item.kind === "video" && <Clip item={item} {...play} />}
+          {play && item.kind === "video" && !match && <Clip item={item} {...play} />}
         </span>
         {match && <Matched item={item} match={match} look={look} width={drawn} lazy={lazy} onWithout={setWithout} onReady={onReady && part} />}
+        {play && item.kind === "video" && match && <MatchedClip item={item} match={match} {...play} />}
       </span>
     </span>
   );
@@ -158,11 +163,19 @@ function Matched({ item, match, look, width, lazy, onWithout, onReady }: Matched
   ));
 }
 
-function Clip({ item, on, sound }: { item: Item } & Playing) {
+/** A matched video over its picture. That stays until there's a copy to play, so its colors don't change in the middle. */
+function MatchedClip({ match, ...clip }: { item: Item; match: Match } & Playing) {
+  const { copies } = useShown();
+  const src = playAt(clip.item, match);
+  const there = copies?.get(src);
+  return there === undefined ? null : <Clip key={src} {...clip} src={there ? src : undefined} />;
+}
+
+function Clip({ item, src, on, sound }: { item: Item; /** What to play instead of the video as it is. */ src?: string } & Playing) {
   const { clips, bright } = useShown();
   const video = useRef<HTMLVideoElement>(null);
   // The HDR one can be ready in the middle of playing. It waits for the next time.
-  const [name, setName] = useState<"hdr" | "play">(bright?.has(item.id) ? "hdr" : "play");
+  const [name, setName] = useState<"copy" | "hdr" | "play">(src ? "copy" : bright?.has(item.id) ? "hdr" : "play");
   const clip = clips?.find((c) => c.id === item.id);
   // Browsers don't go slower than a sixteenth.
   const speed = clip?.slow && item.seconds ? Math.max(item.seconds / clip.seconds, 0.0625) : 1;
@@ -173,7 +186,7 @@ function Clip({ item, on, sound }: { item: Item } & Playing) {
     if (on) player.play().catch(() => {});
     else player.pause();
   }, [on, sound, speed, name]);
-  return <video ref={video} src={fileUrl(item, name)} playsInline loop muted preload="metadata" onError={() => setName("play")} />;
+  return <video ref={video} src={name === "copy" ? src : fileUrl(item, name)} playsInline loop muted preload="metadata" onError={() => setName("play")} />;
 }
 
 /** Where each photo of a story goes: its place as shares of the story, and the size its part is made at. */

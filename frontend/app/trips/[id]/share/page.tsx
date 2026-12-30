@@ -24,7 +24,7 @@ import { count, duration, number } from "@/lib/format";
 import { useMedia, useReloadAfterJobs, useStore, useTrip, useTripId } from "@/lib/hooks";
 import { looksStore } from "@/lib/looks";
 import { changedSince, photoName } from "@/lib/media";
-import { referenceUrl } from "@/lib/match";
+import { matchOf, playAt, referenceUrl } from "@/lib/match";
 import { usePresets } from "@/lib/presets";
 import { joinPosts, joinStories, moved, suggestions, type Where } from "@/lib/share";
 
@@ -51,6 +51,15 @@ export default function SharePage() {
     if (videos) void making.refresh();
   }, [videos, making]);
   const bright = useBright(clips?.filter((c) => c.hdr).flatMap((c) => byId.get(c.id) ?? []) ?? []);
+  const copies = useCopies(
+    (["story", "feed"] as const).flatMap((there) =>
+      (share?.match[there] ? (there === "story" ? share.stories.flatMap((s) => s.photos) : share.posts.flat()) : []).flatMap((one) => {
+        const item = byId.get(one);
+        const how = item?.kind === "video" && matchOf(share!, item, there);
+        return how ? playAt(item, how) : [];
+      }),
+    ),
+  );
   useReloadAfterJobs(trip, () => void Promise.all([reloadMedia(), reloadShare(), videos && making.load()]));
   const looked = owner && !!items?.some((m) => m.look?.key);
   useEffect(() => {
@@ -91,7 +100,7 @@ export default function SharePage() {
 
   const itemOf = (one: number) => byId.get(one);
   const calledOf = (one: number) => (itemOf(one) ? photoName(itemOf(one)!, trip) : "");
-  const shown: Shown = { share, itemOf, nameOf: calledOf, looks: known?.looks, presets, clips, bright };
+  const shown: Shown = { share, itemOf, nameOf: calledOf, looks: known?.looks, presets, clips, bright, copies };
   const { stories, posts, sizes } = share;
   const story = where === "story";
   const like = share.match[where];
@@ -292,21 +301,27 @@ export default function SharePage() {
   );
 }
 
-/** Asks for a small HDR copy of each of these, one after another, and says which are there. The Mac makes them the first time. */
-function useBright(items: Item[]) {
-  const [ready, setReady] = useState<ReadonlySet<number>>(new Set());
-  const all = JSON.stringify(items.map((m) => [m.id, fileUrl(m, "hdr")]));
+/** Which of these have a small HDR copy. */
+function useBright(items: Item[]): ReadonlySet<number> {
+  const copies = useCopies(items.map((m) => fileUrl(m, "hdr")));
+  return new Set(items.filter((m) => copies.get(fileUrl(m, "hdr"))).map((m) => m.id));
+}
+
+/** Asks for each of these small copies, one after another, and says whether they're there. The Mac makes them the first time. */
+function useCopies(urls: string[]) {
+  const [found, setFound] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const all = JSON.stringify([...new Set(urls)]);
   useEffect(() => {
     const stop = new AbortController();
     void (async () => {
-      for (const [id, url] of JSON.parse(all) as [number, string][]) {
+      for (const url of JSON.parse(all) as string[]) {
         // It's only to know that it's there, so nothing more is loaded.
         const answer = await fetch(url, { signal: stop.signal, headers: { Range: "bytes=0-0" } }).catch(() => undefined);
         if (stop.signal.aborted) return;
-        if (answer?.ok) setReady((before) => new Set(before).add(id));
+        setFound((before) => new Map(before).set(url, !!answer?.ok));
       }
     })();
     return () => stop.abort();
   }, [all]);
-  return ready;
+  return found;
 }

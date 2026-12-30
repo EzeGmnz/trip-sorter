@@ -85,10 +85,10 @@ def smaller(path, out, most_bytes):
     ffmpeg("smaller", path, out, most_bytes)
 
 
-def frame(path, out, share):
-    """Saves one frame with its values as they're stored, for trying looks on. Returns how it holds its colors."""
+def frames(path, out, *shares):
+    """Saves some frames with their values as they're stored, for trying looks on. Returns how it holds its colors."""
     formats.whole(path)
-    return ffmpeg("frame", path, out, share)
+    return ffmpeg("frame", path, out, ",".join(map(str, shares)))
 
 
 def ffmpeg(*args):

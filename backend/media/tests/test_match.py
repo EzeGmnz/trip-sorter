@@ -4,7 +4,7 @@ import numpy as np
 from django.test import SimpleTestCase
 from PIL import Image
 
-from media import match
+from media import cube, match
 
 
 def scene(light=1., warm=0., color=1., seed=1, size=(600, 400)):
@@ -312,6 +312,45 @@ class EveryColorTest(SimpleTestCase):
         whole = match.changed(pinks, match.change(photo, match.feel(WANTED["warm"])))
         self.assertTrue(np.isfinite(out).all() and np.isfinite(whole).all())
         np.testing.assert_allclose(out, whole, atol=.01)
+
+
+class ClipTest(SimpleTestCase):
+    """A video gets a table of colors, so what a photo's map says about people and sky isn't there."""
+    def change(self, frames, faces=(), wanted="warm"):
+        return match.change(match.feel_of_clip(frames, faces), match.feel(WANTED[wanted]))
+
+    def test_it_looks_like_a_photo_of_the_same_thing(self):
+        im = scene(.8)
+        v, photo = np.asarray(im, np.float32) / 255, match.feel(im)
+        for wanted in WANTED:
+            with self.subTest(wanted):
+                one = match.finished(v, photo, match.change(photo, match.feel(WANTED[wanted])), 1, 0, 0)
+                points = match.table(self.change([im] * 3, wanted=wanted), 1).reshape(*[match.POINTS] * 3, 3)
+                other = cube.Cube(points, [0] * 3, [1] * 3).at(v)
+                self.assertGreater(np.abs(one - v).mean(), 2 * np.abs(one - other).mean())
+                self.assertLess(np.abs(one - other).mean() * 255, 6)
+
+    def test_one_change_for_all_that_happens_in_it(self):
+        dark, light = scene(.4), scene(1.3)
+        both = self.change([dark, light])
+        steps = np.diff(both.tone)
+        self.assertGreaterEqual(steps.min(), 0)
+        apart = [match.lab_of(np.asarray(im))[..., 0].mean() for im in (dark, light)]
+        after = [match.lab_of(match.changed(np.asarray(im), both))[..., 0].mean() for im in (dark, light)]
+        # What gets darker while it's filmed still does.
+        self.assertGreater(after[1] - after[0], .5 * (apart[1] - apart[0]))
+        np.testing.assert_array_equal(both.tone, self.change([light, dark]).tone)
+
+    def test_skin_is_spared_wherever_it_goes_once_a_face_is_seen(self):
+        im, skin = scene(1), np.float32([[(.78, .58, .46), (.45, .3, .22)]])
+
+        def moved(faces):
+            how = self.change([im] * 2, faces, "cold")
+            return np.linalg.norm((match.lab_of(match.changed(skin, how)) - match.lab_of(skin))[..., 1:], axis=-1).mean()
+        self.assertLess(moved(FACE), moved([]))
+
+    def test_at_nothing_it_changes_nothing(self):
+        np.testing.assert_allclose(match.table(self.change([scene(1)]), 0, 9), cube.grid(9), atol=1e-6)
 
 
 class SkyTest(SimpleTestCase):

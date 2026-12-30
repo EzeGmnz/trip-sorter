@@ -13,7 +13,7 @@ It also says what to do if something goes wrong.
    Presets go on RAW photos from a Nikon, and need Photoshop on the Mac. The app opens it, and gives it copies only.
 5. If you like, search in the grid for people, places, days or what photos show, like "tiles", and put what you find together. It gets an album of its own.
 6. See what you share as Instagram will show it, in Stories and feed. Choose which of the photos marked Share go in each. Move a photo or video in its frame, put several photos in one story or post, and change the order.
-   **Match a picture** makes the photos in the feed or the stories look more like one you pick: its light, colors, glow and grain. Only the copies in `Share` get it.
+   **Match a picture** makes the photos and videos in the feed or the stories look more like one you pick: its light, colors, glow and grain. Videos only get the light and colors. Only the copies in `Share` get it.
 7. Finish to create `Album`, and `Share` with `Feed`, `Reels` and `Stories`, as you saw them and in the sizes Instagram takes.
 8. Archive the album and the originals on an external drive, upload the album to Google Photos, and then free up the card and the Mac.
 

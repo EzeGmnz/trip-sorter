@@ -62,6 +62,7 @@ def bits(target, seconds, sound):
 
 
 def stays_hdr(facts, hdr, look):
+    """A look gives normal colors, and so does what makes a video look like a picture."""
     return bool(facts["hdr"] and hdr and not look)
 
 
@@ -77,8 +78,10 @@ def warnings(facts, slow=None):
     return out
 
 
-def job(facts, target, crop, piece=None, slow=None, hdr=True, look=None, around=None):
-    """Everything `ffmpeg.py` needs for one file. With `around`, a color, all of the crop shows in the middle of the frame and that's next to it."""
+def job(facts, target, crop, piece=None, slow=None, hdr=True, look=None, around=None, match=None):
+    """Everything `ffmpeg.py` needs for one file. With `around`, a color, all of the crop shows in the middle of the frame and that's next to it.
+
+    `match` says which picture it's made to look like. `making.py` puts the path of a table there, because only it can work that out."""
     rate, times = pace(facts, slow)
     start, end = piece or (0, length(facts, slow))
     width, height, inside = crop[2] - crop[0], crop[3] - crop[1], None
@@ -89,11 +92,11 @@ def job(facts, target, crop, piece=None, slow=None, hdr=True, look=None, around=
         w, h = max(2, (right - left) // 2 * 2), max(2, (bottom - top) // 2 * 2)
         inside = [(size[0] - w) // 4 * 2, (size[1] - h) // 4 * 2, w, h]
     return {"crop": [round(v) for v in crop], "size": size, "inside": inside, "around": around, "rate": str(rate), "times": times, "start": start, "end": end,
-            "bits": bits(target, end - start, facts["sound"]), "hdr": stays_hdr(facts, hdr, look), "deep": facts["bits"] > 8, "sound": bool(facts["sound"]) and times == 1, "look": look}
+            "bits": bits(target, end - start, facts["sound"]), "hdr": stays_hdr(facts, hdr, look or match), "deep": facts["bits"] > 8, "sound": bool(facts["sound"]) and times == 1, "look": look, "match": match}
 
 
-def small(facts):
-    """All of an HDR clip as it was shot, only smaller, to show it in the preview."""
+def small(facts, look=None, match=None):
+    """All of a clip as it was shot, only smaller, to show it in the preview: in HDR, or the way its copies look."""
     w, h = facts["size"]
     scale = min(1, 1280 / max(w, h))
-    return job(facts, "reel", (0, 0, w, h), slow=False) | {"size": [max(2, round(n * scale / 2) * 2) for n in (w, h)], "bits": 8_000_000}
+    return job(facts, "reel", (0, 0, w, h), slow=False, look=look, match=match) | {"size": [max(2, round(n * scale / 2) * 2) for n in (w, h)], "bits": 8_000_000}

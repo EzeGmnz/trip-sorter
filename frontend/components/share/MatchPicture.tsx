@@ -197,10 +197,10 @@ function Try({ where, value, plain, onPlain, onChange, onAnother, onUse, onOff }
   const shape = story ? share.sizes.story : share.sizes.feed;
   const ids = story ? share.stories.flatMap((s) => s.photos) : share.posts.flat();
   const videos = ids.some((id) => itemOf(id)?.kind === "video");
-  const isPhoto = (id: number) => itemOf(id)?.kind === "photo";
-  const left = ids.filter((id) => isPhoto(id) && value.out.includes(id)).length;
+  const left = ids.filter((id) => itemOf(id) && value.out.includes(id));
+  const what = left.some((id) => itemOf(id)!.kind === "video") ? "item" : "photo";
   const none = !ids.some((id) => itemOf(id) && matchOf({ ...share, match: { ...share.match, [where]: value } }, itemOf(id)!, where));
-  const says = [videos && "Videos stay as they are for now.", left > 0 && `${left} ${left === 1 ? "photo stays as it is" : "photos stay as they are"}.`].filter(Boolean).join(" ");
+  const says = [videos && "Videos get its light and colors. Their copies have no glow, grain or HDR.", left.length > 0 && `${left.length} ${left.length === 1 ? `${what} stays as it is` : `${what}s stay as they are`}.`].filter(Boolean).join(" ");
   const width = "min(50vw, 260px)";
   return (
     <div className={styles.match}>
@@ -208,14 +208,12 @@ function Try({ where, value, plain, onPlain, onChange, onAnother, onUse, onOff }
         <Editing />
         <ul className={styles.tried} style={{ "--shape": shape.join(" / ") } as React.CSSProperties} aria-label={story ? "The stories" : "The feed"}>
           {story
-            ? share.stories
-                .filter((s) => s.photos.some(isPhoto))
-                .map((s) => (
-                  <li key={s.photos.join()}>
-                    <StoryPicture story={s} width={width} lazy />
-                  </li>
-                ))
-            : share.posts.flatMap((post) => post.filter(isPhoto).map((id) => (
+            ? share.stories.map((s) => (
+                <li key={s.photos.join()}>
+                  <StoryPicture story={s} width={width} lazy />
+                </li>
+              ))
+            : share.posts.flatMap((post) => post.map((id) => (
                   <li key={id}>
                     <PostPicture id={id} post={post} shape={shape} width={width} lazy />
                   </li>

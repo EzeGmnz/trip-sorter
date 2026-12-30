@@ -59,18 +59,21 @@ class Plan:
     def match(self, m, where):
         """The picture this one is made to look like there, and how strongly, or nothing."""
         found = self.matches.get(where)
-        if not found or m.kind != Media.PHOTO or m.id in found["out"] or not any(found[k] for k in ("strength", "glow", "grain")):
+        if not found or m.id in found["out"]:
             return None
-        return {k: v for k, v in found.items() if k != "out"}
+        # A video only gets the light and the colors, so it's not made again when the rest changes.
+        how = {k: v for k, v in found.items() if k != "out"} | ({"glow": 0, "grain": 0} if m.kind == Media.VIDEO else {})
+        return how if any(how[k] for k in ("strength", "glow", "grain")) else None
 
     def matched(self):
         """The same for all of them, and only what makes a difference, to tell whether the folders still match."""
         there = {FEED: [m for post in self.posts for m in post], STORY: [m for s in self.stories for m in s.photos]}
         out = {}
         for where, media in there.items():
-            if found := next((how for m in media if (how := self.match(m, where))), None):
+            # What a photo gets says all that a video does.
+            if found := [(m.kind == Media.VIDEO, how) for m in media if (how := self.match(m, where))]:
                 left = self.matches[where]["out"]
-                out[where] = [match.VERSION, found, sorted(m.id for m in media if m.id in left)]
+                out[where] = [match.VERSION, min(found, key=lambda one: one[0])[1], sorted(m.id for m in media if m.id in left), *([match.CLIPS] if any(clip for clip, _ in found) else [])]
         return out
 
     def crop(self, m, where):

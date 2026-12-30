@@ -7,7 +7,7 @@
     python -m media.ffmpeg about <path> - -
     python -m media.ffmpeg share <path> <out> <what clips.job says, as JSON>
     python -m media.ffmpeg smaller <path> <out> <how many bytes it may have>
-    python -m media.ffmpeg frame <path> <out> <where, as a share of its length>
+    python -m media.ffmpeg frame <path> <out> <where, as a share of its length, or several with commas>
 
 Good to know:
 - PyAV and OpenCV both contain FFmpeg, so only this file and tests import `av`.
@@ -36,6 +36,8 @@ from . import clips, color, cube, formats, platforms
 MOST_PIXELS = 100_000_000
 # The longest side of the frame that looks are tried on.
 FRAME = 1440
+# And when several are only measured.
+MEASURED = 512
 # Previews play at most this many frames a second, so slow motion doesn't take four times as long to get ready.
 SMOOTH = 60
 CLOCK = Fraction(1, 90000)
@@ -102,8 +104,10 @@ class Video:
         scale = min(1, most / max(self.size)) if most else 1
         return [max(2, round(n * scale / 2) * 2) for n in self.size]
 
-    def shown(self, size, temp, pixels, look=None, crop=None, hdr=False, inside=None, around=None):
+    def shown(self, size, temp, pixels, look=None, crop=None, hdr=False, inside=None, around=None, match=None):
         """A chain of filters that turns, shrinks and gives normal colors to each frame, or as they're stored in 16 bits. A look goes on in the same step.
+
+        `match` is the path of a table that comes after all of that, for a video that's made to look like a picture. It takes and gives normal colors.
 
         `crop` is a part of the picture as it's shown, and with `hdr` its colors stay as they are. `inside` is where that goes in a larger frame, as
         [left, top, width, height], with the color `around` it.
@@ -131,9 +135,11 @@ class Video:
             if not normal.exists():
                 primaries = color.LOGS.get(hdr, self.primaries if self.primaries in color.PRIMARIES else 9)
                 color.write_cube(normal, primaries, hdr)
-            steps += [graph.add("format", "gbrp10le"), graph.add("lut3d", f"file={normal}:interp=tetrahedral")]
-        if look or (hdr and pixels != "gbrp16le") or (pixels.startswith("yuv420p") and not keep):
-            steps.append(graph.add("setparams", "color_primaries=bt709:color_trc=bt709") if hdr or look else graph.add("null"))
+            steps += [graph.add("format", "gbrp16le" if match else "gbrp10le"), graph.add("lut3d", f"file={normal}:interp=tetrahedral")]
+        if match:
+            steps += [graph.add("format", "gbrp16le"), graph.add("lut3d", f"file={match}:interp=tetrahedral")]
+        if look or match or (hdr and pixels != "gbrp16le") or (pixels.startswith("yuv420p") and not keep):
+            steps.append(graph.add("setparams", "color_primaries=bt709:color_trc=bt709") if hdr or look or match else graph.add("null"))
             steps.append(graph.add("scale", "out_color_matrix=bt709:out_range=" + ("full" if pixels == "rgb24" else "limited")))
         steps.append(graph.add("format", pixels))
         if inside:
@@ -366,7 +372,7 @@ def share(path, out, job):
     lead = 1024 / RATE
     with tempfile.TemporaryDirectory() as temp, av.open(str(out), "w", format="mov", options={"movflags": "+faststart+negative_cts_offsets", "use_editlist": "0"}) as made:
         picture = encoder(made, job, v.transfer)
-        graph = v.shown(job["size"], temp, "yuv420p10le" if job["deep"] or job["hdr"] else "yuv420p", look, job["crop"], job["hdr"], job["inside"], job["around"])
+        graph = v.shown(job["size"], temp, "yuv420p10le" if job["deep"] or job["hdr"] else "yuv420p", look, job["crop"], job["hdr"], job["inside"], job["around"], job["match"])
         voice = sound = None
         if track:
             voice = made.add_stream("aac", rate=RATE)
@@ -442,16 +448,21 @@ def smaller(path, out, most_bytes):
     return {"ok": True}
 
 
-def frame(path, out, share):
-    """One frame with its values as they're stored, in 16 bits, and how it holds its colors. Looks are tried on it."""
-    v = Video(path)
-    found = v.at(v.seconds * share)
-    if found is None:
+def frame(path, out, shares):
+    """Some frames with their values as they're stored, in 16 bits, and how the video holds its colors. Looks are tried on one, and several are only measured, so those are small."""
+    v, found = Video(path), []
+    graph = v.shown(v.fit(FRAME if len(shares) == 1 else MEASURED), None, "gbrp16le")
+    for share in shares:
+        alive()
+        # A damaged spot. The other pictures may be fine.
+        with contextlib.suppress(av.FFmpegError):
+            if one := v.at(v.seconds * share):
+                graph.push(one)
+                found.append(graph.pull().to_ndarray())
+    if not found:
         raise formats.Unreadable("No frames could be read")
-    graph = v.shown(v.fit(FRAME), None, "gbrp16le")
-    graph.push(found)
     with open(out, "wb") as f:
-        np.save(f, graph.pull().to_ndarray())
+        np.save(f, np.stack(found))
     return {"transfer": v.transfer, "primaries": v.primaries, "log": v.log}
 
 
@@ -463,7 +474,7 @@ if __name__ == "__main__":
         av.logging.set_libav_level(av.logging.PANIC)
         answer = {"video": lambda: video(path, target, int(last)), "about": lambda: Video(path).about(), "share": lambda: share(path, target, json.loads(last)),
                   "smaller": lambda: smaller(path, target, int(last)),
-                  "convert": lambda: convert(path, target, json.loads(last)), "frame": lambda: frame(path, target, float(last))}[command]()
+                  "convert": lambda: convert(path, target, json.loads(last)), "frame": lambda: frame(path, target, [float(share) for share in last.split(",")])}[command]()
     except Exception as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         answer = {"error": str(e) if isinstance(e, formats.Unreadable) else "It's damaged, or it's a kind of video this app can't open"}

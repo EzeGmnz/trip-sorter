@@ -12,12 +12,14 @@ import numpy as np
 from django.conf import settings
 from PIL import Image
 
-from media import adobe, analysis, arrange, files, finish, looks, making, reference, undo
+from media import adobe, analysis, arrange, ffmpeg, files, finish, looks, making, platforms, reference, undo
 from media.auth import UserError
-from media.models import Arrangement, Lut, Media, Trip, Vote
+from media.models import Arrangement, Lut, Media, Source, Trip, Vote
 
-from .base import exif_for, quiet
+from . import samples
+from .base import SorterTest, exif_for, quiet
 from .test_arrange import ArrangeTest
+from .test_cube import film, table, text
 from .test_match import WANTED, scene
 
 
@@ -238,7 +240,7 @@ class FinishTest(ReferenceTest):
         self.leave(0)
         self.assertFalse(arrange.changed(self.trip))
 
-    def test_one_picked_later_gets_it_and_a_video_never(self):
+    def test_one_picked_later_gets_it(self):
         self.share(3)
         arrange.pick(self.trip, "feed", 0, self.ids[:1])
         self.match()
@@ -246,8 +248,6 @@ class FinishTest(ReferenceTest):
         plan = arrange.plan(self.trip)
         self.assertTrue(plan.match(self.all[1], "feed"))
         self.assertIsNone(plan.match(self.all[1], "story"))
-        self.all[1].kind = Media.VIDEO
-        self.assertIsNone(plan.match(self.all[1], "feed"))
 
     def test_a_story_of_several(self):
         self.share(2)
@@ -322,3 +322,211 @@ class FinishTest(ReferenceTest):
         self.assertNotIn("match", action.details["share"])
         json.dumps(arrange.plan(self.trip).says())
         self.assertTrue(settings.DATA_DIR in reference.folder().parents)
+
+
+def values(im):
+    return np.asarray(im.convert("RGB"), np.float32)
+
+
+def middles(a):
+    """The mean color of each part of a picture, without its edges, so it doesn't matter how it was compressed."""
+    h, w = a.shape[:2]
+    return np.array([[a[int(h * (y + .3) / 6):int(h * (y + .7) / 6), int(w * (x + .3) / 6):int(w * (x + .7) / 6)].mean((0, 1)) for x in range(6)] for y in range(6)])
+
+
+HDR = {"codec": "libx265", "pixels": "yuv420p10le", "color": (9, 18, 9), "tag": "hvc1"}
+
+
+class ClipTest(SorterTest):
+    """Videos that are made to look like a picture, only in Share."""
+    def setUp(self):
+        super().setUp()
+        reference.measured.cache_clear()
+        reference.KNOWN.clear()
+        self.base, self.ref = files.photo_dir(self.trip), reference.from_file(sent(WANTED["warm"]))
+
+    def bring(self, *names, **how):
+        for name in names:
+            (self.root / "in").mkdir(exist_ok=True)
+            # As narrow as a story, so nothing is cropped.
+            frame = np.asarray(scene(size=(360, 640), warm=.02 * len(name) + .05 * (name[0] == "b")).convert("RGB")).astype(np.uint16) * 257
+            samples.clip(self.root / "in" / name, **{"seconds": 1, "size": (360, 640), "frame": frame, **how})
+        self.bring_in(Source.FOLDER, self.root / "in", analyze=False)
+        analysis.analyze(self.trip, quiet)
+        self.vote(["share"] * self.trip.media.count())
+
+    def match(self, where="feed", strength=100, glow=0, grain=0):
+        reference.save(self.trip, where, self.seen(), {"ref": self.ref, "strength": strength, "glow": glow, "grain": grain})
+
+    def seen(self):
+        found = Arrangement.objects.filter(trip=self.trip).first()
+        return found.revision if found else 0
+
+    def finish(self):
+        """Makes the folders and says which videos were made for it, by the match they got."""
+        with mock.patch("media.making.video.share", side_effect=making.video.share) as shared:
+            self.assertEqual(finish.finish(Trip.objects.get(), quiet)["problems"], [])
+        return [bool(call.args[2]["match"]) for call in shared.call_args_list]
+
+    def pictures(self, path, *at):
+        """Frames of a finished video from 0 to 255, read in 16 bits. FFmpeg's quick way to 8 is more than a level too dark."""
+        ffmpeg.frame(self.base / path, self.root / "frames.npy", at)
+        return np.load(self.root / "frames.npy").astype(np.float32) / 257
+
+    def picture(self, path):
+        return self.pictures(path, .4)[0]
+
+    def curve(self, path):
+        return ffmpeg.Video(self.base / path).transfer
+
+    def test_only_copies_in_share_get_it_and_they_look_like_the_page(self):
+        self.bring("a.mov")
+        self.finish()
+        before, album = self.picture("Share/Reels/a.mov"), (self.base / "Album/a.mov").read_bytes()
+        self.match(glow=60, grain=60)
+        self.assertEqual(self.finish(), [True])
+        after, m = self.picture("Share/Reels/a.mov"), self.trip.media.get()
+        self.assertGreater(np.abs(middles(after) - middles(before)).mean(), 6)
+        shown = values(Image.open(io.BytesIO(reference.preview(m, {"ref": self.ref, "strength": 100, "glow": 60, "grain": 60}))))
+        self.assertLess(np.abs(middles(after) - middles(shown)).max(), 3)
+        # The stories aren't matched, and neither is the album.
+        np.testing.assert_allclose(middles(self.picture("Share/Stories/a.mov")), middles(before), atol=2)
+        self.assertEqual((self.base / "Album/a.mov").read_bytes(), album)
+
+    def test_it_stays_the_same_from_start_to_end_and_in_every_piece(self):
+        self.bring("a.mov", seconds=4)
+        self.match("story")
+        with mock.patch.object(platforms.LIMITS["story"], "longest", 2):
+            self.assertEqual(self.finish(), [False, True, True])
+        found = [middles(f) for name in ("a-1", "a-2") for f in self.pictures(f"Share/Stories/{name}.mov", 0, .5, .95)]
+        for other in found[1:]:
+            np.testing.assert_allclose(other, found[0], atol=1.5)
+
+    def test_hdr_and_log_look_like_the_page_and_have_normal_colors(self):
+        self.bring("hdr.mov", **HDR)
+        self.bring("log.mov", **{**HDR, "color": (9, 2, 9), "log": b"com.apple.log"})
+        self.match(strength=70)
+        self.assertEqual(self.finish(), [True, False, True, False])
+        self.assertEqual(self.trip.media.get(filename="log.mov").facts["log"], "apple")
+        for name in ("hdr.mov", "log.mov"):
+            with self.subTest(name):
+                m, made = self.trip.media.get(filename=name), self.picture(f"Share/Reels/{name}")
+                self.assertEqual(self.curve(f"Share/Reels/{name}"), 1)
+                shown = values(Image.open(io.BytesIO(reference.preview(m, {"ref": self.ref, "strength": 70, "glow": 0, "grain": 0}))))
+                self.assertLess(np.abs(middles(made) - middles(shown)).max(), 3)
+
+    def test_hdr_is_only_offered_where_a_copy_can_have_it(self):
+        self.bring("a.mov", **HDR)
+
+        def said():
+            plan = finish.for_instagram(Trip.objects.get())
+            return [(c["hdr"], c["can_hdr"]) for c in plan["clips"]]
+        self.assertEqual(said(), [(True, True)])
+        self.match("story")
+        self.assertEqual(said(), [(True, True)])
+        self.match("feed")
+        self.assertEqual(said(), [(False, False)])
+        # Leaving it out gives it back.
+        reference.leave_out(self.trip, "feed", self.seen(), self.trip.media.get().id, True)
+        self.assertEqual(said(), [(True, True)])
+        self.assertEqual(self.finish(), [False, True])
+        self.assertEqual(self.curve("Share/Reels/a.mov"), 18)
+
+    def test_with_a_look_it_comes_after_that(self):
+        self.bring("a.mov")
+        p = self.root / "Film_Rec709_G24.cube"
+        p.write_bytes(text(table(film)))
+        self.trip.lut, self.trip.lut_strength = looks.add(p), 100
+        self.trip.save()
+        self.match()
+        self.assertEqual(self.finish(), [True, False])
+        m = self.trip.media.get()
+        m.trip = self.trip
+        shown = values(Image.open(io.BytesIO(reference.preview(m, {"ref": self.ref, "strength": 100, "glow": 0, "grain": 0}))))
+        self.assertLess(np.abs(middles(self.picture("Share/Reels/a.mov")) - middles(shown)).max(), 3)
+
+    def test_only_what_changes_is_made_again_and_edits_stay(self):
+        self.bring("a.mov", "b.mov")
+        self.assertEqual(self.finish(), [False, False])
+        self.match("feed")
+        self.match("story")
+        self.assertEqual(finish.for_instagram(Trip.objects.get())["changed"], 2)
+        # One for both places, because they're the same.
+        self.assertEqual(self.finish(), [True, True])
+        self.assertEqual(finish.for_instagram(Trip.objects.get())["changed"], 0)
+        self.match("feed", glow=40, grain=40)
+        self.assertEqual(self.finish(), [])
+        self.match("feed", strength=50)
+        self.assertEqual(self.finish(), [True, True])
+        edited = self.base / "Share/Reels/b.mov"
+        edited.write_bytes(b"graded in Resolve")
+        reference.leave_out(self.trip, "feed", self.seen(), self.trip.media.get(filename="a.mov").id, True)
+        self.assertEqual(self.finish(), [False])
+        reference.save(self.trip, "feed", self.seen(), None)
+        self.finish()
+        self.assertEqual(edited.read_bytes(), b"graded in Resolve")
+
+    def test_a_picture_thats_gone_stops_before_anything_changes(self):
+        self.bring("a.mov")
+        self.finish()
+        self.match()
+        before = {p: p.read_bytes() for p in self.base.rglob("*.mov")}
+        reference.path(self.ref).unlink()
+        with self.assertRaisesMessage(UserError, "Pick it again"):
+            finish.finish(Trip.objects.get(), quiet)
+        self.assertEqual({p: p.read_bytes() for p in self.base.rglob("*.mov")}, before)
+
+    def test_a_full_disk_while_its_made_leaves_nothing_half(self):
+        self.bring("a.mov")
+        self.match()
+        with mock.patch("media.reference.cube.write", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            problems = finish.finish(Trip.objects.get(), quiet)["problems"]
+        self.assertTrue(problems)
+        self.assertEqual([p.name for p in (self.base / "Share").rglob("*") if p.is_file()], [])
+        self.finish()
+        self.assertTrue((self.base / "Share/Reels/a.mov").exists())
+
+    def test_what_the_page_plays(self):
+        self.sign_in()
+        self.bring("a.mov")
+        m = self.trip.media.get()
+        address = f"/files/{m.id}/match-{self.ref}?strength=100&glow=0&grain=0"
+        self.assertEqual(self.client.get(address)["Content-Type"], "image/jpeg")
+        with mock.patch("media.making.video.share", side_effect=making.video.share) as shared:
+            for glow in (0, 30):
+                answer = self.client.get(address.replace("glow=0", f"glow={glow}") + "&play=1", headers={"Range": "bytes=0-0"})
+                self.assertEqual((answer.status_code, answer["Content-Type"]), (206, "video/mp4"))
+            # Glow isn't in a video, so it's the same one.
+            self.assertEqual(shared.call_count, 1)
+        clip = next(analysis.folder(m.id).glob("matched-*.mov"))
+        self.assertLess(np.abs(middles(self.picture(clip)) - middles(values(Image.open(io.BytesIO(self.client.get(address).content))))).max(), 3)
+        self.assertEqual(self.client.get(address.replace("strength=100", "strength=0") + "&play=1").status_code, 404)
+        clip.unlink()
+        # It can't be read now, so there's nothing to play and no half a file.
+        Path(m.path).write_bytes(b"damaged")
+        with self.assertLogs("media.making", "ERROR"):
+            answer = self.client.get(address + "&play=1")
+        self.assertEqual((answer.status_code, answer["Cache-Control"], list(analysis.folder(m.id).glob("*matched*"))), (404, "no-store", []))
+
+    def test_a_photo_has_nothing_to_play(self):
+        self.sign_in()
+        self.photos(1)
+        self.bring_in()
+        self.assertEqual(self.client.get(f"/files/{self.trip.media.get().id}/match-{self.ref}?strength=100&glow=0&grain=0&play=1").status_code, 404)
+
+    def test_without_its_previews_its_still_made(self):
+        self.bring("a.mov")
+        self.match()
+        for p in analysis.folder(self.trip.media.get().id).glob("frame*.jpg"):
+            p.unlink()
+        self.assertEqual(self.finish(), [True, False])
+
+    def test_a_frame_kept_from_before_can_still_be_used(self):
+        self.bring("a.mov")
+        m = self.trip.media.get()
+        (frame,), shot = looks.stored_frames(m)
+        out = analysis.folder(m.id) / "tryon.npz"
+        with np.load(out) as kept:
+            old = dict(kept)
+        np.savez(out, **{**old, "frame": frame})
+        np.testing.assert_array_equal(looks.stored_frames(m)[0][0], frame)

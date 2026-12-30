@@ -156,6 +156,9 @@ export class Mac {
   shareRevision = 0;
   shareChanged = false;
   /** Every matched photo that was asked for: which one, and how much of each. */ shown: string[] = [];
+  /** The same for each small copy of a matched video, and what comes of asking for one. */
+  played: string[] = [];
+  copies: "made" | "being made" | "none" = "made";
   /** Whether the copies of videos follow the preview. */
   private shareAnswer(body: Record<string, unknown>): ShareAnswer | string {
     const on = (m: Item) => (m.decided === undefined ? m.votes[1] : m.decided?.choice) === "share" && !m.error;
@@ -875,7 +878,14 @@ export class Mac {
         const item = this.items.find((m) => m.id === Number(id))!;
         const preset = this.looks.find((l) => l.id === item.look?.id && l.takes.startsWith("adobe"));
         if (preset && !this.developed.has(`${id}-${preset.id}`)) return route.fulfill({ status: 404, headers: { "Cache-Control": "no-store" } });
-        this.shown.push(`${id} ${["strength", "glow", "grain"].map((k) => url.searchParams.get(k)).join(" ")}`);
+        const asked = `${id} ${["strength", "glow", "grain"].map((k) => url.searchParams.get(k)).join(" ")}`;
+        if (url.searchParams.has("play")) {
+          this.played.push(asked);
+          while (this.copies === "being made") await new Promise((done) => setTimeout(done, 50));
+          if (item.kind !== "video" || this.copies === "none") return route.fulfill({ status: 404, headers: { "Cache-Control": "no-store" } });
+          return route.fulfill({ status: 206, contentType: "video/mp4", body: "" }).catch(() => {});
+        }
+        this.shown.push(asked);
       }
       return route.fulfill({ contentType: "image/svg+xml", body: picture(Number(id), name) });
     }

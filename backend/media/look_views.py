@@ -2,7 +2,7 @@
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 
-from . import adobe, editors, looks, match, reference, system
+from . import adobe, editors, looks, making, match, reference, system, views
 from .auth import UserError, api
 from .models import Lut, Media, Trip
 
@@ -142,14 +142,19 @@ def one_reference(request, ref):
 
 
 def matched(request, media_id, ref):
-    """A photo the way its copy will look in a place that's matched to this picture. How strongly is in the address, so other strengths can be tried."""
+    """A photo or a video the way its copy will look in a place that's matched to this picture. How strongly is in the address, so other strengths can be tried.
+
+    With `play` it's a small copy of the video, which takes a while to make the first time."""
     if not request.person:
         return HttpResponse(status=401)
     if request.person.role != request.person.OWNER:
         return HttpResponse(status=404)
-    m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED).select_related("trip__lut", "lut", "clip"), id=media_id, analyzed=True, error="", kind=Media.PHOTO)
+    m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED).select_related("trip__lut", "lut", "clip"), id=media_id, analyzed=True, error="")
     try:
         how = {"ref": ref, **{k: min(100, max(0, int(request.GET[k]))) for k in reference.CONTROLS}}
+        if "play" in request.GET:
+            clip = making.matched_view(m, how) if m.kind == Media.VIDEO and how["strength"] else None
+            return views.ranged(request, clip) if clip else HttpResponse(status=404, headers={"Cache-Control": "no-store"})
         data = reference.preview(m, how, "thumb" if "small" in request.GET else "view" if "large" in request.GET else "phone")
     except (KeyError, ValueError):
         return HttpResponse(status=400)

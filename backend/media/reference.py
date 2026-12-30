@@ -3,10 +3,14 @@
 Good to know:
 - A reference is a small JPEG in `data/references`, named by its sum. It's a copy also when it was a photo of the trip, made the way that photo looked at that moment, so nothing that happens to
   the photo or the trip changes a feed. It has no details about where or when it was taken, and never leaves the Mac.
-- `Arrangement.matches` says which one a place has and how strongly, and `arrange.Plan.match` which photos get it. Only photos do, and only their previews there and their copies in `Share`.
+- `Arrangement.matches` says which one a place has and how strongly, and `arrange.Plan.match` which photos and videos get it, and only in their previews there and their copies in `Share`.
 - It comes after everything else: look, crop, light. `seen` is a photo with those. What's measured of a photo is always measured on its preview, so a copy at full size gets exactly the change
   that the page showed.
 - `dress` is the one function that puts it on, for a preview and for a copy. It gets the part that's left after cropping for the feed, at its last size, because that's a tenth of the photo's pixels.
+- A video gets one change from start to end, measured on `FRAMES` of its frames, as a table of colors that `ffmpeg.py` puts on. So it can't flicker, but it also can't know where a sky or somebody is
+  (`match.table` says what it does instead). It has no glow or grain: those would have to be worked out for every frame, and Instagram takes grain out again. And its copy has normal colors, because
+  a match is worked out for those. What macOS makes of HDR for the previews is about 10 levels off from what `ffmpeg.py` makes of it for the copy. So those, log and looks are measured
+  and shown on frames that went the copy's way (`looks.stored_frames`).
 - One that no place uses is offered for a month, and then goes.
 """
 import errno
@@ -21,7 +25,7 @@ import numpy as np
 from django.conf import settings
 from PIL import Image
 
-from . import adobe, analysis, arrange, files, formats, looks, match, still, tone, trim
+from . import adobe, analysis, arrange, cube, files, formats, looks, match, still, tone, trim
 from .auth import UserError
 from .models import Arrangement, Media
 
@@ -33,6 +37,8 @@ MOST_BYTES = 5_000_000
 KEPT, OFFERED = 30 * 86400, 12
 GONE = "The app's copy of the picture to match is missing or damaged. Pick it again in Stories and feed, or take it off."
 CONTROLS = ("strength", "glow", "grain")
+# How many frames of a video its previews have, which one stands for it, and which one its faces were found in.
+FRAMES, SHOWN, FACES = 6, 2, 3
 
 
 def folder():
@@ -175,6 +181,8 @@ def seen(m, size):
     """A photo in its preview the way its copies look before this: with its own look, crop and light. `size` is "thumb", "phone" or "view".
 
     Raises `adobe.NotYet` when Photoshop has to put a preset on it first."""
+    if m.kind == Media.VIDEO:
+        return files.shrunk(seen_frames(m, [SHOWN])[0], {"thumb": 520, "phone": analysis.PHONE, "view": LONGEST}[size])
     found = looks.used(m)
     longest = {"thumb": 520, "phone": analysis.PHONE, "view": LONGEST}[size]
     if found and looks.by_adobe(found[0]):
@@ -191,6 +199,20 @@ def seen(m, size):
     return tone.on_photo(im, m.tone)
 
 
+def seen_frames(m, which):
+    """These frames of a video the way its copy looks before this."""
+    from . import making
+    found, facts = looks.used(m), making.facts_of(m)
+    if not found and not facts["hdr"] and not facts["log"]:
+        # The ones for its previews are what the copy has.
+        with suppress(OSError):
+            return [Image.open(analysis.folder(m.id) / f"frame{n}.jpg").convert("RGB") for n in which]
+    several = len(which) > 1
+    frames, shot = looks.stored_frames(m, *(("measured", [(n + .5) / FRAMES for n in which]) if several else ()))
+    look = looks.open_look(*found) if found else None
+    return [Image.fromarray((np.clip(looks.on_stored(frame, shot, look), 0, 1) * 255 + .5).astype(np.uint8)) for frame in frames]
+
+
 # What photos are like, by everything that changes how they look. With a small copy of each, so there can't be too many.
 KNOWN, MOST_KNOWN = {}, 400
 
@@ -199,6 +221,10 @@ def about(m, whole=None):
     """What a photo is like with its own look, crop and light. `whole` is the photo itself, for when its preview is gone."""
     faces = analysis.subjects(m)[0]
     name = m.id, m.version, m.frame, looks.key(m), str(faces)
+    if name not in KNOWN and m.kind == Media.VIDEO:
+        frames = seen_frames(m, range(FRAMES))
+        # One that couldn't be read is missing, and then nobody knows which one has the faces.
+        KNOWN[name] = match.feel_of_clip(frames, faces if len(frames) == FRAMES else (), FACES)
     if name not in KNOWN:
         try:
             im = seen(m, "view")
@@ -216,8 +242,14 @@ def dress(m, how, whole=None):
     """What puts a reference on a part of a photo: a function that takes values from 0 to 1 and which part of the photo they are, as shares, and returns them the same way."""
     feel, wanted = about(m, whole), measured(how["ref"])
     change = match.change(feel, wanted)
-    amounts = [how[k] / 100 for k in CONTROLS]
+    amounts = [how[k] / 100 * (k == "strength" or m.kind == Media.PHOTO) for k in CONTROLS]
     return lambda v, box=(0, 0, 1, 1): match.finished(v, feel, change, *amounts, name=m.sha256, box=box)
+
+
+def table(m, how, path):
+    """The same for a video, as a table that `ffmpeg.py` puts on each of its frames."""
+    change = match.change(about(m), measured(how["ref"]))
+    return cube.write(path, match.table(change, how["strength"] / 100), match.POINTS)
 
 
 def key(how):
@@ -253,11 +285,11 @@ def save(trip, where, seen_, sent):
 
 
 def leave_out(trip, where, seen_, media_id, out):
-    """Leave one photo as it is, or match it again."""
+    """Leave one photo or video as it is, or match it again."""
     if where not in arrange.WHERE:
         raise UserError("Unknown place")
-    if not trip.media.filter(id=media_id, still=None, kind=Media.PHOTO).exists():
-        raise UserError("That photo isn't in this trip any more")
+    if not trip.media.filter(id=media_id, still=None).exists():
+        raise UserError("That one isn't in this trip any more")
 
     def change(found):
         arrange.check(found, seen_)

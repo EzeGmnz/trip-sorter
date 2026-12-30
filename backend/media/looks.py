@@ -390,25 +390,33 @@ def for_video(m):
 
 # Trying it on
 
-def stored_frame(m):
-    """One frame of a video as it's stored, kept because reading it takes most of the time."""
+def stored_frames(m, name="tryon", shares=(FRAME,)):
+    """Some frames of a video as they're stored, kept because reading them takes most of the time."""
     home = analysis.folder(m.id)
-    out = home / "tryon.npz"
+    out = home / f"{name}.npz"
     if not out.exists():
         away.needed(m)
-        part = home / f".tryon-{os.getpid()}-{id(m)}.npy"
+        part = home / f".{name}-{os.getpid()}-{id(m)}.npy"
         try:
-            about = video.frame(m.path, part, FRAME)
+            about = video.frames(m.path, part, *shares)
             with open(part.with_suffix(".npz"), "wb") as f:
                 np.savez(f, frame=np.load(part), about=np.array([about["transfer"], about["primaries"]]), log=np.array(about["log"]))
             os.replace(part.with_suffix(".npz"), out)
         finally:
             part.unlink(missing_ok=True)
             part.with_suffix(".npz").unlink(missing_ok=True)
-        for old in analysis.too_old(out, "tryon.npz", 40):
+        for old in analysis.too_old(out, out.name, 40):
             old.unlink(missing_ok=True)
     with np.load(out) as found:
-        return found["frame"], cube.Shot(*(int(n) for n in found["about"]), str(found["log"]))
+        # Ones from before there could be several hold only that one.
+        frames = found["frame"] if found["frame"].ndim == 4 else found["frame"][None]
+        return frames, cube.Shot(*(int(n) for n in found["about"]), str(found["log"]))
+
+
+def on_stored(frame, shot, look=None):
+    """A stored frame as its copy shows it, from 0 to 1, with a look or in normal colors."""
+    v = frame.astype(np.float32) / 65535
+    return look.on_frame(v, shot) if look else shot.back(cube.coded(shot.light(v), cube.REC709), cube.REC709)
 
 
 def try_on(m, lut, size=""):
@@ -430,11 +438,10 @@ def try_on(m, lut, size=""):
         v = np.asarray(im, np.float32) / 255
         v = look.on_photo(v) if look else v
     else:
-        frame, shot = stored_frame(m)
+        (frame,), shot = stored_frames(m)
         if size == "small":
             frame = frame[::(step := max(1, max(frame.shape) // SMALL)), ::step]
-        v = frame.astype(np.float32) / 65535
-        v = look.on_frame(v, shot) if look else shot.back(cube.coded(shot.light(v), cube.REC709), cube.REC709)
+        v = on_stored(frame, shot, look)
     out = io.BytesIO()
     Image.fromarray((v * 255 + .5).astype(np.uint8)).save(out, "JPEG", quality=88, icc_profile=files.srgb_profile())
     return out.getvalue()

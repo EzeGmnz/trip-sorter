@@ -62,7 +62,9 @@ def for_instagram(trip, hdr=None):
             if m.kind == Media.VIDEO and m.id in places:
                 facts = making.facts_of(m)
                 job = making.clip_job(m, platforms.REEL, places[m.id].get(making.POST, (None, None, None))[1], hdr=hdr)
-                rows.append({"id": m.id, "file": m.filename, "seconds": round(clips.length(facts, m.slow), 1), "size": job["size"], "hdr": job["hdr"], "can_hdr": clips.stays_hdr(facts, True, looks.for_video(m)),
+                # One that looks like a picture there has normal colors.
+                can = clips.stays_hdr(facts, True, looks.for_video(m)) and not all(how for *_, how in places[m.id].values())
+                rows.append({"id": m.id, "file": m.filename, "seconds": round(clips.length(facts, m.slow), 1), "size": job["size"], "hdr": can and job["hdr"], "can_hdr": can,
                              "fast": facts["rate"] >= clips.FAST, "slow": clips.pace(facts, m.slow)[1] > 1, "stories": len(clips.pieces(facts, platforms.STORY, m.slow)), "says": clips.warnings(facts, m.slow)})
             changed += bool(action) and ((before or {}).get(str(m.id)) or []) != making.shared_from(m, places.get(m.id, {}), hdr)
         except (UserError, OSError):

@@ -13,20 +13,29 @@ export type Match = Reference & Amounts & { out: number[] };
 export const referencesStore = new Store(() => api<{ references: Reference[] }>("references"));
 export const referenceUrl = ({ ref }: Pick<Reference, "ref">) => `/api/references/${ref}`;
 
-/** What this photo gets there, or nothing when it stays as it is. Only photos get it for now. */
+/** What this photo or video gets there, or nothing when it stays as it is. A video has no glow or grain. */
 export function matchOf(share: Share, item: Item, where: Where): Match | undefined {
   const match = share.match[where];
-  return match && !match.gone && item.kind === "photo" && !match.out.includes(item.id) && (match.strength || match.glow || match.grain) ? match : undefined;
+  if (!match || match.gone || match.out.includes(item.id)) return undefined;
+  const gets = item.kind === "video" ? { ...match, glow: 0, grain: 0 } : match;
+  return gets.strength || gets.glow || gets.grain ? gets : undefined;
 }
 
 /**
  * A photo the way its copy will look there. The Mac makes the whole picture, also the glow and the grain: mixed in the browser they'd come out a little different.
  * All that it's made from is in the address, because browsers keep pictures forever. `again` is for one that wasn't there the first time.
  */
-export function matchedAt(item: Item, { ref, strength, glow, grain, made }: Match, width: string, again?: boolean): Source {
-  const query = new URLSearchParams({ v: `${item.v}`, of: item.look?.key ?? "", strength: `${strength}`, glow: `${glow}`, grain: `${grain}`, made: `${made}`, ...(again && { again: "1" }) });
-  const src = `/files/${item.id}/match-${ref}?${query}`;
+export function matchedAt(item: Item, match: Match, width: string, again?: boolean): Source {
+  const src = addressOf(item, match, again);
   return { src, srcSet: `${src}&small=1 ${widthAt(item, SMALL)}w, ${src} ${widthAt(item, PHONE)}w, ${src}&large=1 ${widthAt(item, LARGE)}w`, sizes: sizesAt(width) };
+}
+
+/** A small copy of a video that's made like the ones in Share, to play. The Mac takes a while to make it the first time. */
+export const playAt = (item: Item, match: Match) => `${addressOf(item, match)}&play=1`;
+
+function addressOf(item: Item, { ref, strength, glow, grain, made }: Match, again?: boolean) {
+  const query = new URLSearchParams({ v: `${item.v}`, of: item.look?.key ?? "", strength: `${strength}`, glow: `${glow}`, grain: `${grain}`, made: `${made}`, ...(again && { again: "1" }) });
+  return `/files/${item.id}/match-${ref}?${query}`;
 }
 
 /** What the Mac takes at once, with some room, and how large a picture has to be to go by. */

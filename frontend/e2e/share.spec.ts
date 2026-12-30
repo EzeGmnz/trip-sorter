@@ -441,11 +441,14 @@ test("the feed gets closer to a picture, on its real photos before it's used, an
   await expect(slider("Strength")).toHaveValue("100");
   await expect(slider("Glow")).toHaveValue("20");
   await expect(slider("Grain")).toHaveValue("10");
-  await expect(dialog(page).getByText("Videos stay as they are for now.")).toBeVisible();
+  await expect(dialog(page).getByText("Videos get its light and colors. Their copies have no glow, grain or HDR.")).toBeVisible();
   const matched = dialog(page).getByTestId("matched");
-  await expect(matched).toHaveCount(5);
+  await expect(matched).toHaveCount(6);
   await slider("Strength").fill("60");
   await expect.poll(() => mac.shown).toContain("1 60 20 10");
+  await expect.poll(() => mac.shown).toContain("6 60 0 0");
+  // Trying one makes no videos.
+  expect(mac.played).toEqual([]);
   await dialog(page).getByRole("button", { name: "Without it" }).click();
   await expect(matched).toHaveCount(0);
   // Nothing's saved until it's used.
@@ -454,7 +457,8 @@ test("the feed gets closer to a picture, on its real photos before it's used, an
   await expect.poll(() => bodies(mac)).toEqual([{ action: "match", where: "feed", seen: 0, match: { ref: "2".padStart(24, "0"), strength: 60, glow: 20, grain: 10 } }]);
   await expect(page.getByRole("img", { name: "The feed is matched to this picture" })).toBeVisible();
   await expect(tile(page, 0).getByTestId("matched")).toHaveCSS("opacity", "1");
-  await expect(tile(page, 5).getByTestId("matched")).toHaveCount(0);
+  await expect(tile(page, 5).getByTestId("matched")).toHaveCount(1);
+  await expect.poll(() => mac.played).toEqual(["6 60 0 0"]);
   await expect(page.getByText("Finish again to update them.")).toBeVisible();
 
   await tile(page, 0).click();
@@ -483,6 +487,40 @@ test("the feed gets closer to a picture, on its real photos before it's used, an
   await expect(page.getByTestId("matched")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Match a picture" })).toBeVisible();
   expect(bodies(mac).at(-1)).toMatchObject({ action: "match", where: "feed", match: null });
+});
+
+test("a matched video plays once its copy is there, says so when there's none, and can stay as it is", async ({ page, mac }) => {
+  mac.change(1, { kind: "video", w: 1080, h: 1920, seconds: 60 });
+  mac.instagram.clips = [{ id: 1, file: "P1.jpg", seconds: 60, size: [1080, 1920], hdr: true, can_hdr: true, fast: false, slow: false, stories: 1, says: [] }];
+  mac.references = [{ ref: "2".padStart(24, "0"), glow: 20, grain: 10, gone: false, made: 1 }];
+  mac.matches = { story: { ref: mac.references[0].ref, strength: 80, glow: 30, grain: 0, out: [] } };
+  mac.copies = "being made";
+  await page.goto(PAGE);
+  await expect(tile(page, 0).getByTestId("matched")).toHaveCSS("opacity", "1");
+  const play = () => page.getByRole("button", { name: "Play the stories" }).click();
+  const video = dialog(page).locator("video");
+  await play();
+  // Its picture stays, and not the video in its old colors.
+  await expect(dialog(page).getByText("It's getting ready to play.")).toBeVisible();
+  await expect(video).toHaveCount(0);
+  // HDR is only for a copy that isn't matched.
+  await expect(dialog(page).getByText("HDR")).toHaveCount(0);
+  mac.copies = "made";
+  await expect(video).toHaveCount(1);
+  await expect(dialog(page).getByText("It's getting ready to play.")).toHaveCount(0);
+  expect(new Set(mac.played)).toEqual(new Set(["1 80 0 0"]));
+
+  mac.copies = "none";
+  await page.reload();
+  await play();
+  await expect(dialog(page).getByText("It plays without its match here.")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await tile(page, 0).click();
+  await dialog(page).getByRole("button", { name: "Match", exact: true }).click();
+  await expect(page.getByTestId("cropper").getByTestId("matched")).toHaveCount(0);
+  expect(bodies(mac).at(-1)).toMatchObject({ action: "leave", id: 1, where: "story", out: true });
+  await expect(dialog(page).getByText(/copy (stays that way|is HDR)/)).toBeVisible();
 });
 
 test("a picture from this phone or computer is sent as it is, and one that can't be opened says so", async ({ page, mac }) => {
