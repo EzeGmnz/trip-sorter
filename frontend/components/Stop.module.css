@@ -16,7 +16,7 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 64px;
-  padding: 14px 20px 12px;
+  padding: 14px calc(20px + var(--safe-right)) 12px calc(20px + var(--safe-left));
 }
 
 .stop h2 {
@@ -48,7 +48,7 @@
 .inside {
   display: grid;
   gap: 14px;
-  padding: 0 20px 20px;
+  padding: 0 calc(20px + var(--safe-right)) 20px calc(20px + var(--safe-left));
 }
 
 .inside > :empty:not(progress) {
@@ -59,21 +59,21 @@
   position: sticky;
   z-index: 2;
   bottom: calc(70px + var(--safe-bottom));
-  margin: 0 -20px -20px;
-  padding: 10px 20px 16px;
+  margin: 0 calc(-20px - var(--safe-right)) -20px calc(-20px - var(--safe-left));
+  padding: 10px calc(20px + var(--safe-right)) 16px calc(20px + var(--safe-left));
   background: var(--band);
 }
 
 @media (min-width: 900px) {
   .stop > header,
   .inside {
-    padding-right: 32px;
+    padding-right: calc(32px + var(--safe-right));
     padding-left: 32px;
   }
 
   .action {
     bottom: 0;
-    margin: 0 -32px -20px;
-    padding: 12px 32px 20px;
+    margin: 0 calc(-32px - var(--safe-right)) -20px -32px;
+    padding: 12px calc(32px + var(--safe-right)) 20px 32px;
   }
 }

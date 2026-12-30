@@ -5,7 +5,7 @@
 
 .big {
   display: grid;
-  padding: 18px 20px 20px;
+  padding: 18px calc(20px + var(--safe-right)) 20px calc(20px + var(--safe-left));
 }
 
 .number {
@@ -76,7 +76,7 @@
   display: grid;
   justify-items: start;
   gap: 14px;
-  padding: 28px 20px 20px;
+  padding: 28px calc(20px + var(--safe-right)) 20px calc(20px + var(--safe-left));
 }
 
 .space > :global(.state) {
@@ -104,6 +104,11 @@
   background: var(--soft);
 }
 
+/* A message between the photos and the steps, which reach the edges. */
+.side > [data-ground="surface"]:not(section) {
+  margin: 20px calc(20px + var(--safe-right)) 20px calc(20px + var(--safe-left));
+}
+
 /* On a Mac the photos stay beside the steps. */
 @media (min-width: 900px) {
   .page {
@@ -125,7 +130,7 @@
   }
 
   .big {
-    padding: 4px 32px 24px;
+    padding: 4px calc(32px + var(--safe-right)) 24px 32px;
   }
 
   .number {
@@ -134,7 +139,7 @@
   }
 
   .space {
-    padding-right: 32px;
+    padding-right: calc(32px + var(--safe-right));
     padding-left: 32px;
   }
 }

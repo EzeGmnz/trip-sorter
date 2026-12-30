@@ -243,6 +243,8 @@ button {
 
 .page.full > .page-header {
   margin: 0;
+  padding-right: calc(12px + var(--safe-right));
+  padding-left: calc(12px + var(--safe-left));
 }
 
 /* The same on every page: the way back, the title and what can be done, always in view. */
