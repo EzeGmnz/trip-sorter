@@ -995,7 +995,7 @@ def finish(trip, progress, by=None, hdr=None):
                 m.path, m.companions, m.state = moved.get(m.path, m.path), [moved.get(c, c) for c in m.companions], Media.ACTIVE if why else Media.REJECTED
                 m.save(update_fields=["path", "companions", "state"])
         try:
-            write_lists(trip, review, rows, in_google, make)
+            write_lists(trip, review, rows, in_google, make, action, work, problems)
         except UserError as e:
             problems.append({"file": "Lists in Review", "problem": str(e)})
     finally:
@@ -1016,11 +1016,22 @@ def finish(trip, progress, by=None, hdr=None):
             "problems": problems, "folder": str(base), "edit_list": str(review / "To edit.json")}
 
 
-def write_lists(trip, review, rows, in_google, make):
-    for f in ("To edit.json", "Picks.csv"):
-        # Undoing already removed the app's own. One that's left was edited, so it stays under a new name.
-        if (review / f).exists():
-            files.give_name(review / f, files.free_path(review, f))
+def write_lists(trip, review, rows, in_google, make, action, work, problems):
+    for p in (review / "To edit.json", review / "Picks.csv"):
+        if not p.exists():
+            continue
+        # Undoing already removed the app's own, unless it was locked or the disk was full. Any other was edited, so it stays under a new name.
+        old = next((c for c in action.details["created"] if c["path"] == str(p)), None)
+        try:
+            if not old or not remove_made(p, old, work):
+                files.give_name(p, files.free_path(review, p.name))
+        except OSError as e:
+            if p.name not in [q["file"] for q in problems]:
+                problems.append({"file": p.name, "problem": files.not_moved(p, e, "it stays as it is, from an earlier finish")})
+            continue
+        if old:
+            action.details["created"].remove(old)
+            action.save()
     make(review / "To edit.json", lambda p: p.write_text(json.dumps({"trip": trip.name, "photos": [r for r in rows if r["share"]],
                                                                      "already_in_google_photos": in_google}, indent=2, ensure_ascii=False)))
 

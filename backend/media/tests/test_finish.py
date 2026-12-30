@@ -518,6 +518,35 @@ class FinishTest(SorterTest):
         self.assertEqual(finish.undo_last(self.trip), {"kept_edited": []})
         self.assertFalse(album.exists())
 
+    def test_a_list_that_could_not_be_removed_is_written_again_later(self):
+        """It was renamed as if someone had edited it, and the log had two sums for one file. A locked one stopped the whole finish at its end."""
+        self.photos(3)
+        self.bring_in()
+        self.vote(["album", "share", "album"])
+        finish.finish(self.trip, quiet)
+        review, real = files.photo_dir(self.trip) / "Review", files.give_name
+
+        def locked(a, b):
+            if Path(a).name == "To edit.json" or review in Path(b).parents and Path(a).parent == review:
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+            real(a, b)
+        before = (review / "To edit.json").read_bytes()
+        self.vote(["album"] * 3)
+        with mock.patch("media.files.give_name", locked):
+            self.assertEqual([p["file"] for p in finish.finish(self.trip, quiet)["problems"]], ["To edit.json"])
+        self.assertEqual((review / "To edit.json").read_bytes(), before)
+        with mock.patch("media.files.give_name", locked):
+            finish.undo_last(self.trip)
+        self.assertEqual(finish.finish(self.trip, quiet)["problems"], [])
+        created = {c["path"]: c["sha256"] for c in finish.finishes(self.trip).first().details["created"]}
+        self.assertEqual(len(created), len(finish.finishes(self.trip).first().details["created"]))
+        self.assertEqual({p: files.hash_file(p) for p in created}, created)
+        self.assertEqual(json.loads((review / "To edit.json").read_text())["photos"], [])
+        # An edited one still stays.
+        (review / "Picks.csv").write_text("mine")
+        finish.finish(self.trip, quiet)
+        self.assertEqual((self.names("Review"), (review / "Picks-2.csv").read_text()), (["Picks-2.csv", "Picks.csv", "To edit.json"], "mine"))
+
     def test_nothing_chosen(self):
         self.photos(1)
         self.bring_in()
