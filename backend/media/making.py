@@ -76,13 +76,13 @@ def clip_job(m, target, crop=None, piece=None, hdr=True, how=None):
     return clips.job(facts, target, box, piece, m.slow, hdr, looks.for_video(m), instagram.around(m.color) if whole else None, how)
 
 
-def share_clip(m, job, out):
-    """Make a video for Instagram as `clip_job` says: cropped, at a steady rate and within every limit, without the place or the date."""
+def share_clip(m, job, out, gone=None):
+    """Make a video for Instagram as `clip_job` says: cropped, at a steady rate and within every limit, without the place or the date. `gone` stops it when nobody waits for it anymore."""
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(f".{out.stem}.part.mov")
     try:
         with tempfile.TemporaryDirectory() as temp:
-            video.share(m.path, part, {**job, "match": job["match"] and str(reference.table(m, job["match"], Path(temp) / "match.cube"))})
+            video.share(m.path, part, {**job, "match": job["match"] and str(reference.table(m, job["match"], Path(temp) / "match.cube"))}, gone)
         os.rename(part, out)
     finally:
         part.unlink(missing_ok=True)
@@ -113,19 +113,22 @@ def hdr_view(m):
     return out
 
 
-def matched_view(m, how):
-    """A small copy of a clip that's made to look like a picture, for the preview to play. It's made the same way as the ones in Share, so it looks the same. Nothing if it takes too long to make."""
+def matched_view(m, how, gone=lambda: False):
+    """A small copy of a clip that's made to look like a picture, for the preview to play. It's made the same way as the ones in Share, so it looks the same. Nothing if it takes too long to make,
+    or if whoever asked for it is `gone`."""
     how = {**how, "glow": 0, "grain": 0}
     name = hashlib.sha256(json.dumps([match.CLIPS, reference.key(how), looks.key(m), str(analysis.subjects(m)[0])]).encode()).hexdigest()[:16]
     out = analysis.folder(m.id) / f"matched-{name}.mov"
     with SHOWING:
         try:
             if not out.exists():
-                if m.state == Media.AWAY or (facts := facts_of(m))["seconds"] > 180:
+                if gone() or m.state == Media.AWAY or (facts := facts_of(m))["seconds"] > 180:
                     return None
-                share_clip(m, clips.small(facts, looks.for_video(m), how), out)
+                share_clip(m, clips.small(facts, looks.for_video(m), how), out, gone)
                 for old in analysis.too_old(out, "matched-*.mov", 40):
                     old.unlink(missing_ok=True)
+        except video.Stopped:
+            return None
         except (UserError, OSError):
             logger.exception("There's no small matched copy of %s", m.id)
             return None

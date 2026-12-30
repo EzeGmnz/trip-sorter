@@ -563,6 +563,27 @@ test("a photo that waits for its preset shows as it is, and matched once Photosh
   await expect(page.getByText("Photoshop is done.")).toBeVisible();
 });
 
+test("pictures that nobody waits for anymore aren't asked for to the end", async ({ page, mac, browserName }) => {
+  test.skip(browserName === "webkit", "Safari loads a picture to the end, also when it's gone from the page");
+  mac.references = [{ ref: "3".padStart(24, "0"), glow: 0, grain: 0, gone: false, made: 1 }];
+  mac.matches = { feed: { ref: mac.references[0].ref, strength: 100, glow: 0, grain: 0, out: [] } };
+  // The Mac takes forever for one strength.
+  await page.route(/match-.*strength=95/, () => {});
+  const dropped = new Set<string>();
+  page.on("requestfailed", (r) => dropped.add(r.url()));
+  const waiting = new Set<string>();
+  page.on("request", (r) => r.url().includes("strength=95") && waiting.add(r.url()));
+  await page.goto(PAGE);
+  await page.getByText(/^Feed 6/).click();
+  await page.getByRole("button", { name: "Change the match" }).click();
+  const strength = dialog(page).getByRole("slider", { name: "Strength" });
+  await strength.fill("95");
+  await expect.poll(() => waiting.size).toBeGreaterThan(0);
+  await strength.fill("60");
+  await expect.poll(() => [...waiting].filter((url) => !dropped.has(url))).toEqual([]);
+  await expect(dialog(page).getByTestId("matched").first()).toHaveAttribute("src", /strength=60/);
+});
+
 test("a look is as sharp as the photo under it, wherever that's shown", async ({ page, mac }) => {
   mac.addLook({ name: "Gold" });
   mac.items.forEach((m) => mac.change(m.id, { look: { id: 1, strength: 100, own: true, key: "k1", tone: null, trim: null } }));

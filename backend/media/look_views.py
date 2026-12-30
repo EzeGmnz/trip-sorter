@@ -150,12 +150,16 @@ def matched(request, media_id, ref):
     if request.person.role != request.person.OWNER:
         return HttpResponse(status=404)
     m = get_object_or_404(Media.objects.exclude(state=Media.TRASHED).select_related("trip__lut", "lut", "clip"), id=media_id, analyzed=True, error="")
+    # The server knows when a page went on to something else, if it's told to look (`--channel-request-lookahead`). A page that moves a control asks for all of its pictures each time.
+    gone = request.environ.get("waitress.client_disconnected", lambda: False)
     try:
         how = {"ref": ref, **{k: min(100, max(0, int(request.GET[k]))) for k in reference.CONTROLS}}
         if "play" in request.GET:
-            clip = making.matched_view(m, how) if m.kind == Media.VIDEO and how["strength"] else None
+            clip = making.matched_view(m, how, gone) if m.kind == Media.VIDEO and how["strength"] else None
             return views.ranged(request, clip) if clip else HttpResponse(status=404, headers={"Cache-Control": "no-store"})
-        data = reference.preview(m, how, "thumb" if "small" in request.GET else "view" if "large" in request.GET else "phone")
+        data = reference.preview(m, how, next((size for word, size in (("small", "thumb"), ("mid", "mid"), ("large", "view")) if word in request.GET), "phone"), gone)
+    except reference.NobodyWaits:
+        return HttpResponse(status=404, headers={"Cache-Control": "no-store"})
     except (KeyError, ValueError):
         return HttpResponse(status=400)
     except (OSError, UserError):

@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 PATIENCE = 120
 
 
+class Stopped(Exception):
+    """Nobody waits for it anymore."""
+
+
 def read(path, folder, count):
     """Details, a few frames and a small copy to play, as {"duration", "width", "height", "frames", "proxy"...}."""
     formats.whole(path)
@@ -74,10 +78,10 @@ def about(path):
     return ffmpeg("about", path, "-", "-")
 
 
-def share(path, out, job):
-    """One video for Instagram, as `clips.job` says."""
+def share(path, out, job, gone=None):
+    """One video for Instagram, as `clips.job` says. Raises `Stopped` once `gone` says so."""
     formats.whole(path)
-    return ffmpeg("share", path, out, json.dumps(job))
+    return ffmpeg("share", path, out, json.dumps(job), gone=gone)
 
 
 def smaller(path, out, most_bytes):
@@ -91,7 +95,7 @@ def frames(path, out, *shares):
     return ffmpeg("frame", path, out, ",".join(map(str, shares)))
 
 
-def ffmpeg(*args):
+def ffmpeg(*args, gone=None):
     with tempfile.TemporaryFile() as notes:
         p = subprocess.Popen([sys.executable, "-m", "media.ffmpeg", *map(str, args)], cwd=settings.BASE_DIR, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=notes)
         said = b""
@@ -102,6 +106,9 @@ def ffmpeg(*args):
                 if not (more := os.read(p.stdout.fileno(), 1 << 16)):
                     break
                 said += more
+                # It says something every second, so this is asked as often.
+                if gone and gone() and not said.strip():
+                    raise Stopped
         finally:
             if p.poll() is None and not said.strip():
                 p.kill()

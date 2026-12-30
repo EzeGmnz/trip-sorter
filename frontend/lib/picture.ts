@@ -14,6 +14,8 @@ export function keepInView({ face }: Pick<Item, "face">) {
 /** The longest side of each size the Mac makes. */
 export const LARGE = 2048;
 export const PHONE = 1440;
+/** Only for pictures that are matched, because each is made when it's asked for. */
+export const MID = 960;
 
 export type Source = { src: string; srcSet?: string; sizes?: string };
 

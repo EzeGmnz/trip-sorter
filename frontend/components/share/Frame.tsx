@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { fileUrl, type InstagramPlan, type Item, type Look } from "@/lib/api";
 import { useLit } from "@/lib/lit";
 import { byAdobe, lookOf, tryUrl } from "@/lib/looks";
@@ -86,6 +86,29 @@ export function Frame({ item, where, target, crop, width, lazy, alt = "", layer,
   );
 }
 
+/**
+ * A picture that the Mac makes when it's asked for. A browser loads one to the end after it's gone from the page, and the Mac would go on making what nobody waits for:
+ * moving a control asks for all of them each time. So one that isn't there yet lets go. A page that was hidden asks again once it shows. Safari loads them to the end anyway,
+ * but only those near the screen.
+ */
+function MadePicture({ src, srcSet, sizes, ...rest }: Source & Omit<ComponentProps<"img">, "ref" | "alt">) {
+  const ref = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    const image = ref.current!;
+    if (!image.hasAttribute("src")) {
+      if (srcSet) image.srcset = srcSet;
+      image.src = src;
+    }
+    return () => {
+      if (image.complete) return;
+      image.removeAttribute("srcset");
+      image.removeAttribute("src");
+    };
+  }, [src, srcSet]);
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img ref={ref} srcSet={srcSet} sizes={sizes} src={src} alt="" draggable={false} {...rest} />;
+}
+
 /** The same picture with its look, over the one without. A preset that isn't on it yet is asked for, and shows once Photoshop is done. */
 function WithLook({ item, look, width, lazy, onReady }: { item: Item; look: Look; width: string; lazy?: boolean; onReady?: () => void }) {
   const { presets } = useShown();
@@ -102,11 +125,8 @@ function WithLook({ item, look, width, lazy, onReady }: { item: Item; look: Look
   };
   if (failed === src) return null;
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
+    <MadePicture
       {...source}
-      alt=""
-      draggable={false}
       loading={lazy ? "lazy" : undefined}
       data-testid="look"
       style={{ opacity: item.look!.strength / 100 }}
@@ -135,14 +155,9 @@ function Matched({ item, match, look, width, lazy, onWithout, onReady }: Matched
     settled.current = true;
   };
   return [...(shown && shown.src !== next.src && failed !== next.src ? [shown] : []), ...(failed === next.src ? [] : [next])].map((source) => (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
+    <MadePicture
       key={source.src}
-      srcSet={source.srcSet}
-      sizes={source.sizes}
-      src={source.src}
-      alt=""
-      draggable={false}
+      {...source}
       loading={lazy ? "lazy" : undefined}
       data-testid="matched"
       style={{ opacity: source.src === shown?.src ? 1 : 0 }}

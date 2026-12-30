@@ -664,16 +664,20 @@ def spread_over(light, size, box, how=cv2.INTER_CUBIC):
     return cv2.warpAffine(light, np.float32([[x, 0, left * w + x / 2 - .5], [0, y, top * h + y / 2 - .5]]), size, flags=how | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
 
 
-def finished(v, photo, how, strength, glow, grain, name="", box=(0, 0, 1, 1)):
-    """A picture of a photo, or of a part of it, with everything from a reference. Values and amounts are from 0 to 1. `box` is which part, in shares, and `name` says which grain it gets."""
-    def mixed(a, box):
-        if not strength:
-            return a
-        sky, people = (None if m is None else spread_over(m, a.shape[1::-1], box, cv2.INTER_LINEAR) for m in (None if how.sky is None else photo.sky, photo.people))
-        return a + (changed(a, how, sky, people) - a) * np.float32(strength)
+def all_of_it(v, photo, how, box=(0, 0, 1, 1)):
+    """A picture of a photo, or of a part of it, with its light and color changed as far as that goes. It's most of the work, and the same for any strength, glow and grain."""
+    sky, people = (None if m is None else spread_over(m, v.shape[1::-1], box, cv2.INTER_LINEAR) for m in (None if how.sky is None else photo.sky, photo.people))
+    return changed(v, how, sky, people)
+
+
+def finished(v, photo, how, strength, glow, grain, name="", box=(0, 0, 1, 1), full=None):
+    """A picture of a photo, or of a part of it, with everything from a reference. Values and amounts are from 0 to 1. `box` is which part, in shares, and `name` says which grain it gets.
+    `full` is what `all_of_it` gave for it, if that's there already."""
+    def mixed(a, box, full=None):
+        return a + ((all_of_it(a, photo, how, box) if full is None else full) - a) * np.float32(strength) if strength else a
     h, w = v.shape[:2]
     v = v.astype(np.float32, copy=False)
-    out = mixed(v, box)
+    out = mixed(v, box, full)
     if glow:
         # Worked out from all of the photo, so moving the frame doesn't change it.
         light = light_of(mixed(photo.small.astype(np.float32) / 255, (0, 0, 1, 1)))

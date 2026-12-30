@@ -4,15 +4,17 @@ import io
 import json
 import os
 import shutil
+import signal
 import time
 from pathlib import Path
+from subprocess import Popen as popen
 from unittest import mock
 
 import numpy as np
 from django.conf import settings
 from PIL import Image
 
-from media import adobe, analysis, arrange, ffmpeg, files, finish, looks, making, platforms, reference, undo
+from media import adobe, analysis, arrange, ffmpeg, files, finish, looks, making, match, platforms, reference, undo
 from media.auth import UserError
 from media.models import Arrangement, Lut, Media, Source, Trip, Vote
 
@@ -39,6 +41,7 @@ class ReferenceTest(ArrangeTest):
         super().setUp()
         reference.measured.cache_clear()
         reference.KNOWN.clear()
+        reference.TRYING.clear()
         self.ref = reference.from_file(sent(WANTED["warm"]))
 
     def seen(self):
@@ -185,6 +188,78 @@ class ShowTest(ReferenceTest):
         view, large = (Image.open(io.BytesIO(b"".join(self.client.get(at)))).size for at in (f"/files/{self.all[0].id}/view", f"/files/{self.all[0].id}/match-{self.ref}?strength=100&glow=0&grain=0&large=1"))
         self.assertEqual(view, large)
 
+    def test_other_amounts_only_mix_it_again(self):
+        self.share(2)
+        self.sign_in()
+        ways = [{"strength": 80}, {"strength": 30}, {"strength": 30, "glow": 40}, {"strength": 30, "glow": 40, "grain": 60}, {"strength": 0, "grain": 60}]
+
+        def made(forget):
+            out = []
+            for how in ways:
+                if forget:
+                    reference.TRYING.clear()
+                out.append(self.picture(self.all[0], **how).content)
+            return out
+        apart = made(forget=True)
+        reference.TRYING.clear()
+        with mock.patch("media.match.all_of_it", side_effect=match.all_of_it) as worked:
+            self.assertEqual(made(forget=False), apart)
+            # Once for the photo, and once for the small one that glow is worked out from, for each that has any.
+            self.assertEqual(worked.call_count, 1 + 2)
+            # Another photo, another size and a photo that was turned have their own.
+            self.picture(self.all[1])
+            self.picture(self.all[0], small=1)
+            Media.objects.filter(id=self.all[0].id).update(version=self.all[0].version + 1)
+            self.picture(self.all[0])
+            self.assertEqual(worked.call_count, 6)
+
+    def test_what_was_tried_is_only_kept_for_a_moment_and_up_to_a_limit(self):
+        self.share(3)
+        self.sign_in()
+        reference.TRYING.clear()
+        with mock.patch("media.reference.later") as later:
+            self.picture(self.all[0])
+            most = next(iter(reference.TRYING.values())).full.nbytes
+            kept = lambda: [name[0] for name in reference.TRYING]
+            with mock.patch("media.reference.ROOM", 2 * most):
+                # A page with one too many. The first ones stay, or none would be there the next time.
+                for m in self.all[:3] * 2:
+                    self.picture(m)
+                self.assertEqual(kept(), [m.id for m in self.all[:2]])
+                for one in reference.TRYING.values():
+                    one.asked -= reference.STAYS + 1
+                self.picture(self.all[2])
+                self.assertEqual(kept(), [m.id for m in self.all[1:3]])
+            later.assert_called_once_with(reference.REST)
+            reference.empty()
+            self.assertEqual((len(kept()), later.call_count), (2, 2))
+            for one in reference.TRYING.values():
+                one.asked -= reference.REST
+            reference.empty()
+            self.assertEqual((kept(), later.call_count), ([], 2))
+
+    def test_nothing_is_made_once_nobody_waits(self):
+        self.share(1)
+        self.sign_in()
+        address = f"/files/{self.all[0].id}/match-{self.ref}?strength=100&glow=0&grain=0"
+        reference.TRYING.clear()
+        with mock.patch("media.match.finished", side_effect=match.finished) as made:
+            answer = self.client.get(address, **{"waitress.client_disconnected": lambda: True})
+            self.assertEqual((answer.status_code, answer["Cache-Control"], made.call_count), (404, "no-store", 0))
+            # Or while it was made.
+            answer = self.client.get(address, **{"waitress.client_disconnected": mock.Mock(side_effect=[False, True])})
+            self.assertEqual((answer.status_code, made.call_count), (404, 0))
+            self.assertEqual(self.client.get(address, **{"waitress.client_disconnected": lambda: False}).status_code, 200)
+        # The server only looks if it's told to.
+        for path in ("start.command", "backend/Dockerfile"):
+            self.assertIn("--channel-request-lookahead=1", (settings.BASE_DIR.parent / path).read_text())
+
+    def test_a_size_between_a_thumbnail_and_a_phone(self):
+        self.share(1)
+        Image.new("RGB", (2048, 1365), "teal").save(analysis.folder(self.all[0].id) / "view.jpg")
+        self.sign_in()
+        self.assertEqual(Image.open(io.BytesIO(self.picture(self.all[0], mid=1).content)).size, (960, 640))
+
     def test_a_preset_that_isnt_on_yet_has_no_picture(self):
         self.share(1)
         self.sign_in()
@@ -228,6 +303,7 @@ class FinishTest(ReferenceTest):
         undo.undo_last(self.trip)
         self.assertEqual(self.files_in("Share"), {})
         reference.KNOWN.clear()
+        reference.TRYING.clear()
         self.finish()
         self.assertEqual(self.files_in("Share"), first)
 
@@ -343,6 +419,7 @@ class ClipTest(SorterTest):
         super().setUp()
         reference.measured.cache_clear()
         reference.KNOWN.clear()
+        reference.TRYING.clear()
         self.base, self.ref = files.photo_dir(self.trip), reference.from_file(sent(WANTED["warm"]))
 
     def bring(self, *names, **how):
@@ -507,6 +584,18 @@ class ClipTest(SorterTest):
         with self.assertLogs("media.making", "ERROR"):
             answer = self.client.get(address + "&play=1")
         self.assertEqual((answer.status_code, answer["Cache-Control"], list(analysis.folder(m.id).glob("*matched*"))), (404, "no-store", []))
+
+    def test_a_clip_nobody_waits_for_stops(self):
+        self.sign_in()
+        self.bring("a.mov", seconds=6)
+        m = self.trip.media.get()
+        address = f"/files/{m.id}/match-{self.ref}?strength=100&glow=0&grain=0&play=1"
+        started = []
+        with mock.patch("media.video.subprocess.Popen", side_effect=lambda *args, **how: started.append(popen(*args, **how)) or started[-1]):
+            answer = self.client.get(address, **{"waitress.client_disconnected": lambda: any("share" in p.args for p in started)})
+        self.assertEqual((answer.status_code, answer["Cache-Control"], started[-1].returncode), (404, "no-store", -signal.SIGKILL))
+        self.assertEqual(list(analysis.folder(m.id).glob("*matched*")), [])
+        self.assertEqual(self.client.get(address, headers={"Range": "bytes=0-0"}).status_code, 206)
 
     def test_a_photo_has_nothing_to_play(self):
         self.sign_in()

@@ -1,5 +1,5 @@
 import { api, ApiError, messageOf, UNREACHABLE, type Item } from "./api";
-import { LARGE, PHONE, sizesAt, SMALL, widthAt, type Source } from "./picture";
+import { LARGE, MID, PHONE, sizesAt, SMALL, widthAt, type Source } from "./picture";
 import type { Share, Where } from "./share";
 import { Store } from "./store";
 
@@ -27,7 +27,7 @@ export function matchOf(share: Share, item: Item, where: Where): Match | undefin
  */
 export function matchedAt(item: Item, match: Match, width: string, again?: boolean): Source {
   const src = addressOf(item, match, again);
-  return { src, srcSet: `${src}&small=1 ${widthAt(item, SMALL)}w, ${src} ${widthAt(item, PHONE)}w, ${src}&large=1 ${widthAt(item, LARGE)}w`, sizes: sizesAt(width) };
+  return { src, srcSet: `${src}&small=1 ${widthAt(item, SMALL)}w, ${src}&mid=1 ${widthAt(item, MID)}w, ${src} ${widthAt(item, PHONE)}w, ${src}&large=1 ${widthAt(item, LARGE)}w`, sizes: sizesAt(width) };
 }
 
 /** A small copy of a video that's made like the ones in Share, to play. The Mac takes a while to make it the first time. */

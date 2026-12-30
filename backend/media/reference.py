@@ -17,7 +17,9 @@ import errno
 import hashlib
 import io
 import re
+import threading
 import time
+from collections import OrderedDict
 from contextlib import suppress
 from functools import lru_cache
 
@@ -37,6 +39,8 @@ MOST_BYTES = 5_000_000
 KEPT, OFFERED = 30 * 86400, 12
 GONE = "The app's copy of the picture to match is missing or damaged. Pick it again in Stories and feed, or take it off."
 CONTROLS = ("strength", "glow", "grain")
+# The longest side of each preview. "mid" is only for these: a list on a sharp screen shows them just over the size of a thumbnail, and "phone" is twice the work.
+SIZES = {"thumb": 520, "mid": 960, "phone": analysis.PHONE, "view": LONGEST}
 # How many frames of a video its previews have, which one stands for it, and which one its faces were found in.
 FRAMES, SHOWN, FACES = 6, 2, 3
 
@@ -178,21 +182,20 @@ def clean(sent):
 # Putting it on
 
 def seen(m, size):
-    """A photo in its preview the way its copies look before this: with its own look, crop and light. `size` is "thumb", "phone" or "view".
+    """A photo in its preview the way its copies look before this: with its own look, crop and light. `size` is one of `SIZES`.
 
     Raises `adobe.NotYet` when Photoshop has to put a preset on it first."""
     if m.kind == Media.VIDEO:
-        return files.shrunk(seen_frames(m, [SHOWN])[0], {"thumb": 520, "phone": analysis.PHONE, "view": LONGEST}[size])
-    found = looks.used(m)
-    longest = {"thumb": 520, "phone": analysis.PHONE, "view": LONGEST}[size]
+        return files.shrunk(seen_frames(m, [SHOWN])[0], SIZES[size])
+    found, longest = looks.used(m), SIZES[size]
     if found and looks.by_adobe(found[0]):
         with Image.open(analysis.whole_view(m)) as im:
             im = im.convert("RGB")
         im = adobe.on_photo(im if m.trim else files.shrunk(im, longest), m, *found, full=False)
         im = files.shrunk(trim.on_photo(im, m.trim), longest)
     else:
-        with Image.open(analysis.phone_view(m) if size == "phone" else analysis.folder(m.id) / f"{size}.jpg") as im:
-            im = im.convert("RGB")
+        with Image.open(analysis.phone_view(m) if size == "phone" else analysis.folder(m.id) / ("thumb.jpg" if size == "thumb" else "view.jpg")) as im:
+            im = files.shrunk(im.convert("RGB"), longest)
         if found:
             v = looks.open_look(*found).on_photo(np.asarray(im, np.float32) / 255)
             im = Image.fromarray((np.clip(v, 0, 1) * 255 + .5).astype(np.uint8))
@@ -238,12 +241,16 @@ def about(m, whole=None):
     return KNOWN[name]
 
 
+def amounts(m, how):
+    """Strength, glow and grain from 0 to 1. A video only gets the first."""
+    return [how[k] / 100 * (k == "strength" or m.kind == Media.PHOTO) for k in CONTROLS]
+
+
 def dress(m, how, whole=None):
     """What puts a reference on a part of a photo: a function that takes values from 0 to 1 and which part of the photo they are, as shares, and returns them the same way."""
     feel, wanted = about(m, whole), measured(how["ref"])
     change = match.change(feel, wanted)
-    amounts = [how[k] / 100 * (k == "strength" or m.kind == Media.PHOTO) for k in CONTROLS]
-    return lambda v, box=(0, 0, 1, 1): match.finished(v, feel, change, *amounts, name=m.sha256, box=box)
+    return lambda v, box=(0, 0, 1, 1): match.finished(v, feel, change, *amounts(m, how), name=m.sha256, box=box)
 
 
 def table(m, how, path):
@@ -257,12 +264,77 @@ def key(how):
     return [match.VERSION, how["ref"], *(how[k] for k in CONTROLS)]
 
 
-def preview(m, how, size="phone"):
-    """A photo as its copy will look, as a JPEG. `size` is one of its previews."""
-    v = np.asarray(seen(m, size), np.float32) / 255
-    out = io.BytesIO()
-    match.as_picture(dress(m, how)(v)).save(out, "JPEG", quality=88, icc_profile=files.srgb_profile())
-    return out.getvalue()
+# Pictures that amounts are being tried on, each with all of the change, so another strength, glow or grain only has to be mixed. They're large, so only this many bytes of them are
+# kept, and none once nobody asked for this many seconds.
+TRYING, ROOM, REST, SORTING = OrderedDict(), 300_000_000, 90, threading.Lock()
+# A page asks for all of its pictures again, in the same order. If it has more than there's room for, the first ones stay: with only the last ones, none would be there when it's their turn.
+STAYS = 10
+# How many are made at once. More wouldn't be there any sooner, and someone's choice would wait for them to be saved.
+MAKING = threading.BoundedSemaphore(4)
+
+
+class NobodyWaits(Exception):
+    """Whoever asked for this went on to something else."""
+
+
+class Tried:
+    def __init__(self, feel, im, full):
+        self.feel, self.im, self.full, self.asked = feel, im, full, time.monotonic()
+
+
+def changed(m, feel, ref, size):
+    """(a preview of a photo, the same with all of the change), the way they were worked out before if that was a moment ago."""
+    name = m.id, size, m.version, m.frame, looks.key(m), ref
+    with SORTING:
+        # Measured again means that something about the photo is different.
+        if (was := TRYING.get(name)) and was.feel is feel:
+            was.asked = time.monotonic()
+            TRYING.move_to_end(name)
+            return was.im, was.full
+    im = seen(m, size)
+    made = Tried(feel, im, match.all_of_it(np.asarray(im, np.float32) / 255, feel, match.change(feel, measured(ref))))
+    with SORTING:
+        if not TRYING:
+            later(REST)
+        # What it looked like before isn't asked for anymore.
+        for old in [other for other in TRYING if other[:2] == name[:2]]:
+            del TRYING[old]
+        TRYING[name] = made
+        while len(TRYING) > 1 and sum(one.full.nbytes for one in TRYING.values()) > ROOM:
+            oldest = next(iter(TRYING))
+            del TRYING[name if TRYING[oldest].asked > made.asked - STAYS else oldest]
+    return im, made.full
+
+
+def later(seconds):
+    timer = threading.Timer(seconds, empty)
+    timer.daemon = True
+    timer.start()
+
+
+def empty():
+    with SORTING:
+        left = max((one.asked for one in TRYING.values()), default=0) + REST - time.monotonic()
+        if left > 0:
+            later(left)
+        else:
+            TRYING.clear()
+
+
+def preview(m, how, size="phone", gone=lambda: False):
+    """A photo as its copy will look, as a JPEG. `size` is one of `SIZES`, and `gone` says whether nobody waits for it anymore."""
+    with MAKING:
+        if gone():
+            raise NobodyWaits
+        # The same as `dress`, but most of it is only done once.
+        feel, wanted = about(m), measured(how["ref"])
+        im, full = changed(m, feel, how["ref"], size) if how["strength"] else (seen(m, size), None)
+        if gone():
+            raise NobodyWaits
+        v = match.finished(np.asarray(im, np.float32) / 255, feel, match.change(feel, wanted), *amounts(m, how), name=m.sha256, full=full)
+        out = io.BytesIO()
+        match.as_picture(v).save(out, "JPEG", quality=88, icc_profile=files.srgb_profile())
+        return out.getvalue()
 
 
 def of_trip(trip):
