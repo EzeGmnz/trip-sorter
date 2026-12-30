@@ -52,6 +52,76 @@ test("a sign-in that was cancelled says so, once", async ({ page }) => {
   await expect(page.getByText("cancelled")).toBeHidden();
 });
 
+test("photos chosen in Google Photos come in once that's done, after hearing what it costs", async ({ page, mac, context, isMobile }) => {
+  // Google's own page isn't opened from a test.
+  await context.route("https://photos.google.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Google Photos</title>" }));
+  mac.importResult = { added: 9, duplicates: 0, problems: [], google: { alike: 2, still: 1 } };
+  await add(page);
+  await page.getByRole("button", { name: /In Google Photos/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: /Choose some photos/ })).toContainText("without the place where they were taken, and videos aren't the originals");
+  await dialog.getByRole("button", { name: /Choose some photos/ }).click();
+  await expect(dialog.getByText("Takeout has everything")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Google Photos Picker API" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Sign in to Google" }).click();
+  // Google's sign-in is skipped, and it comes back right here.
+  const link = dialog.getByRole("link", { name: "Open Google Photos" });
+  const tab = context.waitForEvent("page");
+  await link.click();
+  expect(new URL((await tab).url()).pathname).toBe(isMobile ? "/picker/1" : "/picker/1/autoclose");
+  await expect(dialog.getByText("Waiting until you press Done")).toBeVisible();
+  expect(mac.sent("trips/1/import")).toEqual([]);
+  mac.picking = { page: "https://photos.google.com/picker/1", session: "s1", picked: true, every: 0.1 };
+  await expect(page.getByText("Added 9 items")).toBeVisible();
+  await expect(dialog).toBeHidden();
+  expect(mac.sent("trips/1/import")).toEqual([{ kind: "google", location: "s1", label: expect.stringMatching(/^Chosen \d+ \w+$/) }]);
+  await expect(page.getByText("2 photos look like ones this trip already has")).toBeVisible();
+  await expect(page.getByText("1 Live Photo came without its video")).toBeVisible();
+});
+
+test("Google Photos is set up once, says when its Picker is off, and starts over when Google stopped waiting", async ({ page, mac }) => {
+  mac.picker = { ...mac.picker, configured: false };
+  mac.pickerProblem = "The Google Photos Picker API isn't on yet for your project at Google.";
+  await add(page);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: /In Google Photos/ }).click();
+  await dialog.getByRole("button", { name: /Choose some photos/ }).click();
+  await expect(dialog.getByRole("listitem")).toHaveCount(4);
+  await dialog.getByRole("button", { name: "Choose the file" }).click();
+  await dialog.getByRole("button", { name: "Sign in to Google" }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: "isn't on yet" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Google Photos Picker API" })).toHaveAttribute("href", /photospicker/);
+  mac.pickerProblem = "";
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("link", { name: "Open Google Photos" })).toBeVisible();
+  mac.picking = { over: true };
+  await dialog.getByRole("button", { name: "Start again" }).click();
+  await expect(dialog.getByRole("link", { name: "Open Google Photos" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await expect(dialog).toBeHidden();
+  expect(mac.sent("sources/google").map((b) => b.action)).toEqual(["setup", "connect", "disconnect"]);
+});
+
+test("Takeout is still there for everything in Google Photos", async ({ page }) => {
+  await add(page);
+  await page.getByRole("button", { name: /In Google Photos/ }).click();
+  await page.getByRole("button", { name: /Download with Takeout/ }).click();
+  await page.getByRole("button", { name: "Choose a zip" }).click();
+  await expect(page.getByText(/Added \d+ items/)).toBeVisible();
+});
+
+test.describe("on a phone", () => {
+  test.use({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)" });
+  test("Google Photos opens there too, for the same account", async ({ page, mac }) => {
+    mac.picker = { ...mac.picker, connected: true };
+    await add(page);
+    await page.getByRole("button", { name: /In Google Photos/ }).click();
+    await page.getByRole("button", { name: /Choose some photos/ }).click();
+    await expect(page.getByText("signed in to the same Google account as the Mac")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open Google Photos" })).toHaveAttribute("href", "https://photos.google.com/picker/1");
+  });
+});
+
 test("a source with more to give can be imported from again", async ({ page, mac }) => {
   mac.dropbox = { ...mac.dropbox, connected: true };
   mac.sources.push({ id: 7, kind: "dropbox", label: "Lisbon", managed: true, count: 2, problems: [], again: true });

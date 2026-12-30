@@ -15,6 +15,7 @@ from media.sources import get
 
 from .base import SorterTest, without_early_previews, write_nef
 from .fake_dropbox import FakeDropbox
+from .fake_picker import SCOPE, FakePicker
 
 SOON = 5
 
@@ -150,6 +151,29 @@ class StopTest(SorterTest):
             self.assertEqual(Media.objects.count(), 2)
         self.assertGreater(self.everywhere(lambda: self.add(Source.DROPBOX, folder), again), 8)
         self.assertEqual(dropbox.entries, before)
+
+    def test_google_photos_at_every_point(self):
+        fake, kind = FakePicker(), get(Source.GOOGLE)
+        self.addCleanup(fake.close)
+        p = fake.pretend()
+        p.start()
+        self.addCleanup(p.stop)
+        kind.access, fake.refresh["lasting"] = ("", "", 0), SCOPE
+        store("google-app.json", {"client_id": "id", "client_secret": "s"})
+        store("picker-login.json", {"refresh_token": "lasting", "name": ""})
+        for p in self.photos(2, self.root / "made"):
+            fake.add(p.name, p.read_bytes())
+
+        def choose():
+            session = kind.begin(self.trip)["session"]
+            fake.pick()
+            return self.add(Source.GOOGLE, session)
+
+        def again():
+            choose()
+            self.work()
+            self.assertEqual(Media.objects.count(), 2)
+        self.assertGreater(self.everywhere(choose, again), 8)
 
     # While it waits for something else
 

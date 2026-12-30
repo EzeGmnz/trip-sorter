@@ -95,6 +95,7 @@ export type JobResult = {
   /** Files that came later than the photo they belong to, like a RAW's JPEG. */ attached?: number;
   /** Rejects that went to the Trash before, so they weren't added again. */ rejected_before?: number;
   /** Photos that were offered and that only a drive has. */ on_drive?: { count: number; name: string };
+  /** From Google Photos: how many look like a photo that was here already, and Live Photos without their video. */ google?: { alike: number; still: number };
   problems?: Problem[];
   /** Folders with originals that can go to the Trash. */ places?: { folder: string; synced: string; files: number; size: number }[];
   analyzed?: number;
@@ -182,6 +183,8 @@ export type Source = { id: number; kind: SourceKind; label: string; managed: boo
 export type Account = { configured: boolean; connected: boolean; name: string; callback: string };
 /** Somewhere photos can come from here. */
 export type Place = { kind: SourceKind; name: string; account?: Account };
+/** How far the owner is with choosing in Google's own page. `every` is how many seconds Google wants between questions. */
+export type Picking = { page: string; session: string; picked: boolean; every: number } | { /** Google stopped waiting. */ over: true };
 export type Folder = { folders: { id: string; name: string }[]; /** Directly in it. */ photos: number };
 /** What AirDrop brought together that isn't in a trip yet. */
 export type Delivery = { from: number; to: number; at: string; count: number };

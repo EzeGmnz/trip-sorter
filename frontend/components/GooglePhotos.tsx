@@ -101,6 +101,13 @@ export function GooglePhotos({ trip, space, wait, reload }: { trip: Trip; space:
       {data?.configured && !data.connected && (
         <>
           <p>Sign in on this Mac to upload the album. Trip Sorter can only see albums it made itself, not the rest of your library.</p>
+          <p className="muted">
+            If you only chose photos from Google so far, first turn on the{" "}
+            <a href="https://console.cloud.google.com/apis/library/photoslibrary.googleapis.com" target="_blank" rel="noreferrer">
+              Photos Library API
+            </a>{" "}
+            for the same project.
+          </p>
           <Button kind="primary" onClick={() => void connect()} disabled={busy || waiting}>
             {waiting ? "Waiting for Google" : "Sign in to Google"}
           </Button>

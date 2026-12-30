@@ -9,8 +9,9 @@ from .airdrop import AirDrop
 from .dropbox import Dropbox
 from .local import Camera, Card, Folder, Takeout
 from .phone import Phone
+from .picker import GooglePhotos
 
-KINDS = {k.id: k for k in (Phone(), AirDrop(), Card(), Camera(), Dropbox(), Folder(), Takeout())}
+KINDS = {k.id: k for k in (Phone(), AirDrop(), Card(), Camera(), Dropbox(), Folder(), GooglePhotos(), Takeout())}
 
 
 def get(kind):
