@@ -241,6 +241,39 @@ def settle(trip):
         choices.touch(trip.id, [m.id])
 
 
+def find_lost(trip):
+    """Photos that aren't where the app says, although they're still in the trip's folders. Before moves waited for the disk (`files.settled`), a power cut could
+    do that. Only a file with exactly what was imported counts, whatever its name is, and only if nothing else uses it."""
+    lost = [m for m in trip.media.filter(managed=True, state__in=[Media.ACTIVE, Media.REJECTED]).only("path", "companions", "beside", "size", "sha256", "kind") if not all(Path(p).exists() for p in [m.path, *m.companions])]
+    if not lost or folders.sharing(trip):
+        return
+    users, by_size = InUse(), {}
+    for kind in (Media.PHOTO, Media.VIDEO):
+        for folder in (files.originals_dir(trip, kind), files.rejects_dir(trip, kind)):
+            for p in sorted(folder.iterdir()) if folder.is_dir() else ():
+                if not p.name.startswith(".") and files.own(p):
+                    by_size.setdefault(p.stat().st_size, []).append(p)
+
+    def find(m, sha, size):
+        for p in by_size.get(size, ()):
+            with suppress(OSError):
+                if not users.others(p) and files.hash_file(p) == sha:
+                    users.add(p, m.id, trip.id)
+                    return str(p)
+        return None
+    for m in lost:
+        now = {}
+        for p in (m.path, *m.companions):
+            known = {"sha": m.sha256, "size": m.size} if p == m.path else m.beside.get(Path(p).suffix.lower(), {})
+            if not Path(p).exists() and "sha" in known and (at := find(m, known["sha"], known["size"])):
+                now[p] = at
+        if now:
+            # It isn't a reject that a finish moved, also when it's in Rejects. The next one brings it home first.
+            m.path, m.companions, m.state = now.get(m.path, m.path), [now.get(c, c) for c in m.companions], Media.ACTIVE
+            m.save(update_fields=["path", "companions", "state"])
+            choices.touch(trip.id, [m.id])
+
+
 def hide(p, sha, hidden):
     """Move a file out of sight if it's still what the app made. Only what's hidden may be removed, because an editor can save at any moment where people can see it."""
     before = look_of(p)

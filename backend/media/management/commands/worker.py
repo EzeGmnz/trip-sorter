@@ -140,6 +140,8 @@ def recover():
             camera.recover_card(trip)
         for trip in Trip.objects.filter(actions__kind="finish", actions__undone_at=None).distinct():
             undo.settle(trip)
+        for trip in Trip.objects.all():
+            undo.find_lost(trip)
     Job.objects.filter(kind__in=(Job.LAND, Job.JOURNEY, *Job.ARCHIVING), state=Job.STOPPING).update(state=Job.STOPPED, message="")
     # Nothing is lost when finding people or things is interrupted, so it just goes on.
     Job.objects.filter(state=Job.RUNNING, kind__in=Job.QUIET).update(state=Job.QUEUED)

@@ -90,6 +90,8 @@ def to_develop(trip, chosen, votes, last):
 def finish(trip, progress, by=None, hdr=None):
     from . import trash
     undo.ready_to_move(trip)
+    undo.settle(trip)
+    undo.find_lost(trip)
     by, hdr = folders.division(trip) if by is None else by, keeps_hdr(trip) if hdr is None else hdr
     votes = choices.decided(trip)
 

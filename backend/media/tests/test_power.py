@@ -246,3 +246,73 @@ class PowerTest(SorterTest):
                 return went
         self.assertGreater(every(run), 1)
 
+
+class FoundAgainTest(PowerTest):
+    """What an older version left after a power cut: the last finish is undone, the photo is still in Rejects, and the app thinks it's back in Originals."""
+    test_while_finishing = test_while_undoing = test_while_rejects_go_to_the_trash = test_while_importing = None
+    test_while_a_photo_comes_back_because_its_clip_could_not_go = test_while_a_photo_that_was_chosen_comes_back_after_an_interruption = None
+
+    def setUp(self):
+        super().setUp()
+        self.finish()
+        self.undo()
+        self.moved = {}
+        for m in (self.m, self.clip):
+            m.refresh_from_db()
+            for p in map(Path, (m.path, *m.companions)):
+                self.moved[p] = files.rejects_dir(self.trip, m.kind) / p.name
+        for old, new in self.moved.items():
+            new.parent.mkdir(exist_ok=True)
+            os.rename(old, new)
+
+    def paths(self):
+        out = {}
+        for m in self.trip.media.filter(id__in=[self.m.id, self.clip.id]):
+            out |= {Path(p).name: Path(p).parent.name for p in (m.path, *m.companions)}
+        return out
+
+    def lost(self):
+        worker.recover()
+        self.assertEqual(self.paths(), {"DSC_1.NEF": "Originals", "DSC_1.JPG": "Originals", "DSC_1.MOV": "Media"})
+
+    def test_when_the_app_starts(self):
+        worker.recover()
+        self.known()
+        self.assertEqual(set(self.paths().values()), {"Rejects"})
+        # Nothing goes to the Trash before the folders are made again.
+        self.trip.refresh_from_db()
+        self.assertEqual((self.m.state, trash.trash_rejects(self.trip)["trashed"]), (Media.ACTIVE, 0))
+        self.choose("album", "reject")
+        self.assertEqual(self.finish()["problems"], [])
+        self.known()
+        self.assertEqual((self.album(), Path(self.m.path).parent.name), (["DSC_1.jpg"], "Originals"))
+
+    def test_when_the_trip_is_finished(self):
+        self.choose("album", "album")
+        self.assertEqual(self.finish()["problems"], [])
+        self.known()
+        self.assertEqual(set(self.paths().values()), {"Originals", "Media"})
+
+    def test_whatever_it_is_called(self):
+        for new in self.moved.values():
+            os.rename(new, new.with_name(f"other{new.suffix}"))
+        worker.recover()
+        self.known()
+
+    def test_never_something_else_with_its_name(self):
+        for new in self.moved.values():
+            data = new.read_bytes()
+            new.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        self.lost()
+
+    def test_never_a_file_that_something_else_uses(self):
+        other = type(self.trip).objects.create(name="Porto")
+        source = Source.objects.create(trip=other, kind=Source.FOLDER, managed=False, location="x", label="x")
+        for m, p in ((self.m, self.moved[Path(self.m.path)]), (self.clip, self.moved[Path(self.clip.path)])):
+            Media.objects.create(trip=other, source=source, kind=m.kind, managed=False, filename=p.name, path=str(p), size=m.size, sha256=m.sha256)
+        jpeg = self.moved[Path(self.m.companions[0])]
+        kept = self.root / "elsewhere"
+        os.rename(jpeg, kept)
+        jpeg.symlink_to(kept)
+        self.lost()
+        self.assertTrue(all(os.path.lexists(p) for p in self.moved.values()))
