@@ -95,8 +95,8 @@ def invite(request, trip_id):
 
 @api("POST", owner=True)
 def stop_import(request, job_id):
-    """Also stops making the map, page or video of a journey, which leaves nothing behind, and what's done with an archive."""
-    return {"state": stop_job(kind__in=("import", Job.LAND, Job.JOURNEY, *Job.ARCHIVING), id=job_id)}
+    """Also stops making the map, page or video of a journey, which leaves nothing behind, and what's done with an archive or in Google Drive."""
+    return {"state": stop_job(kind__in=("import", Job.LAND, Job.JOURNEY, *Job.STOPPABLE), id=job_id)}
 
 
 def stop_job(**which):

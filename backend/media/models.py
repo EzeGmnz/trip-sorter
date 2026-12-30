@@ -183,6 +183,17 @@ class DriveFile(models.Model):
         constraints = [models.UniqueConstraint(fields=["media", "file"], name="one_note_per_drive_file")]
 
 
+class Finished(models.Model):
+    """What the app put in a folder in Google Drive itself: a folder of its own there, and the finished photos in it. `finished.py` writes these."""
+    source = models.ForeignKey(Source, models.CASCADE, related_name="finished")
+    # Its ID in Drive, which is written down before it's there, and its name there. The folder itself has no `sha256`.
+    file = models.CharField(max_length=200, unique=True)
+    name = models.TextField()
+    sha256 = models.CharField(max_length=64, blank=True)
+    # Drive has it, and what it has was compared.
+    done = models.BooleanField(default=False)
+
+
 class Collection(models.Model):
     """Photos the owner put together under a name, like "Portugal tiles". A photo can be in several, whatever part of the trip it's from."""
     trip = models.ForeignKey(Trip, models.CASCADE, related_name="collections")
@@ -299,6 +310,10 @@ class Job(models.Model):
     PARTS = "parts"
     # Copying a trip to a drive and reading it again there. Like an import, these can be stopped.
     ARCHIVING = ("archive", "archive-check", "remove-check", "remove", "bring-back")
+    # Looking at what may go from a folder in Google Drive, moving it to the trash there, settling what an interruption left, putting it back, and
+    # adding the finished ones. These can be stopped too.
+    TIDYING = ("drive-check", "drive-trash", "drive-settle", "drive-back", "drive-add")
+    STOPPABLE = (*ARCHIVING, *TIDYING)
     # Fetching the map of a trip's journey, and making its page or video.
     LAND, JOURNEY = "land", "journey"
     # Stopping is running until the worker notices. Stopped is how it ended, because its owner asked.

@@ -3,7 +3,7 @@
 https://developers.google.com/workspace/drive/api/guides/about-files and https://developers.google.com/workspace/drive/api/reference/rest/v3, read on 30 December 2026.
 
 Good to know:
-- It shares the project of `google.py` and has a sign-in of its own that can only read. Google takes back all of a project's sign-ins at once, so `revoke` only
+- It shares the project of `google.py` and has a sign-in of its own that can only read. Tidying the folder has another one (`drive_changes.py`). Google takes back all of a project's sign-ins at once, so `revoke` only
   asks for it when no other one is connected (`google.LOGINS`).
 - A sign-in ends by itself after 7 days when the owner's project is in what Google calls testing. In a project for personal use it doesn't. Google says neither
   before it happens, so an import that's cut off by it says to connect again and goes on from there.
@@ -26,7 +26,7 @@ from django.db import transaction
 
 from .. import files, formats, google, pairs, stop, system
 from ..auth import UserError
-from ..google import load, store
+from ..google import load
 from ..importer import SYSTEM, Lost
 from ..models import DriveFile, Source
 from .cloud import Cloud, CloudError, File
@@ -43,9 +43,10 @@ WHY = {"notFound": "That isn't in Google Drive anymore, or this account can't op
        "cannotDownloadFile": "Its owner doesn't let others download it",
        "cannotDownloadAbusiveFile": "Google says this file is harmful, so it wasn't fetched",
        "downloadQuotaExceeded": "Too many people downloaded this file today, so Google Drive holds it back. Try again tomorrow",
+       "insufficientFilePermissions": "This account may not change it there",
        "domainPolicy": "The company this account belongs to doesn't let apps read its Drive"}
-FIELDS = ("id,name,mimeType,size,sha256Checksum,md5Checksum,modifiedTime,version,parents,trashed,driveId,resourceKey,ownedByMe,shared,appProperties,shortcutDetails(targetMimeType),"
-          "capabilities(canDownload,canListChildren),imageMediaMetadata(time,cameraMake,cameraModel)")
+FIELDS = ("id,name,mimeType,size,sha256Checksum,md5Checksum,modifiedTime,version,parents,trashed,explicitlyTrashed,driveId,resourceKey,ownedByMe,shared,appProperties,shortcutDetails(targetMimeType),"
+          "capabilities(canDownload,canListChildren,canTrash,canAddChildren),imageMediaMetadata(time,cameraMake,cameraModel)")
 # What the app notes on a folder it makes in Drive, so it's never imported.
 OURS = "tripSorter"
 
@@ -216,14 +217,16 @@ class Drive(Cloud):
         return f"{self.api}files/{file.id}?alt=media&supportsAllDrives=true", with_keys([*self.keys, (file.id, file.about.get("resourceKey"))])
 
     def matches(self, file, path):
-        if len(file.digest) == 64:
-            return files.hash_file(path) == file.digest
+        return (files.hash_file(path) if len(file.digest) == 64 else self.sums(path)) == file.digest
+
+    def sums(self, path):
+        """What Drive calls the MD5 of a file, for when it says nothing better."""
         whole = hashlib.md5(usedforsecurity=False)
         with open(path, "rb") as f:
             while b := f.read(files.CHUNK):
                 whole.update(b)
                 stop.check()
-        return whole.hexdigest() == file.digest
+        return whole.hexdigest()
 
     def download(self, file, path):
         try:

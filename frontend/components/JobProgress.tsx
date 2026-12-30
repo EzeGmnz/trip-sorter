@@ -24,6 +24,11 @@ const DOING: Record<Job["kind"], string> = {
   "remove-check": "Comparing this Mac with the drive",
   remove: "Moving to the Trash",
   "bring-back": "Copying back to this Mac",
+  "drive-check": "Comparing this Mac with Google Drive",
+  "drive-trash": "Moving to Drive's trash",
+  "drive-settle": "Looking what became of it in Google Drive",
+  "drive-back": "Putting back in Google Drive",
+  "drive-add": "Adding to Google Drive",
   land: "Getting the map",
   journey: "Making the journey",
 };
@@ -36,10 +41,17 @@ const STOPPING: Partial<Record<Job["kind"], [what: string, name: string]>> = {
   "remove-check": ["Stopping changes nothing.", "Stop the check"],
   remove: ["What's in the Trash already stays there. Everything else stays here.", "Stop moving to the Trash"],
   "bring-back": ["Stopping keeps what's already back. Bringing back again carries on from there.", "Stop copying back"],
+  "drive-check": ["Stopping changes nothing.", "Stop the check"],
+  "drive-trash": ["What's in Drive's trash already stays there. Everything else stays in the folder.", "Stop moving to Drive's trash"],
+  "drive-back": ["Stopping keeps what's already back.", "Stop putting back"],
+  "drive-add": ["Stopping keeps what's already there. Adding again carries on from there.", "Stop adding to Google Drive"],
 };
 
-/** What to say when something with a drive was stopped. */
-function stoppedArchive({ kind, result: { copied = 0, removed = 0, back = 0 } }: Job) {
+/** What to say when something with a drive or in Google Drive was stopped. */
+function stoppedArchive({ kind, result: { copied = 0, removed = 0, back = 0, photos = 0, added = 0 } }: Job) {
+  if (kind === "drive-trash") return `Stopped. ${count(photos, "photo")} went to Drive's trash.`;
+  if (kind === "drive-back") return `Stopped. ${count(back, "file is", "files are")} back. Put them back again to go on.`;
+  if (kind === "drive-add") return `Stopped. ${count(added, "file was", "files were")} added and ${added === 1 ? "stays" : "stay"} there.`;
   if (kind === "archive") return `Stopped. ${count(copied, "file was", "files were")} copied and ${copied === 1 ? "stays" : "stay"} on the drive. Archive again to go on.`;
   if (kind === "remove") return `Stopped. ${count(removed, "file")} went to the Trash.`;
   if (kind === "bring-back") return `Stopped. ${count(back, "file is", "files are")} back. Bring back again to go on.`;
@@ -61,6 +73,11 @@ const FAILED: Record<Job["kind"], string> = {
   "remove-check": "The check stopped",
   remove: "Moving to the Trash stopped",
   "bring-back": "Copying back stopped",
+  "drive-check": "The check stopped",
+  "drive-trash": "Moving to Drive's trash stopped",
+  "drive-settle": "Google Drive couldn't be asked",
+  "drive-back": "Putting back stopped",
+  "drive-add": "Adding to Google Drive stopped",
   land: "Getting the map stopped",
   journey: "Making the journey stopped",
 };

@@ -73,6 +73,7 @@ The app was only tested with made-up photos, disk images, and stand-ins for the 
 | Your drive. Its format is in Finder, Get Info | **Check the archive** finds every file. APFS and exFAT are fine, FAT32 takes no file over 4 GB, NTFS doesn't work | |
 | The Mac's Trash | Put Back in Finder brings a photo you said no to back to `Rejects` | |
 | Google Photos | The album has every photo, and the video plays | |
+| A folder in Google Drive, with 10 copies of photos | They come in with their dates. After finishing, **See what can go** lists just the ones you said no to, they go to Drive's trash, and they come back from there | |
 | Instagram | AirDrop a file from `Share/Feed` and one from `Share/Stories` to the phone. In Instagram's preview nothing is cut off. You don't have to post them | |
 | Camera with a USB cable, last | It comes in like the card, and can be freed the same way | |
 | Later: **Take it with you** | In airplane mode the app opens from the Home Screen, and your choices arrive when you're home | |

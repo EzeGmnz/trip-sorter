@@ -137,13 +137,30 @@ export type JobResult = {
   /** Files copied to a drive this time, moved to the Trash, or copied back. */ copied?: number;
   back?: number;
   files?: number;
+  /** In Google Drive: which folder, how many photos go or went, how many of the files are shared, and how many photos aren't on the Mac anymore. */ source?: number;
+  photos?: number;
+  shared?: number;
+  last?: number;
+  /** How many finished files there should be. */ total?: number;
 };
+/** A folder in Google Drive that a trip came from, and what the app did there. */
+export type DriveFolder = {
+  id: number;
+  label: string;
+  url: string;
+  /** Photos that were turned down and may still be there. */ rejected: number;
+  /** The same, but the Mac doesn't have them anymore. */ gone: number;
+  trash: { photos: number; files: number; since: string | null };
+  finished: { files: number; url: string; name: string } | null;
+};
+/** `open` is how many photos were on their way to the trash there when something interrupted it. */
+export type TidyDrive = { configured: boolean; connected: boolean; account: string; folders: DriveFolder[]; open: number; album: number };
 /** How many photos may be converted copies, are Live Photos without their video, and don't say where they were taken. */
 export type Lost = { format?: number; clip?: number; place?: number };
 
 export type Job = {
   id: number;
-  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "things" | "parts" | "land" | "journey" | "archive" | "archive-check" | "remove-check" | "remove" | "bring-back";
+  kind: "import" | "analyze" | "finish" | "upload" | "check" | "erase" | "faces" | "things" | "parts" | "land" | "journey" | "archive" | "archive-check" | "remove-check" | "remove" | "bring-back" | "drive-check" | "drive-trash" | "drive-settle" | "drive-back" | "drive-add";
   /** Stopping lasts until the Mac notices. Stopped is how it ended, because the owner asked. */
   state: "queued" | "running" | "done" | "failed" | "stopping" | "stopped";
   done: number;

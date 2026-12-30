@@ -3,6 +3,7 @@ from django.urls import path
 from media import archive_views as d
 from media import look_views as k
 from media import offline as o
+from media import tidy_views as t
 from media import views as v
 from media.assistant import views as a
 from media.journey import views as j
@@ -28,6 +29,8 @@ urlpatterns = [
     path("api/sources/<slug:kind>/folder", s.folder),
     path("api/sources/<slug:kind>/callback", s.callback),
     path("google/callback", v.google_callback),
+    path("api/drive/callback", t.callback),
+    path("api/trips/<int:trip_id>/drive", t.drive),
     path("api/trips", v.trips),
     path("api/trips/<int:trip_id>", v.trip),
     path("api/trips/<int:trip_id>/import", v.start_import),

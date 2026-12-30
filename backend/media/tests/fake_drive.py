@@ -176,6 +176,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def whole(self):
+        """What was sent. When the app is killed in the middle of it there's nothing to answer, as with a real server."""
+        size = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(size)
+        if len(body) < size:
+            raise ConnectionResetError
+        return body
+
     def do_GET(self):
         at = urlsplit(self.path)
         if at.path == "/o/oauth2/v2/auth":
@@ -185,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         at = urlsplit(self.path)
         if at.path in ("/token", "/revoke"):
-            form = dict(parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))
+            form = dict(parse_qsl(self.whole().decode()))
             return self.trade(form) if at.path == "/token" else self.revoke(form)
         self.endpoint("POST", at)
 
@@ -240,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def endpoint(self, method, at):
         fake, q = self.server, dict(parse_qsl(at.query))
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = self.whole()
         rest = at.path.removeprefix("/drive/v3/")
         name, id = self.which(method, at.path, rest, q)
         fake.calls.append(name)
@@ -272,9 +280,9 @@ class Handler(BaseHTTPRequestHandler):
         fixed = {("GET", "files"): "files.list", ("POST", "files"): "files.create", ("GET", "drives"): "drives.list", ("GET", "about"): "about.get", ("GET", "files/generateIds"): "files.generateIds"}
         if (method, rest) in fixed:
             return fixed[method, rest], ""
-        if m := re.fullmatch(r"/upload/drive/v3/files(?:/([\w-]+))?", path):
-            if method == ("PATCH" if m[1] else "POST"):
-                return "upload.start", m[1] or ""
+        # Other contents for a file that's there would be the same address with its ID. The app never does that.
+        if (method, path) == ("POST", "/upload/drive/v3/files"):
+            return "upload.start", ""
         if m := re.fullmatch(r"/upload/session/(\w+)", path):
             if method == "PUT":
                 return "upload.put", m[1]
@@ -373,10 +381,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def update(self, id, q, body):
         f, change = self.find(id, q), json.loads(body)
-        # Only its place in the trash. Names, contents and folders of files that are there are nobody's business here.
-        if set(change) != {"trashed"}:
+        # Only its place in the trash, and the name of what the app put there itself.
+        if set(change) != {"trashed"} and not (set(change) == {"name"} and f.get("appProperties")):
             self.server.forbidden.append(f"changing {sorted(change)}")
             raise Refused(400, "badRequest", "The app has no business here")
+        if "name" in change:
+            f.update(name=change["name"], version=f["version"] + 1)
+            return 200, only(self.server.about(f), fields(q["fields"])), {}
         can = self.server.about(f)["capabilities"]
         if not can["canTrash" if change["trashed"] else "canUntrash"]:
             raise Refused(403, "insufficientFilePermissions", "The user does not have sufficient permissions for this file.")
@@ -412,13 +423,9 @@ class Handler(BaseHTTPRequestHandler):
         assert q["uploadType"] == "resumable" and self.headers["X-Upload-Content-Type"]
         if fake.room is not None and size > fake.room:
             raise Refused(403, "storageQuotaExceeded", "The user's Drive storage quota has been exceeded.")
-        if id:
-            assert set(about) <= {"name", "appProperties", "modifiedTime"}
-            self.find(id, q)
-        else:
-            self.taken(about, q)
+        self.taken(about, q)
         key = secrets.token_hex(12)
-        fake.sessions[key] = {"about": about, "id": id, "size": size, "data": b"", "fields": q["fields"]}
+        fake.sessions[key] = {"about": about, "size": size, "data": b"", "fields": q["fields"]}
         return 200, b"", {"Location": f"{fake.url}/upload/session/{key}?upload_id={key}"}
 
     def put(self, key, q, body):
@@ -442,10 +449,6 @@ class Handler(BaseHTTPRequestHandler):
             return 308, b"", {"Range": f"bytes=0-{len(s['data']) - 1}"} if s["data"] else {}
         if not s.get("done"):
             about = s["about"]
-            if s["id"]:
-                fake.files[s["id"]].update(about)
-                fake.replace(s["id"], s["data"])
-            else:
-                self.server.add(about["name"], s["data"], about["parents"][0], about.get("mimeType"), id=about["id"], appProperties=about.get("appProperties"), modifiedTime=about.get("modifiedTime") or "2026-05-01T09:00:00.000Z")
-            s["done"] = s["id"] or about["id"]
+            fake.add(about["name"], s["data"], about["parents"][0], about.get("mimeType"), id=about["id"], appProperties=about.get("appProperties"), modifiedTime=about.get("modifiedTime") or "2026-05-01T09:00:00.000Z")
+            s["done"] = about["id"]
         return 200, only(fake.about(fake.files[s["done"]]), fields(s["fields"])), {}

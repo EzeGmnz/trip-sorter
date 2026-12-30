@@ -45,6 +45,8 @@ ADDRESSES = {
     # Dropbox and Google send a browser here without its cookie. Only the state it brings along counts.
     "api/sources/<slug:kind>/callback": dict.fromkeys(READS, ANYONE),
     "google/callback": dict.fromkeys(READS, ANYONE),
+    "api/drive/callback": dict.fromkeys(READS, ANYONE),
+    "api/trips/<int:trip_id>/drive": {"GET": OWNER, "POST": OWNER},
     "api/trips": {"GET": PEOPLE, "POST": OWNER},
     "api/trips/<int:trip_id>": {"GET": PEOPLE},
     "api/trips/<int:trip_id>/import": {"POST": OWNER},

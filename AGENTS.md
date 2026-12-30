@@ -25,7 +25,7 @@ Put new facts there too, and here only what someone has to know wherever they wo
 | Brightness, contrast, curves, cropping and straightening | `tone.py` and `trim.py`. `frontend/lib/tone.ts` and `trim.ts` do the same sums for the screen, and `tests/tones.json` and `trims.json` hold both to it |
 | Opening a photo in Lightroom, Photoshop or Finder | `editors.py`: always a copy, and Finder only shows the original |
 | Google Photos | `google.py` uploads and confirms, `sources/picker.py` imports |
-| Google Drive | `sources/drive.py` imports, and notes which file there each photo came from |
+| Google Drive | `sources/drive.py` imports, and notes which file there each photo came from. `tidy.py` moves rejected ones to Drive's trash and back, `finished.py` adds the finished ones, and only `sources/drive_changes.py` can change anything there |
 | The Trash and freeing a camera | `trash.py` with `linked.py`, and `camera.py`. `space.py` only counts |
 | External drives | `drives.py`, `archive.py`, and `away.py` to free the Mac |
 | People, search, collections, parts, maps | `faces.py`, `search.py`, `collect.py`, `parts.py`, `maps.py` |
@@ -58,7 +58,8 @@ Finishing and undoing never touch them. That goes for every trip: a file that an
 
 ### 3. The Trash
 
-Only `trash.py`, `camera.py` and `away.py` remove a user's files. `camera.py` does only what rule 4 says, and `away.py` only what rule 12 says. On the Mac
+Only `trash.py`, `camera.py`, `away.py` and `tidy.py` remove a user's files. `camera.py` does only what rule 4 says, `away.py` only what rule 12 says, and `tidy.py` only
+what rule 13 says. On the Mac
 `trash.py` can only move rejected imports to the Trash, and only those the owner still says no to.
 
 - A choice can change after finishing, while the file is still in `Rejects`. So it's one photo at a time, with the choice asked again inside the transaction
@@ -188,6 +189,28 @@ How they go:
 - A drive's copy never counts as the Mac's for freeing a camera.
 - Bringing back copies like an import, and never replaces a file.
 - Nothing on the drive is changed or removed by any of this.
+
+### 13. Tidying a folder in Google Drive
+
+What a trip imported from a folder in Drive and the owner rejected can go to Drive's own trash, where Google keeps it for 30 days. Never further: no code may delete
+for good, empty a trash or write over a file there. It takes a finished trip, the owner's yes to a signed list of exact files, and a sign-in of its own.
+
+Right before each photo, all of this has to be true again. If anything's off, all of it stays and the owner hears why:
+
+- It's decided No, and No in the owner's own vote too (rule 8). That's asked once more before each file and after the last one, and one that was chosen meanwhile comes back.
+- Drive still has the very file that was imported: the same ID, contents and size, in the same folder, inside the one that was added, and not in the trash.
+- It's the owner's, and Drive says that this account may move it to the trash. What other people lose by it is said before the yes.
+- This Mac's copy was just read from its disk and is the same. One that isn't on this Mac anymore stays, unless the owner includes those after reading that it can be the last.
+- No other photo or trip uses it.
+- What belongs to it, its clip, JPEG and sidecar, goes along or all of it stays, also when something with its name is there that wasn't imported.
+
+How it goes:
+
+- Each photo and each file is written down before Drive is asked. `tidy.recover` settles what an interruption or a lost answer left, by asking Drive.
+- What's in the trash is compared as well. If it's another file, or one of a photo's files can't go, all of them come back.
+- Putting back only brings back what the app moved there itself.
+- Finished photos only go in a folder the app made there. It adds, renames and moves to the trash only its own files there, and only while nobody changed them.
+- Originals of kept photos are never offered. Drive never counts as a copy for freeing a camera (rule 4) or this Mac (rule 12).
 
 ## Design
 
