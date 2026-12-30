@@ -96,3 +96,8 @@
     line-height: 54px;
   }
 }
+
+/* A message above them. */
+[data-ground] + .trips {
+  margin-top: 20px;
+}

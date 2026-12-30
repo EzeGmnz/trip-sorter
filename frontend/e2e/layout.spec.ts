@@ -285,6 +285,14 @@ test("what isn't saved yet is said in full on the smallest phones", async ({ pag
   expect(await said.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
 });
 
+test("a message about missed choices doesn't touch the first trip", async ({ page, mac }) => {
+  await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify([{ file: "P2.jpg", chose: "Share", why: "you cleared your choice on another device" }])), `trip-sorter:missed:${mac.me.id}`);
+  await page.goto("/");
+  const message = page.locator("[data-ground]", { hasText: "from this phone wasn't taken" });
+  const [above, below] = [(await message.boundingBox())!, (await page.getByRole("link", { name: /Test trip/ }).boundingBox())!];
+  expect(below.y - above.y - above.height).toBeGreaterThanOrEqual(12);
+});
+
 test("a button with many words stays within its panel", async ({ page, mac }) => {
   mac.trip.finished = true;
   mac.archives.archives = [{ id: 1, drive: "A", name: "Old photos", folder: "Trip archive/Test trip", connected: true, whole: true, files: 420, originals: true, archived_at: "2026-05-04T10:20:00", checked_at: null, damage: [], problems: [], away: { files: 400, bytes: 8e9, lost: 0, without: [], needed: true } }];
