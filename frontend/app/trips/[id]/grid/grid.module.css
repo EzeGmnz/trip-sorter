@@ -480,7 +480,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 0 16px;
+  gap: 4px 16px;
   min-height: 24px;
   text-align: center;
 }

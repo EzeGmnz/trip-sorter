@@ -1,5 +1,6 @@
 .page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 32px;
 }
 
@@ -48,6 +49,8 @@
 
 .person strong {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 19px;
 }
 
@@ -79,6 +82,7 @@
 
 .maybe {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -88,8 +92,14 @@
   width: 48px;
 }
 
+/* With a long name, or on the smallest phone, the button goes below. */
 .maybe span {
-  flex: 1;
+  flex: 1 1 120px;
+  overflow-wrap: anywhere;
+}
+
+.maybe button {
+  flex: none;
 }
 
 .name {
